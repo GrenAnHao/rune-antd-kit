@@ -3,18 +3,19 @@
 <h1 align="center">Ant Design Rune (<code>antd-rune</code>)</h1>
 
 <p align="center">
-  <strong>Native WGPU-rendered Ant Design v6 component suite built on <a href="https://github.com/anomalyco/rune">Rune</a> (All 71 Components · Zero DOM / 100% Safe Rust)</strong><br />
+  <strong>Native WGPU-rendered Ant Design v6 component suite built on <a href="https://github.com/anomalyco/rune">Rune</a> (71 Ant Design + 13 Desktop Suites · Zero DOM / 100% Safe Rust)</strong><br />
   <sub>Full 3-Tier Design Tokens, Official Vector Icons, High-Refresh GPU Motion &amp; Interactive Parity</sub>
 </p>
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-<p align="center"><a href="#-key-features"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-live-app-previews"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-all-71-components-showcase"><img src="https://img.shields.io/badge/Components-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
+<p align="center"><a href="#-key-features"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-live-app-previews"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-all-71-components-showcase"><img src="https://img.shields.io/badge/Components-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-desktop-native-suites-13"><img src="https://img.shields.io/badge/Desktop%20Suites-13-08979C?style=flat-square" alt="13 Desktop Suites" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
 
 <p align="center">
   <a href="#-key-features">Key Features</a> ·
   <a href="#-live-app-previews">Live Previews</a> ·
   <a href="#-all-71-components-showcase">71 Components</a> ·
+  <a href="#-desktop-native-suites-13">Desktop Suites (13)</a> ·
   <a href="#-design-tokens-and-linear-srgb-pipeline">Design Tokens</a> ·
   <a href="#-workspace-architecture">Architecture</a> ·
   <a href="#-quick-start-and-snapshots">Quick Start</a>
@@ -44,7 +45,7 @@ All previews below are rendered directly on Windows DX12 via headless `--snap` (
         <img src="docs/assets/showcase/overview-light.png" alt="Component Overview - Light Mode" width="100%" />
       </a><br />
       <strong>Component Overview · Light Theme</strong><br />
-      <sub>71 custom vector miniature cards, 1:1 top navigation bar, and instant search filtering (<code>antd-gallery --scene overview</code>)</sub>
+      <sub>71 standard + 13 desktop suite cards (84 total), 1:1 top navigation bar, and instant search filtering (<code>antd-gallery --scene overview</code>)</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/showcase/overview-dark.png">
@@ -86,6 +87,22 @@ All previews below are rendered directly on Windows DX12 via headless `--snap` (
       <sub>Column sorting, row selection, status tags, Popconfirm, and Drawer/Modal integration (<code>antd-pro --scene table</code>)</sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/showcase/desktop-workbench.png">
+        <img src="docs/assets/showcase/desktop-workbench.png" alt="Native Desktop Workbench" width="100%" />
+      </a><br />
+      <strong>Native Desktop Workbench</strong><br />
+      <sub>Integrated <code>WindowFrame</code> + <code>SplitWorkspace</code> + 10k <code>VirtualDataGrid</code> + <code>ContextMenu</code> + <code>CommandPalette</code> and 13 suite cards (<code>antd-gallery --scene desktop</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/showcase/data-grid-finance.png">
+        <img src="docs/assets/showcase/data-grid-finance.png" alt="VirtualDataGrid Live Finance Dashboard" width="100%" />
+      </a><br />
+      <strong>VirtualDataGrid · Live Finance Dashboard</strong><br />
+      <sub>Dark AG-Grid-style dashboard with 24-bar sparklines, directional delta flash pills, editable quantities, grouping, and 0 FPS idle when paused (<code>antd-gallery --scene desktop-data-grid-finance</code>)</sub>
+    </td>
+  </tr>
 </table>
 
 ---
@@ -100,9 +117,10 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
 | [**Layout**](#layout-7) | 7 | `Divider`, `Flex`, `Grid`, `Layout`, `Masonry`, `Space`, `Splitter` |
 | [**Navigation**](#navigation-7) | 7 | `Anchor`, `Breadcrumb`, `Dropdown`, `Menu`, `Pagination`, `Steps`, `Tabs` |
 | [**Data Entry**](#data-entry-18) | 18 | `AutoComplete`, `Cascader`, `Checkbox`, `ColorPicker`, `DatePicker`, `Form`, `Input`, `InputNumber`, `Mentions`, `Radio`, `Rate`, `Select`, `Slider`, `Switch`, `TimePicker`, `Transfer`, `TreeSelect`, `Upload` |
-| [**Data Display**](#data-display-21) | 21 | `Avatar`, `Badge`, `Calendar`, `Card`, `Carousel`, `Collapse`, `Descriptions`, `Empty`, `Image`, `List`, `Listy`, `Popover`, `QRCode`, `Segmented`, `Statistic`, `Table`, `Tag`, `Timeline`, `Tooltip`, `Tour`, `Tree` |
+| [**Data Display**](#data-display-20) | 20 | `Avatar`, `Badge`, `Calendar`, `Card`, `Carousel`, `Collapse`, `Descriptions`, `Empty`, `Image`, `Listy`, `Popover`, `QRCode`, `Segmented`, `Statistic`, `Table`, `Tag`, `Timeline`, `Tooltip`, `Tour`, `Tree` |
 | [**Feedback**](#feedback-11) | 11 | `Alert`, `Drawer`, `Message`, `Modal`, `Notification`, `Popconfirm`, `Progress`, `Result`, `Skeleton`, `Spin`, `Watermark` |
-| [**Other**](#other-3) | 3 | `Affix`, `App`, `ConfigProvider` |
+| [**Other**](#other-4) | 4 | `Affix`, `App`, `BorderBeam`, `ConfigProvider` |
+| [**Desktop Native**](#-desktop-native-suites-13) *(Tier-2)* | 13 | `TitleBar` / `WindowFrame`, `ContextMenu`, `CommandPalette` / `Shortcuts`, `FilePicker` / `DropZone`, `VirtualDataGrid`, `SplitWorkspace` / `DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider` / `PreviewSlider`, `TimeBar`, `Magnifier` / `ScreenshotOverlay`, `Ribbon` |
 
 ### General (4)
 
@@ -416,7 +434,7 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
   </tr>
 </table>
 
-### Data Display (21)
+### Data Display (20)
 
 <table>
   <tr>
@@ -492,21 +510,14 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <sub>Previewable image frame with lightbox modal, zoom, and rotation controls (AntImage).</sub>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/assets/components/list.png">
-        <img src="docs/assets/components/list.png" alt="List" width="100%" />
-      </a><br />
-      <strong>List</strong><br />
-      <sub>General list container displaying titles, avatars, descriptions, and item actions.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
       <a href="docs/assets/components/listy.png">
         <img src="docs/assets/components/listy.png" alt="Listy" width="100%" />
       </a><br />
-      <strong>Listy</strong><br />
-      <sub>High-performance GPU virtual-scrolling list built on Rune <code>virtual_rows</code>.</sub>
+      <strong>Listy</strong> · <code>v6.6.0</code><br />
+      <sub>High-performance list supporting non-virtual/virtual scrolling, sticky groups, horizontal scroll, drag reorder, and imperative <code>scrollTo</code>.</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/popover.png">
         <img src="docs/assets/components/popover.png" alt="Popover" width="100%" />
@@ -514,8 +525,6 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <strong>Popover</strong><br />
       <sub>Floating card anchored to a trigger element on click or hover.</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/qrcode.png">
         <img src="docs/assets/components/qrcode.png" alt="QRCode" width="100%" />
@@ -523,6 +532,8 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <strong>QRCode</strong> · <code>QrCode</code><br />
       <sub>Pure Rust ISO/IEC 18004 QR encoder rendered cleanly onto a vector canvas.</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/segmented.png">
         <img src="docs/assets/components/segmented.png" alt="Segmented" width="100%" />
@@ -530,8 +541,6 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <strong>Segmented</strong><br />
       <sub>Segmented pill switcher for toggling between mutually exclusive options.</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/statistic.png">
         <img src="docs/assets/components/statistic.png" alt="Statistic" width="100%" />
@@ -539,6 +548,8 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <strong>Statistic</strong> · <code>Countdown</code><br />
       <sub>Display KPI metrics, prefixes/suffixes, and live Countdown timers.</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/table.png">
         <img src="docs/assets/components/table.png" alt="Table" width="100%" />
@@ -546,8 +557,6 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <strong>Table</strong><br />
       <sub>Structured data table with sorting, row selection checkboxes, custom cell rendering, and pagination.</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/tag.png">
         <img src="docs/assets/components/tag.png" alt="Tag" width="100%" />
@@ -555,6 +564,8 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <strong>Tag</strong> · <code>CheckableTag</code><br />
       <sub>Compact tags for categorizing and markup, with 13 presets, semantic statuses, and CheckableTag.</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/timeline.png">
         <img src="docs/assets/components/timeline.png" alt="Timeline" width="100%" />
@@ -562,8 +573,6 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <strong>Timeline</strong><br />
       <sub>Vertical timeline displaying chronological events, custom dots, and labels.</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/tooltip.png">
         <img src="docs/assets/components/tooltip.png" alt="Tooltip" width="100%" />
@@ -571,6 +580,8 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <strong>Tooltip</strong><br />
       <sub>Lightweight text popup tip anchored dynamically around the target control.</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/tour.png">
         <img src="docs/assets/components/tour.png" alt="Tour" width="100%" />
@@ -578,8 +589,6 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <strong>Tour</strong><br />
       <sub>Guided step-by-step product spotlight popup for onboarding users.</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/tree.png">
         <img src="docs/assets/components/tree.png" alt="Tree" width="100%" />
@@ -587,7 +596,6 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <strong>Tree</strong><br />
       <sub>Hierarchical tree view with expand/collapse chevrons and tri-state cascading checkboxes.</sub>
     </td>
-    <td width="50%"></td>
   </tr>
 </table>
 
@@ -632,7 +640,7 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
         <img src="docs/assets/components/notification.png" alt="Notification" width="100%" />
       </a><br />
       <strong>Notification</strong> · <code>NotificationState</code><br />
-      <sub>Rich global notification cards stacked cleanly in screen corners.</sub>
+      <sub>Global notification cards with OS-level topmost desktop overlays, clipped Canvas containers, multi-window routing, Fatal/Ask modes, timestamps, and stack ordering.</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/components/popconfirm.png">
@@ -686,7 +694,7 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
   </tr>
 </table>
 
-### Other (3)
+### Other (4)
 
 <table>
   <tr>
@@ -701,17 +709,154 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
       <a href="docs/assets/components/app.png">
         <img src="docs/assets/components/app.png" alt="App" width="100%" />
       </a><br />
-      <strong>App</strong> · <code>AntApp · OverlayLayer · BorderBeam</code><br />
-      <sub>Root surface container providing theme background, 4-tier OverlayLayer compositing, and BorderBeam.</sub>
+      <strong>App</strong> · <code>AntApp · OverlayLayer · AppFeedback</code><br />
+      <sub>Root surface container providing theme background and 4-tier OverlayLayer compositing.</sub>
     </td>
   </tr>
   <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/components/border-beam.png">
+        <img src="docs/assets/components/border-beam.png" alt="BorderBeam" width="100%" />
+      </a><br />
+      <strong>BorderBeam</strong> · <code>v6.4.0</code><br />
+      <sub>Decorative GPU-animated border highlight beam supporting hover-only 0-FPS idle, custom gradients, size, line width, and irregular radii.</sub>
+    </td>
     <td width="50%" valign="top">
       <a href="docs/assets/components/config-provider.png">
         <img src="docs/assets/components/config-provider.png" alt="ConfigProvider" width="100%" />
       </a><br />
       <strong>ConfigProvider</strong><br />
       <sub>Uniform global configuration for Seed tokens, algorithms, density, and component theming.</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 💻 Desktop Native Suites (13)
+
+Tier-2 desktop-first productivity and GPU effect suites in [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) (independent of `antd-widgets` and governed under `[tier2-desktop.*]` in `tools/parity/mapping.toml`):
+
+| Suite | Module | Gallery Scene | Core Capabilities |
+| --- | --- | --- | --- |
+| **TitleBar & WindowFrame** | `window_chrome` | `desktop-window-chrome` | Frameless title bar, sibling drag spacer, Windows/macOS caption styles, focus dimming, and `DesktopHost` actions |
+| **ContextMenu** | `context_menu` | `desktop-context-menu` | Pointer-anchored right-click menus, standard edit actions, check/radio groups, cascading submenus, and edge flip |
+| **CommandPalette & Shortcuts** | `command_palette`, `shortcuts` | `desktop-command-palette` | Global `Mod+K` launcher with subsequence fuzzy matching, LRU recents, and scoped `ShortcutRegistry` conflict detection |
+| **FilePicker & DropZone** | `file_picker` | `desktop-file-picker` | Pure-Rust `DesktopHost` file/directory pickers, `PathInput`, and typed `FileDropZone` with extension/max-count checks |
+| **VirtualDataGrid** | `data_grid` | `desktop-data-grid` | O(viewport) 100k-row grid with pinned columns, row grouping/pivot, formulas, undo/redo, sparklines, charts, find, pagination, and CSV/Excel/PDF/TSV export |
+| **SplitWorkspace & DockPanel** | `dock` | `desktop-dock-workspace` | Nested split panes, tabbed dock panels, drag-and-drop tabs, zero-drift sash drags, maximize/restore, and JSON snapshots |
+| **FloatingBlock** | `floating_block` | `desktop-floating-block` | Pointer-origin floating feedback badges, `FloatingBlockArea` / `FloatingBlockExt`, diagonal offsets, and `PowerInOut` easing |
+| **ConfettiCannon** | `confetti_cannon` | `desktop-confetti-cannon` | 2D ballistic drag, 3D flutter, Square/Circle/Star meshes, fireworks/snow/school-pride emitters, clipped container, and 0-FPS idle settle |
+| **PropertyGrid** | `property_grid` | `desktop-property-grid` | Two-column inspector with live search filter, collapsible categories, Escape-rollback column resize, typed/Slot editors, and description pane |
+| **Compare & Preview Sliders** | `compare_slider`, `preview_slider` | `desktop-compare-preview-sliders` | Zero-reflow horizontal/vertical `CompareSlider` curtain and hover-isolated `PreviewSlider` with anchored preview popup |
+| **TimeBar** | `time_bar` | `desktop-time-bar` | Zoomable/pannable timeline ruler with pointer-anchored wheel zoom, clipped semantic hotspots, tabular numerals, and 0-FPS idle |
+| **Magnifier & Screenshot** | `magnifier`, `screenshot` | `desktop-magnifier-screenshot` | Pointer-following GPU `Magnifier` loupe with coordinate/HEX HUD and 8-handle modal `ScreenshotOverlay` with clipboard copy |
+| **Ribbon Command Bar** | `ribbon` | `desktop-ribbon` | Multi-tab command bar with QAT, large/compact/split/Slot commands, zero-overshoot ink bar, popup collapse, and Alt/F10 KeyTips |
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/window-chrome.png">
+        <img src="docs/assets/desktop/window-chrome.png" alt="TitleBar and WindowFrame" width="100%" />
+      </a><br />
+      <strong>TitleBar &amp; WindowFrame</strong><br />
+      <sub>Frameless window chrome with sibling drag spacer, Windows/macOS caption controls, focus dimming, and <code>DesktopHost</code> actions.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/context-menu.png">
+        <img src="docs/assets/desktop/context-menu.png" alt="ContextMenu" width="100%" />
+      </a><br />
+      <strong>ContextMenu</strong><br />
+      <sub>Pointer-anchored right-click menu with standard edit actions, check/radio groups, cascading submenus, and viewport edge flip.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/command-palette.png">
+        <img src="docs/assets/desktop/command-palette.png" alt="CommandPalette and Shortcuts" width="100%" />
+      </a><br />
+      <strong>CommandPalette &amp; Shortcuts</strong><br />
+      <sub>Global <code>Mod+K</code> fuzzy launcher with LRU recents and hierarchical <code>ShortcutRegistry</code> conflict detection.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/file-picker.png">
+        <img src="docs/assets/desktop/file-picker.png" alt="FilePicker and DropZone" width="100%" />
+      </a><br />
+      <strong>FilePicker &amp; DropZone</strong><br />
+      <sub>Host-backed file/folder pickers, normalized <code>PathInput</code>, and typed <code>FileDropZone</code> with validation feedback.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/data-grid.png">
+        <img src="docs/assets/desktop/data-grid.png" alt="VirtualDataGrid" width="100%" />
+      </a><br />
+      <strong>VirtualDataGrid</strong><br />
+      <sub>AG-Grid-grade 100k-row virtual grid with column pinning, grouping, pivot, formulas, find bar, floating filters, charts, undo/redo, and export.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/dock-workspace.png">
+        <img src="docs/assets/desktop/dock-workspace.png" alt="SplitWorkspace and DockPanel" width="100%" />
+      </a><br />
+      <strong>SplitWorkspace &amp; DockPanel</strong><br />
+      <sub>Nested split panes and tabbed dock panels with DnD reordering, zero-drift sash drag, maximize/restore, and JSON snapshots.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/floating-block.png">
+        <img src="docs/assets/desktop/floating-block.png" alt="FloatingBlock" width="100%" />
+      </a><br />
+      <strong>FloatingBlock</strong><br />
+      <sub>Pointer-origin floating reaction badges, custom offsets, <code>PowerInOut</code> easing, and <code>FloatingBlockArea</code> wrapper.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/confetti-cannon.png">
+        <img src="docs/assets/desktop/confetti-cannon.png" alt="ConfettiCannon" width="100%" />
+      </a><br />
+      <strong>ConfettiCannon</strong><br />
+      <sub>Ballistic particle bursts, continuous fireworks/snow/school-pride shows, and clipped <code>ConfettiCannonContainer</code> with 0-FPS settle.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/property-grid.png">
+        <img src="docs/assets/desktop/property-grid.png" alt="PropertyGrid" width="100%" />
+      </a><br />
+      <strong>PropertyGrid</strong><br />
+      <sub>Two-column desktop inspector with live search, collapsible categories, Escape-rollback column resize, and typed/<code>Slot</code> editors.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/compare-preview-sliders.png">
+        <img src="docs/assets/desktop/compare-preview-sliders.png" alt="Compare and Preview Sliders" width="100%" />
+      </a><br />
+      <strong>Compare &amp; Preview Sliders</strong><br />
+      <sub>Zero-reflow horizontal/vertical <code>CompareSlider</code> curtain and hover-isolated <code>PreviewSlider</code> with live preview popup.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/time-bar.png">
+        <img src="docs/assets/desktop/time-bar.png" alt="TimeBar" width="100%" />
+      </a><br />
+      <strong>TimeBar</strong><br />
+      <sub>Zoomable timeline ruler with pointer-anchored wheel zoom, clipped semantic hotspots, tabular timestamps, and pan/scrub controls.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/magnifier-screenshot.png">
+        <img src="docs/assets/desktop/magnifier-screenshot.png" alt="Magnifier and ScreenshotOverlay" width="100%" />
+      </a><br />
+      <strong>Magnifier &amp; Screenshot</strong><br />
+      <sub>Pointer-following GPU pixel loupe with coordinate/HEX HUD and 8-handle modal region cropper backed by <code>DesktopHost</code> clipboard copy.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/ribbon.png">
+        <img src="docs/assets/desktop/ribbon.png" alt="Ribbon Command Bar" width="100%" />
+      </a><br />
+      <strong>Ribbon Command Bar</strong><br />
+      <sub>Multi-tab command bar with QAT, large/compact/split/<code>Slot</code> controls, sliding ink indicator, popup collapse, and Alt/F10 KeyTips.</sub>
     </td>
     <td width="50%"></td>
   </tr>
@@ -756,11 +901,11 @@ AntApp::new(body).build(&ui)
 antd-tokens       (color math, 3-tier tokens, DensityProfile, CustomToken, AntLocale, CustomLocale)
      │
      ▼
-antd-primitives   (UiCtx, OverlayCollector, WidgetStore, DesktopHost, AntApp, core icons, primitives/*, testing/*)
+antd-primitives   (UiCtx, OverlayCollector, WidgetStore, DesktopHost, AntApp, core icons, dnd/*, primitives/*, testing/*)
      │
      ├───────────────────┐
      ▼                   ▼
-antd-widgets       antd-desktop         (71 standard components + full-icons; 6 desktop-native suites + DesktopLocale)
+antd-widgets       antd-desktop         (71 standard components + full-icons; 13 desktop-native suites + DesktopLocale)
      │                   │
      └─────────┬─────────┘
                ▼
@@ -773,16 +918,16 @@ antd-widgets       antd-desktop         (71 standard components + full-icons; 6 
 | Path | Role |
 | --- | --- |
 | [`crates/antd-tokens`](crates/antd-tokens/src/lib.rs) | Pure-Rust linear-sRGB color pipeline, 3-tier Design Tokens, `DensityProfile`, `CustomToken`, `AntLocale`, and `CustomLocale` |
-| [`crates/antd-primitives`](crates/antd-primitives/src/lib.rs) | `UiCtx`, 4-tier `OverlayCollector`, frame-GC `WidgetStore`, pure-Rust `DesktopHost`, `AntApp`, core UI icons, `primitives/*`, and optional `testing` (`RuneTestHarness`) |
+| [`crates/antd-primitives`](crates/antd-primitives/src/lib.rs) | `UiCtx`, 4-tier `OverlayCollector`, frame-GC `WidgetStore`, pure-Rust `DesktopHost`, `AntApp`, core UI icons, `dnd/*`, `primitives/*` (incl. popup surface/arrow/dismiss & overlay scrollbar), and optional `testing` (`RuneTestHarness`) |
 | [`crates/antd-widgets`](crates/antd-widgets/src/lib.rs) | All 71 standard Ant Design v6 components across 7 feature-gated categories + official `1024×1024` SVG icon catalog |
-| [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) | Desktop-first productivity suites (`TitleBar`/`WindowFrame`, `ContextMenu`, `ShortcutRegistry`, `CommandPalette`, `FilePicker`, `VirtualDataGrid`, `SplitWorkspace`/`DockPanel`) and `DesktopLocale` |
+| [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) | 13 desktop-first productivity & effect suites (`TitleBar`/`WindowFrame`, `ContextMenu`, `ShortcutRegistry`, `CommandPalette`, `FilePicker`, `VirtualDataGrid`, `SplitWorkspace`/`DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider`/`PreviewSlider`, `TimeBar`, `Magnifier`/`ScreenshotOverlay`, `Ribbon`) and `DesktopLocale` |
 | [`crates/antd-pro-kit`](crates/antd-pro-kit/src/lib.rs) | Enterprise composite builders (`SchemaForm`, `ProToolbar`, `CrudToolbar`) and `ProLocale` |
 | [`crates/antd-rune`](crates/antd-rune/src/lib.rs) | Umbrella facade re-exporting enabled workspace layers at crate root and via `antd_rune::prelude::*` |
-| [`examples/antd-gallery`](examples/antd-gallery/src/lib.rs) | Interactive gallery & docs site — `Design` (5 spec pages + Token Playground), `Overview` (71 custom miniature cards + search), Desktop Suite docs, and live `CodeBox` + `API` + `Design Token` pages |
+| [`examples/antd-gallery`](examples/antd-gallery/src/lib.rs) | Interactive gallery & docs site — `Design` (5 spec pages + Token Playground), `Overview` (71 standard + 13 desktop cards + search), Desktop Suite docs, and live `CodeBox` + `API` + `Design Token` pages |
 | [`examples/antd-pro`](examples/antd-pro/src/lib.rs) | Enterprise console demo — `#001529` dark sider, KPI dashboard, `CrudToolbar` + `SchemaForm` work-orders CRUD, 20k `VirtualDataGrid` + `ProToolbar` + `ContextMenu`, `CommandPalette`, and 3-step release wizard |
 | [`docs/CUSTOM_WIDGET_GUIDE.md`](docs/CUSTOM_WIDGET_GUIDE.md) | Extension authoring guide for building custom widgets on `antd-tokens` + `antd-primitives` with `CustomToken`, `CustomLocale`, and `RuneTestHarness` |
 | [`docs/REACT_TO_ANTD_RUNE.md`](docs/REACT_TO_ANTD_RUNE.md) | Migration guide from React `antd` JSX to `antd-rune` Rust builders |
-| [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) | Python script to batch-render and optimize the 6 showcase previews and 71 component DX12 snapshots |
+| [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) | Python script to batch-render and optimize the 8 showcase previews, 71 component snapshots, and 13 desktop suite DX12 snapshots |
 | [`tools/dev_watch.ps1`](tools/dev_watch.ps1) | Hot-reload watcher across `crates/*/src` and `examples/antd-gallery/src` for side-by-side comparison against official React demos |
 | [`tools/parity`](tools/parity/pyproject.toml) | Automated React Web (`Playwright`) vs `antd-rune` pixel and geometry parity gate (see [coverage.md](tools/parity/coverage.md)) |
 
@@ -827,7 +972,7 @@ cargo test --workspace
 cargo test --workspace --doc
 cargo test -p antd-primitives --features testing --test custom_widget_contract
 
-# 4. Re-render and optimize all 6 showcase + 71 component DX12 snapshots
+# 4. Re-render and optimize all 8 showcase + 71 component + 13 desktop suite DX12 snapshots
 cargo build --profile test-quick -p antd-gallery --features dev-knobs
 cargo build --profile test-quick -p antd-pro
 uv run --project tools/parity python tools/capture_readme_snaps.py

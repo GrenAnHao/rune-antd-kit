@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Capture all 6 showcase PNGs and all 71 component DX12 snapshots for README.md."""
+"""Capture showcase PNGs, all 71 Tier-1 component PNGs, and all 13 Tier-2 desktop suite PNGs for README."""
 
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import subprocess
 import sys
@@ -13,8 +12,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "examples/antd-gallery/src/catalog.rs"
+DESKTOP_MOD = ROOT / "examples/antd-gallery/src/desktop_docs/mod.rs"
 SHOWCASE_DIR = ROOT / "docs/assets/showcase"
 COMPONENT_DIR = ROOT / "docs/assets/components"
+DESKTOP_DIR = ROOT / "docs/assets/desktop"
 
 EXPECTED_COUNTS = {
     "general": 4,
@@ -25,6 +26,7 @@ EXPECTED_COUNTS = {
     "feedback": 11,
     "other": 4,
 }
+EXPECTED_DESKTOP_COUNT = 13
 
 ENTRY_RE = re.compile(
     r'ComponentMeta\s*\{\s*'
@@ -58,6 +60,28 @@ def parse_catalog() -> list[dict[str, str]]:
         counts[item["category"]] = counts.get(item["category"], 0) + 1
     if len(items) != 71 or counts != EXPECTED_COUNTS:
         raise RuntimeError(f"Unexpected catalog counts: total={len(items)}, counts={counts}")
+    return items
+
+
+def parse_desktop_suites() -> list[dict[str, str]]:
+    text = DESKTOP_MOD.read_text(encoding="utf-8")
+    items: list[dict[str, str]] = []
+    for m in ENTRY_RE.finditer(text):
+        if m.group("category") != "desktop":
+            continue
+        slug = m.group("slug")
+        items.append(
+            {
+                "slug": slug,
+                "out_name": slug.removeprefix("desktop-"),
+                "en": m.group("en"),
+                "zh": m.group("zh"),
+                "category": "desktop",
+                "summary": m.group("summary").replace('\\"', '"'),
+            }
+        )
+    if len(items) != EXPECTED_DESKTOP_COUNT:
+        raise RuntimeError(f"Unexpected desktop suite count: total={len(items)}, expected={EXPECTED_DESKTOP_COUNT}")
     return items
 
 
@@ -102,7 +126,9 @@ def main() -> int:
     parser.add_argument("--exe-dir", default=r"E:\cargo-target\test-quick", help="Directory with test-quick binaries")
     parser.add_argument("--only-showcase", action="store_true")
     parser.add_argument("--only-components", action="store_true")
-    parser.add_argument("--slug", help="Capture only one component slug")
+    parser.add_argument("--only-desktop", action="store_true")
+    parser.add_argument("--slug", help="Capture only one component or desktop suite slug")
+    parser.add_argument("--slugs", help="Comma-separated list of component or desktop suite slugs")
     parser.add_argument("--skip-existing", action="store_true")
     args = parser.parse_args()
 
@@ -112,22 +138,41 @@ def main() -> int:
     if not gallery_exe.exists():
         print(f"Missing {gallery_exe}", file=sys.stderr)
         return 2
-    if not args.only_components and not args.slug and not pro_exe.exists():
+    slug_filter: set[str] | None = None
+    if args.slug or args.slugs:
+        slug_filter = set()
+        if args.slug:
+            slug_filter.add(args.slug)
+        if args.slugs:
+            slug_filter.update(s.strip() for s in args.slugs.split(",") if s.strip())
+    want_all = not (args.only_showcase or args.only_components or args.only_desktop or slug_filter)
+    need_pro = (want_all or args.only_showcase)
+    if need_pro and not pro_exe.exists():
         print(f"Missing {pro_exe}", file=sys.stderr)
         return 2
 
     items = parse_catalog()
+    desktop_items = parse_desktop_suites()
+    if slug_filter:
+        known = {c["slug"] for c in items} | {d["slug"] for d in desktop_items}
+        unknown = sorted(slug_filter - known)
+        if unknown:
+            print(f"Unknown slug(s): {', '.join(unknown)}", file=sys.stderr)
+            return 2
+
     t0 = time.time()
     captured = 0
     total_bytes = 0
     failures: list[tuple[str, str]] = []
 
-    if not args.only_components and not args.slug:
+    if want_all or args.only_showcase:
         showcase_jobs = [
             ("overview-light.png", gallery_exe, ["--scene", "overview", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
             ("overview-dark.png", gallery_exe, ["--scene", "dark", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
             ("overview-mobile.png", gallery_exe, ["--scene", "overview", "--size", "480x820", "--scale", "1.5", "--settle", "--at", "0.25"]),
             ("spec-introduce.png", gallery_exe, ["--scene", "spec", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
+            ("desktop-workbench.png", gallery_exe, ["--scene", "desktop", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
+            ("data-grid-finance.png", gallery_exe, ["--scene", "desktop-data-grid-finance", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
             ("pro-dashboard.png", pro_exe, ["--scene", "dashboard", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
             ("pro-table.png", pro_exe, ["--scene", "table", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
         ]
@@ -144,11 +189,8 @@ def main() -> int:
                 failures.append((filename, str(exc)))
                 print(f"[ERROR showcase] {filename}: {exc}", file=sys.stderr, flush=True)
 
-    if not args.only_showcase:
-        targets = [c for c in items if not args.slug or c["slug"] == args.slug]
-        if args.slug and not targets:
-            print(f"Unknown slug: {args.slug}", file=sys.stderr)
-            return 2
+    if want_all or args.only_components or slug_filter:
+        targets = [c for c in items if not slug_filter or c["slug"] in slug_filter]
         for idx, comp in enumerate(targets, 1):
             slug = comp["slug"]
             out_path = COMPONENT_DIR / f"{slug}.png"
@@ -163,6 +205,24 @@ def main() -> int:
             except Exception as exc:
                 failures.append((slug, str(exc)))
                 print(f"[ERROR {slug}] {exc}", file=sys.stderr, flush=True)
+
+    if want_all or args.only_desktop or slug_filter:
+        targets = [d for d in desktop_items if not slug_filter or d["slug"] in slug_filter]
+        for idx, suite in enumerate(targets, 1):
+            slug = suite["slug"]
+            out_name = suite["out_name"]
+            out_path = DESKTOP_DIR / f"{out_name}.png"
+            if args.skip_existing and out_path.exists():
+                continue
+            cli_args = ["--scene", slug, "--size", "1280x800", "--scale", "1", "--settle", "--at", "0.25"]
+            try:
+                sz, w, h = run_snap(gallery_exe, cli_args, out_path)
+                captured += 1
+                total_bytes += sz
+                print(f"[desktop {idx:02d}/{len(targets):02d}] {out_name}.png -> {sz / 1024:.1f} KB ({w}x{h})", flush=True)
+            except Exception as exc:
+                failures.append((slug, str(exc)))
+                print(f"[ERROR desktop {slug}] {exc}", file=sys.stderr, flush=True)
 
     elapsed = time.time() - t0
     print(f"\nDone in {elapsed:.1f}s: captured={captured}, total={total_bytes / (1024 * 1024):.2f} MB, failures={len(failures)}")

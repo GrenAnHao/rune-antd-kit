@@ -3,18 +3,19 @@
 <h1 align="center">Ant Design Rune (<code>antd-rune</code>)</h1>
 
 <p align="center">
-  <strong>基于 <a href="https://github.com/anomalyco/rune">Rune</a> 原生 GPU 引擎构建的 Ant Design v6 组件库（71 个全量组件 · 零 DOM / 100% Safe Rust）</strong><br />
+  <strong>基于 <a href="https://github.com/anomalyco/rune">Rune</a> 原生 GPU 引擎构建的 Ant Design v6 组件库（71 标准组件 + 13 桌面原生套件 · 零 DOM / 100% Safe Rust）</strong><br />
   <sub>Native WGPU-rendered Ant Design v6 Component Suite in Pure Safe Rust — Full 3-Tier Design Tokens, Vector Icons &amp; Interactive Parity</sub>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
-<p align="center"><a href="#-核心特性"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-应用与主题实机预览"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-71-个组件全览快照"><img src="https://img.shields.io/badge/Components-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
+<p align="center"><a href="#-核心特性"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-应用与主题实机预览"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-71-个组件全览快照"><img src="https://img.shields.io/badge/Components-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-桌面原生组件套件-13"><img src="https://img.shields.io/badge/Desktop%20Suites-13-08979C?style=flat-square" alt="13 Desktop Suites" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
 
 <p align="center">
   <a href="#-核心特性">核心特性</a> ·
   <a href="#-应用与主题实机预览">应用预览</a> ·
   <a href="#-71-个组件全览快照">71 个组件快照</a> ·
+  <a href="#-桌面原生组件套件-13">桌面原生套件 (13)</a> ·
   <a href="#-design-token-与-linear-srgb-管线">Design Token</a> ·
   <a href="#-工作区架构">工作区架构</a> ·
   <a href="#-快速开始热开发与快照生成">快速开始</a>
@@ -44,7 +45,7 @@
         <img src="docs/assets/showcase/overview-light.png" alt="组件总览 · Light 模式" width="100%" />
       </a><br />
       <strong>组件总览 · 浅色主题 (Light)</strong><br />
-      <sub>71 个自定义矢量微缩卡片、1:1 官方顶栏与即时搜索过滤（<code>antd-gallery --scene overview</code>）</sub>
+      <sub>71 个标准组件 + 13 个桌面原生套件（共 84 张卡片）、1:1 官方顶栏与即时搜索过滤（<code>antd-gallery --scene overview</code>）</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/showcase/overview-dark.png">
@@ -86,6 +87,22 @@
       <sub>排序、全选/反选、状态标签、Popconfirm 与 Drawer/Modal 联动（<code>antd-pro --scene table</code>）</sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/showcase/desktop-workbench.png">
+        <img src="docs/assets/showcase/desktop-workbench.png" alt="原生桌面组件工作台" width="100%" />
+      </a><br />
+      <strong>原生桌面套件工作台</strong><br />
+      <sub>集成 <code>WindowFrame</code> + <code>SplitWorkspace</code> + 万行 <code>VirtualDataGrid</code> + <code>ContextMenu</code> + <code>CommandPalette</code> 与 13 张套件入口卡片（<code>antd-gallery --scene desktop</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/showcase/data-grid-finance.png">
+        <img src="docs/assets/showcase/data-grid-finance.png" alt="VirtualDataGrid 实时金融行情看板" width="100%" />
+      </a><br />
+      <strong>VirtualDataGrid · 实时金融行情看板</strong><br />
+      <sub>暗色 AG-Grid 风格高密度仪表盘：24 柱迷你走势图、红绿涨跌闪烁胶囊、可编辑持仓量、动态行分组，暂停时严格 0 FPS（<code>antd-gallery --scene desktop-data-grid-finance</code>）</sub>
+    </td>
+  </tr>
 </table>
 
 ---
@@ -100,9 +117,10 @@
 | [**布局 Layout**](#布局-layout-7) | 7 | `Divider`, `Flex`, `Grid`, `Layout`, `Masonry`, `Space`, `Splitter` |
 | [**导航 Navigation**](#导航-navigation-7) | 7 | `Anchor`, `Breadcrumb`, `Dropdown`, `Menu`, `Pagination`, `Steps`, `Tabs` |
 | [**数据录入 Data Entry**](#数据录入-data-entry-18) | 18 | `AutoComplete`, `Cascader`, `Checkbox`, `ColorPicker`, `DatePicker`, `Form`, `Input`, `InputNumber`, `Mentions`, `Radio`, `Rate`, `Select`, `Slider`, `Switch`, `TimePicker`, `Transfer`, `TreeSelect`, `Upload` |
-| [**数据展示 Data Display**](#数据展示-data-display-21) | 21 | `Avatar`, `Badge`, `Calendar`, `Card`, `Carousel`, `Collapse`, `Descriptions`, `Empty`, `Image`, `List`, `Listy`, `Popover`, `QRCode`, `Segmented`, `Statistic`, `Table`, `Tag`, `Timeline`, `Tooltip`, `Tour`, `Tree` |
+| [**数据展示 Data Display**](#数据展示-data-display-20) | 20 | `Avatar`, `Badge`, `Calendar`, `Card`, `Carousel`, `Collapse`, `Descriptions`, `Empty`, `Image`, `Listy`, `Popover`, `QRCode`, `Segmented`, `Statistic`, `Table`, `Tag`, `Timeline`, `Tooltip`, `Tour`, `Tree` |
 | [**反馈 Feedback**](#反馈-feedback-11) | 11 | `Alert`, `Drawer`, `Message`, `Modal`, `Notification`, `Popconfirm`, `Progress`, `Result`, `Skeleton`, `Spin`, `Watermark` |
-| [**其他 Other**](#其他-other-3) | 3 | `Affix`, `App`, `ConfigProvider` |
+| [**其他 Other**](#其他-other-4) | 4 | `Affix`, `App`, `BorderBeam`, `ConfigProvider` |
+| [**桌面原生 Desktop Native**](#-桌面原生组件套件-13) *(Tier-2)* | 13 | `TitleBar` / `WindowFrame`, `ContextMenu`, `CommandPalette` / `Shortcuts`, `FilePicker` / `DropZone`, `VirtualDataGrid`, `SplitWorkspace` / `DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider` / `PreviewSlider`, `TimeBar`, `Magnifier` / `ScreenshotOverlay`, `Ribbon` |
 
 ### 通用 General (4)
 
@@ -416,7 +434,7 @@
   </tr>
 </table>
 
-### 数据展示 Data Display (21)
+### 数据展示 Data Display (20)
 
 <table>
   <tr>
@@ -492,21 +510,14 @@
       <sub>可预览与缩放的图片展示组件（AntImage）。</sub>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/assets/components/list.png">
-        <img src="docs/assets/components/list.png" alt="List 列表" width="100%" />
-      </a><br />
-      <strong>List 列表</strong><br />
-      <sub>通用列表，承载文字、列表项头像、描述与操作按钮。</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
       <a href="docs/assets/components/listy.png">
         <img src="docs/assets/components/listy.png" alt="Listy 虚拟列表" width="100%" />
       </a><br />
-      <strong>Listy 虚拟列表</strong><br />
-      <sub>基于 Rune virtual_rows 的高性能 GPU 虚拟滚动长列表。</sub>
+      <strong>Listy 虚拟列表</strong> · <code>v6.6.0</code><br />
+      <sub>高性能列表，支持非虚拟/虚拟滚动、分组吸顶、横向滚动、拖拽排序与命令式 <code>scrollTo</code>。</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/popover.png">
         <img src="docs/assets/components/popover.png" alt="Popover 气泡卡片" width="100%" />
@@ -514,8 +525,6 @@
       <strong>Popover 气泡卡片</strong><br />
       <sub>点击或触发元素，弹出气泡式的卡片浮层。</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/qrcode.png">
         <img src="docs/assets/components/qrcode.png" alt="QRCode 二维码" width="100%" />
@@ -523,6 +532,8 @@
       <strong>QRCode 二维码</strong> · <code>QrCode</code><br />
       <sub>纯 Rust ISO/IEC 18004 编码并由矢量画布渲染的二维码组件。</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/segmented.png">
         <img src="docs/assets/components/segmented.png" alt="Segmented 分段控制器" width="100%" />
@@ -530,8 +541,6 @@
       <strong>Segmented 分段控制器</strong><br />
       <sub>分段控制器，用于展示多个选项并允许用户选择其中单个选项。</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/statistic.png">
         <img src="docs/assets/components/statistic.png" alt="Statistic 统计数值" width="100%" />
@@ -539,6 +548,8 @@
       <strong>Statistic 统计数值</strong> · <code>Countdown</code><br />
       <sub>展示统计数值与倒计时（Countdown）。</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/table.png">
         <img src="docs/assets/components/table.png" alt="Table 表格" width="100%" />
@@ -546,8 +557,6 @@
       <strong>Table 表格</strong><br />
       <sub>展示行列数据，支持列排序、全选/单选复选框、自定义单元格渲染与分页。</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/tag.png">
         <img src="docs/assets/components/tag.png" alt="Tag 标签" width="100%" />
@@ -555,6 +564,8 @@
       <strong>Tag 标签</strong> · <code>CheckableTag</code><br />
       <sub>进行标记和分类的小标签（含 13 种预设色彩、状态标签与 CheckableTag）。</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/timeline.png">
         <img src="docs/assets/components/timeline.png" alt="Timeline 时间轴" width="100%" />
@@ -562,8 +573,6 @@
       <strong>Timeline 时间轴</strong><br />
       <sub>垂直展示的时间流信息。</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/tooltip.png">
         <img src="docs/assets/components/tooltip.png" alt="Tooltip 文字提示" width="100%" />
@@ -571,6 +580,8 @@
       <strong>Tooltip 文字提示</strong><br />
       <sub>简单的文字提示气泡框。</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/tour.png">
         <img src="docs/assets/components/tour.png" alt="Tour 漫游式引导" width="100%" />
@@ -578,8 +589,6 @@
       <strong>Tour 漫游式引导</strong><br />
       <sub>用于分步引导用户了解产品功能的气泡组件。</sub>
     </td>
-  </tr>
-  <tr>
     <td width="50%" valign="top">
       <a href="docs/assets/components/tree.png">
         <img src="docs/assets/components/tree.png" alt="Tree 树形控件" width="100%" />
@@ -587,7 +596,6 @@
       <strong>Tree 树形控件</strong><br />
       <sub>多层次的结构列表，支持展开/收起与父子三态级联勾选。</sub>
     </td>
-    <td width="50%"></td>
   </tr>
 </table>
 
@@ -632,7 +640,7 @@
         <img src="docs/assets/components/notification.png" alt="Notification 通知提醒框" width="100%" />
       </a><br />
       <strong>Notification 通知提醒框</strong> · <code>NotificationState</code><br />
-      <sub>全局展示通知提醒信息（右上角富卡片）。</sub>
+      <sub>全局通知提醒，支持桌面 OS 级置顶浮窗、指定 Canvas 容器裁剪与独立 Window 路由（Fatal / Ask / 时间戳 / 栈序）。</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/components/popconfirm.png">
@@ -686,7 +694,7 @@
   </tr>
 </table>
 
-### 其他 Other (3)
+### 其他 Other (4)
 
 <table>
   <tr>
@@ -701,17 +709,154 @@
       <a href="docs/assets/components/app.png">
         <img src="docs/assets/components/app.png" alt="App 包裹组件" width="100%" />
       </a><br />
-      <strong>App 包裹组件</strong> · <code>AntApp · OverlayLayer · BorderBeam</code><br />
-      <sub>提供应用级根表面背景色与四层 OverlayLayer 浮层合成容器（AntApp + BorderBeam）。</sub>
+      <strong>App 包裹组件</strong> · <code>AntApp · OverlayLayer · AppFeedback</code><br />
+      <sub>提供应用级根表面背景色与四层 OverlayLayer 浮层合成容器（AntApp + AppFeedback）。</sub>
     </td>
   </tr>
   <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/components/border-beam.png">
+        <img src="docs/assets/components/border-beam.png" alt="BorderBeam 边框流光" width="100%" />
+      </a><br />
+      <strong>BorderBeam 边框流光</strong> · <code>v6.4.0</code><br />
+      <sub>为容器边框提供持续流动的装饰性高亮效果，支持悬停显示（闲置 0 FPS）、渐变色、尺寸、线宽与不规则圆角。</sub>
+    </td>
     <td width="50%" valign="top">
       <a href="docs/assets/components/config-provider.png">
         <img src="docs/assets/components/config-provider.png" alt="ConfigProvider 全局化配置" width="100%" />
       </a><br />
       <strong>ConfigProvider 全局化配置</strong><br />
       <sub>为组件提供统一的全局化设计与三层 Design Token 派生配置。</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 💻 桌面原生组件套件 (13)
+
+位于 [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) 的 Tier-2 原生桌面生产力与 GPU 特效套件（独立于 `antd-widgets`，在 `tools/parity/mapping.toml` 中按 `[tier2-desktop.*]` 管理）：
+
+| 套件 | 模块 | 预览场景 | 核心能力 |
+| --- | --- | --- | --- |
+| **TitleBar & WindowFrame** 桌面标题栏与窗体 | `window_chrome` | `desktop-window-chrome` | 无边框标题栏、独立拖拽空白区、Windows/macOS 窗口按钮样式、失焦弱化与 `DesktopHost` 动作 |
+| **ContextMenu** 指针上下文菜单 | `context_menu` | `desktop-context-menu` | 指针锚定右键菜单、标准编辑项、复选/单选分组、多级子菜单与视口边界翻转 |
+| **CommandPalette & Shortcuts** 命令面板与快捷键 | `command_palette`, `shortcuts` | `desktop-command-palette` | 全局 `Mod+K` 面板、子序列模糊匹配、LRU 最近使用与作用域 `ShortcutRegistry` 冲突检测 |
+| **FilePicker & DropZone** 文件挑选与拖拽区 | `file_picker` | `desktop-file-picker` | 纯 Rust `DesktopHost` 文件/目录拾取、`PathInput` 路径规范化与强类型 `FileDropZone` 校验 |
+| **VirtualDataGrid** 十万行虚拟数据网格 | `data_grid` | `desktop-data-grid` | O(视口) 十万行级网格：固定列、行分组/透视、公式、撤销重做、迷你图/图表、查找、分页与 CSV/Excel/PDF/TSV 导出 |
+| **SplitWorkspace & DockPanel** 分栏与停靠工作区 | `dock` | `desktop-dock-workspace` | 嵌套分栏与页签停靠面板、拖拽页签重排、零漂移分割拖拽、最大化/还原与 JSON 快照 |
+| **FloatingBlock** 悬浮反馈块 | `floating_block` | `desktop-floating-block` | 指针原点漂浮反馈块、`FloatingBlockArea` / `FloatingBlockExt`、斜向偏移与 `PowerInOut` 缓动 |
+| **ConfettiCannon** 礼炮粒子 | `confetti_cannon` | `desktop-confetti-cannon` | 二维弹道阻尼、3D 翻转摆动、方形/圆形/星形网格、烟花/飘雪/校园庆典演出、容器裁剪与闲置 0 FPS |
+| **PropertyGrid** 属性检查器 | `property_grid` | `desktop-property-grid` | 双栏桌面属性检查器：实时搜索过滤、分类折叠、Escape 回滚列宽拖拽、类型化/Slot 编辑器与底部描述栏 |
+| **Compare & Preview Sliders** 对比卷帘与预览滑块 | `compare_slider`, `preview_slider` | `desktop-compare-preview-sliders` | 零重排水平/垂直 `CompareSlider` 对比卷帘与无副作用悬停 `PreviewSlider` 预览浮层 |
+| **TimeBar** 时间轴刻度条 | `time_bar` | `desktop-time-bar` | 指针锚点滚轮缩放与平移时间轴、裁剪语义热区色带、等宽数字刻度与闲置 0 FPS |
+| **Magnifier & Screenshot** 放大镜与区域截图 | `magnifier`, `screenshot` | `desktop-magnifier-screenshot` | 跟随指针 GPU 像素放大镜（坐标/HEX HUD）与 8 控制柄模态 `ScreenshotOverlay` 区域裁剪复制 |
+| **Ribbon Command Bar** 功能区命令栏 | `ribbon` | `desktop-ribbon` | 多页签功能区、QAT 快捷栏、大/紧凑/分体/Slot 命令、零过冲指示条、折叠浮层与 Alt/F10 KeyTips |
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/window-chrome.png">
+        <img src="docs/assets/desktop/window-chrome.png" alt="TitleBar & WindowFrame 桌面标题栏与窗体" width="100%" />
+      </a><br />
+      <strong>TitleBar &amp; WindowFrame 桌面标题栏与窗体</strong><br />
+      <sub>无边框窗体标题栏、独立拖拽空白区、Windows/macOS 按钮样式、失焦弱化与 <code>DesktopHost</code> 动作。</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/context-menu.png">
+        <img src="docs/assets/desktop/context-menu.png" alt="ContextMenu 指针上下文菜单" width="100%" />
+      </a><br />
+      <strong>ContextMenu 指针上下文菜单</strong><br />
+      <sub>指针锚定右键菜单，支持标准编辑动作、复选/单选分组、多级子菜单与边界翻转。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/command-palette.png">
+        <img src="docs/assets/desktop/command-palette.png" alt="CommandPalette & Shortcuts 命令面板与快捷键" width="100%" />
+      </a><br />
+      <strong>CommandPalette &amp; Shortcuts 命令面板与快捷键</strong><br />
+      <sub>全局 <code>Mod+K</code> 模糊搜索命令面板（LRU 最近记录）与层级作用域 <code>ShortcutRegistry</code> 冲突检测。</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/file-picker.png">
+        <img src="docs/assets/desktop/file-picker.png" alt="FilePicker & DropZone 文件挑选与拖拽区" width="100%" />
+      </a><br />
+      <strong>FilePicker &amp; DropZone 文件挑选与拖拽区</strong><br />
+      <sub>基于纯 Rust <code>DesktopHost</code> 的文件/目录选择器、路径规范化输入框与强类型拖拽校验区。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/data-grid.png">
+        <img src="docs/assets/desktop/data-grid.png" alt="VirtualDataGrid 十万行虚拟数据网格" width="100%" />
+      </a><br />
+      <strong>VirtualDataGrid 十万行虚拟数据网格</strong><br />
+      <sub>AG-Grid 级十万行虚拟数据网格：列固定、分组透视、公式、查找栏、浮动筛选、图表、撤销重做与多格式导出。</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/dock-workspace.png">
+        <img src="docs/assets/desktop/dock-workspace.png" alt="SplitWorkspace & DockPanel 分栏与停靠工作区" width="100%" />
+      </a><br />
+      <strong>SplitWorkspace &amp; DockPanel 分栏与停靠工作区</strong><br />
+      <sub>嵌套分栏与页签停靠面板，支持拖拽重排页签、零漂移拖拽分隔、最大化/还原与 JSON 布局快照。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/floating-block.png">
+        <img src="docs/assets/desktop/floating-block.png" alt="FloatingBlock 悬浮反馈块" width="100%" />
+      </a><br />
+      <strong>FloatingBlock 悬浮反馈块</strong><br />
+      <sub>指针原点漂浮反馈块、斜向偏移、<code>PowerInOut</code> 缓动与 <code>FloatingBlockArea</code> 点击特效包装。</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/confetti-cannon.png">
+        <img src="docs/assets/desktop/confetti-cannon.png" alt="ConfettiCannon 礼炮粒子" width="100%" />
+      </a><br />
+      <strong>ConfettiCannon 礼炮粒子</strong><br />
+      <sub>弹道阻尼粒子爆发、持续烟花/飘雪/校园庆典演出与容器内裁剪 <code>ConfettiCannonContainer</code>（结束后回归 0 FPS）。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/property-grid.png">
+        <img src="docs/assets/desktop/property-grid.png" alt="PropertyGrid 属性检查器" width="100%" />
+      </a><br />
+      <strong>PropertyGrid 属性检查器</strong><br />
+      <sub>双栏桌面属性检查器：实时搜索、分类折叠、Escape 回滚列宽拖拽与类型化 / <code>Slot</code> 编辑器。</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/compare-preview-sliders.png">
+        <img src="docs/assets/desktop/compare-preview-sliders.png" alt="Compare & Preview Sliders 对比卷帘与预览滑块" width="100%" />
+      </a><br />
+      <strong>Compare &amp; Preview Sliders 对比卷帘与预览滑块</strong><br />
+      <sub>不重排水平/垂直 <code>CompareSlider</code> 对比卷帘与无副作用悬停 <code>PreviewSlider</code> 实时预览浮层。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/time-bar.png">
+        <img src="docs/assets/desktop/time-bar.png" alt="TimeBar 时间轴刻度条" width="100%" />
+      </a><br />
+      <strong>TimeBar 时间轴刻度条</strong><br />
+      <sub>可缩放平移时间轴标尺：指针锚点滚轮缩放、裁剪语义热区色带、等宽数字时间戳与游标寻址。</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/magnifier-screenshot.png">
+        <img src="docs/assets/desktop/magnifier-screenshot.png" alt="Magnifier & Screenshot 放大镜与区域截图" width="100%" />
+      </a><br />
+      <strong>Magnifier &amp; Screenshot 放大镜与区域截图</strong><br />
+      <sub>跟随指针 GPU 像素放大镜（坐标/HEX HUD）与 8 控制柄模态区域裁剪截图（对接 <code>DesktopHost</code> 剪贴板）。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/ribbon.png">
+        <img src="docs/assets/desktop/ribbon.png" alt="Ribbon Command Bar 功能区命令栏" width="100%" />
+      </a><br />
+      <strong>Ribbon Command Bar 功能区命令栏</strong><br />
+      <sub>多页签功能区、QAT 快捷栏、大/紧凑/分体/<code>Slot</code> 命令、零过冲指示条、折叠浮层与 Alt/F10 KeyTips。</sub>
     </td>
     <td width="50%"></td>
   </tr>
@@ -757,11 +902,11 @@ AntApp::new(body).build(&ui)
 antd-tokens       (线性 sRGB 色彩、三层 Token、DensityProfile、CustomToken、AntLocale、CustomLocale)
      │
      ▼
-antd-primitives   (UiCtx、四层 OverlayCollector、WidgetStore、DesktopHost、AntApp、核心图标、primitives/*、testing/*)
+antd-primitives   (UiCtx、四层 OverlayCollector、WidgetStore、DesktopHost、AntApp、核心图标、dnd/*、primitives/*、testing/*)
      │
      ├───────────────────┐
      ▼                   ▼
-antd-widgets       antd-desktop         (71 个标准组件 + full-icons；6 大桌面原生套件 + DesktopLocale)
+antd-widgets       antd-desktop         (71 个标准组件 + full-icons；13 大桌面原生套件 + DesktopLocale)
      │                   │
      └─────────┬─────────┘
                ▼
@@ -774,16 +919,16 @@ antd-widgets       antd-desktop         (71 个标准组件 + full-icons；6 大
 | 路径 | 职责说明 |
 | --- | --- |
 | [`crates/antd-tokens`](crates/antd-tokens/src/lib.rs) | 纯 Rust 线性 sRGB 色彩算法、三层 Design Token、`DensityProfile`、`CustomToken`、`AntLocale` 与 `CustomLocale` |
-| [`crates/antd-primitives`](crates/antd-primitives/src/lib.rs) | `UiCtx`、四层 `OverlayCollector`、帧代 GC `WidgetStore`、纯 Rust `DesktopHost`、`AntApp`、核心系统图标、`primitives/*` 与可选 `testing` 套件（`RuneTestHarness`） |
+| [`crates/antd-primitives`](crates/antd-primitives/src/lib.rs) | `UiCtx`、四层 `OverlayCollector`、帧代 GC `WidgetStore`、纯 Rust `DesktopHost`、`AntApp`、核心系统图标、`dnd/*`、`primitives/*`（含弹层表面/箭头/关闭与覆盖滚动条）及可选 `testing` 套件（`RuneTestHarness`） |
 | [`crates/antd-widgets`](crates/antd-widgets/src/lib.rs) | 7 大分类共 71 个标准 Ant Design v6 GPU 组件与官方 `1024×1024` SVG 矢量图标目录 |
-| [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) | 原生桌面生产力套件（`TitleBar`/`WindowFrame`、`ContextMenu`、`ShortcutRegistry`、`CommandPalette`、`FilePicker`、`VirtualDataGrid`、`SplitWorkspace`/`DockPanel`）及 `DesktopLocale` |
+| [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) | 13 大原生桌面生产力与特效套件（`TitleBar`/`WindowFrame`、`ContextMenu`、`ShortcutRegistry`、`CommandPalette`、`FilePicker`、`VirtualDataGrid`、`SplitWorkspace`/`DockPanel`、`FloatingBlock`、`ConfettiCannon`、`PropertyGrid`、`CompareSlider`/`PreviewSlider`、`TimeBar`、`Magnifier`/`ScreenshotOverlay`、`Ribbon`）及 `DesktopLocale` |
 | [`crates/antd-pro-kit`](crates/antd-pro-kit/src/lib.rs) | 企业级高阶复合组件（`SchemaForm`、`ProToolbar`、`CrudToolbar`）与 `ProLocale` 多语言包 |
 | [`crates/antd-rune`](crates/antd-rune/src/lib.rs) | 顶层伞状门面包，在根模块与 `antd_rune::prelude::*` 按需重导出已启用的组件与原语层 |
-| [`examples/antd-gallery`](examples/antd-gallery/src/lib.rs) | 文档与组件展示站点 — `设计`（5 篇设计规范 + Token Playground）、`组件总览`（71 个定制微缩预览 + 搜索）、桌面套件文档与交互式 `CodeBox` + `API` + `Design Token` 文档页 |
+| [`examples/antd-gallery`](examples/antd-gallery/src/lib.rs) | 文档与组件展示站点 — `设计`（5 篇设计规范 + Token Playground）、`组件总览`（71 个标准 + 13 个桌面套件卡片 + 搜索）、桌面套件文档与交互式 `CodeBox` + `API` + `Design Token` 文档页 |
 | [`examples/antd-pro`](examples/antd-pro/src/lib.rs) | 企业级控制台示例 — `#001529` 可折叠深色侧栏、KPI 看板、`CrudToolbar` + `SchemaForm` 工单 CRUD、2 万行 `VirtualDataGrid` + `ProToolbar` + `ContextMenu`、`CommandPalette` 与三步发布向导 |
 | [`docs/CUSTOM_WIDGET_GUIDE.md`](docs/CUSTOM_WIDGET_GUIDE.md) | 自定义组件扩展开发指南：基于 `antd-tokens` + `antd-primitives` 实现 `CustomToken`、`CustomLocale` 与 `RuneTestHarness` 自动化测试 |
 | [`docs/REACT_TO_ANTD_RUNE.md`](docs/REACT_TO_ANTD_RUNE.md) | React `antd` JSX → `antd-rune` Rust 迁移对照指南 |
-| [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) | 自动化批量渲染并优化本 README 展示图与 71 个组件 DX12 快照的 Python 脚本 |
+| [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) | 自动化批量渲染并优化本 README 8 张 Showcase 展示图、71 张标准组件与 13 张桌面原生套件 DX12 快照的 Python 脚本 |
 | [`tools/dev_watch.ps1`](tools/dev_watch.ps1) | 监听 `crates/*/src` 与 `examples/antd-gallery/src` 自动编译重启，配合官方 Demo 并排热调试 |
 | [`tools/parity`](tools/parity/pyproject.toml) | 官方 React Web (`Playwright`) vs `antd-rune` 像素与几何结构自动化对比门禁（详见 [coverage.md](tools/parity/coverage.md)） |
 
@@ -828,7 +973,7 @@ cargo test --workspace
 cargo test --workspace --doc
 cargo test -p antd-primitives --features testing --test custom_widget_contract
 
-# 4. 一键重新渲染并优化 README 全部 6 张 Showcase + 71 张组件 DX12 快照
+# 4. 一键重新渲染并优化 README 全部 8 张 Showcase + 71 张组件 + 13 张桌面原生套件 DX12 快照
 cargo build --profile test-quick -p antd-gallery --features dev-knobs
 cargo build --profile test-quick -p antd-pro
 uv run --project tools/parity python tools/capture_readme_snaps.py
