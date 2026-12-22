@@ -95,6 +95,7 @@ impl FileFilter {
 pub struct FileDialogOptions {
     pub title: Option<String>,
     pub default_directory: Option<PathBuf>,
+    pub file_name: Option<String>,
     pub multiple: bool,
     pub filters: Vec<FileFilter>,
 }
@@ -114,6 +115,12 @@ impl FileDialogOptions {
     /// Sets the initial directory shown by the dialog.
     pub fn default_directory(mut self, path: impl Into<PathBuf>) -> Self {
         self.default_directory = Some(path.into());
+        self
+    }
+
+    /// Sets the suggested default file name shown in Save dialogs.
+    pub fn file_name(mut self, name: impl Into<String>) -> Self {
+        self.file_name = Some(name.into());
         self
     }
 
@@ -144,6 +151,11 @@ pub trait FileDialogProvider {
     /// Prompts for a local directory synchronously (testing/custom hosts). Returns `None` when cancelled or async.
     fn pick_folder(&self, options: &FileDialogOptions) -> Option<PathBuf>;
 
+    /// Prompts for a save destination path synchronously (testing/custom hosts). Returns `None` when cancelled or async.
+    fn save_file(&self, _options: &FileDialogOptions) -> Option<PathBuf> {
+        None
+    }
+
     /// Non-blocking file selection request routed through Rune's async native dialogs when supported.
     fn request_files(
         &self,
@@ -165,6 +177,18 @@ pub trait FileDialogProvider {
         on_result: Box<dyn FnOnce(HostState<'_>, Option<PathBuf>, &mut Tx)>,
     ) {
         let picked = self.pick_folder(options);
+        on_result(state, picked, tx);
+    }
+
+    /// Non-blocking save-file request routed through Rune's async native dialogs when supported.
+    fn request_save_file(
+        &self,
+        state: HostState<'_>,
+        options: &FileDialogOptions,
+        tx: &mut Tx,
+        on_result: Box<dyn FnOnce(HostState<'_>, Option<PathBuf>, &mut Tx)>,
+    ) {
+        let picked = self.save_file(options);
         on_result(state, picked, tx);
     }
 
@@ -279,6 +303,7 @@ impl WindowControlProvider for NoopHost {
 struct HeadlessHostInner {
     file_queue: VecDeque<Vec<PathBuf>>,
     folder_queue: VecDeque<PathBuf>,
+    save_queue: VecDeque<PathBuf>,
     dialog_requests: Vec<FileDialogOptions>,
     clipboard: Option<String>,
     clipboard_files: Vec<PathBuf>,
@@ -302,6 +327,7 @@ impl fmt::Debug for HeadlessHost {
         f.debug_struct("HeadlessHost")
             .field("queued_file_batches", &inner.file_queue.len())
             .field("queued_folders", &inner.folder_queue.len())
+            .field("queued_saves", &inner.save_queue.len())
             .field("dialog_requests", &inner.dialog_requests.len())
             .field("has_clipboard", &inner.clipboard.is_some())
             .field("window_actions", &inner.window_actions.len())
@@ -338,11 +364,23 @@ impl HeadlessHost {
         self
     }
 
-    /// Clears all queued file and folder responses.
+    /// Enqueues one save destination path (FIFO) returned by [`FileDialogProvider::save_file`].
+    pub fn push_save_file(&self, path: impl Into<PathBuf>) {
+        self.inner.borrow_mut().save_queue.push_back(path.into());
+    }
+
+    /// Builder variant of [`Self::push_save_file`].
+    pub fn with_save_file(self, path: impl Into<PathBuf>) -> Self {
+        self.push_save_file(path);
+        self
+    }
+
+    /// Clears all queued file, folder, and save responses.
     pub fn clear_file_queues(&self) {
         let mut inner = self.inner.borrow_mut();
         inner.file_queue.clear();
         inner.folder_queue.clear();
+        inner.save_queue.clear();
     }
 
     /// Returns a snapshot of all [`FileDialogOptions`] passed to `pick_files` / `pick_folder`.
@@ -423,6 +461,12 @@ impl FileDialogProvider for HeadlessHost {
         let mut inner = self.inner.borrow_mut();
         inner.dialog_requests.push(options.clone());
         inner.folder_queue.pop_front()
+    }
+
+    fn save_file(&self, options: &FileDialogOptions) -> Option<PathBuf> {
+        let mut inner = self.inner.borrow_mut();
+        inner.dialog_requests.push(options.clone());
+        inner.save_queue.pop_front()
     }
 }
 
@@ -505,10 +549,21 @@ mod tests {
         );
         assert_eq!(dyn_host.pick_folder(&folder_opts), None);
 
+        let save_opts = FileDialogOptions::new()
+            .title("Export CSV")
+            .file_name("grid.csv")
+            .filter(FileFilter::new("CSV", ["csv"]));
+        host.push_save_file("/tmp/grid.csv");
+        assert_eq!(dyn_host.save_file(&save_opts), Some(PathBuf::from("/tmp/grid.csv")));
+        assert_eq!(dyn_host.save_file(&save_opts), None);
+        let host_with_save = HeadlessHost::new().with_save_file("/tmp/report.xlsx");
+        assert_eq!(host_with_save.save_file(&save_opts), Some(PathBuf::from("/tmp/report.xlsx")));
+
         let requests = host.dialog_requests();
-        assert_eq!(requests.len(), 5);
+        assert_eq!(requests.len(), 7);
         assert_eq!(requests[0], img_opts);
         assert_eq!(requests[3], folder_opts);
+        assert_eq!(requests[5], save_opts);
 
         host.push_files(["/tmp/stale.txt"]);
         host.clear_file_queues();
@@ -574,6 +629,7 @@ mod tests {
         let host: Rc<dyn DesktopHost> = Rc::new(NoopHost);
         assert!(host.pick_files(&FileDialogOptions::default()).is_empty());
         assert_eq!(host.pick_folder(&FileDialogOptions::default()), None);
+        assert_eq!(host.save_file(&FileDialogOptions::default()), None);
         assert_eq!(host.read_clipboard_text(), None);
         assert!(!host.write_clipboard_text("ignored"));
         host.window_action(WindowAction::Close);
@@ -596,6 +652,7 @@ mod tests {
         let closed_ref = Rc::clone(&closed);
         let hooked = native::NativeHost::new()
             .with_pick_files(|_| vec![PathBuf::from("/native/file.rs")])
+            .with_save_file(|_| Some(PathBuf::from("/native/out.csv")))
             .with_window_action(move |act| {
                 if act == WindowAction::Close {
                     closed_ref.set(true);
@@ -605,6 +662,10 @@ mod tests {
         assert_eq!(
             hooked_host.pick_files(&FileDialogOptions::default()),
             vec![PathBuf::from("/native/file.rs")]
+        );
+        assert_eq!(
+            hooked_host.save_file(&FileDialogOptions::default().file_name("out.csv")),
+            Some(PathBuf::from("/native/out.csv"))
         );
         hooked_host.window_action(WindowAction::Close);
         assert!(closed.get());

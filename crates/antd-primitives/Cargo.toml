@@ -13,10 +13,10 @@ testing = ["dep:serde_json"]
 [dependencies]
 antd-tokens.workspace = true
 rune.workspace = true
+rune-headless.workspace = true
 serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
-rune-headless.workspace = true
 serde_json.workspace = true
 
 [lints]
@@ -24,4 +24,8 @@ workspace = true
 
 [[test]]
 name = "custom_widget_contract"
+required-features = ["testing"]
+
+[[test]]
+name = "dnd_kit_contract"
 required-features = ["testing"]

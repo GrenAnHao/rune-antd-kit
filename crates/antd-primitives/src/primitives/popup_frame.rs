@@ -1,11 +1,9 @@
-//! Floating popup card shell (`PopupFrame`) and `WidgetStore`-backed trigger-width measurement.
-
-use std::f32::consts::FRAC_PI_4;
-
-use rune::{Align, Color, El, Side, Transition, TxHandler, col, el, row};
+use rune::{Anim, Color, El, Side, Transition, TxHandler, col, el};
 
 use crate::context::UiCtx;
 use crate::primitives::motion::MotionPrimitives;
+use crate::primitives::popup_arrow::PopupArrow;
+use crate::primitives::popup_surface::PopupSurface;
 use crate::theme_ext::AntThemeExt;
 use antd_tokens::theme::AntTheme;
 use antd_tokens::types::Placement;
@@ -201,52 +199,48 @@ impl PopupFrame {
         }
     }
 
-    /// Builds an Ant Design 8x8 rotated 45-degree popup pointer arrow aligned to `placement`.
+    /// Builds an Ant Design tangent-continuous S-curve popup pointer arrow aligned to `placement`.
     pub fn aligned_arrow(placement: Placement, theme: &AntTheme) -> El {
-        let (side, align) = placement.to_side_align();
-        let mut diamond = el().w(8.0).h(8.0).radius(1.5).fill(theme.color_bg_elevated).rotate(FRAC_PI_4);
-        if theme.dark {
-            let sides = match side {
-                Side::Top => [0.0, 1.0, 1.0, 0.0],
-                Side::Bottom => [1.0, 0.0, 0.0, 1.0],
-                Side::Left => [1.0, 1.0, 0.0, 0.0],
-                Side::Right => [0.0, 0.0, 1.0, 1.0],
-            };
-            diamond = diamond.border_sides(sides, theme.color_border_secondary);
-        }
-        match side {
-            Side::Top | Side::Bottom => {
-                let (top_p, bot_p) = if side == Side::Top { (None, Some(-4.0)) } else { (Some(-4.0), None) };
-                let wrap = row().pin(Some(0.0), top_p, Some(0.0), bot_p).h(8.0).center_y();
-                match align {
-                    Align::Start => wrap.pl(14.0).child(diamond),
-                    Align::End => wrap.justify_end().pr(14.0).child(diamond),
-                    _ => wrap.justify_center().child(diamond),
-                }
-            }
-            Side::Left | Side::Right => {
-                let (left_p, right_p) = if side == Side::Left { (None, Some(-4.0)) } else { (Some(-4.0), None) };
-                let wrap = col().pin(left_p, Some(0.0), right_p, Some(0.0)).w(8.0).items_center();
-                match align {
-                    Align::Start => wrap.pt(10.0).child(diamond),
-                    Align::End => wrap.justify_end().pb(10.0).child(diamond),
-                    _ => wrap.justify_center().child(diamond),
-                }
-            }
-        }
+        PopupArrow::elevated(placement, theme).build()
     }
 
     /// Builds the elevated popup card `El` styled from `cx.theme()` and trigger width from `cx.store()`.
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
         let (side, align) = self.placement.to_side_align();
+        let (resolved_side, resolved_align) = self
+            .anchored
+            .then(|| rune::memo::anchor_placement(&self.popup_key))
+            .flatten()
+            .unwrap_or((side, align));
+        let radius = self.radius.unwrap_or(theme.border_radius_lg);
+        let bg = self.bg.unwrap_or(theme.color_bg_elevated);
+        let eff_border = self
+            .border
+            .filter(|(bw, _)| *bw > 0.0)
+            .or_else(|| theme.dark.then_some((1.0, theme.color_border_secondary)));
+
         let mut card = col()
             .key(self.popup_key)
             .role(self.role)
             .padding(self.padding)
             .gap(self.child_gap)
-            .radius(self.radius.unwrap_or(theme.border_radius_lg))
-            .fill(self.bg.unwrap_or(theme.color_bg_elevated));
+            .radius(radius);
+
+        if self.arrow {
+            let surface = PopupSurface::new(resolved_side, bg)
+                .align(resolved_align)
+                .radius(radius)
+                .border_opt(eff_border)
+                .shadow_alpha(if theme.dark { 0.34 } else { 0.14 });
+            card = card.hit().child(surface.build_canvas());
+        } else {
+            card = card.fill(bg);
+            if let Some((bw, bc)) = eff_border {
+                card = card.border(bw, bc);
+            }
+            card = theme.apply_shadow(card, &theme.box_shadow_secondary);
+        }
 
         if let Some(lbl) = self.label {
             card = card.label(lbl);
@@ -264,15 +258,7 @@ impl PopupFrame {
         if let Some(mw) = self.min_width { card = card.min_w(mw); }
         if let Some(xw) = self.max_width { card = card.max_w(xw); }
         if let Some(xh) = self.max_height { card = card.max_h(xh); }
-        if let Some((bw, bc)) = self.border {
-            if bw > 0.0 {
-                card = card.border(bw, bc);
-            }
-        } else if theme.dark {
-            card = card.border(1.0, theme.color_border_secondary);
-        }
 
-        card = theme.apply_shadow(card, &theme.box_shadow_secondary);
         if self.anchored {
             card = card.anchored_fit(self.anchor_key.clone(), side, align, self.gap);
         }
@@ -284,10 +270,9 @@ impl PopupFrame {
             MotionPrimitives::popup_transition(card, self.placement, theme)
         } else {
             card.transition(Transition::none())
+                .transition_motion(Anim::INSTANT, Anim::INSTANT)
+                .instant_changes()
         };
-        if self.arrow {
-            card = card.child(Self::aligned_arrow(self.placement, theme));
-        }
         card.children(self.children)
     }
 
@@ -301,7 +286,7 @@ impl PopupFrame {
 mod tests {
     use std::rc::Rc;
 
-    use rune::{Cx, Env, Runtime, col, el, text};
+    use rune::{Align, Cx, Env, Runtime, col, el, row, text};
 
     use super::*;
     use crate::app_root::{AntApp, configure_cx};

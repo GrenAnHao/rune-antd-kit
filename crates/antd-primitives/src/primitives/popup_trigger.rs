@@ -4,7 +4,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rune::{
-    Align, BoolHandler, El, PointerEvent, PointerHandler, Side, StateAccess, Tx, TxHandler,
+    Align, BoolHandler, El, KeyHandler, PointerEvent, PointerHandler, Side, StateAccess, Tx,
+    TxHandler,
 };
 
 use crate::context::UiCtx;
@@ -50,6 +51,7 @@ pub struct PopupTriggerController {
     mouse_enter_delay: f32,
     mouse_leave_delay: f32,
     disabled: bool,
+    focus_on_press: Option<bool>,
     on_open_change: Option<OpenChangeFn>,
 }
 
@@ -64,6 +66,7 @@ impl PopupTriggerController {
             mouse_enter_delay: 0.10,
             mouse_leave_delay: 0.10,
             disabled: false,
+            focus_on_press: None,
             on_open_change: None,
         }
     }
@@ -95,6 +98,13 @@ impl PopupTriggerController {
     /// Disables all trigger interactions when `true`.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Controls whether [`PopupTriggerMode::Focus`] allows pointer clicks to focus the trigger
+    /// under `Cx::keyboard_focus_only` (defaults to `true` when `Click` mode is not present).
+    pub fn focus_on_press(mut self, enabled: bool) -> Self {
+        self.focus_on_press = Some(enabled);
         self
     }
 
@@ -280,6 +290,16 @@ impl PopupTriggerController {
         }
 
         if self.modes.contains(&PopupTriggerMode::Focus) {
+            let allow_press_focus = self
+                .focus_on_press
+                .unwrap_or_else(|| !self.modes.contains(&PopupTriggerMode::Click));
+            if allow_press_focus {
+                trigger_el = trigger_el
+                    .focusable(true)
+                    .tab_index(-1)
+                    .focus_on_press()
+                    .chain_on_key_handler(KeyHandler::any(|_, _| false));
+            }
             let (st, sc, k, oc) = (store.clone(), scope.clone(), self.key.clone(), self.on_open_change.clone());
             trigger_el = trigger_el.chain_on_focus_within_change_handler(BoolHandler::from_erased(
                 move |s, within, tx| {
@@ -321,6 +341,22 @@ impl PopupTriggerController {
         trigger_el
     }
 
+    /// Wraps an already anchored popup shell with the hover bridge handler so moving across
+    /// the gap keeps hover-open state alive without flicker.
+    pub fn attach_popup_hover(&self, cx: &UiCtx, anchored_shell: El, controlled: bool) -> El {
+        let store = cx.store().clone();
+        let scope = cx.scope().to_owned();
+        let key = self.key.clone();
+        let oc = self.on_open_change.clone();
+        let controlled_open = controlled.then_some(true);
+        anchored_shell
+            .hover_delays(Duration::ZERO, Duration::from_secs_f32(self.mouse_leave_delay))
+            .chain_on_hover_change_handler(BoolHandler::from_erased(move |s, inside, tx| {
+                let action = Self::update_hover(&store, &scope, &key, false, inside, controlled_open);
+                Self::dispatch_open_change(&oc, s, action, tx);
+            }))
+    }
+
     /// Wraps `popup_card` in a transparent gap-bridging shell anchored flush (`gap = 0`) to
     /// `anchor_key` so moving the pointer across the visual gap keeps hover state alive in
     /// [`WidgetStore`] without flicker.
@@ -343,7 +379,10 @@ impl PopupTriggerController {
         let leave_dur = Duration::from_secs_f32(self.mouse_leave_delay);
         let controlled_open = controlled.then_some(true);
 
-        PopupFrame::hover_bridge_shell(shell_key, side, gap, popup_card)
+        let shell_key: String = shell_key.into();
+        let resolved_side = rune::memo::anchor_placement(&shell_key).map_or(side, |(s, _)| s);
+
+        PopupFrame::hover_bridge_shell(shell_key, resolved_side, gap, popup_card)
             .anchored_fit(anchor_key, side, align, 0.0)
             .hover_delays(Duration::ZERO, leave_dur)
             .chain_on_hover_change_handler(BoolHandler::from_erased(move |s, inside, tx| {

@@ -235,7 +235,8 @@ impl MotionPrimitives {
         if !theme.motion {
             return el
                 .transition(Transition::none())
-                .transition_motion(Anim::INSTANT, Anim::INSTANT);
+                .transition_motion(Anim::INSTANT, Anim::INSTANT)
+                .instant_changes();
         }
         let ([ax, ay], [ox, oy]) = Self::popup_origin_and_offset(placement);
         let tr = Transition::scale_anchor(0.95, Vec2::new(ax, ay))
@@ -416,11 +417,11 @@ impl MotionPrimitives {
                 }
             };
             let ret = next.enter_tween.clone();
-            store.set(scope, key, next);
+            store.set_silent(scope, key, next);
             ret
         } else {
             // First-seen open mounts at rest (matches Rune `Mount::Initial` for initial-open fixtures).
-            store.set(
+            store.set_silent(
                 scope,
                 key,
                 PickerOpenMotionState {
@@ -443,7 +444,8 @@ impl MotionPrimitives {
         if !theme.motion {
             return el
                 .transition(Transition::none())
-                .transition_motion(Anim::INSTANT, Anim::INSTANT);
+                .transition_motion(Anim::INSTANT, Anim::INSTANT)
+                .instant_changes();
         }
         let (ax, ay, exit_edge) = match placement {
             Placement::BottomLeft | Placement::Bottom => (0.0, 0.0, Edge::Top),

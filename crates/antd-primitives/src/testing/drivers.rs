@@ -243,6 +243,12 @@ impl<S: 'static> RuneTestHarness<S> {
         click_at(self.runtime_mut(), x, y);
     }
 
+    /// Move the pointer to explicit window coordinates `(x, y)` and advance one frame.
+    pub fn move_to(&mut self, x: f32, y: f32) {
+        self.runtime_mut().pointer_move(x, y);
+        let _ = self.runtime_mut().frame(DEFAULT_FRAME_DT);
+    }
+
     /// Secondary-click (right-click) the center of keyed element `key`.
     pub fn right_click_key(&mut self, key: &str) {
         right_click_key(self.runtime_mut(), key);

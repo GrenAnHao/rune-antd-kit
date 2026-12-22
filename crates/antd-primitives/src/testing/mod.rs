@@ -68,10 +68,10 @@ impl HarnessShared {
         }
     }
 
-    fn resolved_theme(&self, viewport_width: f32) -> AntTheme {
+    fn resolved_theme(&self, viewport: (f32, f32)) -> AntTheme {
         match &self.theme_override {
-            Some(theme) => theme.clone().with_viewport(viewport_width),
-            None => AntTheme::from_config(&self.theme_config).with_viewport(viewport_width),
+            Some(theme) => theme.clone().with_viewport_size(viewport.0, viewport.1),
+            None => AntTheme::from_config(&self.theme_config).with_viewport_size(viewport.0, viewport.1),
         }
     }
 }
@@ -102,8 +102,8 @@ fn harness_view<S: 'static>(state: &S, cx: &mut Cx<S>) -> El {
     // Drop RefCell borrows before invoking user view so nested harnesses stay safe.
     let (theme, locale, store, host, wrap_ant_app, do_configure_cx) = {
         let shared = slot.shared.borrow();
-        let vp_w = cx.window_size().0;
-        let theme = shared.resolved_theme(vp_w);
+        let vp = cx.window_size();
+        let theme = shared.resolved_theme(vp);
         (
             theme,
             shared.locale.clone(),
@@ -375,10 +375,10 @@ impl<S: 'static> RuneTestHarness<S> {
         self.slot.shared.borrow().theme_config.clone()
     }
 
-    /// Resolve the active `AntTheme` at the current viewport width.
+    /// Resolve the active `AntTheme` at the current viewport size.
     pub fn theme(&self) -> AntTheme {
-        let vp_w = self.rt.viewport().0;
-        self.slot.shared.borrow().resolved_theme(vp_w)
+        let vp = self.rt.viewport();
+        self.slot.shared.borrow().resolved_theme(vp)
     }
 
     /// Return the active `AntLocale`.

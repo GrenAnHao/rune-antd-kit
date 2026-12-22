@@ -6,8 +6,12 @@ pub mod drag;
 pub mod field_chrome;
 pub mod icon_source;
 pub mod motion;
+pub mod overlay_scrollbar;
 pub mod parts;
+pub mod popup_arrow;
+pub mod popup_dismiss;
 pub mod popup_frame;
+pub mod popup_surface;
 pub mod popup_trigger;
 pub mod rings;
 pub mod selection;
@@ -22,8 +26,17 @@ pub use motion::{
     ModalTransition, MotionPrimitives, PICKER_ENTER_ROTATE_X, PICKER_ENTER_SCALE_Y_MS,
     POPUP_EXIT_DURATION, POPUP_SLIDE_DURATION, RANGE_BAR_DURATION, SLIDE_DURATION, SLIDE_EASING,
 };
+pub use overlay_scrollbar::{
+    BAR_SIZE as OVERLAY_SCROLLBAR_SIZE, OverlayScrollBarHandles, OverlayScrollBarInsets,
+    OverlayScrollBarStyle, ScrollBarConfig, ScrollBarVisibility,
+    build_scrollbar_track as build_overlay_scrollbar_track,
+    get_or_init_handles as get_or_init_overlay_scrollbar_handles,
+};
 pub use parts::{PartModifierFn, PartModifiers};
+pub use popup_arrow::{POPUP_ARROW_ALONG_PT, POPUP_ARROW_OUT_EXT_PT, PopupArrow};
+pub use popup_dismiss::PopupDismiss;
 pub use popup_frame::{PopupFrame, PopupWidthMode};
+pub use popup_surface::{POPUP_SURFACE_APRON_PT, PopupSurface, resolve_popup_arrow_cross_offset};
 pub use popup_trigger::{
     OpenChangeFn, PopupTriggerController, PopupTriggerMode, PopupTriggerState,
 };

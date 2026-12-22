@@ -231,6 +231,7 @@ impl IconSource {
 
 #[cfg(test)]
 mod tests {
+    use rune::text::OwnedIconCoverage;
     use rune::{Cx, Env, Runtime, col};
 
     use super::*;

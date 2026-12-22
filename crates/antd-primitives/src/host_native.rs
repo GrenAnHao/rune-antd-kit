@@ -19,6 +19,7 @@ use super::{
 
 type PickFilesHook = Rc<dyn Fn(&FileDialogOptions) -> Vec<PathBuf>>;
 type PickFolderHook = Rc<dyn Fn(&FileDialogOptions) -> Option<PathBuf>>;
+type SaveFileHook = Rc<dyn Fn(&FileDialogOptions) -> Option<PathBuf>>;
 type ReadClipboardHook = Rc<dyn Fn() -> Option<String>>;
 type WriteClipboardHook = Rc<dyn Fn(&str) -> bool>;
 type WindowActionHook = Rc<dyn Fn(WindowAction)>;
@@ -31,6 +32,7 @@ type WindowActionHook = Rc<dyn Fn(WindowAction)>;
 pub struct NativeHost {
     on_pick_files: Option<PickFilesHook>,
     on_pick_folder: Option<PickFolderHook>,
+    on_save_file: Option<SaveFileHook>,
     on_read_clipboard: Option<ReadClipboardHook>,
     on_write_clipboard: Option<WriteClipboardHook>,
     on_window_action: Option<WindowActionHook>,
@@ -41,6 +43,7 @@ impl std::fmt::Debug for NativeHost {
         f.debug_struct("NativeHost")
             .field("has_pick_files", &self.on_pick_files.is_some())
             .field("has_pick_folder", &self.on_pick_folder.is_some())
+            .field("has_save_file", &self.on_save_file.is_some())
             .field("has_read_clipboard", &self.on_read_clipboard.is_some())
             .field("has_write_clipboard", &self.on_write_clipboard.is_some())
             .field("has_window_action", &self.on_window_action.is_some())
@@ -70,6 +73,14 @@ impl NativeHost {
         self
     }
 
+    pub fn with_save_file(
+        mut self,
+        f: impl Fn(&FileDialogOptions) -> Option<PathBuf> + 'static,
+    ) -> Self {
+        self.on_save_file = Some(Rc::new(f));
+        self
+    }
+
     pub fn with_read_clipboard(mut self, f: impl Fn() -> Option<String> + 'static) -> Self {
         self.on_read_clipboard = Some(Rc::new(f));
         self
@@ -95,6 +106,12 @@ impl FileDialogProvider for NativeHost {
 
     fn pick_folder(&self, options: &FileDialogOptions) -> Option<PathBuf> {
         self.on_pick_folder
+            .as_ref()
+            .and_then(|hook| hook(options))
+    }
+
+    fn save_file(&self, options: &FileDialogOptions) -> Option<PathBuf> {
+        self.on_save_file
             .as_ref()
             .and_then(|hook| hook(options))
     }
@@ -186,6 +203,7 @@ fn to_rune_dialog_options(options: &FileDialogOptions) -> rune::FileDialogOption
     let mut ropts = rune::FileDialogOptions {
         title: options.title.clone().unwrap_or_default(),
         directory: options.default_directory.clone(),
+        file_name: options.file_name.clone(),
         ..Default::default()
     };
     for f in &options.filters {
@@ -269,6 +287,21 @@ impl<S: 'static> FileDialogProvider for RuneNativeHost<S> {
         });
     }
 
+    fn request_save_file(
+        &self,
+        _state: HostState<'_>,
+        options: &FileDialogOptions,
+        tx: &mut Tx,
+        on_result: Box<dyn FnOnce(HostState<'_>, Option<PathBuf>, &mut Tx)>,
+    ) {
+        let ropts = to_rune_dialog_options(options);
+        tx.save_file::<S>(ropts, move |s, res, tx| {
+            if let Ok(opt) = res {
+                on_result(HostState::Any(s), opt, tx);
+            }
+        });
+    }
+
     fn attach_file_drop(&self, mut el: El, hooks: FileDropHooks) -> El {
         if !hooks.accept_extensions.is_empty() {
             let exts: Vec<&str> = hooks.accept_extensions.iter().map(String::as_str).collect();
@@ -310,12 +343,21 @@ impl<S: 'static> FileDialogProvider for RuneNativeHost<S> {
 }
 
 impl<S: 'static> ClipboardProvider for RuneNativeHost<S> {
+    /// Synchronous OS clipboard read for callers that have no [`Tx`] (availability probes and
+    /// hosts that paste immediately).
     fn read_clipboard_text(&self) -> Option<String> {
-        None
+        ["text/plain;charset=utf-8", "text/plain"].iter().find_map(|mime| {
+            let bytes = rune::clipboard::clipboard_read_format(mime)?;
+            String::from_utf8(bytes).ok().filter(|text| !text.is_empty())
+        })
     }
 
-    fn write_clipboard_text(&self, _text: &str) -> bool {
-        false
+    /// Synchronous OS clipboard write. This is the path every copy action in this workspace
+    /// uses: the deferred `Tx::copy` route was probed in a real windowed app and did not reach
+    /// the OS clipboard, so the native host deliberately keeps the synchronous implementation.
+    fn write_clipboard_text(&self, text: &str) -> bool {
+        let offer = rune::ClipboardOffer::new().text(text.to_owned());
+        rune::clipboard::clipboard_write_formats(offer).is_ok()
     }
 
     fn request_clipboard(
@@ -328,11 +370,6 @@ impl<S: 'static> ClipboardProvider for RuneNativeHost<S> {
             let data = clipboard_data_from_content(content);
             on_result(HostState::Access(sa), data, tx);
         });
-    }
-
-    fn request_write_clipboard(&self, text: &str, tx: &mut Tx) -> bool {
-        tx.copy(text);
-        true
     }
 
     fn attach_root_paste(

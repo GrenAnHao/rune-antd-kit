@@ -86,7 +86,10 @@ impl ConfigProviderCtxExt for ConfigProvider {
 
     fn apply_to_ctx(&self, cx: &UiCtx) -> UiCtx {
         let mut out = if self.is_theme_overridden() {
-            cx.with_theme(self.resolve().with_viewport(cx.theme().viewport_width))
+            cx.with_theme(
+                self.resolve()
+                    .with_viewport_size(cx.theme().viewport_width, cx.theme().viewport_height),
+            )
         } else {
             cx.clone()
         };

@@ -93,6 +93,13 @@ impl From<&String> for Slot {
     }
 }
 
+impl From<El> for Slot {
+    #[inline]
+    fn from(el: El) -> Self {
+        Self::el(el)
+    }
+}
+
 impl From<Cow<'_, str>> for Slot {
     #[inline]
     fn from(s: Cow<'_, str>) -> Self {

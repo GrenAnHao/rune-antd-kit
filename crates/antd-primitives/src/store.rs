@@ -13,7 +13,7 @@ use std::rc::Rc;
 /// Default number of unaccessed frame epochs before an unmounted entry is garbage-collected.
 pub const DEFAULT_GRACE_EPOCHS: u64 = 4;
 
-type StoreKey = (Rc<str>, String, TypeId);
+type StoreEntries = HashMap<Rc<str>, HashMap<String, HashMap<TypeId, StoreEntry>>>;
 
 struct StoreEntry {
     last_seen_epoch: u64,
@@ -27,9 +27,12 @@ struct TriggerWidth(f32);
 struct WidgetStoreInner {
     current_epoch: u64,
     grace_epochs: u64,
-    entries: HashMap<StoreKey, StoreEntry>,
+    entries: StoreEntries,
+    entry_count: usize,
     preserved_scopes: HashSet<String>,
     scope_intern: HashSet<Rc<str>>,
+    scope_revs: HashMap<Rc<str>, u64>,
+    suppress_rev_bump_depth: usize,
 }
 
 impl WidgetStoreInner {
@@ -38,8 +41,11 @@ impl WidgetStoreInner {
             current_epoch: 0,
             grace_epochs,
             entries: HashMap::new(),
+            entry_count: 0,
             preserved_scopes: HashSet::new(),
             scope_intern: HashSet::new(),
+            scope_revs: HashMap::new(),
+            suppress_rev_bump_depth: 0,
         }
     }
 
@@ -57,17 +63,43 @@ impl WidgetStoreInner {
     }
 
     fn entry_mut<T: 'static>(&mut self, scope: &str, key: &str) -> Option<&mut StoreEntry> {
-        let rc_scope = self.lookup_scope(scope)?;
-        self.entries.get_mut(&(rc_scope, key.to_owned(), TypeId::of::<T>()))
+        self.entries
+            .get_mut(scope)?
+            .get_mut(key)?
+            .get_mut(&TypeId::of::<T>())
     }
 
-    fn make_key<T: 'static>(&mut self, scope: &str, key: &str) -> StoreKey {
-        (self.intern_scope(scope), key.to_owned(), TypeId::of::<T>())
+    fn insert_entry<T: 'static>(
+        &mut self,
+        scope: &str,
+        key: &str,
+        entry: StoreEntry,
+    ) -> Rc<str> {
+        let rc_scope = self.intern_scope(scope);
+        let scope_map = self.entries.entry(Rc::clone(&rc_scope)).or_default();
+        let type_map = match scope_map.get_mut(key) {
+            Some(m) => m,
+            None => scope_map.entry(key.to_owned()).or_default(),
+        };
+        if type_map.insert(TypeId::of::<T>(), entry).is_none() {
+            self.entry_count += 1;
+        }
+        rc_scope
+    }
+
+    fn bump_scope_rev(&mut self, scope: &Rc<str>) {
+        if self.suppress_rev_bump_depth > 0 {
+            return;
+        }
+        let rev = self.scope_revs.entry(Rc::clone(scope)).or_insert(0);
+        *rev = rev.wrapping_add(1);
     }
 
     fn prune_interned_scopes(&mut self) {
-        // Each live entry in `entries` holds a clone of its interned `Rc<str>`, so
-        // `strong_count == 1` guarantees no remaining store entry references that scope.
+        // Each live scope in `entries` holds an interned `Rc<str>` key; pruning `scope_revs`
+        // first ensures `strong_count == 1` iff no entry or revision references that scope.
+        let entries = &self.entries;
+        self.scope_revs.retain(|s, _| entries.contains_key(s));
         self.scope_intern.retain(|s| Rc::strong_count(s) > 1);
     }
 }
@@ -97,6 +129,18 @@ fn scope_matches_prefix(scope: &str, prefix: &str) -> bool {
     }
 }
 
+/// RAII guard that suppresses `scope_revision` bumps while building memoized subtrees.
+pub(crate) struct RevSuppressGuard {
+    inner: Rc<RefCell<WidgetStoreInner>>,
+}
+
+impl Drop for RevSuppressGuard {
+    fn drop(&mut self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.suppress_rev_bump_depth = inner.suppress_rev_bump_depth.saturating_sub(1);
+    }
+}
+
 /// Lightweight, single-thread handle to an application or window instance's widget state store.
 ///
 /// Cloning a [`WidgetStore`] creates another handle to the same underlying storage (cheap `Rc`
@@ -120,7 +164,7 @@ impl fmt::Debug for WidgetStore {
         f.debug_struct("WidgetStore")
             .field("current_epoch", &inner.current_epoch)
             .field("grace_epochs", &inner.grace_epochs)
-            .field("active_entries", &inner.entries.len())
+            .field("active_entries", &inner.entry_count)
             .field("preserved_scopes", &inner.preserved_scopes.len())
             .finish()
     }
@@ -157,15 +201,17 @@ impl WidgetStore {
 
     /// Returns the total number of typed entries currently retained in the store.
     pub fn active_entry_count(&self) -> usize {
-        self.inner.borrow().entries.len()
+        self.inner.borrow().entry_count
     }
 
     /// Removes all stored entries and resets preserved scopes (preserving epoch configuration).
     pub fn clear(&self) {
         let mut inner = self.inner.borrow_mut();
         inner.entries.clear();
+        inner.entry_count = 0;
         inner.preserved_scopes.clear();
         inner.scope_intern.clear();
+        inner.scope_revs.clear();
     }
 
     /// Marks `prefix` (and its child sub-scopes) as exempt from epoch garbage collection.
@@ -193,6 +239,20 @@ impl WidgetStore {
             .preserved_scopes
             .iter()
             .any(|prefix| scope_matches_prefix(scope, prefix))
+    }
+
+    /// Reads a typed entry in-place without cloning `T`, touching `last_seen_epoch` if present.
+    pub fn read_with<T: 'static, R>(
+        &self,
+        scope: impl AsRef<str>,
+        key: impl AsRef<str>,
+        f: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        let mut inner = self.inner.borrow_mut();
+        let epoch = inner.current_epoch;
+        let entry = inner.entry_mut::<T>(scope.as_ref(), key.as_ref())?;
+        entry.last_seen_epoch = epoch;
+        entry.value.downcast_ref::<T>().map(f)
     }
 
     /// Reads a typed entry and touches its `last_seen_epoch` if present.
@@ -231,17 +291,24 @@ impl WidgetStore {
         let initial = init();
         let mut inner = self.inner.borrow_mut();
         let epoch = inner.current_epoch;
-        let store_key = inner.make_key::<T>(scope_str, key_str);
-        let entry = inner.entries.entry(store_key).or_insert_with(|| StoreEntry {
-            last_seen_epoch: epoch,
-            value: Box::new(initial),
-        });
-        entry.last_seen_epoch = epoch;
-        entry
-            .value
-            .downcast_ref::<T>()
-            .cloned()
-            .expect("WidgetStore entry TypeId invariant violated")
+        if let Some(entry) = inner.entry_mut::<T>(scope_str, key_str) {
+            entry.last_seen_epoch = epoch;
+            return entry
+                .value
+                .downcast_ref::<T>()
+                .cloned()
+                .expect("WidgetStore entry TypeId invariant violated");
+        }
+        let cloned = initial.clone();
+        inner.insert_entry::<T>(
+            scope_str,
+            key_str,
+            StoreEntry {
+                last_seen_epoch: epoch,
+                value: Box::new(initial),
+            },
+        );
+        cloned
     }
 
     /// Writes or replaces a typed entry and updates its `last_seen_epoch` to the current epoch.
@@ -251,16 +318,33 @@ impl WidgetStore {
         key: impl AsRef<str>,
         value: T,
     ) {
+        self.set_impl(scope.as_ref(), key.as_ref(), value, true);
+    }
+
+    /// Writes or replaces a typed entry without bumping the scope revision used by `cx.memo`.
+    pub fn set_silent<T: 'static>(
+        &self,
+        scope: impl AsRef<str>,
+        key: impl AsRef<str>,
+        value: T,
+    ) {
+        self.set_impl(scope.as_ref(), key.as_ref(), value, false);
+    }
+
+    fn set_impl<T: 'static>(&self, scope: &str, key: &str, value: T, bump_rev: bool) {
         let mut inner = self.inner.borrow_mut();
         let epoch = inner.current_epoch;
-        let store_key = inner.make_key::<T>(scope.as_ref(), key.as_ref());
-        inner.entries.insert(
-            store_key,
+        let scope_rc = inner.insert_entry::<T>(
+            scope,
+            key,
             StoreEntry {
                 last_seen_epoch: epoch,
                 value: Box::new(value),
             },
         );
+        if bump_rev {
+            inner.bump_scope_rev(&scope_rc);
+        }
     }
 
     /// Updates an existing entry in-place (initializing with `init` if absent), touches `last_seen_epoch`,
@@ -272,8 +356,29 @@ impl WidgetStore {
         init: impl FnOnce() -> T,
         f: impl FnOnce(&mut T),
     ) -> T {
-        let scope_str = scope.as_ref();
-        let key_str = key.as_ref();
+        self.update_impl(scope.as_ref(), key.as_ref(), true, init, f)
+    }
+
+    /// Updates an existing entry in-place (initializing with `init` if absent), touches `last_seen_epoch`,
+    /// and returns a clone of the updated value without bumping the scope revision used by `cx.memo`.
+    pub fn update_silent<T: Clone + 'static>(
+        &self,
+        scope: impl AsRef<str>,
+        key: impl AsRef<str>,
+        init: impl FnOnce() -> T,
+        f: impl FnOnce(&mut T),
+    ) -> T {
+        self.update_impl(scope.as_ref(), key.as_ref(), false, init, f)
+    }
+
+    fn update_impl<T: Clone + 'static>(
+        &self,
+        scope_str: &str,
+        key_str: &str,
+        bump_rev: bool,
+        init: impl FnOnce() -> T,
+        f: impl FnOnce(&mut T),
+    ) -> T {
         {
             let mut inner = self.inner.borrow_mut();
             let epoch = inner.current_epoch;
@@ -281,7 +386,11 @@ impl WidgetStore {
                 entry.last_seen_epoch = epoch;
                 if let Some(val) = entry.value.downcast_mut::<T>() {
                     f(val);
-                    return val.clone();
+                    let ret = val.clone();
+                    if bump_rev && let Some(rc_scope) = inner.lookup_scope(scope_str) {
+                        inner.bump_scope_rev(&rc_scope);
+                    }
+                    return ret;
                 }
             }
         }
@@ -290,15 +399,115 @@ impl WidgetStore {
         let ret = val.clone();
         let mut inner = self.inner.borrow_mut();
         let epoch = inner.current_epoch;
-        let store_key = inner.make_key::<T>(scope_str, key_str);
-        inner.entries.insert(
-            store_key,
+        let scope_rc = inner.insert_entry::<T>(
+            scope_str,
+            key_str,
             StoreEntry {
                 last_seen_epoch: epoch,
                 value: Box::new(val),
             },
         );
+        if bump_rev {
+            inner.bump_scope_rev(&scope_rc);
+        }
         ret
+    }
+
+    /// Updates an existing entry in-place without cloning `T`, touches `last_seen_epoch`,
+    /// and bumps the scope revision used by memoized subtrees.
+    pub fn update_in_place<T: 'static>(
+        &self,
+        scope: impl AsRef<str>,
+        key: impl AsRef<str>,
+        init: impl FnOnce() -> T,
+        f: impl FnOnce(&mut T),
+    ) {
+        self.update_in_place_impl(scope.as_ref(), key.as_ref(), true, init, f);
+    }
+
+    /// Updates an existing entry in-place without cloning `T` or bumping the scope revision.
+    ///
+    /// Intended for read-through caches (`cached_projection`, `agg_cache`, measured viewport
+    /// bounds, column metadata) whose writes must not spuriously invalidate `cx.memo`.
+    pub fn update_in_place_silent<T: 'static>(
+        &self,
+        scope: impl AsRef<str>,
+        key: impl AsRef<str>,
+        init: impl FnOnce() -> T,
+        f: impl FnOnce(&mut T),
+    ) {
+        self.update_in_place_impl(scope.as_ref(), key.as_ref(), false, init, f);
+    }
+
+    fn update_in_place_impl<T: 'static>(
+        &self,
+        scope_str: &str,
+        key_str: &str,
+        bump_rev: bool,
+        init: impl FnOnce() -> T,
+        f: impl FnOnce(&mut T),
+    ) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            let epoch = inner.current_epoch;
+            if let Some(entry) = inner.entry_mut::<T>(scope_str, key_str) {
+                entry.last_seen_epoch = epoch;
+                if let Some(val) = entry.value.downcast_mut::<T>() {
+                    f(val);
+                    if bump_rev && let Some(rc_scope) = inner.lookup_scope(scope_str) {
+                        inner.bump_scope_rev(&rc_scope);
+                    }
+                    return;
+                }
+            }
+        }
+        let mut val = init();
+        f(&mut val);
+        let mut inner = self.inner.borrow_mut();
+        let epoch = inner.current_epoch;
+        let scope_rc = inner.insert_entry::<T>(
+            scope_str,
+            key_str,
+            StoreEntry {
+                last_seen_epoch: epoch,
+                value: Box::new(val),
+            },
+        );
+        if bump_rev {
+            inner.bump_scope_rev(&scope_rc);
+        }
+    }
+
+    /// Touches `last_seen_epoch` for every entry matching `prefix` so memoized subtrees keep
+    /// their internal state alive across `finish_frame()` GC sweeps while mounted.
+    pub fn touch_scope(&self, prefix: &str) {
+        let mut inner = self.inner.borrow_mut();
+        let epoch = inner.current_epoch;
+        for (scope, scope_map) in inner.entries.iter_mut() {
+            if scope_matches_prefix(scope, prefix) {
+                for type_map in scope_map.values_mut() {
+                    for entry in type_map.values_mut() {
+                        entry.last_seen_epoch = epoch;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Returns a deterministic revision hash aggregating all non-silent mutations matching `prefix`.
+    pub fn scope_revision(&self, prefix: &str) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let inner = self.inner.borrow();
+        let mut acc = 0u64;
+        for (scope, &rev) in &inner.scope_revs {
+            if scope_matches_prefix(scope, prefix) {
+                let mut h = DefaultHasher::new();
+                scope.hash(&mut h);
+                acc = acc.wrapping_add(h.finish() ^ rev.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            }
+        }
+        acc
     }
 
     /// Removes a typed entry if present, returning `true` when an entry was removed.
@@ -307,18 +516,52 @@ impl WidgetStore {
         scope: impl AsRef<str>,
         key: impl AsRef<str>,
     ) -> bool {
+        self.remove_impl::<T>(scope.as_ref(), key.as_ref(), true)
+    }
+
+    /// Removes a typed entry if present without bumping the scope revision used by `cx.memo`.
+    pub fn remove_silent<T: 'static>(
+        &self,
+        scope: impl AsRef<str>,
+        key: impl AsRef<str>,
+    ) -> bool {
+        self.remove_impl::<T>(scope.as_ref(), key.as_ref(), false)
+    }
+
+    fn remove_impl<T: 'static>(&self, scope: &str, key: &str, bump_rev: bool) -> bool {
         let mut inner = self.inner.borrow_mut();
-        let Some(rc_scope) = inner.lookup_scope(scope.as_ref()) else {
-            return false;
-        };
-        let removed = inner
-            .entries
-            .remove(&(rc_scope, key.as_ref().to_owned(), TypeId::of::<T>()))
-            .is_some();
+        let mut removed = false;
+        let mut empty_scope = false;
+        if let Some(scope_map) = inner.entries.get_mut(scope) {
+            let mut empty_key = false;
+            if let Some(type_map) = scope_map.get_mut(key) {
+                removed = type_map.remove(&TypeId::of::<T>()).is_some();
+                empty_key = type_map.is_empty();
+            }
+            if empty_key {
+                scope_map.remove(key);
+            }
+            empty_scope = scope_map.is_empty();
+        }
         if removed {
+            inner.entry_count = inner.entry_count.saturating_sub(1);
+            if empty_scope {
+                inner.entries.remove(scope);
+            }
+            if bump_rev && let Some(rc_scope) = inner.lookup_scope(scope) {
+                inner.bump_scope_rev(&rc_scope);
+            }
             inner.prune_interned_scopes();
         }
         removed
+    }
+
+    /// Temporarily suppresses `scope_revision` bumps on this store until the returned guard drops.
+    pub(crate) fn suppress_rev_bumps(&self) -> RevSuppressGuard {
+        self.inner.borrow_mut().suppress_rev_bump_depth += 1;
+        RevSuppressGuard {
+            inner: Rc::clone(&self.inner),
+        }
     }
 
     /// Returns `true` if a typed entry exists, touching its `last_seen_epoch` when present.
@@ -354,7 +597,7 @@ impl WidgetStore {
         match controlled {
             Some(val) => {
                 let cloned = val.clone();
-                self.set(scope, key, cloned.clone());
+                self.set_silent(scope, key, cloned.clone());
                 cloned
             }
             None => self.get_or_insert_with(scope, key, default_fn),
@@ -370,15 +613,28 @@ impl WidgetStore {
         inner.current_epoch = inner.current_epoch.saturating_add(1);
         let epoch = inner.current_epoch;
         let grace = inner.grace_epochs;
-        let before = inner.entries.len();
+        let before = inner.entry_count;
+        let mut remaining = 0usize;
         let preserved_scopes = &inner.preserved_scopes;
-        inner.entries.retain(|(scope, _, _), entry| {
+        inner.entries.retain(|scope, scope_map| {
             let preserved = preserved_scopes
                 .iter()
                 .any(|prefix| scope_matches_prefix(scope, prefix));
-            preserved || epoch.saturating_sub(entry.last_seen_epoch) <= grace
+            if preserved {
+                for type_map in scope_map.values() {
+                    remaining += type_map.len();
+                }
+                return true;
+            }
+            scope_map.retain(|_, type_map| {
+                type_map.retain(|_, entry| epoch.saturating_sub(entry.last_seen_epoch) <= grace);
+                remaining += type_map.len();
+                !type_map.is_empty()
+            });
+            !scope_map.is_empty()
         });
-        let swept = before.saturating_sub(inner.entries.len());
+        inner.entry_count = remaining;
+        let swept = before.saturating_sub(remaining);
         inner.prune_interned_scopes();
         swept
     }
@@ -593,8 +849,66 @@ mod tests {
         assert!(store.set_trigger_width("s", "select-trigger", 260.0));
         assert_eq!(store.trigger_width("s", "select-trigger"), Some(260.0));
         assert_eq!(store.get::<f32>("s", "select-trigger"), Some(99.0));
+        assert_eq!(
+            store.read_with::<f32, i32>("s", "select-trigger", |v| (*v as i32) + 1),
+            Some(100)
+        );
+        assert_eq!(store.read_with::<f32, i32>("s", "missing", |v| *v as i32), None);
 
         store.clear();
         assert_eq!(store.active_entry_count(), 0);
+    }
+
+    #[test]
+    fn in_place_updates_silent_writes_scope_revision_and_touch_scope() {
+        let store = WidgetStore::new();
+        assert_eq!(store.scope_revision("demo/a"), 0);
+
+        store.update_in_place("demo/a", "grid", || 1_i32, |v| *v += 1);
+        assert_eq!(store.get::<i32>("demo/a", "grid"), Some(2));
+        let rev1 = store.scope_revision("demo/a");
+        assert_ne!(rev1, 0);
+
+        // Silent cache updates do not bump scope_revision.
+        store.update_in_place_silent("demo/a", "grid", || 0_i32, |v| *v = 42);
+        assert_eq!(store.get::<i32>("demo/a", "grid"), Some(42));
+        assert_eq!(store.scope_revision("demo/a"), rev1);
+
+        // Lazy init, set_silent, update_silent, remove_silent, resolve_state(Some), and guarded writes do not bump.
+        assert_eq!(store.get_or_insert_with("demo/a", "lazy", || 7_i32), 7);
+        assert_eq!(store.scope_revision("demo/a"), rev1);
+        store.set_silent("demo/a", "s", 1_i32);
+        assert_eq!(store.update_silent("demo/a", "s", || 0_i32, |v| *v += 2), 3);
+        assert_eq!(store.resolve_state("demo/a", "ctrl", Some(&9_i32), || 0_i32), 9);
+        assert!(store.remove_silent::<i32>("demo/a", "s"));
+        assert_eq!(store.scope_revision("demo/a"), rev1);
+        {
+            let _guard = store.suppress_rev_bumps();
+            store.set("demo/a", "guarded", 11_i32);
+            store.update_in_place("demo/a", "guarded", || 0_i32, |v| *v += 1);
+            assert!(store.remove::<i32>("demo/a", "guarded"));
+        }
+        assert_eq!(store.scope_revision("demo/a"), rev1);
+
+        // Another scope's mutation does not disturb `demo/a`'s revision.
+        store.update_in_place("demo/b", "grid", || 0_i32, |v| *v = 7);
+        assert_eq!(store.scope_revision("demo/a"), rev1);
+        assert_ne!(store.scope_revision("demo/b"), 0);
+
+        // `touch_scope` keeps `demo/a` alive across grace sweeps while `demo/b` is reclaimed.
+        for _ in 0..=DEFAULT_GRACE_EPOCHS {
+            store.touch_scope("demo/a");
+            store.finish_frame();
+        }
+        assert_eq!(store.get::<i32>("demo/a", "grid"), Some(42));
+        assert_eq!(store.get::<i32>("demo/b", "grid"), None);
+        assert_eq!(store.scope_revision("demo/b"), 0);
+
+        // Stopping `touch_scope` lets `demo/a` be GC'd cleanly.
+        for _ in 0..=DEFAULT_GRACE_EPOCHS {
+            store.finish_frame();
+        }
+        assert_eq!(store.active_entry_count(), 0);
+        assert_eq!(store.scope_revision("demo/a"), 0);
     }
 }
