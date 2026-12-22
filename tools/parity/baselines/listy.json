@@ -1,15 +1,15 @@
 {
   "component": "listy",
-  "mapped_demos": 7,
+  "mapped_demos": 8,
   "missing_demos": 0,
   "passed_scenarios": 0,
-  "total_scenarios": 9,
-  "total_findings": 541,
+  "total_scenarios": 10,
+  "total_findings": 586,
   "findings_by_category": {
-    "layout-minor": 60,
-    "layout-major": 237,
-    "extra-element": 198,
-    "color": 26,
+    "extra-element": 243,
+    "layout-minor": 93,
+    "layout-major": 166,
+    "color": 64,
     "missing-element": 20
   }
 }

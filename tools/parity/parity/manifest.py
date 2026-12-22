@@ -15,6 +15,7 @@ from .config import (
     ALLOWED_TIER1_SKIP_REASONS,
     ALLOWED_TIER2_VERIFY_MODES,
     COVERAGE_PATH,
+    DEPRECATED_REMOVED_COMPONENTS,
     MANIFEST_PATH,
     MAPPING_PATH,
     P0_COMPONENTS,
@@ -271,7 +272,7 @@ def parse_official_demos(ref_dir: Path = REF_COMPONENTS_DIR) -> list[OfficialDem
     """Parses `.ref/ant-design/components/*/index.zh-CN.md` for all `<code src>` blocks."""
     out: list[OfficialDemo] = []
     for comp_dir in sorted(ref_dir.iterdir()):
-        if not comp_dir.is_dir():
+        if not comp_dir.is_dir() or comp_dir.name in DEPRECATED_REMOVED_COMPONENTS:
             continue
         md_path = comp_dir / "index.zh-CN.md"
         if not md_path.exists():

@@ -579,7 +579,6 @@ def parse_gallery_slugs() -> list[str]:
     slugs: list[str] = []
     for p in [
         ROOT / "examples" / "antd-gallery" / "src" / "catalog.rs",
-        ROOT / "examples" / "antd-gallery" / "src" / "catalog_more.rs",
     ]:
         txt = p.read_text(encoding="utf-8")
         slugs.extend(re.findall(r'slug:\s*"([^"]+)"', txt))
@@ -797,7 +796,6 @@ def sync_overview_covers() -> None:
     # Resolve all 71 gallery slugs
     slugs = parse_gallery_slugs()
     aliases = {
-        "listy": "list",
         "qrcode": "qr-code",
     }
 

@@ -79,13 +79,13 @@
 
 [border-beam]
 "basic" = "bb-basic"
-"hover" = "bb-hover-radius"
+"hover" = "bb-hover"
 "count" = "bb-count"
-"custom-container" = "bb-basic"
+"custom-container" = "bb-custom-container"
 "customized-color" = "bb-customized-color"
-"duration" = "bb-metrics"
-"size" = "bb-metrics"
-"line-width" = "bb-metrics"
+"duration" = "bb-duration"
+"size" = "bb-size"
+"line-width" = "bb-line-width"
 
 [breadcrumb]
 "basic" = "bc-basic"
@@ -412,7 +412,7 @@
 "placeholder" = "img-placeholder"
 "fallback" = "img-fallback"
 "preview-group" = "img-preview-group"
-"preview-group-visible" = "img-preview-group"
+"preview-group-visible" = "img-preview-group-visible"
 "previewSrc" = "img-preview"
 "controlled-preview" = "img-controlled"
 "toolbarRender" = { skip = "no-css-class-model" }
@@ -478,22 +478,6 @@
 "fixed-sider" = { rune = "layout-sider", iframe = 360 }
 "_semantic" = { skip = "no-css-class-model" }
 
-[list]
-"simple" = "list-simple"
-"basic" = "list-basic"
-"loadmore" = { skip = "no-css-class-model" }
-"vertical" = "list-vertical"
-"pagination" = "list-pagination"
-"grid" = "list-grid"
-"responsive" = "list-responsive"
-"infinite-load" = "list-infinite-load"
-"drag-sorting" = "list-drag-sorting"
-"drag-sorting-handler" = "list-drag-sorting-handler"
-"grid-drag-sorting" = "list-grid-drag-sorting"
-"grid-drag-sorting-handler" = "list-grid-drag-sorting-handler"
-"virtual-list" = "list-virtual-list"
-"_semantic" = { skip = "no-css-class-model" }
-
 [listy]
 "basic" = "listy-basic"
 "virtual" = "listy-virtual"
@@ -502,7 +486,7 @@
 "rich" = "listy-rich"
 "drag-sorting" = "listy-drag-sorting"
 "infinite" = "listy-infinite"
-"style-class" = { skip = "no-css-class-model" }
+"style-class" = "listy-style-class"
 "_semantic" = { skip = "no-css-class-model" }
 
 [masonry]
@@ -613,9 +597,9 @@
 "shift" = "popc-shift"
 "dynamic-trigger" = "popc-cond"
 "icon" = "popc-icon"
-"async" = "popc-promise"
+"async" = "popc-async"
 "promise" = "popc-promise"
-"style-class" = { skip = "no-css-class-model" }
+"style-class" = "popc-style-class"
 "_semantic" = { skip = "no-css-class-model" }
 
 [popover]
@@ -1059,7 +1043,7 @@
 "transform-file" = "up-transform-file"
 "upload-with-aliyun-oss" = "up-upload-with-aliyun-oss"
 "upload-custom-action-icon" = "up-upload-custom-action-icon"
-"drag-sorting" = { skip = "no-css-class-model" }
+"drag-sorting" = "up-drag-sorting"
 "crop-image" = "up-crop-image"
 "customize-progress-bar" = "up-customize-progress-bar"
 "style-class" = { skip = "no-css-class-model" }
@@ -1073,7 +1057,7 @@
 "portal" = "wm-portal"
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Tier-2 Desktop Suite (strictly separate from Tier-1 71 standard components)
+# Tier-2 Desktop Suite (strictly separate from Tier-1 70 standard components)
 # ──────────────────────────────────────────────────────────────────────────────
 
 [tier2-desktop.desktop-window-chrome]
@@ -1094,8 +1078,43 @@
 
 [tier2-desktop.desktop-data-grid]
 "ddg-virtual-100k" = { rune = "ddg-virtual-100k", gallery_slug = "desktop-data-grid", verify = "headless+dx12", reason = "100,000-row O(viewport) VirtualDataGrid with left/right pins, Escape-rollback resize, and TSV copy" }
+"ddg-finance-live" = { rune = "ddg-finance-live", gallery_slug = "desktop-data-grid", verify = "headless+dx12", reason = "AG Grid-style high-frequency live-updating 134-row Finance Dashboard with 24-bar sparklines, directional green/red delta flash pills, editable Quantity, dynamic Instrument grouping, and strict 0-FPS idle when paused" }
 "ddg-interactive-cells" = { rune = "ddg-interactive-cells", gallery_slug = "desktop-data-grid", verify = "headless+dx12", reason = "VirtualDataGrid interactive cell customization embedding Ant Design Select via &UiCtx" }
 
 [tier2-desktop.desktop-dock-workspace]
 "ddw-split-dock" = { rune = "ddw-split-dock", gallery_slug = "desktop-dock-workspace", verify = "headless+dx12", reason = "Nested SplitWorkspace with 1:1 sash drag, Escape rollback, snap collapse, and JSON snapshot" }
 "ddw-snapshot" = { rune = "ddw-snapshot", gallery_slug = "desktop-dock-workspace", verify = "headless+dx12", reason = "Standalone DockPanel tabs, close, collapse/expand, and single-panel maximize/restore" }
+
+[tier2-desktop.desktop-floating-block]
+"dfb-handy-presets" = { rune = "dfb-handy-presets", gallery_slug = "desktop-floating-block", verify = "headless+dx12", reason = "1:1 HandyControls FloatingBlock presets with default 2s -100px trajectory and 1s diagonal offset trajectory" }
+"dfb-custom-motion" = { rune = "dfb-custom-motion", gallery_slug = "desktop-floating-block", verify = "headless+dx12", reason = "Rich Slot templates, EaseOut/PowerInOut curves, FloatingBlockExt, and FloatingBlockArea wrapper" }
+
+[tier2-desktop.desktop-confetti-cannon]
+"dcc-cannons" = { rune = "dcc-cannons", gallery_slug = "desktop-confetti-cannon", verify = "headless+dx12", reason = "HandyControls Basic, Random Direction, 5-layer Realistic Look, and 3-wave delayed Stars bursts" }
+"dcc-shows" = { rune = "dcc-shows", gallery_slug = "desktop-confetti-cannon", verify = "headless+dx12", reason = "Continuous 15s Fireworks, Snow, and School Pride emitters driven by LiveRev with 0-FPS idle settle" }
+"dcc-custom-canvas" = { rune = "dcc-custom-canvas", gallery_slug = "desktop-confetti-cannon", verify = "headless+dx12", reason = "Token-isolated ConfettiCannonContainer clipping particles strictly inside container bounds" }
+
+[tier2-desktop.desktop-property-grid]
+"dpg-inspector" = { rune = "dpg-inspector", gallery_slug = "desktop-property-grid", verify = "headless+dx12", reason = "Two-column desktop PropertyGrid with live search filter, category collapse, Escape-rollback column resize, typed editors, and description pane" }
+"dpg-density-custom" = { rune = "dpg-density-custom", gallery_slug = "desktop-property-grid", verify = "headless+dx12", reason = "IdeDense (24px) PropertyGrid scaling and custom inline Slot editors" }
+
+[tier2-desktop.desktop-compare-preview-sliders]
+"dcps-compare" = { rune = "dcps-compare", gallery_slug = "desktop-compare-preview-sliders", verify = "headless+dx12", reason = "Horizontal & vertical CompareSlider with fixed-size non-reflowing curtain clip, ConcentricRing handle, and Escape rollback" }
+"dcps-preview" = { rune = "dcps-preview", gallery_slug = "desktop-compare-preview-sliders", verify = "headless+dx12", reason = "Hover-only PreviewSlider tracking PreviewPosition into anchored PopupFrame without mutating committed value" }
+
+[tier2-desktop.desktop-time-bar]
+"dtb-ruler-hotspots" = { rune = "dtb-ruler-hotspots", gallery_slug = "desktop-time-bar", verify = "headless+dx12", reason = "Zoomable TimeBar with pointer-anchored wheel span steps, clipped semantic hotspots, tabular timestamps, and 0-FPS idle" }
+"dtb-bounds-scrub" = { rune = "dtb-bounds-scrub", gallery_slug = "desktop-time-bar", verify = "headless+dx12", reason = "Bounded uncontrolled TimeBar supporting pan drag with Escape rollback and cursor scrubbing" }
+
+[tier2-desktop.desktop-magnifier-screenshot]
+"dms-magnifier" = { rune = "dms-magnifier", gallery_slug = "desktop-magnifier-screenshot", verify = "headless+dx12", reason = "Pointer-following GPU Magnifier loupe with concentric circular/rounded frame, crosshair, and coordinate/HEX HUD" }
+"dms-screenshot" = { rune = "dms-screenshot", gallery_slug = "desktop-magnifier-screenshot", verify = "headless+dx12", reason = "Modal 4-rect dimmed ScreenshotOverlay with 8 1:1 DragSession handles, W x H HUD, DesktopHost clipboard copy, Enter confirm, and Escape rollback" }
+
+[tier2-desktop.desktop-ribbon]
+"drb-command-bar" = { rune = "drb-command-bar", gallery_slug = "desktop-ribbon", verify = "headless+dx12", reason = "Multi-tab Ribbon command bar with QAT, large/compact/split/Slot commands, and zero-overshoot sliding indicator" }
+"drb-collapse-keytips" = { rune = "drb-collapse-keytips", gallery_slug = "desktop-ribbon", verify = "headless+dx12", reason = "Double-click collapsed PopupFrame Ribbon mode, TitleBar slot fusion, and F10/Alt KeyTips navigation" }
+
+[tier2-desktop.desktop-notification]
+"ntf-desktop-modes" = { rune = "ntf-desktop-modes", gallery_slug = "notification", verify = "headless+dx12", reason = "Notification extended modes (Fatal/Ask), Prepend/Append ordering, 9 transitions, yyyy/MM/dd HH:mm:ss timestamps, hover close button, and ActionBeforeClose veto" }
+"ntf-desktop-overlay" = { rune = "ntf-desktop-overlay", gallery_slug = "notification", verify = "headless+dx12", reason = "OS-level floating transparent topmost Desktop Overlay anchored to display work_area with click-through regions and GPU release when empty" }
+"ntf-canvas-window" = { rune = "ntf-canvas-window", gallery_slug = "notification", verify = "headless+dx12", reason = "Token-isolated clipped NotificationContainer canvases and designated multi-window routing via UiCtx::window_key() and SharedWindowSpec" }

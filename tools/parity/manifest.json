@@ -18,9 +18,9 @@
     "color-picker",
     "spin"
   ],
-  "official_total": 1149,
-  "official_visible": 926,
-  "rune_total": 697,
+  "official_total": 1132,
+  "official_visible": 912,
+  "rune_total": 718,
   "official": [
     {
       "component": "affix",
@@ -4120,142 +4120,6 @@
     },
     {
       "component": "layout",
-      "demo": "_semantic",
-      "title": "",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "simple",
-      "title": "简单列表",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "basic",
-      "title": "基础列表",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "loadmore",
-      "title": "加载更多",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "vertical",
-      "title": "竖排列表样式",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "pagination",
-      "title": "分页设置",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "grid",
-      "title": "栅格列表",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "grid-test",
-      "title": "测试栅格列表",
-      "iframe_height": null,
-      "version": null,
-      "debug": true
-    },
-    {
-      "component": "list",
-      "demo": "responsive",
-      "title": "响应式的栅格列表",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "infinite-load",
-      "title": "滚动加载",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "drag-sorting",
-      "title": "拖拽排序",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "drag-sorting-handler",
-      "title": "拖拽排序（拖拽手柄）",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "grid-drag-sorting",
-      "title": "栅格拖拽排序",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "grid-drag-sorting-handler",
-      "title": "栅格拖拽排序（拖拽手柄）",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "virtual-list",
-      "title": "滚动加载无限长列表",
-      "iframe_height": null,
-      "version": null,
-      "debug": false
-    },
-    {
-      "component": "list",
-      "demo": "component-token",
-      "title": "自定义组件 token",
-      "iframe_height": null,
-      "version": null,
-      "debug": true
-    },
-    {
-      "component": "list",
-      "demo": "spin-debug",
-      "title": "Spin 加载状态调试",
-      "iframe_height": null,
-      "version": null,
-      "debug": true
-    },
-    {
-      "component": "list",
       "demo": "_semantic",
       "title": "",
       "iframe_height": null,
@@ -11049,7 +10913,7 @@
     {
       "slug": "transfer",
       "id": "tr-basic",
-      "title": "基本用法与禁用切换"
+      "title": "基本用法"
     },
     {
       "slug": "transfer",
@@ -11228,6 +11092,11 @@
     },
     {
       "slug": "upload",
+      "id": "up-drag-sorting",
+      "title": "上传列表拖拽排序 (Drag Sorting)"
+    },
+    {
+      "slug": "upload",
       "id": "up-crop-image",
       "title": "上传前裁切图片 (Crop Modal)"
     },
@@ -11384,7 +11253,7 @@
     {
       "slug": "carousel",
       "id": "car-basic",
-      "title": "基本轮播与切换箭头"
+      "title": "基本"
     },
     {
       "slug": "carousel",
@@ -11394,7 +11263,7 @@
     {
       "slug": "carousel",
       "id": "car-autoplay",
-      "title": "切换箭头、自动播放与渐显 (Autoplay & Fade)"
+      "title": "自动切换"
     },
     {
       "slug": "carousel",
@@ -11528,148 +11397,108 @@
     },
     {
       "slug": "image",
+      "id": "img-placeholder",
+      "title": "渐进加载 (placeholder)"
+    },
+    {
+      "slug": "image",
       "id": "img-fallback",
       "title": "容错处理 (fallback)"
     },
     {
       "slug": "image",
-      "id": "img-preview",
-      "title": "自定义高清预览图 (previewSrc / preview)"
+      "id": "img-preview-group",
+      "title": "多图预览 (preview-group)"
     },
     {
       "slug": "image",
-      "id": "img-preview-group",
-      "title": "多图预览相册 (PreviewGroup)"
+      "id": "img-preview-group-visible",
+      "title": "单张入口多图预览 (preview-group-visible)"
+    },
+    {
+      "slug": "image",
+      "id": "img-preview",
+      "title": "自定义预览图片 (previewSrc)"
     },
     {
       "slug": "image",
       "id": "img-controlled",
-      "title": "受控预览与缩放步长 (scaleStep)"
+      "title": "受控预览 (controlled-preview)"
     },
     {
       "slug": "image",
-      "id": "img-placeholder",
-      "title": "渐进加载与进度占位 (placeholder)"
-    },
-    {
-      "slug": "image",
-      "id": "img-mask",
-      "title": "遮罩风格与封面位置 (mask & coverPlacement)"
+      "id": "img-toolbar-render",
+      "title": "自定义工具栏 (toolbarRender)"
     },
     {
       "slug": "image",
       "id": "img-custom-render",
-      "title": "自定义预览节点与工具栏 (imageRender / toolbarRender)"
+      "title": "自定义预览节点 (imageRender)"
+    },
+    {
+      "slug": "image",
+      "id": "img-mask",
+      "title": "遮罩模糊与禁用 (mask)"
+    },
+    {
+      "slug": "image",
+      "id": "img-cover-placement",
+      "title": "封面停靠方位 (coverPlacement)"
     },
     {
       "slug": "image",
       "id": "img-nested",
-      "title": "Modal 内嵌套相册预览 (nested)"
-    },
-    {
-      "slug": "list",
-      "id": "list-simple",
-      "title": "简单列表、尺寸与加载态"
-    },
-    {
-      "slug": "list",
-      "id": "list-basic",
-      "title": "基础列表"
-    },
-    {
-      "slug": "list",
-      "id": "list-meta",
-      "title": "列表操作 (Meta + Actions)"
-    },
-    {
-      "slug": "list",
-      "id": "list-vertical",
-      "title": "竖排列表样式 (ListLayout::Vertical)"
-    },
-    {
-      "slug": "list",
-      "id": "list-pagination",
-      "title": "分页列表 (Pagination)"
-    },
-    {
-      "slug": "list",
-      "id": "list-grid",
-      "title": "栅格列表 (ListGrid)"
-    },
-    {
-      "slug": "list",
-      "id": "list-responsive",
-      "title": "响应式栅格列表 (Responsive)"
-    },
-    {
-      "slug": "list",
-      "id": "list-infinite-load",
-      "title": "滚动加载更多 (Infinite Load)"
-    },
-    {
-      "slug": "list",
-      "id": "list-drag-sorting",
-      "title": "拖拽排序 (Drag Sorting)"
-    },
-    {
-      "slug": "list",
-      "id": "list-drag-sorting-handler",
-      "title": "拖拽手柄排序 (Handler)"
-    },
-    {
-      "slug": "list",
-      "id": "list-grid-drag-sorting",
-      "title": "栅格卡片拖拽排序"
-    },
-    {
-      "slug": "list",
-      "id": "list-grid-drag-sorting-handler",
-      "title": "栅格手柄拖拽排序"
-    },
-    {
-      "slug": "list",
-      "id": "list-virtual-list",
-      "title": "虚拟滚动列表 (Virtual List)"
-    },
-    {
-      "slug": "listy",
-      "id": "listy-10k",
-      "title": "10,000 行 GPU 虚拟滚动与行悬浮开关"
+      "title": "Modal 内嵌套预览 (nested)"
     },
     {
       "slug": "listy",
       "id": "listy-basic",
-      "title": "基本用法"
+      "title": "基础用法 (Basic)"
+    },
+    {
+      "slug": "listy",
+      "id": "listy-row-hoverable",
+      "title": "关闭行悬浮效果 (Row Hoverable)"
     },
     {
       "slug": "listy",
       "id": "listy-virtual",
-      "title": "大数据虚拟滚动 (Virtual)"
+      "title": "虚拟滚动 (Virtual)"
     },
     {
       "slug": "listy",
       "id": "listy-horizontal",
-      "title": "横向滚动与粘性分组 (Horizontal + Sticky)"
-    },
-    {
-      "slug": "listy",
-      "id": "listy-rich",
-      "title": "富内容列表项 (Rich)"
+      "title": "横向滚动 (Horizontal)"
     },
     {
       "slug": "listy",
       "id": "listy-group",
-      "title": "分组吸顶列表 (Group + Sticky)"
+      "title": "分组与吸顶 (Group & Sticky)"
+    },
+    {
+      "slug": "listy",
+      "id": "listy-rich",
+      "title": "复杂内容 (Rich Content)"
     },
     {
       "slug": "listy",
       "id": "listy-drag-sorting",
-      "title": "虚拟列表拖拽排序"
+      "title": "拖拽排序 (Drag Sorting)"
     },
     {
       "slug": "listy",
       "id": "listy-infinite",
-      "title": "无限滚动追加 (Infinite)"
+      "title": "无限加载 (Infinite Scroll)"
+    },
+    {
+      "slug": "listy",
+      "id": "listy-style-class",
+      "title": "自定义语义结构 (Semantic Styles)"
+    },
+    {
+      "slug": "listy",
+      "id": "listy-scroll-to",
+      "title": "滚动控制 (Scroll To)"
     },
     {
       "slug": "popover",
@@ -11974,7 +11803,7 @@
     {
       "slug": "tag",
       "id": "tag-icon",
-      "title": "带图标的可选择标签与状态组合"
+      "title": "带图标的标签与可选标签 (icon)"
     },
     {
       "slug": "tag",
@@ -12347,39 +12176,64 @@
       "title": "堆叠折叠模式 (stack)"
     },
     {
+      "slug": "notification",
+      "id": "ntf-desktop-modes",
+      "title": "增强模式与交互（Fatal / Ask / 时间戳 / 栈序）"
+    },
+    {
+      "slug": "notification",
+      "id": "ntf-desktop-overlay",
+      "title": "桌面级浮动通知 (Desktop OS Overlay)"
+    },
+    {
+      "slug": "notification",
+      "id": "ntf-canvas-window",
+      "title": "指定 Canvas 容器与独立 Window 弹出"
+    },
+    {
       "slug": "popconfirm",
       "id": "popc-basic",
-      "title": "基本气泡确认框"
-    },
-    {
-      "slug": "popconfirm",
-      "id": "popc-placements",
-      "title": "十二方位与箭头自动对齐"
-    },
-    {
-      "slug": "popconfirm",
-      "id": "popc-icon",
-      "title": "自定义图标、okDanger 与非受控模式"
-    },
-    {
-      "slug": "popconfirm",
-      "id": "popc-cond",
-      "title": "条件触发、禁用与异步加载"
+      "title": "基本"
     },
     {
       "slug": "popconfirm",
       "id": "popc-locale",
-      "title": "国际化与自定义按钮文案"
+      "title": "国际化"
+    },
+    {
+      "slug": "popconfirm",
+      "id": "popc-placements",
+      "title": "位置"
     },
     {
       "slug": "popconfirm",
       "id": "popc-shift",
-      "title": "边缘对齐防裁切 (shift)"
+      "title": "贴边偏移"
+    },
+    {
+      "slug": "popconfirm",
+      "id": "popc-cond",
+      "title": "条件触发"
+    },
+    {
+      "slug": "popconfirm",
+      "id": "popc-icon",
+      "title": "自定义 Icon 图标"
+    },
+    {
+      "slug": "popconfirm",
+      "id": "popc-async",
+      "title": "异步关闭"
     },
     {
       "slug": "popconfirm",
       "id": "popc-promise",
-      "title": "异步 Promise 自动 Loading 关闭"
+      "title": "基于 Promise 的异步关闭"
+    },
+    {
+      "slug": "popconfirm",
+      "id": "popc-style-class",
+      "title": "自定义语义结构的样式和类"
     },
     {
       "slug": "progress",
@@ -12587,6 +12441,51 @@
       "title": "全局配置 (config)"
     },
     {
+      "slug": "border-beam",
+      "id": "bb-basic",
+      "title": "基础用法 (basic)"
+    },
+    {
+      "slug": "border-beam",
+      "id": "bb-hover",
+      "title": "鼠标悬浮时显示 (hover)"
+    },
+    {
+      "slug": "border-beam",
+      "id": "bb-count",
+      "title": "多条流光 (count)"
+    },
+    {
+      "slug": "border-beam",
+      "id": "bb-custom-container",
+      "title": "自定义容器 (custom-container)"
+    },
+    {
+      "slug": "border-beam",
+      "id": "bb-customized-color",
+      "title": "渐变色 (customized-color)"
+    },
+    {
+      "slug": "border-beam",
+      "id": "bb-duration",
+      "title": "动画时长 (duration)"
+    },
+    {
+      "slug": "border-beam",
+      "id": "bb-size",
+      "title": "尺寸 (size)"
+    },
+    {
+      "slug": "border-beam",
+      "id": "bb-line-width",
+      "title": "线宽 (lineWidth)"
+    },
+    {
+      "slug": "border-beam",
+      "id": "bb-non-uniform-radius",
+      "title": "不规则圆角 (non-uniform-radius)"
+    },
+    {
       "slug": "config-provider",
       "id": "cfg-locale",
       "title": "国际化 (locale)"
@@ -12615,31 +12514,6 @@
       "slug": "config-provider",
       "id": "cfg-holder-render",
       "title": "全局持有器上下文 (holderRender)"
-    },
-    {
-      "slug": "border-beam",
-      "id": "bb-basic",
-      "title": "基本流光与自定义容器 (basic & custom-container)"
-    },
-    {
-      "slug": "border-beam",
-      "id": "bb-count",
-      "title": "多光束分布与独立参数配置 (count & items)"
-    },
-    {
-      "slug": "border-beam",
-      "id": "bb-customized-color",
-      "title": "渐变停靠点与主题预设 (customized-color)"
-    },
-    {
-      "slug": "border-beam",
-      "id": "bb-metrics",
-      "title": "时长、光束长度、线宽、延迟与反向 (duration / size / lineWidth)"
-    },
-    {
-      "slug": "border-beam",
-      "id": "bb-hover-radius",
-      "title": "悬停触发与异形圆角贴合 (hover & non-uniform-radius)"
     },
     {
       "slug": "desktop-window-chrome",
@@ -12684,7 +12558,27 @@
     {
       "slug": "desktop-data-grid",
       "id": "ddg-virtual-100k",
-      "title": "十万行 O(viewport) 虚拟数据网格"
+      "title": "十万行 × 超宽列：可折叠列分组 / 竖向 Side Bar / 集成图表 / Find 查找"
+    },
+    {
+      "slug": "desktop-data-grid",
+      "id": "ddg-range-edit",
+      "title": "Undo/Redo + 整行编辑 + RichSelect/Date/LargeText + 2D 智能填充 + SparklineLine"
+    },
+    {
+      "slug": "desktop-data-grid",
+      "id": "ddg-group-summary",
+      "title": "动态行分组面板 + AlignedColumns 对齐组行 + 组小计与自动总计"
+    },
+    {
+      "slug": "desktop-data-grid",
+      "id": "ddg-pagination",
+      "title": "客户端分页 + 页大小选择器 + 默认数值/文本排序"
+    },
+    {
+      "slug": "desktop-data-grid",
+      "id": "ddg-tree-detail",
+      "title": "树形层级行 + Master/Detail 异高展开面板"
     },
     {
       "slug": "desktop-data-grid",
@@ -12700,6 +12594,81 @@
       "slug": "desktop-dock-workspace",
       "id": "ddw-snapshot",
       "title": "独立 DockPanel 与可关闭/折叠/最大化标签页"
+    },
+    {
+      "slug": "desktop-floating-block",
+      "id": "dfb-handy-presets",
+      "title": "HandyControls 经典悬浮块预设"
+    },
+    {
+      "slug": "desktop-floating-block",
+      "id": "dfb-custom-motion",
+      "title": "自定义模板、缓动曲线与通用区域"
+    },
+    {
+      "slug": "desktop-confetti-cannon",
+      "id": "dcc-cannons",
+      "title": "基础与多层礼炮发射 (Basic / Random / Realistic / Stars)"
+    },
+    {
+      "slug": "desktop-confetti-cannon",
+      "id": "dcc-shows",
+      "title": "持续演出模式 (Fireworks / Snow / School Pride)"
+    },
+    {
+      "slug": "desktop-confetti-cannon",
+      "id": "dcc-custom-canvas",
+      "title": "局部裁剪容器 (ConfettiCannonContainer)"
+    },
+    {
+      "slug": "desktop-property-grid",
+      "id": "dpg-inspector",
+      "title": "全类型桌面属性检查器"
+    },
+    {
+      "slug": "desktop-property-grid",
+      "id": "dpg-density-custom",
+      "title": "IdeDense (24px) 紧凑检查器与自定义槽位"
+    },
+    {
+      "slug": "desktop-compare-preview-sliders",
+      "id": "dcps-compare",
+      "title": "双层防重排图像对比卷帘"
+    },
+    {
+      "slug": "desktop-compare-preview-sliders",
+      "id": "dcps-preview",
+      "title": "悬停即时预览滑块 PreviewSlider"
+    },
+    {
+      "slug": "desktop-time-bar",
+      "id": "dtb-ruler-hotspots",
+      "title": "锚点滚轮缩放与语义热区时间轴"
+    },
+    {
+      "slug": "desktop-time-bar",
+      "id": "dtb-bounds-scrub",
+      "title": "有界非受控回放时间条"
+    },
+    {
+      "slug": "desktop-magnifier-screenshot",
+      "id": "dms-magnifier",
+      "title": "像素采样放大镜 Magnifier"
+    },
+    {
+      "slug": "desktop-magnifier-screenshot",
+      "id": "dms-screenshot",
+      "title": "交互式 8 控制柄截图覆盖层"
+    },
+    {
+      "slug": "desktop-ribbon",
+      "id": "drb-command-bar",
+      "title": "多页签功能区、QAT 与大小按钮混排"
+    },
+    {
+      "slug": "desktop-ribbon",
+      "id": "drb-collapse-keytips",
+      "title": "折叠浮层模态、TitleBar 融合与 KeyTips"
     }
   ]
 }

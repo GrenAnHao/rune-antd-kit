@@ -12,8 +12,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CATALOG_A = ROOT / "examples/antd-gallery/src/catalog.rs"
-CATALOG_B = ROOT / "examples/antd-gallery/src/catalog_more.rs"
+CATALOG = ROOT / "examples/antd-gallery/src/catalog.rs"
 SHOWCASE_DIR = ROOT / "docs/assets/showcase"
 COMPONENT_DIR = ROOT / "docs/assets/components"
 
@@ -22,9 +21,9 @@ EXPECTED_COUNTS = {
     "layout": 7,
     "navigation": 7,
     "data-entry": 18,
-    "data-display": 21,
+    "data-display": 20,
     "feedback": 11,
-    "other": 3,
+    "other": 4,
 }
 
 ENTRY_RE = re.compile(
@@ -41,7 +40,7 @@ ENTRY_RE = re.compile(
 
 def parse_catalog() -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
-    for path in (CATALOG_A, CATALOG_B):
+    for path in (CATALOG,):
         text = path.read_text(encoding="utf-8")
         for m in ENTRY_RE.finditer(text):
             items.append(

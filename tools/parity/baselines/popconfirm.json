@@ -1,15 +1,15 @@
 {
   "component": "popconfirm",
-  "mapped_demos": 8,
+  "mapped_demos": 9,
   "missing_demos": 0,
   "passed_scenarios": 0,
-  "total_scenarios": 13,
-  "total_findings": 449,
+  "total_scenarios": 22,
+  "total_findings": 551,
   "findings_by_category": {
-    "color": 7,
-    "layout-major": 244,
-    "extra-element": 136,
-    "missing-element": 14,
-    "layout-minor": 48
+    "color": 51,
+    "layout-major": 264,
+    "extra-element": 213,
+    "layout-minor": 18,
+    "missing-element": 5
   }
 }

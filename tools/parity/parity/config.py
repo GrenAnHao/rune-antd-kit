@@ -56,7 +56,7 @@ REPORTS_ROOT = REPO_ROOT / "reports" / "parity"
 
 # Dual-track parity governance constants:
 # - Tier-1 (`tier1-official`): All 71 standard Ant Design v6.7.3 components (72 official
-#   `.ref/ant-design/components/*` demo directories including `border-beam`).
+#   `.ref/ant-design/components/*` demo directories including `border-beam`; deprecated `list` removed).
 # - Tier-2 (`tier2-desktop`): Native desktop-only extensions (e.g., `IdeDense` showcases or
 #   dedicated `antd-desktop` widgets) that skip Web Playwright pixel diffs and are verified
 #   via headless `Runtime` / `RuneTestHarness` tests and DX12 `--snap` captures.
@@ -104,7 +104,6 @@ TIER1_OFFICIAL_COMPONENTS: frozenset[str] = frozenset(
         "input",
         "input-number",
         "layout",
-        "list",
         "listy",
         "masonry",
         "mentions",
@@ -149,6 +148,9 @@ TIER1_OFFICIAL_COMPONENTS: frozenset[str] = frozenset(
 TIER1_COMPONENT_ALIASES: dict[str, str] = {
     "qrcode": "qr-code",
 }
+
+# Official components deprecated upstream and completely removed from antd-rune.
+DEPRECATED_REMOVED_COMPONENTS: frozenset[str] = frozenset({"list"})
 
 
 def canonical_component_slug(slug: str) -> str:

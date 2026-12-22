@@ -1,7 +1,7 @@
 # Official Ant Design v6.7.3 Demo Coverage (`coverage.md`)
 
 - **P0 Batch (16 components)**: Official visible `229`, Mapped `188`, Missing `0`, Skipped `41`, Coverage **`100.0%`** *(excl. skipped)*
-- **All Components (72 official components)**: Official visible `926`, Mapped `771`, Missing `0`, Skipped `155`, Coverage **`100.0%`** *(excl. skipped)*
+- **All Components (71 official components)**: Official visible `912`, Mapped `762`, Missing `0`, Skipped `150`, Coverage **`100.0%`** *(excl. skipped)*
 
 ## P0 Components
 
@@ -35,7 +35,7 @@
 | `auto-complete` | - | 11 | 10 | 10 | 0 | 1 | 100.0% |
 | `avatar` | - | 7 | 7 | 7 | 0 | 0 | 100.0% |
 | `badge` | - | 14 | 7 | 11 | 0 | 3 | 100.0% |
-| `border-beam` | - | 8 | 5 | 8 | 0 | 0 | 100.0% |
+| `border-beam` | - | 8 | 9 | 8 | 0 | 0 | 100.0% |
 | `breadcrumb` | - | 9 | 7 | 7 | 0 | 2 | 100.0% |
 | `button` | P0 | 17 | 14 | 15 | 0 | 2 | 100.0% |
 | `calendar` | - | 10 | 5 | 5 | 0 | 5 | 100.0% |
@@ -57,20 +57,19 @@
 | `form` | - | 38 | 32 | 35 | 0 | 3 | 100.0% |
 | `grid` | - | 13 | 7 | 9 | 0 | 4 | 100.0% |
 | `icon` | - | 5 | 6 | 5 | 0 | 0 | 100.0% |
-| `image` | - | 13 | 9 | 10 | 0 | 3 | 100.0% |
+| `image` | - | 13 | 12 | 10 | 0 | 3 | 100.0% |
 | `input` | P0 | 23 | 18 | 18 | 0 | 5 | 100.0% |
 | `input-number` | - | 16 | 14 | 14 | 0 | 2 | 100.0% |
 | `layout` | - | 11 | 9 | 10 | 0 | 1 | 100.0% |
-| `list` | - | 14 | 13 | 12 | 0 | 2 | 100.0% |
-| `listy` | - | 9 | 8 | 7 | 0 | 2 | 100.0% |
+| `listy` | - | 9 | 10 | 8 | 0 | 1 | 100.0% |
 | `masonry` | - | 6 | 4 | 4 | 0 | 2 | 100.0% |
 | `mentions` | - | 14 | 11 | 12 | 0 | 2 | 100.0% |
 | `menu` | P0 | 12 | 9 | 9 | 0 | 3 | 100.0% |
 | `message` | - | 10 | 4 | 8 | 0 | 2 | 100.0% |
 | `modal` | P0 | 18 | 7 | 16 | 0 | 2 | 100.0% |
-| `notification` | - | 13 | 5 | 10 | 0 | 3 | 100.0% |
+| `notification` | - | 13 | 8 | 10 | 0 | 3 | 100.0% |
 | `pagination` | - | 14 | 12 | 12 | 0 | 2 | 100.0% |
-| `popconfirm` | - | 10 | 7 | 8 | 0 | 2 | 100.0% |
+| `popconfirm` | - | 10 | 9 | 9 | 0 | 1 | 100.0% |
 | `popover` | P0 | 9 | 5 | 7 | 0 | 2 | 100.0% |
 | `progress` | - | 17 | 10 | 15 | 0 | 2 | 100.0% |
 | `qr-code` | - | 12 | 0 | 10 | 0 | 2 | 100.0% |
@@ -98,12 +97,12 @@
 | `tree` | - | 14 | 12 | 12 | 0 | 2 | 100.0% |
 | `tree-select` | - | 13 | 10 | 11 | 0 | 2 | 100.0% |
 | `typography` | - | 12 | 7 | 11 | 0 | 1 | 100.0% |
-| `upload` | - | 22 | 18 | 19 | 0 | 3 | 100.0% |
+| `upload` | - | 22 | 19 | 20 | 0 | 2 | 100.0% |
 | `watermark` | - | 5 | 5 | 5 | 0 | 0 | 100.0% |
 
 ## Tier-2 Desktop Extensions (`tier2-desktop`)
 
-- **Tier-2 Desktop Entries (`12`)**: Exempt from Web Playwright comparison (verified via headless `Runtime` + DX12 snapshots; excluded from Tier-1 official coverage metrics above).
+- **Tier-2 Desktop Entries (`31`)**: Exempt from Web Playwright comparison (verified via headless `Runtime` + DX12 snapshots; excluded from Tier-1 official coverage metrics above).
 
 | Suite | Demo | Rune Demo | Gallery Slug | Verification | Reason |
 |---|---|---|---|---|---|
@@ -116,6 +115,25 @@
 | `desktop-file-picker` | `dfp-pickers` | `dfp-pickers` | `desktop-file-picker` | `headless+dx12` | Pure-Rust DesktopHost FilePicker, DirectoryPicker, and PathInput validation |
 | `desktop-file-picker` | `dfp-dropzone` | `dfp-dropzone` | `desktop-file-picker` | `headless+dx12` | Typed FileDropZone with extension allowlist, max_count check, and drop-hover highlight |
 | `desktop-data-grid` | `ddg-virtual-100k` | `ddg-virtual-100k` | `desktop-data-grid` | `headless+dx12` | 100,000-row O(viewport) VirtualDataGrid with left/right pins, Escape-rollback resize, and TSV copy |
+| `desktop-data-grid` | `ddg-finance-live` | `ddg-finance-live` | `desktop-data-grid` | `headless+dx12` | AG Grid-style high-frequency live-updating 134-row Finance Dashboard with 24-bar sparklines, directional green/red delta flash pills, editable Quantity, dynamic Instrument grouping, and strict 0-FPS idle when paused |
 | `desktop-data-grid` | `ddg-interactive-cells` | `ddg-interactive-cells` | `desktop-data-grid` | `headless+dx12` | VirtualDataGrid interactive cell customization embedding Ant Design Select via &UiCtx |
 | `desktop-dock-workspace` | `ddw-split-dock` | `ddw-split-dock` | `desktop-dock-workspace` | `headless+dx12` | Nested SplitWorkspace with 1:1 sash drag, Escape rollback, snap collapse, and JSON snapshot |
 | `desktop-dock-workspace` | `ddw-snapshot` | `ddw-snapshot` | `desktop-dock-workspace` | `headless+dx12` | Standalone DockPanel tabs, close, collapse/expand, and single-panel maximize/restore |
+| `desktop-floating-block` | `dfb-handy-presets` | `dfb-handy-presets` | `desktop-floating-block` | `headless+dx12` | 1:1 HandyControls FloatingBlock presets with default 2s -100px trajectory and 1s diagonal offset trajectory |
+| `desktop-floating-block` | `dfb-custom-motion` | `dfb-custom-motion` | `desktop-floating-block` | `headless+dx12` | Rich Slot templates, EaseOut/PowerInOut curves, FloatingBlockExt, and FloatingBlockArea wrapper |
+| `desktop-confetti-cannon` | `dcc-cannons` | `dcc-cannons` | `desktop-confetti-cannon` | `headless+dx12` | HandyControls Basic, Random Direction, 5-layer Realistic Look, and 3-wave delayed Stars bursts |
+| `desktop-confetti-cannon` | `dcc-shows` | `dcc-shows` | `desktop-confetti-cannon` | `headless+dx12` | Continuous 15s Fireworks, Snow, and School Pride emitters driven by LiveRev with 0-FPS idle settle |
+| `desktop-confetti-cannon` | `dcc-custom-canvas` | `dcc-custom-canvas` | `desktop-confetti-cannon` | `headless+dx12` | Token-isolated ConfettiCannonContainer clipping particles strictly inside container bounds |
+| `desktop-property-grid` | `dpg-inspector` | `dpg-inspector` | `desktop-property-grid` | `headless+dx12` | Two-column desktop PropertyGrid with live search filter, category collapse, Escape-rollback column resize, typed editors, and description pane |
+| `desktop-property-grid` | `dpg-density-custom` | `dpg-density-custom` | `desktop-property-grid` | `headless+dx12` | IdeDense (24px) PropertyGrid scaling and custom inline Slot editors |
+| `desktop-compare-preview-sliders` | `dcps-compare` | `dcps-compare` | `desktop-compare-preview-sliders` | `headless+dx12` | Horizontal & vertical CompareSlider with fixed-size non-reflowing curtain clip, ConcentricRing handle, and Escape rollback |
+| `desktop-compare-preview-sliders` | `dcps-preview` | `dcps-preview` | `desktop-compare-preview-sliders` | `headless+dx12` | Hover-only PreviewSlider tracking PreviewPosition into anchored PopupFrame without mutating committed value |
+| `desktop-time-bar` | `dtb-ruler-hotspots` | `dtb-ruler-hotspots` | `desktop-time-bar` | `headless+dx12` | Zoomable TimeBar with pointer-anchored wheel span steps, clipped semantic hotspots, tabular timestamps, and 0-FPS idle |
+| `desktop-time-bar` | `dtb-bounds-scrub` | `dtb-bounds-scrub` | `desktop-time-bar` | `headless+dx12` | Bounded uncontrolled TimeBar supporting pan drag with Escape rollback and cursor scrubbing |
+| `desktop-magnifier-screenshot` | `dms-magnifier` | `dms-magnifier` | `desktop-magnifier-screenshot` | `headless+dx12` | Pointer-following GPU Magnifier loupe with concentric circular/rounded frame, crosshair, and coordinate/HEX HUD |
+| `desktop-magnifier-screenshot` | `dms-screenshot` | `dms-screenshot` | `desktop-magnifier-screenshot` | `headless+dx12` | Modal 4-rect dimmed ScreenshotOverlay with 8 1:1 DragSession handles, W x H HUD, DesktopHost clipboard copy, Enter confirm, and Escape rollback |
+| `desktop-ribbon` | `drb-command-bar` | `drb-command-bar` | `desktop-ribbon` | `headless+dx12` | Multi-tab Ribbon command bar with QAT, large/compact/split/Slot commands, and zero-overshoot sliding indicator |
+| `desktop-ribbon` | `drb-collapse-keytips` | `drb-collapse-keytips` | `desktop-ribbon` | `headless+dx12` | Double-click collapsed PopupFrame Ribbon mode, TitleBar slot fusion, and F10/Alt KeyTips navigation |
+| `desktop-notification` | `ntf-desktop-modes` | `ntf-desktop-modes` | `notification` | `headless+dx12` | Notification extended modes (Fatal/Ask), Prepend/Append ordering, 9 transitions, yyyy/MM/dd HH:mm:ss timestamps, hover close button, and ActionBeforeClose veto |
+| `desktop-notification` | `ntf-desktop-overlay` | `ntf-desktop-overlay` | `notification` | `headless+dx12` | OS-level floating transparent topmost Desktop Overlay anchored to display work_area with click-through regions and GPU release when empty |
+| `desktop-notification` | `ntf-canvas-window` | `ntf-canvas-window` | `notification` | `headless+dx12` | Token-isolated clipped NotificationContainer canvases and designated multi-window routing via UiCtx::window_key() and SharedWindowSpec |

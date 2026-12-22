@@ -22,3 +22,36 @@ popconfirm/dynamic-trigger:
       - capture: initial
       - click: { web_selector: ".ant-btn", index: 0, role: "button", rune_key: "popc-cond-trig" }
       - capture: clicked
+  - name: switch_off_and_open
+    steps:
+      - capture: initial
+      - click: { web_selector: ".ant-switch", index: 0, rune_key: "popc-sw-dir" }
+      - click: { web_selector: ".ant-btn", index: 0, role: "button", rune_key: "popc-cond-trig" }
+      - capture: opened
+
+popconfirm/async:
+  - name: open_async
+    steps:
+      - capture: initial
+      - click: { role: "button", text: "Open Popconfirm with async logic", rune_key: "popc-async-trig" }
+      - capture: opened
+      - click: { web_selector: ".ant-popconfirm-buttons .ant-btn-primary", index: 0, rune_key: "popc-doc-async/yes" }
+      - capture: loading
+
+popconfirm/promise:
+  - name: open_promise
+    steps:
+      - capture: initial
+      - click: { role: "button", text: "Open Popconfirm with Promise", rune_key: "popc-promise-btn" }
+      - capture: opened
+      - click: { web_selector: ".ant-popconfirm-buttons .ant-btn-primary", index: 0, rune_key: "popc-promise-demo/yes" }
+      - capture: loading
+
+popconfirm/style-class:
+  - name: open_style_class
+    steps:
+      - capture: initial
+      - click: { role: "button", text: "Object Style", rune_key: "popc-sc-obj-btn" }
+      - capture: obj_open
+      - click: { role: "button", text: "Function Style", rune_key: "popc-sc-fn-btn" }
+      - capture: fn_open

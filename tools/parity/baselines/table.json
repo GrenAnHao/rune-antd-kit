@@ -4,11 +4,11 @@
   "missing_demos": 0,
   "passed_scenarios": 0,
   "total_scenarios": 59,
-  "total_findings": 5132,
+  "total_findings": 5136,
   "findings_by_category": {
-    "layout-major": 2054,
-    "layout-minor": 393,
-    "color": 958,
+    "layout-major": 2046,
+    "layout-minor": 436,
+    "color": 927,
     "extra-element": 1286,
     "missing-element": 441
   }

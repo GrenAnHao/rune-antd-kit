@@ -1,0 +1,11 @@
+{
+  "component": "desktop-confetti-cannon",
+  "mapped_demos": 3,
+  "missing_demos": 0,
+  "passed_scenarios": 3,
+  "total_scenarios": 3,
+  "total_findings": 0,
+  "findings_by_category": {},
+  "track": "tier2-desktop",
+  "web_skipped": true
+}
