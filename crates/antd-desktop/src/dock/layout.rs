@@ -478,6 +478,72 @@ impl WorkspaceNode {
         true
     }
 
+    /// Reorders a tab within `dock_id` from `from` index to `to` index.
+    pub fn reorder_tab(&mut self, dock_id: &str, from: usize, to: usize) -> bool {
+        let Some(Self::Dock { tabs, .. }) = self.find_mut(dock_id) else {
+            return false;
+        };
+        if from >= tabs.len() || to >= tabs.len() || from == to {
+            return false;
+        }
+        antd_primitives::dnd::array_move(tabs, from, to);
+        true
+    }
+
+    /// Moves `tab_id` from `src_dock_id` into `dst_dock_id` at `insert_index` (or end when `None`),
+    /// updating active tabs in both panels.
+    pub fn move_tab(
+        &mut self,
+        src_dock_id: &str,
+        tab_id: &str,
+        dst_dock_id: &str,
+        insert_index: Option<usize>,
+    ) -> bool {
+        if src_dock_id == dst_dock_id {
+            let Some(Self::Dock { tabs, .. }) = self.find(src_dock_id) else {
+                return false;
+            };
+            let Some(from) = tabs.iter().position(|t| t.id == tab_id) else {
+                return false;
+            };
+            let to = insert_index.unwrap_or_else(|| tabs.len().saturating_sub(1)).min(tabs.len().saturating_sub(1));
+            return self.reorder_tab(src_dock_id, from, to);
+        }
+        if !matches!(self.find(dst_dock_id), Some(Self::Dock { .. })) {
+            return false;
+        }
+        let removed = {
+            let Some(Self::Dock { tabs, active_tab, .. }) = self.find_mut(src_dock_id) else {
+                return false;
+            };
+            let Some(pos) = tabs.iter().position(|t| t.id == tab_id) else {
+                return false;
+            };
+            let ids: Vec<&str> = tabs.iter().map(|t| t.id.as_str()).collect();
+            let next_active = rune_headless::next_active_after_close_id(
+                &ids,
+                tab_id,
+                (!active_tab.is_empty()).then_some(active_tab.as_str()),
+            )
+            .map(str::to_owned)
+            .unwrap_or_default();
+            let tab = tabs.remove(pos);
+            if *active_tab == tab_id {
+                *active_tab = next_active;
+            }
+            tab
+        };
+        if let Some(Self::Dock { tabs, active_tab, .. }) = self.find_mut(dst_dock_id) {
+            let moved_id = removed.id.clone();
+            tabs.retain(|t| t.id != moved_id);
+            let idx = insert_index.map_or(tabs.len(), |i| i.min(tabs.len()));
+            tabs.insert(idx, removed);
+            *active_tab = moved_id;
+            return true;
+        }
+        false
+    }
+
     /// Toggles `maximized` on `dock_id` (clearing `maximized` on all other `Dock` panes).
     pub fn toggle_maximize(&mut self, dock_id: &str) -> bool {
         let Some(Self::Dock { maximized, .. }) = self.find(dock_id) else {

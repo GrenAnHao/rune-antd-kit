@@ -601,14 +601,19 @@ mod tests {
 
         let enter_chord = KeyChord::parse("mod+enter").unwrap();
         assert_eq!(enter_chord.format_for(PlatformTarget::Windows, &en), "Ctrl+Enter");
-        assert_eq!(enter_chord.format_for(PlatformTarget::Windows, &zh), "Ctrl+回车");
+        assert_eq!(enter_chord.format_for(PlatformTarget::Windows, &zh), "Ctrl+Enter");
         assert_eq!(enter_chord.format_for(PlatformTarget::Mac, &en), "⌘Enter");
-        assert_eq!(enter_chord.format_for(PlatformTarget::Mac, &zh), "⌘回车");
+        assert_eq!(enter_chord.format_for(PlatformTarget::Mac, &zh), "⌘Enter");
+
+        let del_chord = KeyChord::parse("delete").unwrap();
+        assert_eq!(del_chord.format_for(PlatformTarget::Windows, &en), "Delete");
+        assert_eq!(del_chord.format_for(PlatformTarget::Windows, &zh), "Del");
 
         let en_cx = UiCtx::standalone(&AntTheme::light());
         let zh_cx = en_cx.with_locale(AntLocale::zh_cn());
         assert_eq!(enter_chord.format_on(PlatformTarget::Windows, &en_cx), "Ctrl+Enter");
-        assert_eq!(enter_chord.format_on(PlatformTarget::Windows, &zh_cx), "Ctrl+回车");
+        assert_eq!(enter_chord.format_on(PlatformTarget::Windows, &zh_cx), "Ctrl+Enter");
+        assert_eq!(del_chord.format_on(PlatformTarget::Windows, &zh_cx), "Del");
     }
 
     #[test]

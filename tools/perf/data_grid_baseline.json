@@ -1,0 +1,27 @@
+{
+  "generated_at": "2026-12-17T20:58:03Z",
+  "metrics": {
+    "ci_filter_speedup_x": 1.98,
+    "export_csv_ms": 70.85,
+    "export_pdf_ms": 131.7,
+    "export_tsv_ms": 64.05,
+    "export_xlsx_ms": 119.51,
+    "find_cold_ms": 54.45,
+    "find_warm_ms": 12.27,
+    "grouped_mount_ms": 83.33,
+    "grouped_resort_ms": 55.86,
+    "grouping_hash_ms": 1.84,
+    "grouping_naive_ms": 89.5,
+    "grouping_speedup_x": 48.5,
+    "infinite_find_ms": 3.2,
+    "infinite_scroll_ms": 4.7,
+    "mount_ms": 44.38,
+    "quick_filter_cold_ms": 54.8,
+    "quick_filter_warm_ms": 8.39,
+    "scroll_ms_per_frame": 2.462,
+    "selection_speedup_x": 298742.3,
+    "selection_sweep_ms": 7.1e-05,
+    "sort_ms": 47.89
+  },
+  "profile": "test-quick"
+}

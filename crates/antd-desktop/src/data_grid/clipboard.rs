@@ -3,33 +3,30 @@
 
 use std::rc::Rc;
 
-use rune::{El, Key, KeyEvent, StateAccess, Tx, TxHandler, el, row, text};
+use rune::{Cursor, El, Icon, KeyEvent, StateAccess, Tx, TxHandler, el, row, text};
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::host::DesktopHost;
-use antd_primitives::icons::COPY;
+use antd_primitives::icons::{AntIcon, APPSTORE, COPY, RELOAD};
 use antd_tokens::types::ComponentSize;
 
 use crate::action_button::DesktopActionButton;
 use crate::locale::DataGridLocale;
 
 use super::{
-    GridColumn, GridPalette, GridRows, GridShared, GridStoreState, normalized_cell_range,
-    selected_cell_count, update_grid_state,
-};
+    GridColumn, GridPalette, GridRows, GridShared, GridStoreState, selected_cell_count,
+    };
 
 /// Returns `true` when `ev` represents the platform primary-modifier copy chord (`Ctrl+C` / `Cmd+C`).
 pub fn is_copy_shortcut(ev: &KeyEvent) -> bool {
     if ev.mods.shift || ev.mods.alt {
         return false;
     }
-    let primary = ev.mods.cmd || ev.mods.ctrl;
-    ev.is_command('c')
-        || (primary && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("c")))
+    super::excel_keys::is_primary_char(ev, 'c')
 }
 
 /// Serializes `selected_orig_rows` across `columns` as a RFC-style TSV payload using
-/// [`rune_headless::format_tsv`].
+/// [`rune_headless::format_tsv`] compatible escaping.
 pub fn serialize_selection_tsv<T: 'static>(
     columns: &[GridColumn<T>],
     rows: &GridRows<T>,
@@ -38,21 +35,29 @@ pub fn serialize_selection_tsv<T: 'static>(
     if selected_orig_rows.is_empty() || columns.is_empty() {
         return String::new();
     }
-    let matrix: Vec<Vec<String>> = selected_orig_rows
-        .iter()
-        .filter_map(|&orig_idx| {
-            rows.with_row(orig_idx, |row| {
-                columns
-                    .iter()
-                    .map(|col| col.extract_text(row, orig_idx))
-                    .collect()
-            })
-        })
-        .collect();
-    if matrix.is_empty() {
-        return String::new();
+    let mut out = String::new();
+    let mut rows_written = false;
+    let single = columns.len() == 1;
+    for &orig_idx in selected_orig_rows {
+        rows.with_row(orig_idx, |row| {
+            if rows_written {
+                out.push('\n');
+            }
+            rows_written = true;
+            for (ci, col) in columns.iter().enumerate() {
+                if ci > 0 {
+                    out.push('\t');
+                }
+                let text = col.extract_text(row, orig_idx);
+                if single && text.is_empty() {
+                    out.push_str("\"\"");
+                } else {
+                    super::export_data::push_tsv_cell(&mut out, &text);
+                }
+            }
+        });
     }
-    rune_headless::format_tsv(&matrix)
+    out
 }
 
 /// Writes a non-empty TSV `tsv` payload through `host.write_clipboard_text(...)`.
@@ -70,81 +75,26 @@ pub(super) fn serialize_grid_selection_tsv<T: 'static>(
     if shared.columns.is_empty() || shared.display.is_empty() {
         return String::new();
     }
-
+    let tsv = super::range_selection::serialize_selection_tsv_for(shared, state, false, false);
+    if !tsv.is_empty() {
+        return tsv;
+    }
     if shared.cell_selection
-        && let Some((a, b)) = state.cell_range
-        && (a != b || state.selection.selected().len() <= 1)
+        && let Some((r, c)) = state.active_cell
+        && let Some(orig_idx) = shared.display.orig_index(r)
+        && let Some(col_res) = shared.columns.get(c)
+        && let Some(text) = shared
+            .rows
+            .with_row(orig_idx, |row| col_res.def.extract_text(row, orig_idx))
     {
-        let ((r0, c0), (r1, c1)) = normalized_cell_range(a, b);
-        let max_r = shared.display.len().saturating_sub(1);
-        let max_c = shared.columns.len().saturating_sub(1);
-        let mut matrix = Vec::new();
-        for d_idx in r0.min(max_r)..=r1.min(max_r) {
-            let Some(orig_idx) = shared.display.orig_index(d_idx) else {
-                continue;
-            };
-            if let Some(cells) = shared.rows.with_row(orig_idx, |row| {
-                (c0.min(max_c)..=c1.min(max_c))
-                    .map(|vc| shared.columns[vc].def.extract_text(row, orig_idx))
-                    .collect::<Vec<_>>()
-            }) {
-                matrix.push(cells);
-            }
+        if text.is_empty() {
+            return "\"\"".to_owned();
         }
-        return if matrix.is_empty() {
-            String::new()
-        } else {
-            rune_headless::format_tsv(&matrix)
-        };
+        let mut out = String::new();
+        super::export_data::push_tsv_cell(&mut out, &text);
+        return out;
     }
-
-    let mut display_indices: Vec<usize> = state
-        .selection
-        .selected()
-        .iter()
-        .copied()
-        .filter(|&i| i < shared.display.len())
-        .collect();
-    display_indices.sort_unstable();
-
-    if display_indices.is_empty() {
-        if shared.cell_selection
-            && let Some((r, c)) = state.active_cell
-            && let Some(orig_idx) = shared.display.orig_index(r)
-            && let Some(col_res) = shared.columns.get(c)
-        {
-            let cell = shared
-                .rows
-                .with_row(orig_idx, |row| vec![vec![col_res.def.extract_text(row, orig_idx)]])
-                .unwrap_or_default();
-            return if cell.is_empty() {
-                String::new()
-            } else {
-                rune_headless::format_tsv(&cell)
-            };
-        }
-        return String::new();
-    }
-
-    let matrix: Vec<Vec<String>> = display_indices
-        .into_iter()
-        .filter_map(|d_idx| {
-            let orig_idx = shared.display.orig_index(d_idx)?;
-            shared.rows.with_row(orig_idx, |row| {
-                shared
-                    .columns
-                    .iter()
-                    .map(|col_res| col_res.def.extract_text(row, orig_idx))
-                    .collect()
-            })
-        })
-        .collect();
-
-    if matrix.is_empty() {
-        String::new()
-    } else {
-        rune_headless::format_tsv(&matrix)
-    }
+    String::new()
 }
 
 pub(super) fn perform_copy<T: 'static>(
@@ -164,7 +114,57 @@ pub(super) fn perform_copy<T: 'static>(
     if let Some(cb) = &shared.callbacks.on_copy {
         cb(sa, &tsv, tx);
     }
+    flash_copied_cells(shared, tx);
     Some(tsv)
+}
+
+/// Acknowledges a completed copy: every copied cell flashes once (AG Grid copy flash).
+pub(super) fn flash_copied_cells<T: 'static>(shared: &GridShared<T>, tx: &mut Tx) {
+    if let Some(st) = shared.store.get::<GridStoreState>(&shared.scope, &shared.key) {
+        st.copy_flash.borrow_mut().fire();
+        tx.instant();
+    }
+}
+
+/// Compact AG Grid-style status-bar icon action (ghost button with tooltip and focus chrome).
+fn footer_icon_button(
+    cx: &UiCtx,
+    key: String,
+    icon: &'static Icon,
+    label: String,
+    disabled: bool,
+    on_press: TxHandler,
+) -> El {
+    let theme = cx.theme();
+    let color = if disabled {
+        theme.color_text_disabled
+    } else {
+        theme.color_text_secondary
+    };
+    let mut btn = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .size(24.0, 24.0)
+        .center()
+        .shrink_by(0.0)
+        .radius(theme.border_radius_xs)
+        .child(AntIcon::new(icon).size(14.0).color(color).build(cx));
+    if disabled {
+        btn = btn.disabled(true).cursor(Cursor::NotAllowed);
+    } else {
+        btn = btn
+            .hover_fill(theme.color_bg_text_hover)
+            .press_fill(theme.color_bg_text_active)
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .keyboard_focus_only()
+            .press_on_return()
+            .focus_ring(3.0, 1.0, theme.primary.border)
+            .help(label)
+            .on_press(on_press);
+    }
+    btn
 }
 
 /// Builds the bottom selection status & clipboard/reset action bar.
@@ -182,7 +182,9 @@ pub(super) fn build_grid_footer<T: 'static>(
 ) -> El {
     let theme = cx.theme();
     let cell_count = if shared.cell_selection
-        && (state.cell_range.is_some() || state.selection.selected().len() <= 1)
+        && (state.range_count() > 0
+            || state.cell_range.is_some()
+            || state.selection.selected().len() <= 1)
     {
         selected_cell_count(state)
     } else {
@@ -212,44 +214,128 @@ pub(super) fn build_grid_footer<T: 'static>(
         .px(shared.cell_pad_x)
         .gap(theme.padding_xs)
         .items_center()
+        .clip_x()
         .fill(palette.footer_bg)
         .border_sides([1.0, 0.0, 0.0, 0.0], palette.border_color);
 
-    if summary_text.is_empty() {
-        bar = bar.child(el().grow(1.0).min_w(0.0));
-    } else {
+    if state.batch_editing {
+        let pending = super::batch::batch_pending_count(&state.batch_edits);
+        let pending_label = dl
+            .batch_pending_template
+            .replace("{count}", &pending.to_string());
+        bar = bar.child(
+            text(pending_label)
+                .key(format!("{}-batch-count", shared.key))
+                .font(theme.font_tabular(shared.font_size_sm))
+                .color(theme.warning.base)
+                .truncate(),
+        );
+        let sh_save = Rc::clone(shared);
+        bar = bar.child(
+            DesktopActionButton::new(dl.batch_commit.clone())
+                .key(format!("{}-batch-save", shared.key))
+                .size(ComponentSize::Small)
+                .disabled(pending == 0)
+                .on_press_handler(TxHandler::from_erased(move |sa, tx| {
+                    super::batch::commit_batch_store(
+                        &sh_save.store,
+                        &sh_save.scope,
+                        &sh_save.key,
+                        sh_save.selection_mode,
+                        sa,
+                        tx,
+                    );
+                    tx.focus(super::grid_focus_key(&sh_save.key), false);
+                }))
+                .build(cx),
+        );
+        let sh_cancel = Rc::clone(shared);
+        bar = bar.child(
+            DesktopActionButton::new(dl.batch_cancel.clone())
+                .key(format!("{}-batch-cancel", shared.key))
+                .size(ComponentSize::Small)
+                .on_press_handler(TxHandler::from_erased(move |_, tx| {
+                    sh_cancel.update(|st| {
+                        let _ = super::batch::reset_batch_state(st);
+                    });
+                    tx.focus(super::grid_focus_key(&sh_cancel.key), false);
+                    tx.instant();
+                }))
+                .build(cx),
+        );
+    }
+
+    let has_summary = !summary_text.is_empty();
+    if has_summary {
         bar = bar.child(
             text(summary_text)
                 .key(format!("{}-selection-summary", shared.key))
                 .font(theme.font_tabular(shared.font_size_sm))
                 .color(theme.color_text_secondary)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
+                .truncate(),
         );
     }
+
+    if let Some(agg) = super::status_bar::compute_selection_agg(shared, state) {
+        if has_summary {
+            bar = bar.child(
+                el()
+                    .key(format!("{}-footer-divider", shared.key))
+                    .w(1.0)
+                    .h(14.0)
+                    .shrink_by(0.0)
+                    .fill(palette.border_color),
+            );
+        }
+        bar = bar.child(super::status_bar::build_agg_strip(cx, theme, agg, dl));
+    }
+
+    bar = bar.child(el().grow(1.0).min_w(0.0));
+
+    let visible_rows = shared.display.data_row_count();
+    let row_count_text = super::status_bar::format_row_count(
+        visible_rows,
+        shared.rows.len(),
+        shared.is_infinite,
+        &dl.group_count_suffix,
+    );
+    bar = bar.child(
+        text(row_count_text)
+            .key(format!("{}-status-rows", shared.key))
+            .font(theme.font_tabular(shared.font_size_sm))
+            .color(theme.color_text_tertiary)
+            .truncate(),
+    );
+
+    let sh_btn = Rc::clone(shared);
+    bar = bar.child(footer_icon_button(
+        cx,
+        format!("{}-columns-btn", shared.key),
+        &APPSTORE,
+        dl.columns_panel_button.clone(),
+        false,
+        TxHandler::from_erased(move |_, tx| {
+            sh_btn.update(|st| st.column_panel_open = !st.column_panel_open);
+            tx.instant();
+        }),
+    ));
 
     if !state.column_widths.is_empty() {
         let reset_label = reset_label_override
             .unwrap_or(dl.reset_column_widths.as_str())
             .to_owned();
         let sh_reset = Rc::clone(shared);
-        bar = bar.child(
-            DesktopActionButton::new(reset_label)
-                .key(format!("{}-reset-widths-btn", shared.key))
-                .size(ComponentSize::Small)
-                .on_press_handler(TxHandler::from_erased(move |_, tx| {
-                    update_grid_state(
-                        &sh_reset.store,
-                        &sh_reset.scope,
-                        &sh_reset.key,
-                        sh_reset.selection_mode,
-                        |st| st.column_widths.clear(),
-                    );
-                    tx.instant();
-                }))
-                .build(cx),
-        );
+        bar = bar.child(footer_icon_button(
+            cx,
+            format!("{}-reset-widths-btn", shared.key),
+            &RELOAD,
+            reset_label,
+            false,
+            TxHandler::from_erased(move |_, tx| {
+                sh_reset.update(|st| st.column_widths.clear());
+                tx.instant();
+            }),
+        ));
     }
 
     if copy_enabled {
@@ -257,17 +343,16 @@ pub(super) fn build_grid_footer<T: 'static>(
             .unwrap_or(dl.copy_selection.as_str())
             .to_owned();
         let sh_copy = Rc::clone(shared);
-        bar = bar.child(
-            DesktopActionButton::new(copy_label)
-                .key(format!("{}-copy-btn", shared.key))
-                .size(ComponentSize::Small)
-                .icon(&COPY)
-                .disabled(!has_selection)
-                .on_press_handler(TxHandler::from_erased(move |sa, tx| {
-                    perform_copy(&sh_copy, sa, tx);
-                }))
-                .build(cx),
-        );
+        bar = bar.child(footer_icon_button(
+            cx,
+            format!("{}-copy-btn", shared.key),
+            &COPY,
+            copy_label,
+            !has_selection,
+            TxHandler::from_erased(move |sa, tx| {
+                perform_copy(&sh_copy, sa, tx);
+            }),
+        ));
     }
 
     bar
@@ -432,4 +517,3 @@ mod tests {
         }
     }
 }
-

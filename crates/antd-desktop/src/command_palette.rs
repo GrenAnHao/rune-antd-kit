@@ -317,7 +317,7 @@ impl CommandPalette {
             .child(text(nav_hint.to_owned()).font(theme.font_sm()).color(theme.color_text_tertiary));
 
         let vp_w = theme.viewport_width;
-        let vp_h = (vp_w * 0.75).max(480.0);
+        let vp_h = theme.viewport_height.max(360.0);
         let dialog_w = self.width.unwrap_or(560.0).min((vp_w - 32.0).max(280.0));
         let max_h = (vp_h - 96.0).max(240.0);
 

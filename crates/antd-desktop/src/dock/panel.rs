@@ -16,6 +16,10 @@ use antd_primitives::primitives::{IconSource, PartModifiers, Slot};
 use antd_primitives::store::WidgetStore;
 use antd_tokens::theme::AntTheme;
 
+use crate::dock::dnd::{
+    DockDndCtx, DockDropAction, TabReorderFn, attach_panel_drop_zone, decorate_dock_tab_dnd,
+    open_dock_dnd, push_dock_drag_overlay,
+};
 use crate::dock::layout::SplitAxis;
 use crate::locale::DesktopLocale;
 
@@ -63,6 +67,7 @@ pub enum DockPanelPart {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct DockPanelStoreState {
     closed_tabs: Vec<String>,
+    tab_order: Vec<String>,
     active_tab: String,
     maximized: bool,
     collapsed: bool,
@@ -84,6 +89,7 @@ pub struct DockPanel {
     default_collapsed: bool,
     collapsible: bool,
     maximizable: bool,
+    draggable_tabs: bool,
     collapse_body_inline: bool,
     collapse_axis: Option<SplitAxis>,
     header_extra: Option<Slot>,
@@ -95,8 +101,10 @@ pub struct DockPanel {
     empty_text: Option<String>,
     on_tab_change: Option<TabActionFn>,
     on_tab_close: Option<TabActionFn>,
+    on_tab_reorder: Option<TabReorderFn>,
     on_maximize_change: Option<BoolActionFn>,
     on_collapse_change: Option<BoolActionFn>,
+    shared_dnd: Option<DockDndCtx>,
     parts: PartModifiers<DockPanelPart>,
 }
 
@@ -114,6 +122,7 @@ impl DockPanel {
             default_collapsed: false,
             collapsible: false,
             maximizable: true,
+            draggable_tabs: false,
             collapse_body_inline: true,
             collapse_axis: None,
             header_extra: None,
@@ -125,8 +134,10 @@ impl DockPanel {
             empty_text: None,
             on_tab_change: None,
             on_tab_close: None,
+            on_tab_reorder: None,
             on_maximize_change: None,
             on_collapse_change: None,
+            shared_dnd: None,
             parts: PartModifiers::new(),
         }
     }
@@ -160,6 +171,16 @@ impl DockPanel {
 
     /// Shows or hides the header maximize/restore button (default `true`).
     pub fn maximizable(mut self, maximizable: bool) -> Self { self.maximizable = maximizable; self }
+
+    /// Enables drag-and-drop tab reordering inside this [`DockPanel`].
+    pub fn draggable_tabs(mut self, draggable: bool) -> Self { self.draggable_tabs = draggable; self }
+
+    /// Attaches a workspace-level shared DnD context for cross-panel docking.
+    pub(crate) fn with_shared_dnd(mut self, ctx: DockDndCtx) -> Self {
+        self.shared_dnd = Some(ctx);
+        self.draggable_tabs = true;
+        self
+    }
 
     /// Controls whether `collapsed == true` collapses the body inline (disabled by
     /// `SplitWorkspace` when the enclosing split collapses the entire pane axis).
@@ -206,6 +227,15 @@ impl DockPanel {
 
     /// State-erased variant of [`Self::on_tab_close`].
     pub fn on_tab_close_erased(mut self, f: TabActionFn) -> Self { self.on_tab_close = Some(f); self }
+
+    /// Callback invoked with the updated tab ID sequence after a standalone drag-and-drop reorder.
+    pub fn on_tab_reorder<S: 'static>(mut self, f: impl Fn(&mut S, &[String], &mut Tx) + 'static) -> Self {
+        self.on_tab_reorder = Some(Rc::new(move |s, ids, tx| f(s.downcast::<S>(), ids, tx)));
+        self
+    }
+
+    /// State-erased variant of [`Self::on_tab_reorder`].
+    pub fn on_tab_reorder_erased(mut self, f: TabReorderFn) -> Self { self.on_tab_reorder = Some(f); self }
 
     /// Callback invoked when the user clicks the maximize/restore button.
     pub fn on_maximize_change<S: 'static>(mut self, f: impl Fn(&mut S, bool, &mut Tx) + 'static) -> Self {
@@ -265,17 +295,32 @@ impl DockPanel {
 
         let mut st = store.get_or_insert_with(&scope, &store_key, || DockPanelStoreState {
             closed_tabs: Vec::new(),
+            tab_order: Vec::new(),
             active_tab: default_active,
             maximized: self.default_maximized,
             collapsed: self.default_collapsed,
         });
 
         let uncontrolled_close = self.on_tab_close.is_none();
-        let visible_tabs: Vec<&DockTab> = self
+        let mut visible_tabs: Vec<&DockTab> = self
             .tabs
             .iter()
             .filter(|t| !uncontrolled_close || !st.closed_tabs.iter().any(|c| c == &t.id))
             .collect();
+        if self.shared_dnd.is_none() && self.draggable_tabs && self.on_tab_reorder.is_none() && !st.tab_order.is_empty() {
+            let mut ordered = Vec::with_capacity(visible_tabs.len());
+            for id in &st.tab_order {
+                if let Some(t) = visible_tabs.iter().copied().find(|t| &t.id == id) {
+                    ordered.push(t);
+                }
+            }
+            for t in &visible_tabs {
+                if !ordered.iter().any(|o| o.id == t.id) {
+                    ordered.push(t);
+                }
+            }
+            visible_tabs = ordered;
+        }
 
         let is_maximized = self.maximized.unwrap_or(st.maximized);
         let is_collapsed = self.collapsed.unwrap_or(st.collapsed);
@@ -301,10 +346,39 @@ impl DockPanel {
         }
 
         let panel_key = format!("dock-panel-{}", self.id);
+        let dnd_ctx: Option<DockDndCtx> = if let Some(shared) = &self.shared_dnd {
+            Some(shared.clone())
+        } else if self.draggable_tabs && visible_tabs.len() > 1 {
+            let cur_ids: Vec<String> = visible_tabs.iter().map(|t| t.id.clone()).collect();
+            let st_o = store.clone();
+            let sc_o = scope.clone();
+            let sk_o = store_key.clone();
+            let controlled_order = self.on_tab_reorder.is_some();
+            let cb_o = self.on_tab_reorder.clone();
+            let dnd = open_dock_dnd(cx, format!("{store_key}/tab-dnd"), move |s, action, tx| {
+                if let DockDropAction::Reorder { from, to, .. } = action {
+                    let mut next = cur_ids.clone();
+                    antd_primitives::dnd::array_move(&mut next, from, to);
+                    if !controlled_order {
+                        st_o.update(&sc_o, &sk_o, DockPanelStoreState::default, |st| {
+                            st.tab_order = next.clone();
+                        });
+                    }
+                    if let Some(cb) = &cb_o {
+                        cb(s, &next, tx);
+                    }
+                }
+            });
+            push_dock_drag_overlay(cx, &dnd, format!("{panel_key}/tab-drag-overlay"));
+            Some(DockDndCtx { dnd, dock_id: self.id.clone(), cross_panel: false })
+        } else {
+            None
+        };
+
         let header_h = (theme.control_height + 4.0).max(26.0);
         let radius = if theme.compact { theme.border_radius_sm } else { theme.border_radius };
 
-        let tab_bar = self.build_tab_bar(cx, &panel_key, &store_key, &visible_tabs, &active_id, close_tip);
+        let tab_bar = self.build_tab_bar(cx, &panel_key, &store_key, &visible_tabs, &active_id, close_tip, dnd_ctx.as_ref());
         let actions = self.build_header_actions(
             cx, &panel_key, &store_key, is_maximized, is_collapsed, max_tip, restore_tip, collapse_tip, expand_tip,
         );
@@ -350,7 +424,7 @@ impl DockPanel {
         };
         let body = self.parts.apply_part(DockPanelPart::Body, body, theme);
 
-        let root = panel_col(panel_key)
+        let root = panel_col(panel_key.clone())
             .fill(theme.color_bg_container)
             .border(1.0, theme.color_border_secondary)
             .border_layout()
@@ -359,10 +433,16 @@ impl DockPanel {
             .child(header)
             .child(body);
         let root = if body_collapsed { root.h_fit() } else { root.h_full() };
+        let root = if let Some(ref dctx) = dnd_ctx {
+            attach_panel_drop_zone(root, &panel_key, dctx, theme)
+        } else {
+            root
+        };
         let root = self.parts.apply_part(DockPanelPart::Root, root, theme);
         self.parts.apply_root(root, theme)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_tab_bar(
         &self,
         cx: &UiCtx,
@@ -371,6 +451,7 @@ impl DockPanel {
         visible_tabs: &[&DockTab],
         active_id: &str,
         close_tip: &str,
+        dnd_ctx: Option<&DockDndCtx>,
     ) -> El {
         let theme = cx.theme();
         let tab_h = (theme.control_height + 2.0).max(24.0);
@@ -421,11 +502,19 @@ impl DockPanel {
             tab_btn = tab_btn.child(title_el);
 
             if !tab.disabled {
-                let (tid, st_handle, sc, sk, cb) = (
-                    tab.id.clone(), store.clone(), scope.clone(), store_key.to_owned(), self.on_tab_change.clone(),
+                let (tid, st_handle, sc, sk, cb, dnd_g) = (
+                    tab.id.clone(),
+                    store.clone(),
+                    scope.clone(),
+                    store_key.to_owned(),
+                    self.on_tab_change.clone(),
+                    dnd_ctx.map(|c| c.dnd.clone()),
                 );
                 tab_btn = tab_btn.cursor(Cursor::Pointer).press_on_return().on_press(TxHandler::from_erased(
                     move |mut s, tx| {
+                        if dnd_g.as_ref().is_some_and(|d| d.is_dragging()) {
+                            return;
+                        }
                         tx.instant();
                         if !controlled_active {
                             st_handle.update(&sc, &sk, DockPanelStoreState::default, |st| st.active_tab = tid.clone());
@@ -451,6 +540,13 @@ impl DockPanel {
             }
             if is_active {
                 pill = pill.border_sides([0.0, 0.0, 2.0, 0.0], theme.primary.base).border_layout();
+            }
+            let mut drop_bar = None;
+            if let Some(dctx) = dnd_ctx {
+                let tab_lbl = tab.title.search_text().unwrap_or(tab.id.as_str());
+                (tab_btn, pill, drop_bar) = decorate_dock_tab_dnd(
+                    tab_btn, pill, panel_key, &tab.id, tab_lbl, idx, tab.disabled, dctx, theme,
+                );
             }
             pill = pill.child(tab_btn);
 
@@ -482,6 +578,9 @@ impl DockPanel {
                     }),
                 );
                 pill = pill.child(close_btn);
+            }
+            if let Some(bar) = drop_bar {
+                pill = pill.child(bar);
             }
 
             pill = self.parts.apply_part(DockPanelPart::Tab, pill, theme);

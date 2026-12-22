@@ -8,6 +8,11 @@ description = "Native desktop productivity widgets (TitleBar/WindowFrame, Contex
 [features]
 default = []
 testing = ["antd-primitives/testing"]
+frame-profile = ["rune/frame-profile"]
+
+[[example]]
+name = "data_grid_perf"
+required-features = ["frame-profile"]
 
 [dependencies]
 antd-primitives.workspace = true

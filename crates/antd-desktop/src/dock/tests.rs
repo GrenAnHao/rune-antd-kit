@@ -183,6 +183,8 @@ fn double_click_sash_resets_ratios_to_default_and_escape_cancels_drag() {
     );
     h.enable_key_warnings();
     h.assert_no_duplicate_keys();
+    // Rune 2f12e32 queues frame-0 `on_layout` reports for frame-1 delivery.
+    let _ = h.step(1.0 / 60.0);
     assert!(!h.animating());
     assert!(h.next_wake().is_none());
 
@@ -260,6 +262,8 @@ fn tab_switch_close_maximize_json_roundtrip_and_locale_zero_fps_idle() {
     );
     h.enable_key_warnings();
     h.assert_no_duplicate_keys();
+    // Rune 2f12e32 queues frame-0 `on_layout` reports for frame-1 delivery.
+    let _ = h.step(1.0 / 60.0);
     assert!(!h.animating());
     assert!(h.next_wake().is_none());
 

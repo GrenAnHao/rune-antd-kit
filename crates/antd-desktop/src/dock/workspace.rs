@@ -14,11 +14,13 @@ use rune::{
 };
 
 use antd_primitives::context::UiCtx;
+use antd_primitives::dnd::DndHandle;
 use antd_primitives::icons::{AntIcon, DOWN, LEFT, RIGHT, UP};
 use antd_primitives::primitives::{DragSession, PartModifiers, Slot};
 use antd_primitives::store::WidgetStore;
 use antd_tokens::theme::{AntTheme, DensityProfile};
 
+use crate::dock::dnd::{DockDndCtx, DockDropAction, open_dock_dnd, push_dock_drag_overlay};
 use crate::dock::layout::{
     DockTabState, SashDragStep, SplitAxis, WorkspaceNode, apply_sash_drag_step,
     effective_split_ratios,
@@ -195,6 +197,7 @@ pub struct SplitWorkspace {
     render_tab: Option<DynamicTabRenderer>,
     sash_size: Option<f32>,
     fallback_span: f32,
+    draggable_tabs: bool,
     close_tooltip: Option<String>,
     maximize_tooltip: Option<String>,
     restore_tooltip: Option<String>,
@@ -219,6 +222,7 @@ impl SplitWorkspace {
             render_tab: None,
             sash_size: None,
             fallback_span: 800.0,
+            draggable_tabs: false,
             close_tooltip: None,
             maximize_tooltip: None,
             restore_tooltip: None,
@@ -297,6 +301,12 @@ impl SplitWorkspace {
         self
     }
 
+    /// Enables intra-panel tab reordering and cross-panel tab drag-and-drop docking.
+    pub fn draggable_tabs(mut self, draggable: bool) -> Self {
+        self.draggable_tabs = draggable;
+        self
+    }
+
     /// Overrides the localized sash reset tooltip (`DesktopLocale::dock_workspace.reset_split`).
     pub fn reset_split_tooltip(mut self, tip: impl Into<String>) -> Self { self.reset_split_tooltip = Some(tip.into()); self }
 
@@ -360,14 +370,31 @@ impl SplitWorkspace {
             self.default_layout.clone()
         });
         let target = layout.find_maximized_dock().unwrap_or(&layout);
-        let body = self.build_node(cx, target, None, false, None, &env);
+        let shared_dnd = self.draggable_tabs.then(|| {
+            let env_d = env.clone();
+            let dnd = open_dock_dnd(cx, format!("ws:{}:tab-dnd", self.key), move |s, action, tx| {
+                env_d.commit(s, tx, |tree| match action {
+                    DockDropAction::Reorder { dock_id, from, to } => tree.reorder_tab(&dock_id, from, to),
+                    DockDropAction::MoveAcross { src_dock_id, tab_id, dst_dock_id, insert_index } => {
+                        tree.move_tab(&src_dock_id, &tab_id, &dst_dock_id, insert_index)
+                    }
+                });
+            });
+            push_dock_drag_overlay(cx, &dnd, format!("ws-{}/tab-drag-overlay", self.key));
+            dnd
+        });
+        let body = self.build_node(cx, target, None, false, None, &env, shared_dnd.as_ref());
 
-        let root = instant_clip(col(), format!("ws-{}", self.key))
+        let mut root = instant_clip(col(), format!("ws-{}", self.key))
             .w_full().h_full().fill(theme.color_bg_layout).child(body);
+        if let Some(ref dnd) = shared_dnd {
+            root = dnd.attach_container(root);
+        }
         let root = self.parts.apply_part(SplitWorkspacePart::Root, root, theme);
         self.parts.apply_root(root, theme)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_node(
         &self,
         cx: &UiCtx,
@@ -376,14 +403,15 @@ impl SplitWorkspace {
         collapsible_in_parent: bool,
         collapsed_in_parent: Option<bool>,
         env: &ActionEnv,
+        shared_dnd: Option<&DndHandle>,
     ) -> El {
         match node {
             WorkspaceNode::Dock { id, tabs, active_tab, maximized } => {
-                self.build_dock_pane(cx, id, tabs, active_tab, *maximized, parent_split, collapsible_in_parent, collapsed_in_parent, env)
+                self.build_dock_pane(cx, id, tabs, active_tab, *maximized, parent_split, collapsible_in_parent, collapsed_in_parent, env, shared_dnd)
             }
             WorkspaceNode::Split { id, axis, ratios, min_sizes, collapsible, collapsed, children, .. } => {
                 let _ = min_sizes;
-                self.build_split_node(cx, id, *axis, ratios, collapsible, collapsed, children, env)
+                self.build_split_node(cx, id, *axis, ratios, collapsible, collapsed, children, env, shared_dnd)
             }
         }
     }
@@ -400,6 +428,7 @@ impl SplitWorkspace {
         collapsible_in_parent: bool,
         collapsed_in_parent: Option<bool>,
         env: &ActionEnv,
+        shared_dnd: Option<&DndHandle>,
     ) -> El {
         let dock_tabs: Vec<DockTab> = tabs.iter().map(|st| self.resolve_dock_tab(dock_id, st)).collect();
         let mut panel = DockPanel::new(format!("{}/{}", self.key, dock_id))
@@ -407,6 +436,13 @@ impl SplitWorkspace {
             .active_tab(active_tab.to_owned())
             .maximized(maximized)
             .collapse_body_inline(false);
+        if let Some(dnd) = shared_dnd {
+            panel = panel.with_shared_dnd(DockDndCtx {
+                dnd: dnd.clone(),
+                dock_id: dock_id.to_owned(),
+                cross_panel: true,
+            });
+        }
 
         if let Some(tip) = &self.close_tooltip { panel = panel.close_tooltip(tip.clone()); }
         if let Some(tip) = &self.maximize_tooltip { panel = panel.maximize_tooltip(tip.clone()); }
@@ -464,6 +500,7 @@ impl SplitWorkspace {
         collapsed: &[bool],
         children: &[WorkspaceNode],
         env: &ActionEnv,
+        shared_dnd: Option<&DndHandle>,
     ) -> El {
         let theme = cx.theme();
         let eff = effective_split_ratios(ratios, collapsed);
@@ -482,7 +519,12 @@ impl SplitWorkspace {
                 let (m_store, m_scope, m_key) = (env.store.clone(), env.scope.clone(), metrics_key.clone());
                 move |_, rect, tx| {
                     let span = if axis.is_horizontal() { rect[2] } else { rect[3] };
-                    m_store.set(&m_scope, &m_key, SplitMetrics { available_px: (span - total_sash_px).max(1.0) });
+                    let next = (span - total_sash_px).max(1.0);
+                    let prev = m_store
+                        .read_with::<SplitMetrics, _>(&m_scope, &m_key, |m| m.available_px);
+                    if prev.is_none_or(|p| (p - next).abs() > 0.25) {
+                        m_store.set(&m_scope, &m_key, SplitMetrics { available_px: next });
+                    }
                     tx.live_only();
                 }
             }));
@@ -497,7 +539,7 @@ impl SplitWorkspace {
             let is_col = collapsed.get(i).copied().unwrap_or(false);
             let is_collapsible = collapsible.get(i).copied().unwrap_or(false);
             let ratio = eff.get(i).copied().unwrap_or(0.0);
-            let child_el = self.build_node(cx, child, Some((split_id, i, axis)), is_collapsible, Some(is_col), env);
+            let child_el = self.build_node(cx, child, Some((split_id, i, axis)), is_collapsible, Some(is_col), env, shared_dnd);
 
             let inner = instant_clip(col(), format!("{split_key}/pane-inner/{i}")).w_full().h_full().child(child_el);
             let pane = instant_clip(col(), format!("{split_key}/pane/{i}")).child(inner);
@@ -624,6 +666,7 @@ fn build_sash_toggle_btn(
     el().key(format!("{split_key}/sash/{sash_index}/toggle-{pane_index}"))
         .pin(top, right, bottom, left).size(w, h).center()
         .fill(fill).border(1.0, border_c).border_layout().radius(theme.border_radius_xs)
+        .frame_motion(Anim::INSTANT).transition(Transition::none())
         .hover_group_pointer().hover_fill(theme.primary.bg_hover).press_fill(theme.primary.bg)
         .cursor(Cursor::Pointer).focusable(true).keyboard_focus_only().press_on_return()
         .focus_ring(2.0, 0.0, theme.primary.border)

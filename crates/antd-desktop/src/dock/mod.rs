@@ -36,12 +36,14 @@
 //!     .build(&cx);
 //! ```
 
+pub mod dnd;
 pub mod layout;
 pub mod panel;
 pub mod workspace;
 #[cfg(test)]
 mod tests;
 
+pub use dnd::TabReorderFn;
 pub use layout::{
     DockTabState, SashDragStep, SplitAxis, WorkspaceNode, apply_sash_drag_step,
     effective_split_ratios, normalize_ratios, snap_threshold,

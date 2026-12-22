@@ -1,617 +1,822 @@
-//! Virtualized grid data source (`GridRows`), display mapping, `El::virtual_rows_erased` body,
-//! sticky pinned columns, `SelectionModel` keyboard/pointer handling, and cell overlay portals.
+//! Virtualized grid body: `El::virtual_rows_erased_key_with`, optional variable row heights for
+//! Master/Detail panels, pinned top/bottom summary rows inside the same `scroll_xy` viewport,
+//! horizontal column virtualization with hysteresis band, dual-axis `OverlayScrollBar`,
+//! viewport-height pinned-column edge shadows, fixed-topology loading overlay, and keyboard nav.
 
-use std::borrow::Cow;
-use std::cell::RefCell;
-use std::cmp::Ordering;
-use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::cell::{Cell, RefCell};
+use std::f32::consts::{FRAC_PI_2, PI};
 use std::rc::Rc;
 
-use rune::{
-    Align, Color, Cursor, El, GrowthSpec, Key, KeyHandler, ScrollPos, ScrollSpec, Shadow,
-    StateAccess, StateRef, TextStyle, Tx, TxHandler, col, el, row, text,
-};
+use rune::{Color, El, GrowthSpec, Live, ScrollPos, ScrollSpec, Spring, StateRef, TextStyle, Tx, col, el, row, text};
 
 use antd_primitives::context::UiCtx;
-use antd_primitives::icons::{AntIcon, INBOX};
 use antd_primitives::overlay::OverlayCollector;
-use antd_primitives::primitives::{SelectionKeyOutcome, SelectionMode};
-use antd_primitives::store::WidgetStore;
-use antd_primitives::theme_ext::AntThemeExt;
-use antd_tokens::theme::AntTheme;
+use antd_primitives::primitives::overlay_scrollbar::{
+    OverlayScrollBarInsets, OverlayScrollBarStyle, ScrollBarConfig, ScrollBarVisibility,
+    build_scrollbar_track, get_or_init_handles,
+};
 
 use crate::locale::DataGridLocale;
 
-use super::clipboard;
+use super::cell_render::build_virtual_row;
+use super::column::ColumnWindow;
+use super::empty_view::build_empty_view;
+use super::row_model::DisplayRowRef;
 use super::{
-    GridAlign, GridColumn, GridPalette, GridShared, GridSortState, GridStoreState, ResolvedColumn,
-    grid_focus_key, grid_row_element_key, grid_viewport_key, is_select_all_shortcut,
-    normalized_cell_range, selected_indices_after_sync, update_grid_state,
+    DataGridPart, GridAlign, GridPalette, GridPinnedRow, GridShared, GridStoreState,
+    ResolvedColumn, grid_viewport_key,
 };
 
-/// Row identity function type returning a stable key for display index `usize`.
-pub type GridRowKeyFn = Rc<dyn Fn(usize) -> String>;
-
-/// Result emitted when row or cell selection changes inside [`VirtualDataGrid`](super::VirtualDataGrid).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GridSelectionUpdate {
-    pub selected_indices: Vec<usize>,
-    pub active_cell: Option<(usize, usize)>,
+/// Precomputed font styles reused across every virtual row and cell built in a pass.
+pub(super) struct RowFonts {
+    pub base: TextStyle,
+    pub base_bold: TextStyle,
+    pub tabular: TextStyle,
+    pub tabular_bold: TextStyle,
+    pub tabular_sm: TextStyle,
 }
 
-/// Zero-copy or lazy backing data source for [`VirtualDataGrid`](super::VirtualDataGrid).
-pub enum GridRows<T: 'static> {
-    Vec(Rc<Vec<T>>),
-    Slice(Rc<[T]>),
-    Lazy { len: usize, get: Rc<dyn Fn(usize) -> T> },
-}
-
-impl<T: 'static> Clone for GridRows<T> {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Vec(v) => Self::Vec(Rc::clone(v)),
-            Self::Slice(s) => Self::Slice(Rc::clone(s)),
-            Self::Lazy { len, get } => Self::Lazy { len: *len, get: Rc::clone(get) },
+impl RowFonts {
+    fn from_theme(theme: &antd_tokens::theme::AntTheme, font_size: f32, font_size_sm: f32) -> Self {
+        let base = theme.font_base();
+        let mut base_bold = base.clone();
+        base_bold.weight = 600.0;
+        let tabular = theme.font_tabular(font_size);
+        let mut tabular_bold = tabular.clone();
+        tabular_bold.weight = 600.0;
+        let tabular_sm = theme.font_tabular(font_size_sm);
+        Self {
+            base,
+            base_bold,
+            tabular,
+            tabular_bold,
+            tabular_sm,
         }
     }
 }
 
-impl<T: 'static> From<Rc<Vec<T>>> for GridRows<T> { fn from(v: Rc<Vec<T>>) -> Self { Self::Vec(v) } }
-impl<T: 'static> From<Rc<[T]>> for GridRows<T> { fn from(s: Rc<[T]>) -> Self { Self::Slice(s) } }
-impl<T: 'static> From<Vec<T>> for GridRows<T> { fn from(v: Vec<T>) -> Self { Self::Vec(Rc::new(v)) } }
-impl<T: Clone + 'static> From<&[T]> for GridRows<T> { fn from(s: &[T]) -> Self { Self::Slice(Rc::from(s.to_vec())) } }
+struct GroupLabelTrack {
+    live: Live<[f32; 2]>,
+    last: Cell<[f32; 2]>,
+    cell_x0: Cell<f32>,
+    cell_w: Cell<f32>,
+    label_w: Rc<Cell<f32>>,
+    align: Cell<GridAlign>,
+}
 
-impl<T: 'static> GridRows<T> {
-    /// Creates a lazily computed virtual row provider for very large datasets.
-    pub fn lazy(len: usize, get: impl Fn(usize) -> T + 'static) -> Self {
-        Self::Lazy { len, get: Rc::new(get) }
+fn compute_group_label_offset(
+    scroll_x: f32,
+    cell_x0: f32,
+    cell_w: f32,
+    label_w: f32,
+    align: GridAlign,
+) -> [f32; 2] {
+    const PAD: f32 = 8.0;
+    if label_w <= 0.0 || cell_w - 2.0 * PAD <= label_w {
+        return [0.0, 0.0];
+    }
+    let nat_x = match align {
+        GridAlign::Left => PAD,
+        GridAlign::Center => ((cell_w - label_w) * 0.5).max(PAD),
+        GridAlign::Right => (cell_w - PAD - label_w).max(PAD),
+    };
+    let min_x = (scroll_x - cell_x0 + PAD).max(PAD);
+    let max_x = (cell_w - PAD - label_w).max(PAD);
+    let target_x = nat_x.max(min_x).min(max_x);
+    let dx = target_x - nat_x;
+    if dx.abs() < 0.01 { [0.0, 0.0] } else { [dx, 0.0] }
+}
+
+/// Persistent `WidgetStore`-backed `Live` handles syncing viewport edge shadows and the
+/// horizontally scrolled center strips of headers, floating filters, and pinned summary rows
+/// without nesting `sticky_left`/`sticky_right` inside `sticky_top`/`sticky_bottom`.
+pub(crate) struct GridScrollSyncHandles {
+    pub top_shadow: Live<f32>,
+    last_top_shadow: Cell<f32>,
+    pub left_shadow: Live<f32>,
+    last_left_shadow: Cell<f32>,
+    pub right_shadow: Live<f32>,
+    last_right_shadow: Cell<f32>,
+    scroll_x: Cell<f32>,
+    center_w: Cell<f32>,
+    active_strips: Cell<usize>,
+    strips: RefCell<Vec<(Live<[f32; 4]>, Cell<[f32; 4]>, f32)>>,
+    active_group_labels: Cell<usize>,
+    group_labels: RefCell<Vec<GroupLabelTrack>>,
+}
+
+#[derive(Clone)]
+struct GridScrollSyncStore(Rc<GridScrollSyncHandles>);
+
+impl Default for GridScrollSyncStore {
+    fn default() -> Self {
+        Self(Rc::new(GridScrollSyncHandles {
+            top_shadow: Live::new(0.0_f32),
+            last_top_shadow: Cell::new(0.0_f32),
+            left_shadow: Live::new(0.0_f32),
+            last_left_shadow: Cell::new(0.0_f32),
+            right_shadow: Live::new(1.0_f32),
+            last_right_shadow: Cell::new(1.0_f32),
+            scroll_x: Cell::new(0.0_f32),
+            center_w: Cell::new(0.0_f32),
+            active_strips: Cell::new(0),
+            strips: RefCell::new(Vec::new()),
+            active_group_labels: Cell::new(0),
+            group_labels: RefCell::new(Vec::new()),
+        }))
+    }
+}
+
+pub(crate) fn get_or_init_sync(
+    store: &antd_primitives::store::WidgetStore,
+    scope: &str,
+    sync_key: &str,
+) -> Rc<GridScrollSyncHandles> {
+    store
+        .get_or_insert_with::<GridScrollSyncStore>(scope, sync_key, GridScrollSyncStore::default)
+        .0
+}
+
+impl GridScrollSyncHandles {
+    pub(crate) fn begin_frame(&self, center_w: f32) {
+        self.center_w.set(center_w);
+        self.active_strips.set(0);
+        self.active_group_labels.set(0);
     }
 
-    /// Total row count before filtering.
-    pub fn len(&self) -> usize {
-        match self {
-            Self::Vec(v) => v.len(),
-            Self::Slice(s) => s.len(),
-            Self::Lazy { len, .. } => *len,
+    pub(crate) fn next_group_label(
+        &self,
+        cell_x0: f32,
+        cell_w: f32,
+        align: GridAlign,
+    ) -> (Live<[f32; 2]>, Rc<Cell<f32>>) {
+        let slot = self.active_group_labels.get();
+        self.active_group_labels.set(slot + 1);
+        let sx = self.scroll_x.get();
+        let mut labels = self.group_labels.borrow_mut();
+        if slot >= labels.len() {
+            let label_w = Rc::new(Cell::new(0.0_f32));
+            let want = [0.0, 0.0];
+            let live = Live::new(want);
+            labels.push(GroupLabelTrack {
+                live: live.clone(),
+                last: Cell::new(want),
+                cell_x0: Cell::new(cell_x0),
+                cell_w: Cell::new(cell_w),
+                label_w: Rc::clone(&label_w),
+                align: Cell::new(align),
+            });
+            return (live, label_w);
         }
-    }
-
-    /// Returns `true` when `self.len() == 0`.
-    pub fn is_empty(&self) -> bool { self.len() == 0 }
-
-    /// Invokes `f` with a reference to row `index` without cloning backing storage when possible.
-    pub fn with_row<R>(&self, index: usize, f: impl FnOnce(&T) -> R) -> Option<R> {
-        match self {
-            Self::Vec(v) => v.get(index).map(f),
-            Self::Slice(s) => s.get(index).map(f),
-            Self::Lazy { len, get } => (index < *len).then(|| f(&get(index))),
+        let t = &labels[slot];
+        t.cell_x0.set(cell_x0);
+        t.cell_w.set(cell_w);
+        t.align.set(align);
+        let want = compute_group_label_offset(sx, cell_x0, cell_w, t.label_w.get(), align);
+        if t.last.get() != want {
+            t.last.set(want);
+            t.live.snap(want);
         }
+        (t.live.clone(), Rc::clone(&t.label_w))
     }
 
-    pub(in crate::data_grid) fn identity_hash(&self, explicit_version: Option<u64>) -> u64 {
-        let mut h = DefaultHasher::new();
-        self.len().hash(&mut h);
-        if let Some(v) = explicit_version {
-            1u8.hash(&mut h);
-            v.hash(&mut h);
-        } else {
-            0u8.hash(&mut h);
-            match self {
-                Self::Vec(v) => (Rc::as_ptr(v) as usize).hash(&mut h),
-                Self::Slice(s) => (Rc::as_ptr(s) as *const () as usize).hash(&mut h),
-                Self::Lazy { get, .. } => (Rc::as_ptr(get) as *const () as usize).hash(&mut h),
+    pub(crate) fn next_strip(&self, center_w: f32, row_h: f32) -> Live<[f32; 4]> {
+        let slot = self.active_strips.get();
+        self.active_strips.set(slot + 1);
+        let sx = self.scroll_x.get();
+        let want = [-sx, 0.0, center_w, row_h];
+        let mut strips = self.strips.borrow_mut();
+        if slot >= strips.len() {
+            strips.push((Live::new(want), Cell::new(want), row_h));
+            return strips[slot].0.clone();
+        }
+        let (ref live, ref last, ref mut h_slot) = strips[slot];
+        *h_slot = row_h;
+        if last.get() != want {
+            last.set(want);
+            live.snap(want);
+        }
+        live.clone()
+    }
+
+    fn sync_pos(&self, pos: ScrollPos, has_left: bool, has_right: bool) {
+        let want_top = if pos.offset[1] > 0.5 { 1.0 } else { 0.0 };
+        if self.last_top_shadow.get() != want_top {
+            self.last_top_shadow.set(want_top);
+            self.top_shadow.snap(want_top);
+        }
+        if has_left {
+            let want_left = if pos.offset[0] > 0.5 { 1.0 } else { 0.0 };
+            if self.last_left_shadow.get() != want_left {
+                self.last_left_shadow.set(want_left);
+                self.left_shadow.snap(want_left);
             }
         }
-        h.finish()
+        if has_right {
+            let want_right = if pos.max[0] > 0.5 && pos.offset[0] < pos.max[0] - 0.5 {
+                1.0
+            } else {
+                0.0
+            };
+            if self.last_right_shadow.get() != want_right {
+                self.last_right_shadow.set(want_right);
+                self.right_shadow.snap(want_right);
+            }
+        }
+        let sx = pos.offset[0].max(0.0);
+        if (sx - self.scroll_x.get()).abs() > 0.01 {
+            self.scroll_x.set(sx);
+            let cw = self.center_w.get();
+            let count = self.active_strips.get();
+            let strips = self.strips.borrow();
+            for (live, last, row_h) in strips.iter().take(count) {
+                let want = [-sx, 0.0, cw, *row_h];
+                if last.get() != want {
+                    last.set(want);
+                    live.snap(want);
+                }
+            }
+            let l_count = self.active_group_labels.get();
+            let labels = self.group_labels.borrow();
+            for t in labels.iter().take(l_count) {
+                let want = compute_group_label_offset(
+                    sx,
+                    t.cell_x0.get(),
+                    t.cell_w.get(),
+                    t.label_w.get(),
+                    t.align.get(),
+                );
+                if t.last.get() != want {
+                    t.last.set(want);
+                    t.live.snap(want);
+                }
+            }
+        }
     }
 }
 
-#[derive(Clone, Debug)]
-pub(in crate::data_grid) enum DisplayMap {
-    Identity(usize),
-    Mapped(Rc<Vec<usize>>),
-}
-
-impl DisplayMap {
-    pub(in crate::data_grid) fn len(&self) -> usize {
-        match self { Self::Identity(n) => *n, Self::Mapped(v) => v.len() }
-    }
-    pub(in crate::data_grid) fn is_empty(&self) -> bool { self.len() == 0 }
-    pub(in crate::data_grid) fn orig_index(&self, display_idx: usize) -> Option<usize> {
-        match self { Self::Identity(n) => (display_idx < *n).then_some(display_idx), Self::Mapped(v) => v.get(display_idx).copied() }
-    }
-}
-
-pub(in crate::data_grid) fn compute_order_hash(
-    rows_hash: u64,
-    sort: Option<&GridSortState>,
-    filters: &HashMap<String, Vec<String>>,
-) -> u64 {
-    let mut h = DefaultHasher::new();
-    rows_hash.hash(&mut h);
-    sort.hash(&mut h);
-    let mut keys: Vec<&String> = filters.iter().filter(|(_, v)| !v.is_empty()).map(|(k, _)| k).collect();
-    keys.sort();
-    for k in keys {
-        k.hash(&mut h);
-        filters[k].hash(&mut h);
-    }
-    h.finish()
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(in crate::data_grid) fn resolve_display_map<T: 'static>(
-    store: &WidgetStore,
-    scope: &str,
-    grid_key: &str,
-    order_hash: u64,
-    rows: &GridRows<T>,
-    columns: &[GridColumn<T>],
-    sort: Option<&GridSortState>,
-    filters: &HashMap<String, Vec<String>>,
-    cached: Option<&(u64, Rc<Vec<usize>>)>,
-) -> DisplayMap {
-    let active_filters: Vec<(&GridColumn<T>, &Vec<String>)> = columns
-        .iter()
-        .filter_map(|c| filters.get(&c.id).filter(|v| !v.is_empty()).map(|vals| (c, vals)))
-        .collect();
-    let active_sorter = sort.and_then(|s| {
-        columns.iter().find(|c| c.id == s.column_id).and_then(|c| c.sorter.as_ref().map(|cmp| (s.order, cmp)))
-    });
-    if active_filters.is_empty() && active_sorter.is_none() {
-        return DisplayMap::Identity(rows.len());
-    }
-    if let Some((prev_hash, prev_vec)) = cached
-        && *prev_hash == order_hash
-    {
-        return DisplayMap::Mapped(Rc::clone(prev_vec));
-    }
-
-    let mut indices: Vec<usize> = if active_filters.is_empty() {
-        (0..rows.len()).collect()
+/// Clips and horizontally tracks a header, floating-filter, or pinned-summary center group
+/// against the body viewport's `scroll_x` via a zero-commit `Live<[f32; 4]>`.
+pub(crate) fn wrap_center_strip(
+    allow_h: bool,
+    sync: &GridScrollSyncHandles,
+    center_w: f32,
+    row_h: f32,
+    center_group: El,
+    clip_key: String,
+) -> El {
+    let inner = if allow_h {
+        let strip_live = sync.next_strip(center_w, row_h);
+        center_group
+            .w(center_w)
+            .absolute(0.0, 0.0)
+            .live_rect(strip_live.smooth(Spring::NONE))
     } else {
-        (0..rows.len())
-            .filter(|&i| {
-                rows.with_row(i, |row| {
-                    active_filters.iter().all(|(col, selected)| {
-                        if let Some(pred) = &col.on_filter {
-                            selected.iter().any(|val| pred(row, val))
-                        } else {
-                            let txt = col.extract_text(row, i);
-                            selected.iter().any(|val| txt == *val)
-                        }
-                    })
-                })
-                .unwrap_or(false)
-            })
-            .collect()
+        center_group
     };
-
-    if let Some((dir, cmp)) = active_sorter {
-        indices.sort_by(|&a, &b| {
-            let ord = rows.with_row(a, |ra| rows.with_row(b, |rb| cmp(ra, rb))).flatten().unwrap_or(Ordering::Equal);
-            dir.apply(ord)
-        });
-    }
-
-    let rc = Rc::new(indices);
-    store.update(scope, grid_key, || GridStoreState::new(SelectionMode::Multiple), |st| {
-        st.cached_order = Some((order_hash, Rc::clone(&rc)));
-    });
-    DisplayMap::Mapped(rc)
+    el().key(clip_key)
+        .grow(1.0)
+        .min_w(0.0)
+        .h(row_h)
+        .clip_x()
+        .child(inner)
 }
 
-pub(in crate::data_grid) fn total_columns_width<T: 'static>(shared: &GridShared<T>) -> f32 {
-    shared.columns.iter().map(|c| c.width).sum::<f32>().max(120.0)
-}
-
+/// Builds the main scrollable body with externally pinned header/summary rows (avoiding nested
+/// sticky scopes so Rune preserves `SpatialNode` pure-scroll), loading overlay, and scrollbars.
 #[allow(clippy::too_many_arguments)]
-pub(in crate::data_grid) fn build_virtual_body<T: 'static>(
+pub(crate) fn build_virtual_body<T: 'static>(
     cx: &UiCtx,
     shared: &Rc<GridShared<T>>,
-    _state: &GridStoreState,
+    state: &GridStoreState,
     palette: &GridPalette,
-    header_el: Option<El>,
-    empty_text_override: Option<&str>,
+    header_stack: El,
+    sync: &Rc<GridScrollSyncHandles>,
     dl: &DataGridLocale,
-    order_hash: u64,
 ) -> El {
-    let total_cols_w = total_columns_width(shared);
-    let scroll_sh = Rc::clone(shared);
+    let theme = cx.theme();
+    let total_cols_w = shared
+        .resolved_total_width
+        .max(state.col_window.viewport_w)
+        .max(120.0);
+    let center_w = (shared.resolved_total_width - shared.left_pinned_width - shared.right_pinned_width).max(0.0);
+    let has_active_filters = !state.filters.values().all(|v| v.is_empty())
+        || !state.floating_filters.values().all(|v| v.trim().is_empty())
+        || state.multi_filters.values().any(|g| !g.conditions.is_empty())
+        || !state.advanced_filter.trim().is_empty()
+        || !state.quick_filter.trim().is_empty();
+    let vp_key = grid_viewport_key(&shared.key);
+
+    let style = OverlayScrollBarStyle::desktop_grid(theme);
+    let sb_vis = shared.scroll_bar_visibility;
+    let allow_h = shared.allow_h;
+    let has_left_shadow = allow_h && shared.left_pinned_width > 0.0;
+    let has_right_shadow = allow_h && shared.right_pinned_width > 0.0;
+    let handles = if sb_vis != ScrollBarVisibility::Never {
+        let h = get_or_init_handles(&shared.store, &shared.scope, &format!("{}/sb", shared.key));
+        h.configure(ScrollBarConfig {
+            visibility: sb_vis,
+            allow_v: true,
+            allow_h,
+            split_axes: false,
+            gutter_h: false,
+            insets: OverlayScrollBarInsets {
+                top: 0.0,
+                bottom: 0.0,
+                left: shared.left_pinned_width,
+                right: shared.right_pinned_width,
+            },
+            style,
+        });
+        Some(h)
+    } else {
+        None
+    };
+
+    let col_window = Rc::new(RefCell::new(ColumnWindow {
+        anchor_x: shared.col_window_anchor_x,
+        live_x: Rc::new(Cell::new(shared.col_window_anchor_x)),
+        viewport_w: state.col_window.viewport_w.max(1.0),
+        pinned_col: shared.pinned_active_column.clone(),
+    }));
+
     let mut viewport = col()
-        .key(grid_viewport_key(&shared.key))
+        .key(vp_key.clone())
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .w_full()
-        .scroll(ScrollSpec { stick_bottom: false })
-        .scroll_xy()
-        .on_scroll_offset(move |pos: ScrollPos| {
-            let prev = scroll_sh.store.get::<GridStoreState>(&scroll_sh.scope, &scroll_sh.key)
-                .map_or([0.0, 0.0], |st| st.scroll_xy);
-            if (prev[0] - pos.offset[0]).abs() > 0.5 || (prev[1] - pos.offset[1]).abs() > 0.5 {
-                scroll_sh.store.update(
-                    &scroll_sh.scope, &scroll_sh.key,
-                    || GridStoreState::new(scroll_sh.selection_mode),
-                    |st| st.scroll_xy = pos.offset,
-                );
+        .scroll(ScrollSpec { stick_bottom: false });
+    if allow_h {
+        viewport = viewport.scroll_xy();
+    } else {
+        viewport = viewport.clip_x();
+    }
+
+    let sb_sync = handles.clone();
+    let cw_scroll = Rc::clone(&col_window);
+    let sync_cb = Rc::clone(sync);
+    viewport = viewport.chain_scroll_offset(move |pos| {
+        if let Some(ref sb) = sb_sync {
+            sb.sync(pos);
+        }
+        cw_scroll.borrow().set_live_x(pos.offset[0]);
+        sync_cb.sync_pos(pos, has_left_shadow, has_right_shadow);
+    });
+
+    let vp_w_cell = Rc::new(Cell::new(state.col_window.viewport_w));
+    let vp_h_cell = Rc::new(Cell::new(state.viewport_h));
+    let has_flex = shared.columns.iter().any(|c| c.def.flex.is_some());
+    let vp_w_l = Rc::clone(&vp_w_cell);
+    let vp_h_l = Rc::clone(&vp_h_cell);
+    let sh_lay = Rc::clone(shared);
+    viewport = viewport.on_layout_any(move |rect, tx| {
+        let prev_w = vp_w_l.get();
+        let prev_h = vp_h_l.get();
+        let w_changed = rect[2] > 1.0 && (rect[2] - prev_w).abs() > 0.5;
+        let h_changed = rect[3] > 1.0 && (rect[3] - prev_h).abs() > 0.5;
+        if w_changed {
+            vp_w_l.set(rect[2]);
+        }
+        if h_changed {
+            vp_h_l.set(rect[3]);
+        }
+        let needs_rebuild = w_changed
+            && (has_flex
+                || sh_lay.virtual_columns
+                || rect[2] >= sh_lay.resolved_total_width - 1.0
+                || prev_w >= sh_lay.resolved_total_width - 1.0);
+        if w_changed || h_changed {
+            let apply = |st: &mut GridStoreState| {
+                if w_changed { st.col_window.viewport_w = rect[2]; }
+                if h_changed { st.viewport_h = rect[3]; }
+            };
+            if needs_rebuild {
+                sh_lay.update(apply);
+            } else {
+                sh_lay.update_silent(apply);
+            }
+        }
+        if needs_rebuild {
+            tx.instant();
+        } else {
+            tx.live_only();
+        }
+    });
+
+    // Skip `on_scroll_offset_handler` when every center column is already mounted so vertical
+    // scrolling never activates `has_tx_watch` / `animating = true` in Rune.
+    if shared.virtual_columns
+        && allow_h
+        && shared.visible_center_columns().len() < shared.center_columns().len()
+    {
+        let vp_w_h = Rc::clone(&vp_w_cell);
+        let sh_probe = Rc::clone(shared);
+        viewport = viewport.on_scroll_offset_handler(move |_sa, pos, tx| {
+            let scroll_x = pos.offset[0].max(0.0);
+            let vw = if pos.viewport[0] > 1.0 {
+                pos.viewport[0]
+            } else if vp_w_h.get() > 1.0 {
+                vp_w_h.get()
+            } else {
+                640.0
+            };
+            // Strictly smaller than `layout_sync::compute_center_window`'s overscan `(vw * 0.6).max(320.0)`
+            // so horizontal scrolling never reveals an unmounted column gap before re-anchoring.
+            let band = (vw * 0.35).max(160.0);
+            let lo = (sh_probe.col_window_anchor_x - band).max(0.0);
+            let hi = sh_probe.col_window_anchor_x + vw + band;
+            if scroll_x < lo || scroll_x + vw > hi {
+                sh_probe.update(|st| {
+                    st.col_window.anchor_x = scroll_x;
+                });
+                tx.instant();
+            } else {
+                tx.live_only();
             }
         });
-
-    if let Some(hdr) = header_el {
-        viewport = viewport.child(hdr);
-    }
-    if shared.display.is_empty() {
-        return viewport.child(build_empty_view(cx, shared, palette, empty_text_override, dl, total_cols_w));
     }
 
+    let body_scroll = if shared.display.is_empty() {
+        build_empty_view(cx, shared, palette, total_cols_w, has_active_filters)
+    } else {
+        build_virtual_rows_list(cx, shared, palette, total_cols_w, state.viewport_h)
+    }
+    .min_w(total_cols_w)
+    .w_full();
+    viewport = viewport.child(body_scroll);
+
+    let mut body_area = col()
+        .key(format!("{}-body-area", shared.key))
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .w_full()
+        .child(viewport);
+
+    // Viewport-wide/height edge shadow strips replace `.stuck_shadow(...)` so
+    // `SpatialTree::flatten_within_populated` keeps its pure-scroll fast path during scrolling.
+    body_area = body_area.child(
+        el()
+            .key(format!("{}-pin-shadow-top", shared.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .h(6.0)
+            .linear_gradient(PI, [(0.0, palette.pin_shadow_color), (1.0, Color::TRANSPARENT)])
+            .live_opacity(&sync.top_shadow)
+            .inert(),
+    );
+    if has_left_shadow {
+        body_area = body_area.child(
+            el()
+                .key(format!("{}-pin-shadow-left", shared.key))
+                .pin(Some(shared.left_pinned_width), Some(0.0), None, Some(0.0))
+                .w(8.0)
+                .linear_gradient(FRAC_PI_2, [(0.0, palette.pin_shadow_color), (1.0, Color::TRANSPARENT)])
+                .live_opacity(&sync.left_shadow)
+                .inert(),
+        );
+    }
+    if has_right_shadow {
+        body_area = body_area.child(
+            el()
+                .key(format!("{}-pin-shadow-right", shared.key))
+                .pin(None, Some(0.0), Some(shared.right_pinned_width), Some(0.0))
+                .w(8.0)
+                .linear_gradient(FRAC_PI_2, [(0.0, Color::TRANSPARENT), (1.0, palette.pin_shadow_color)])
+                .live_opacity(&sync.right_shadow)
+                .inert(),
+        );
+    }
+
+    if shared.loading {
+        body_area = body_area.child(
+            col()
+                .key(format!("{}-loading-overlay", shared.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .justify_center()
+                .fill(palette.surface_bg.alpha(0.65))
+                .inert()
+                .child(
+                    row()
+                        .px(12.0)
+                        .py(6.0)
+                        .radius(theme.border_radius_sm)
+                        .fill(theme.color_bg_elevated)
+                        .border(1.0, theme.color_border_secondary)
+                        .center_y()
+                        .gap(6.0)
+                        .child(
+                            text(dl.loading_text.clone())
+                                .font(theme.font_sm())
+                                .color(theme.color_text_secondary),
+                        ),
+                ),
+        );
+    }
+
+    let handles_hov = handles.clone();
+    if let Some(sb) = handles {
+        if !shared.display.is_empty() {
+            body_area = body_area.child(build_scrollbar_track(
+                Rc::clone(&sb),
+                1,
+                &shared.key,
+                vp_key.clone(),
+                sb_vis,
+                style,
+            ));
+        }
+        if allow_h {
+            body_area = body_area.child(build_scrollbar_track(
+                sb,
+                0,
+                &shared.key,
+                vp_key,
+                sb_vis,
+                style,
+            ));
+        }
+    }
+
+    let mut area = col()
+        .key(format!("{}-scroll-area", shared.key))
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .w_full()
+        .on_hover_change_any(move |hovered: bool, tx: &mut Tx| {
+            tx.live_only();
+            if let Some(ref sb) = handles_hov {
+                sb.set_area_hovered(hovered);
+            }
+        })
+        .child(header_stack);
+    if !shared.pinned_top_rows.is_empty() {
+        area = area.child(build_pinned_summary_rows(cx, shared, palette, true, sync, center_w));
+    }
+    area = area.child(body_area);
+    if !shared.pinned_bottom_rows.is_empty() {
+        area = area.child(build_pinned_summary_rows(cx, shared, palette, false, sync, center_w));
+    }
+    area
+}
+
+fn build_virtual_rows_list<T: 'static>(
+    cx: &UiCtx,
+    shared: &Rc<GridShared<T>>,
+    palette: &GridPalette,
+    total_cols_w: f32,
+    viewport_h: f32,
+) -> El {
     let key_sh = Rc::clone(shared);
     let row_sh = Rc::clone(shared);
     let pal = *palette;
     let theme_rc = Rc::clone(cx.theme_rc());
     let locale_rc = Rc::clone(cx.locale_rc());
-    let font_base = theme_rc.font_base();
-    let font_tabular = theme_rc.font_tabular(shared.font_size);
+    let base_cx = UiCtx::from_parts(
+        Rc::clone(&theme_rc),
+        Rc::clone(&locale_rc),
+        Rc::new(RefCell::new(OverlayCollector::new())),
+        shared.store.clone(),
+        Rc::clone(cx.host()),
+        Rc::from(shared.scope.as_str()),
+    );
+    let fonts = RowFonts::from_theme(&theme_rc, shared.font_size, shared.font_size_sm);
+    let has_variable_heights = (!shared.effective_group_columns.is_empty()
+        && shared.infinite_group_lookup.is_none())
+        || shared.detail_render.is_some();
+    let key_buf = RefCell::new(String::with_capacity(shared.key.len() + 32));
 
-    viewport.child(
-        col()
-            .key(format!("{}-rows", shared.key))
-            .min_w(total_cols_w)
-            .w_full()
-            .growth(GrowthSpec::default())
-            .virtual_rows_erased(
-                shared.display.len(),
-                shared.row_height,
-                move |_sr, display_idx| {
-                    let row_id = key_sh
-                        .display
-                        .orig_index(display_idx)
-                        .and_then(|orig_idx| key_sh.rows.with_row(orig_idx, |row| (key_sh.row_key)(row)))
-                        .unwrap_or_else(|| format!("missing-{display_idx}"));
-                    Cow::Owned(grid_row_element_key(&key_sh.key, &row_id))
-                },
-                move |_sr: StateRef<'_>, display_idx: usize| {
-                    build_virtual_row(&row_sh, &pal, &theme_rc, &locale_rc, &font_base, &font_tabular, display_idx, total_cols_w)
-                },
-            )
-            .virtual_rows_version(order_hash)
-            .virtual_overscan(0.5, 0.25),
-    )
-}
+    // Keep overscan within Rune's `spatial.rs` populated overhang (`0.5 * viewport_h`) so
+    // non-commit scroll frames stay on `flatten_within_populated`, use `VirtualFill::Eager`
+    // to avoid follow-up fill animation frames, and cap rows under `MAX_SPATIAL_NODES = 256`.
+    let target_overscan = 0.5_f32;
+    let target_edge = 0.10_f32;
+    let (overscan, edge) = if shared.allow_h {
+        let sticky_per_row = usize::from(shared.sys_w > 0.0 || !shared.left_columns().is_empty())
+            + usize::from(!shared.right_columns().is_empty());
+        if sticky_per_row > 0 {
+            let vis_rows = (viewport_h.max(300.0) / shared.row_height.max(16.0)).ceil();
+            let max_rows = (232 / sticky_per_row).max(24) as f32;
+            let max_ov = ((max_rows - vis_rows) / (2.0 * vis_rows)).clamp(0.35, target_overscan);
+            let capped_edge = (max_ov * 0.20).min(target_edge).min(max_ov * 0.45);
+            (max_ov, capped_edge)
+        } else {
+            (target_overscan, target_edge)
+        }
+    } else {
+        (target_overscan, target_edge)
+    };
 
-fn build_empty_view<T: 'static>(
-    cx: &UiCtx,
-    shared: &GridShared<T>,
-    palette: &GridPalette,
-    empty_text_override: Option<&str>,
-    dl: &DataGridLocale,
-    total_cols_w: f32,
-) -> El {
-    let theme = cx.theme();
-    let custom_empty = empty_text_override.is_none().then(|| theme.try_render_empty("VirtualDataGrid", cx)).flatten();
-    let content = custom_empty.unwrap_or_else(|| {
-        let label = empty_text_override.unwrap_or(dl.empty_text.as_str()).to_owned();
-        col()
-            .items_center()
-            .justify_center()
-            .gap(theme.padding_xs)
-            .py(theme.padding_lg)
-            .child(AntIcon::new(&INBOX).size(32.0).color(theme.color_text_quaternary).build(cx))
-            .child(text(label).font(theme.font_base()).color(theme.color_text_tertiary))
-    });
-    col()
-        .key(format!("{}-empty", shared.key))
+    let mut list = col()
+        .key(format!("{}-rows", shared.key))
         .min_w(total_cols_w)
         .w_full()
-        .grow(1.0)
-        .min_h(120.0)
-        .fill(palette.row_bg)
-        .items_center()
-        .justify_center()
-        .child(content)
+        .growth(GrowthSpec::default())
+        .virtual_rows_erased_key_with(
+            shared.display.len(),
+            shared.row_height,
+            move |_sr, display_idx, emit| {
+                let mut buf = key_buf.borrow_mut();
+                buf.clear();
+                buf.push_str(&key_sh.key);
+                buf.push_str("-row-");
+                match key_sh.display.node_at(display_idx) {
+                    Some(DisplayRowRef::Data { orig_idx, .. }) => {
+                        if !key_sh.rows.write_lazy_key(orig_idx, &mut buf) {
+                            if let Some(row_id) = key_sh.row_key_at(orig_idx, None) {
+                                buf.push_str(&row_id);
+                            } else {
+                                use std::fmt::Write;
+                                let _ = write!(buf, "missing-{display_idx}");
+                            }
+                        }
+                    }
+                    Some(DisplayRowRef::Group(g)) => buf.push_str(&g.group_key),
+                    Some(DisplayRowRef::GroupFooter(f)) => {
+                        buf.push_str("grp-total-");
+                        buf.push_str(&f.group_key);
+                    }
+                    Some(DisplayRowRef::GrandTotal(_)) => buf.push_str("grand-total"),
+                    Some(DisplayRowRef::Detail { orig_idx, .. }) => {
+                        use std::fmt::Write;
+                        let _ = write!(buf, "detail-{orig_idx}");
+                    }
+                    None => {
+                        use std::fmt::Write;
+                        let _ = write!(buf, "missing-{display_idx}");
+                    }
+                }
+                emit(&buf);
+            },
+            move |_sr: StateRef<'_>, display_idx: usize| {
+                build_virtual_row(
+                    &base_cx, &row_sh, &pal, &theme_rc, &locale_rc, &fonts,
+                    display_idx, total_cols_w,
+                )
+            },
+        )
+        .virtual_rows_version(shared.projection_hash)
+        .virtual_overscan(overscan, edge)
+        .virtual_fill(rune::VirtualFill::Eager);
+
+    if has_variable_heights {
+        let sh_h = Rc::clone(shared);
+        list = list
+            .virtual_row_heights_erased(move |_sr, display_idx| -> Option<f32> {
+                match sh_h.display.node_at(display_idx)? {
+                    DisplayRowRef::Data { .. } | DisplayRowRef::GroupFooter(_) | DisplayRowRef::GrandTotal(_) => Some(sh_h.row_height),
+                    DisplayRowRef::Group(_) => Some(sh_h.group_row_height),
+                    DisplayRowRef::Detail { height, .. } => Some(height),
+                }
+            })
+            .virtual_row_heights_version((
+                shared.projection_hash,
+                shared.row_height.to_bits(),
+                shared.group_row_height.to_bits(),
+            ));
+    }
+    list
+}
+
+fn build_pinned_summary_rows<T: 'static>(
+    cx: &UiCtx,
+    shared: &Rc<GridShared<T>>,
+    palette: &GridPalette,
+    is_top: bool,
+    sync: &GridScrollSyncHandles,
+    center_w: f32,
+) -> El {
+    let rows_def = if is_top { &shared.pinned_top_rows } else { &shared.pinned_bottom_rows };
+    let row_h = shared.row_height;
+    let mut stack = col()
+        .key(format!("{}-pinned-{}-rows", shared.key, if is_top { "top" } else { "bottom" }))
+        .w_full()
+        .shrink_by(0.0)
+        .fill(palette.header_bg);
+    for (r_idx, prow) in rows_def.iter().enumerate() {
+        let row_el = build_summary_row_el(cx, shared, palette, prow, is_top, r_idx, row_h, sync, center_w);
+        stack = stack.child(row_el);
+    }
+    shared.parts.apply_part(DataGridPart::PinnedSummary, stack, cx.theme())
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_virtual_row<T: 'static>(
+fn build_summary_row_el<T: 'static>(
+    cx: &UiCtx,
     shared: &Rc<GridShared<T>>,
     palette: &GridPalette,
-    theme_rc: &Rc<AntTheme>,
-    locale_rc: &Rc<antd_tokens::locale::AntLocale>,
-    font_base: &TextStyle,
-    font_tabular: &TextStyle,
-    display_idx: usize,
-    total_cols_w: f32,
+    prow: &GridPinnedRow,
+    is_top: bool,
+    r_idx: usize,
+    row_h: f32,
+    sync: &GridScrollSyncHandles,
+    center_w: f32,
 ) -> El {
-    let Some(orig_idx) = shared.display.orig_index(display_idx) else {
-        return el().h(shared.row_height).w_full();
-    };
-    let row_id = shared.rows.with_row(orig_idx, |r| (shared.row_key)(r)).unwrap_or_else(|| format!("row-{orig_idx}"));
-    let st = shared.store.get::<GridStoreState>(&shared.scope, &shared.key)
-        .unwrap_or_else(|| GridStoreState::new(shared.selection_mode));
-    let is_disabled = shared.is_display_row_disabled(display_idx);
-    let is_selected = shared.selectable && st.selection.is_selected(display_idx);
-
-    let base_bg = if is_disabled {
-        palette.row_disabled_bg
-    } else if is_selected {
-        palette.row_selected_bg
-    } else if shared.striped && display_idx % 2 == 1 {
-        palette.row_striped_bg
-    } else {
-        palette.row_bg
-    };
-    let hover_bg = if is_disabled { base_bg } else if is_selected { palette.row_selected_hover_bg } else { palette.row_hover_bg };
-
-    let row_h = shared.row_height;
-    let row_cx = shared.columns.iter().any(|c| c.def.render.is_some()).then(|| {
-        UiCtx::from_parts(
-            Rc::clone(theme_rc),
-            Rc::clone(locale_rc),
-            Rc::new(RefCell::new(OverlayCollector::new())),
-            shared.store.clone(),
-            Rc::clone(&shared.host),
-            format!("{}/row-{}", shared.scope, row_id),
-        )
-    });
-
-    let mut row_el = row()
-        .key(grid_row_element_key(&shared.key, &row_id))
-        .min_w(total_cols_w)
-        .w_full()
-        .h(row_h)
-        .shrink_by(0.0)
-        .fill(base_bg)
-        .hover_group_pointer()
-        .role("row")
-        .label(shared.row_label(display_idx))
-        .row_index(display_idx)
-        .a11y_selected(is_selected)
-        .disabled(is_disabled);
-    if !is_disabled { row_el = row_el.hover_fill(hover_bg); }
-    if shared.bordered { row_el = row_el.border_sides([0.0, 0.0, 1.0, 0.0], palette.border_color); }
-
-    let build_section = |cols: &[ResolvedColumn<T>]| -> Vec<El> {
+    let theme = cx.theme();
+    let sys_w = shared.sys_w;
+    let tab_font = theme.font_tabular(shared.font_size);
+    let build_cells = |cols: &[ResolvedColumn<T>]| -> Vec<El> {
         cols.iter()
-            .map(|c| build_body_cell(
-                shared, palette, theme_rc, font_base, font_tabular,
-                row_cx.as_ref(), &row_id, display_idx, orig_idx, c, &st, is_disabled,
-            ))
+            .map(|col| {
+                let txt = prow
+                    .cells
+                    .get(&col.def.id)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut c = row()
+                    .key(format!("{}-prow-{}-{}", shared.key, r_idx, col.def.id))
+                    .w(col.width)
+                    .h(row_h)
+                    .shrink_by(0.0)
+                    .px(shared.cell_pad_x)
+                    .center_y()
+                    .clip_x();
+                if shared.cell_borders {
+                    c = c.border_sides([0.0, 1.0, 0.0, 0.0], palette.border_color);
+                }
+                c = match col.def.effective_align() {
+                    GridAlign::Left => c.justify_start(),
+                    GridAlign::Center => c.justify_center(),
+                    GridAlign::Right => c.justify_end(),
+                };
+                c.child(
+                    text(txt)
+                        .font(tab_font.clone())
+                        .color(theme.color_text)
+                        .truncate()
+                        .min_w(0.0),
+                )
+            })
             .collect()
     };
 
+    let mut row_el = row()
+        .key(format!("{}-prow-{r_idx}", shared.key))
+        .w_full()
+        .h(row_h)
+        .shrink_by(0.0)
+        .fill(palette.header_bg)
+        .border_sides(
+            if is_top { [0.0, 0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0, 0.0] },
+            palette.border_color,
+        );
+
     let left_cols = shared.left_columns();
-    if !left_cols.is_empty() {
-        row_el = row_el.child(build_pinned_row_group(
-            shared, palette, &row_id, base_bg, hover_bg, is_disabled, true, build_section(left_cols),
-        ));
+    if sys_w > 0.0 || !left_cols.is_empty() {
+        let mut grp = row()
+            .key(format!("{}-prow-left-{r_idx}", shared.key))
+            .h(row_h)
+            .shrink_by(0.0)
+            .fill(palette.header_bg)
+            .border_sides([0.0, 1.0, 0.0, 0.0], palette.border_color);
+        if sys_w > 0.0 {
+            grp = grp.child(el().w(sys_w).h(row_h).shrink_by(0.0));
+        }
+        for c in build_cells(left_cols) {
+            grp = grp.child(c);
+        }
+        row_el = row_el.child(grp);
     }
-    let center_cols = shared.center_columns();
-    if !center_cols.is_empty() {
-        let mut center_group = row().key(format!("{}-r-{row_id}-center", shared.key)).h(row_h).shrink_by(0.0);
-        for cell in build_section(center_cols) { center_group = center_group.child(cell); }
-        row_el = row_el.child(center_group);
+    let center_cols = shared.visible_center_columns();
+    let mut center_grp = row()
+        .key(format!("{}-prow-center-{r_idx}", shared.key))
+        .h(row_h)
+        .shrink_by(0.0);
+    if !center_cols.is_empty() || (shared.virtual_columns && !shared.center_columns().is_empty()) {
+        if shared.virtual_columns {
+            center_grp = center_grp.child(el().w(shared.center_lead_w).h(row_h).shrink_by(0.0));
+        }
+        for c in build_cells(center_cols) {
+            center_grp = center_grp.child(c);
+        }
+        if shared.virtual_columns {
+            center_grp = center_grp.child(el().w(shared.center_trail_w).h(row_h).shrink_by(0.0));
+        }
     }
-    row_el = row_el.child(el().key(format!("{}-r-{row_id}-spacer", shared.key)).grow(1.0).min_w(0.0).h(row_h));
+    row_el = row_el.child(wrap_center_strip(
+        shared.allow_h,
+        sync,
+        center_w,
+        row_h,
+        center_grp,
+        format!("{}-prow-center-clip-{r_idx}", shared.key),
+    ));
     let right_cols = shared.right_columns();
     if !right_cols.is_empty() {
-        row_el = row_el.child(build_pinned_row_group(
-            shared, palette, &row_id, base_bg, hover_bg, is_disabled, false, build_section(right_cols),
-        ));
+        let mut grp = row()
+            .key(format!("{}-prow-right-{r_idx}", shared.key))
+            .h(row_h)
+            .shrink_by(0.0)
+            .fill(palette.header_bg)
+            .border_sides([1.0, 0.0, 0.0, 0.0], palette.border_color);
+        for c in build_cells(right_cols) {
+            grp = grp.child(c);
+        }
+        row_el = row_el.child(grp);
     }
     row_el
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_pinned_row_group<T: 'static>(
-    shared: &GridShared<T>,
-    palette: &GridPalette,
-    row_id: &str,
-    base_bg: Color,
-    hover_bg: Color,
-    is_disabled: bool,
-    left: bool,
-    cells: Vec<El>,
-) -> El {
-    let tag = if left { "left" } else { "right" };
-    let mut group = row()
-        .key(format!("{}-r-{row_id}-{tag}", shared.key))
-        .h(shared.row_height)
-        .shrink_by(0.0)
-        .fill(base_bg)
-        .stuck_shadow(Shadow {
-            x: if left { 4.0 } else { -4.0 },
-            blur: 8.0,
-            color: palette.pin_shadow_color,
-            ..Shadow::default()
-        });
-    group = if left {
-        group.sticky_left(0.0).border_sides([0.0, 1.0, 0.0, 0.0], palette.border_color)
-    } else {
-        group.sticky_right(0.0).border_sides([0.0, 0.0, 0.0, 1.0], palette.border_color)
-    };
-    if !is_disabled { group = group.group_fill(hover_bg); }
-    for cell in cells { group = group.child(cell); }
-    group
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_body_cell<T: 'static>(
-    shared: &Rc<GridShared<T>>,
-    palette: &GridPalette,
-    theme: &AntTheme,
-    font_base: &TextStyle,
-    font_tabular: &TextStyle,
-    row_cx: Option<&UiCtx>,
-    row_id: &str,
-    display_idx: usize,
-    orig_idx: usize,
-    col_res: &ResolvedColumn<T>,
-    state: &GridStoreState,
-    is_disabled: bool,
-) -> El {
-    let visual_col = col_res.visual_col;
-    let is_active = shared.cell_selection && state.active_cell == Some((display_idx, visual_col));
-    let in_range = shared.cell_selection && state.cell_range.is_some_and(|(a, b)| {
-        let ((r0, c0), (r1, c1)) = normalized_cell_range(a, b);
-        (r0..=r1).contains(&display_idx) && (c0..=c1).contains(&visual_col)
-    });
-
-    let mut cell = row()
-        .key(format!("{}-c-{}-{}", shared.key, row_id, col_res.def.id))
-        .w(col_res.width)
-        .h(shared.row_height)
-        .shrink_by(0.0)
-        .px(shared.cell_pad_x)
-        .items_center()
-        .clip_x()
-        .role("gridcell")
-        .column_index(visual_col);
-    if shared.bordered { cell = cell.border_sides([0.0, 1.0, 0.0, 0.0], palette.border_color); }
-    if in_range && !is_active { cell = cell.fill(theme.primary.bg); }
-    if is_active { cell = cell.border(1.5, palette.cell_active_border); }
-
-    let text_align = match col_res.def.effective_align() {
-        GridAlign::Left => { cell = cell.justify_start(); Align::Start }
-        GridAlign::Center => { cell = cell.justify_center(); Align::Center }
-        GridAlign::Right => { cell = cell.justify_end(); Align::End }
-    };
-
-    let mut overlays = Vec::new();
-    if let (Some(render), Some(rcx)) = (&col_res.def.render, row_cx) {
-        let cell_cx = rcx.with_scope(&col_res.def.id);
-        let child = shared.rows.with_row(orig_idx, |item| render(item, orig_idx, &cell_cx)).unwrap_or_else(el);
-        overlays = cell_cx.drain_overlay_elements();
-        cell = cell.child(child);
-    } else {
-        let value = shared.rows.with_row(orig_idx, |item| col_res.def.extract_text(item, orig_idx)).unwrap_or_default();
-        let font = if col_res.def.numeric { font_tabular.clone() } else { font_base.clone() };
-        let color = if is_disabled { theme.color_text_disabled } else { theme.color_text };
-        cell = cell.child(text(value).font(font).color(color).align(text_align).truncate().grow(1.0).min_w(0.0));
-    }
-
-    for ov in overlays { cell = cell.portal(shared.overlay_target.clone(), ov); }
-
-    if !is_disabled && (shared.selectable || shared.cell_selection) {
-        let sh = Rc::clone(shared);
-        cell = cell.cursor(Cursor::Pointer).on_press(TxHandler::from_erased(move |sa, tx| {
-            handle_cell_click(&sh, display_idx, visual_col, tx.mods(), sa, tx);
-        }));
-    }
-    cell
-}
-
-fn update_cell_selection(st: &mut GridStoreState, row: usize, col: usize, shift: bool, collapse: bool) {
-    if shift {
-        let anchor = st.cell_range.map_or_else(|| st.active_cell.unwrap_or((row, col)), |(a, _)| a);
-        st.cell_range = Some((anchor, (row, col)));
-    } else if collapse {
-        st.cell_range = Some(((row, col), (row, col)));
-    } else {
-        st.cell_range = None;
-    }
-    st.active_cell = Some((row, col));
-}
-
-fn handle_cell_click<T: 'static>(
-    shared: &Rc<GridShared<T>>,
-    display_idx: usize,
-    visual_col: usize,
-    mods: rune::Mods,
-    sa: StateAccess<'_>,
-    tx: &mut Tx,
-) {
-    let total = shared.display.len();
-    if display_idx >= total || shared.is_display_row_disabled(display_idx) {
-        return;
-    }
-    let primary = mods.cmd || mods.ctrl;
-    let mut next_selected = None;
-    update_grid_state(&shared.store, &shared.scope, &shared.key, shared.selection_mode, |st| {
-        let sel_changed = shared.selectable && st.selection.click(display_idx, mods, |i| shared.is_display_row_disabled(i));
-        if shared.cell_selection {
-            let collapse = !(primary && shared.selection_mode == SelectionMode::Multiple);
-            update_cell_selection(st, display_idx, visual_col, mods.shift, collapse);
-        }
-        if sel_changed {
-            next_selected = Some(selected_indices_after_sync(shared, st.selection.selected()));
-        }
-    });
-    tx.focus(grid_focus_key(&shared.key), false);
-    if let (Some(sel), Some(cb)) = (next_selected, &shared.callbacks.on_selection_change) {
-        cb(sa, &sel, tx);
-    }
-}
-
-/// Builds the frame-level keyboard handler (`Mod+C`, `Mod+A`, arrow/Shift/Space/Home/End navigation).
-pub(in crate::data_grid) fn build_grid_key_handler<T: 'static>(
-    shared: Rc<GridShared<T>>,
-    copy_enabled: bool,
-) -> KeyHandler {
-    KeyHandler::from_erased(move |sa, ev, tx| {
-        if copy_enabled && clipboard::is_copy_shortcut(ev) {
-            clipboard::perform_copy(&shared, sa, tx);
-            return true;
-        }
-        let total = shared.display.len();
-        if !shared.selectable || total == 0 {
-            return false;
-        }
-        if is_select_all_shortcut(ev) {
-            let mut sel = Vec::new();
-            update_grid_state(&shared.store, &shared.scope, &shared.key, shared.selection_mode, |st| {
-                let indices: Vec<usize> = (0..total).filter(|&i| !shared.is_display_row_disabled(i)).collect();
-                if shared.selection_mode == SelectionMode::Multiple {
-                    st.selection.set_selected(indices.iter().copied());
-                } else if let Some(&first) = indices.first() {
-                    st.selection.set_selected([first]);
-                }
-                st.cell_range = None;
-                sel = selected_indices_after_sync(&shared, st.selection.selected());
-            });
-            if let Some(cb) = &shared.callbacks.on_selection_change { cb(sa, &sel, tx); }
-            return true;
-        }
-        if shared.cell_selection
-            && matches!(ev.key, Key::Left | Key::Right)
-            && !ev.mods.ctrl && !ev.mods.cmd && !ev.mods.alt && !shared.columns.is_empty()
-        {
-            let max_c = shared.columns.len() - 1;
-            update_grid_state(&shared.store, &shared.scope, &shared.key, shared.selection_mode, |st| {
-                let (r, c) = st.active_cell.unwrap_or((0, 0));
-                let next_c = if matches!(ev.key, Key::Left) { c.saturating_sub(1) } else { (c + 1).min(max_c) };
-                update_cell_selection(st, r, next_c, ev.mods.shift, true);
-            });
-            return true;
-        }
-
-        let (mut outcome, mut focused_row, mut next_sel) = (SelectionKeyOutcome::Ignored, None, None);
-        update_grid_state(&shared.store, &shared.scope, &shared.key, shared.selection_mode, |st| {
-            outcome = st.selection.handle_key(ev, total, 10, 0.0, true, |_| "", |i| shared.is_display_row_disabled(i));
-            if let SelectionKeyOutcome::SelectionChanged(idx) | SelectionKeyOutcome::Toggled(idx) = outcome {
-                if shared.cell_selection {
-                    let c = st.active_cell.map_or(0, |(_, c)| c);
-                    update_cell_selection(st, idx, c, ev.mods.shift, true);
-                }
-                next_sel = Some(selected_indices_after_sync(&shared, st.selection.selected()));
-            }
-            focused_row = st.selection.cursor();
-        });
-        if outcome == SelectionKeyOutcome::Ignored {
-            return false;
-        }
-        if let Some(row_idx) = focused_row
-            && let Some(orig_idx) = shared.display.orig_index(row_idx)
-            && let Some(row_id) = shared.rows.with_row(orig_idx, |r| (shared.row_key)(r))
-        {
-            tx.scroll_into_view(grid_row_element_key(&shared.key, &row_id));
-        }
-        if let (Some(sel), Some(cb)) = (next_sel, &shared.callbacks.on_selection_change) { cb(sa, &sel, tx); }
-        true
-    })
-}
-
-#[cfg(test)]
-#[path = "virtual_body_tests.rs"]
-mod tests;
-
+pub(crate) use super::keyboard::build_grid_key_handler;

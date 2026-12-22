@@ -35,12 +35,12 @@ use rune::{
     KeyHandler, KeyPlatform, PointerEvent, PointerHandler, ScrollSpec, Side, StateAccess, Tx,
     TxHandler, col, el, row, text,
 };
-use rune_headless::{FloatingPlacement, Placement as HeadlessPlacement, resolve_submenu_side, scrim_handler};
+use rune_headless::{FloatingPlacement, Placement as HeadlessPlacement, resolve_submenu_side};
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::host::DesktopHost;
 use antd_primitives::icons::{self, AntIcon};
-use antd_primitives::primitives::{ConcentricRing, IconSource, MotionPrimitives, PartModifiers, PopupFrame, Slot};
+use antd_primitives::primitives::{ConcentricRing, IconSource, MotionPrimitives, PartModifiers, PopupDismiss, PopupFrame, Slot};
 use antd_primitives::store::WidgetStore;
 use antd_primitives::theme_ext::AntThemeExt;
 use antd_tokens::theme::AntTheme;
@@ -355,6 +355,7 @@ pub struct ContextMenu {
     max_height: Option<f32>,
     empty_text: Option<Slot>,
     trigger_focus_key: Option<String>,
+    anchor_key: Option<String>,
     platform: KeyPlatform,
     parts: PartModifiers<ContextMenuPart>,
 }
@@ -366,7 +367,7 @@ impl ContextMenu {
         Self {
             key: key.into(), items: Vec::new(), open: None, on_open_change: None, on_select: None,
             min_width: None, max_width: None, max_height: None, empty_text: None,
-            trigger_focus_key: None, platform, parts: PartModifiers::new(),
+            trigger_focus_key: None, anchor_key: None, platform, parts: PartModifiers::new(),
         }
     }
 
@@ -382,6 +383,8 @@ impl ContextMenu {
     pub fn max_height(mut self, h: f32) -> Self { self.max_height = Some(h.max(80.0)); self }
     pub fn empty_text(mut self, text: impl Into<Slot>) -> Self { self.empty_text = Some(text.into()); self }
     pub fn trigger_focus_key(mut self, key: impl Into<String>) -> Self { self.trigger_focus_key = Some(key.into()); self }
+    /// Anchors the menu to an existing keyed element instead of raw pointer coordinates.
+    pub fn anchor_key(mut self, key: impl Into<String>) -> Self { self.anchor_key = Some(key.into()); self }
     pub fn platform(mut self, platform: KeyPlatform) -> Self { self.platform = platform; self }
     pub fn on_open_change<S: 'static>(mut self, f: impl Fn(&mut S, bool, &mut Tx) + 'static) -> Self {
         let bh = BoolHandler::new(f);
@@ -489,7 +492,10 @@ impl ContextMenu {
     fn build_menu_card(&self, cx: &UiCtx, card_key: String, items: &[ContextMenuItem], depth: usize, prefix: &[String], sel: &ContextMenuSelectionRt, rt: &ContextMenuRtState) -> El {
         let (theme, dl) = (cx.theme(), cx.locale_ext::<DesktopLocale>());
         let (show_check, show_icon) = (items.iter().any(|it| it.has_check_or_radio()), items.iter().any(|it| it.icon.is_some()));
-        let mut card = col().key(card_key).role("menu").padding(4.0).gap(2.0).min_w(self.min_width.unwrap_or(180.0)).max_w(self.max_width.unwrap_or(320.0)).radius(theme.border_radius_lg).fill(theme.color_bg_elevated);
+        // The menu surface swallows presses that land on disabled items or padding so they never
+        // fall through to the content underneath the open menu.
+        let mut card = col().key(card_key).role("menu").padding(4.0).gap(2.0).min_w(self.min_width.unwrap_or(180.0)).max_w(self.max_width.unwrap_or(320.0)).radius(theme.border_radius_lg).fill(theme.color_bg_elevated)
+            .on_press(TxHandler::from_erased(|_, tx| tx.live_only()));
         if let Some(mh) = self.max_height { card = card.max_h(mh).scroll(ScrollSpec::default()); }
         if theme.dark { card = card.border(1.0, theme.color_border_secondary); }
         card = theme.apply_shadow(card, &theme.box_shadow_secondary);
@@ -562,12 +568,23 @@ impl ContextMenu {
         let (theme, dl) = (cx.theme(), cx.locale_ext::<DesktopLocale>());
         let sel = cx.store().get::<ContextMenuSelectionRt>(cx.scope(), &sel_store_key(&self.key)).unwrap_or_default();
         let probe_key = format!("{}/anchor-probe", self.key);
-        cx.push_popup(el().key(probe_key.clone()).role("none").a11y_hidden().absolute(rt.anchor_xy[0], rt.anchor_xy[1]).w(1.0).h(1.0));
-        cx.push_popup(self.parts.apply_part(ContextMenuPart::Scrim, scrim_handler(format!("{}/scrim", self.key), self.close_tx_handler(cx, false)), theme));
+        let target_key = if let Some(ref ak) = self.anchor_key {
+            ak.clone()
+        } else {
+            cx.push_popup(el().key(probe_key.clone()).role("none").a11y_hidden().absolute(rt.anchor_xy[0], rt.anchor_xy[1]).w(1.0).h(1.0));
+            probe_key.clone()
+        };
+        let sub_keys = (0..rt.active_path.len())
+            .map(|i| format!("{}/sub/{}", self.key, rt.active_path[..=i].join("/")));
+        PopupDismiss::new(format!("{}/scrim", self.key), self.close_tx_handler(cx, false))
+            .protect_popup(format!("{}/menu", self.key))
+            .protect_popups(sub_keys)
+            .protect_trigger_opt(self.anchor_key.clone())
+            .push_mapped(cx, |e| self.parts.apply_part(ContextMenuPart::Scrim, e, theme));
 
         let (store, scope, mkey) = (cx.store().clone(), cx.scope().to_owned(), self.key.clone());
         let root_card = FloatingPlacement::new(HeadlessPlacement::BottomStart).gap(0.0).margin(8.0)
-            .apply(self.build_menu_card(cx, format!("{}/menu", self.key), &self.items, 0, &[], &sel, rt), &probe_key);
+            .apply(self.build_menu_card(cx, format!("{}/menu", self.key), &self.items, 0, &[], &sel, rt), &target_key);
         let root_card = MotionPrimitives::popup_transition(root_card, AntPlacement::BottomLeft, theme)
             .focus_return(trigger_key.to_owned())
             .on_escape_handler(self.close_tx_handler(cx, true))
@@ -592,6 +609,18 @@ impl ContextMenu {
             let facing_side = if est_side == Side::Left { Side::Right } else { Side::Left };
             let (st, sc, mk, sk) = (cx.store().clone(), cx.scope().to_owned(), self.key.clone(), sub_key.clone());
             let p_key = (depth_idx > 0).then(|| format!("{}/sub/{}", self.key, prefix[..depth_idx].join("/")));
+            // A narrow window may have room for the submenu on neither side of its parent. Then it
+            // opens below the parent row (flipping above when needed) over the parent menu, where
+            // the placement, layout and hit-testing all stay real instead of running off-screen.
+            let parent_rect = p_key.as_deref()
+                .and_then(|pk| rt.submenu_rects.iter().find(|(k, _)| k == pk))
+                .map(|(_, r)| *r)
+                .or(rt.root_rect);
+            let sub_w = rt.submenu_rects.iter().find(|(k, _)| k == &sub_key)
+                .map_or(self.min_width.unwrap_or(180.0), |(_, r)| r[2]);
+            let cramped = parent_rect.is_some_and(|pr| {
+                pr[0] + pr[2] + 8.0 + sub_w + 8.0 > theme.viewport_width && pr[0] - 8.0 - sub_w < 8.0
+            });
             let sub_card = self.build_menu_card(cx, sub_key.clone(), children, depth_idx + 1, &prefix, &sel, rt)
                 .label(dl.context_menu.submenu_aria.clone())
                 .on_layout_any(move |sub_rect, tx| {
@@ -606,16 +635,59 @@ impl ContextMenu {
                     });
                     if !flipped { tx.live_only(); }
                 });
-            let shell = FloatingPlacement::new(HeadlessPlacement::RightStart).gap(0.0).margin(8.0)
-                .apply(PopupFrame::hover_bridge_shell(format!("{sub_key}/bridge"), facing_side, 2.0, sub_card), &parent_row_key);
-            cx.push_popup(MotionPrimitives::popup_transition(shell, AntPlacement::RightTop, theme));
+            let shell = if cramped {
+                FloatingPlacement::new(HeadlessPlacement::BottomStart).gap(0.0).margin(8.0)
+                    .apply(sub_card, &parent_row_key)
+            } else {
+                FloatingPlacement::new(HeadlessPlacement::RightStart).gap(0.0).margin(8.0)
+                    .apply(PopupFrame::hover_bridge_shell(format!("{sub_key}/bridge"), facing_side, 2.0, sub_card), &parent_row_key)
+            };
+            let transition = if cramped { AntPlacement::BottomLeft } else { AntPlacement::RightTop };
+            cx.push_popup(MotionPrimitives::popup_transition(shell, transition, theme));
             parent_items = children;
         }
     }
 
-    /// Attaches secondary-press (right-click / `Shift+F10` / `Menu`) context menu behavior onto
-    /// `target` and emits any open overlay popups into `cx.push_popup(...)`.
-    pub fn attach(self, cx: &UiCtx, mut target: El) -> El {
+    /// Returns whether this menu's persisted runtime state is currently open.
+    pub fn is_open(&self, cx: &UiCtx) -> bool {
+        cx.store()
+            .get::<ContextMenuRtState>(cx.scope(), &self.key)
+            .is_some_and(|rt| rt.open)
+    }
+
+    /// Emits the open menu overlays, preserving active submenu/highlight state across view
+    /// rebuilds so callers can re-emit the popup each frame while `GridStoreState` stays open.
+    pub fn push_open(&self, cx: &UiCtx, anchor_key: Option<&str>, anchor_xy: [f32; 2], trigger_key: &str) {
+        let menu = if let Some(ak) = anchor_key {
+            self.clone().anchor_key(ak).trigger_focus_key(trigger_key)
+        } else {
+            self.clone().trigger_focus_key(trigger_key)
+        };
+        let mut rt = cx
+            .store()
+            .get::<ContextMenuRtState>(cx.scope(), &menu.key)
+            .unwrap_or_default();
+        let was_open = rt.open;
+        rt.open = true;
+        if !was_open {
+            rt.anchor_xy = anchor_xy;
+            rt.active_path.clear();
+            rt.submenu_sides.clear();
+            rt.submenu_rects.clear();
+            rt.root_rect = None;
+            rt.highlighted_id = None;
+        }
+        rt.trigger_focus_key = Some(trigger_key.to_owned());
+        let rt_snap = rt.clone();
+        cx.store().update(cx.scope(), &menu.key, ContextMenuRtState::default, |st| {
+            *st = rt;
+        });
+        let _ = &rt_snap;
+        menu.emit_open_overlays(cx, &rt_snap, trigger_key);
+    }
+
+    /// Attaches secondary-press handling without emitting overlays from stored open state.
+    pub fn attach_silent(self, cx: &UiCtx, mut target: El) -> El {
         let trigger_key = self.trigger_focus_key.clone().or_else(|| target.key_ref().map(str::to_owned)).unwrap_or_else(|| format!("{}-trigger", self.key));
         if target.key_ref().is_none() { target = target.key(trigger_key.clone()); }
         let (st_c, sc_c, mkey, ctrl, oc, items_snap, trig) = (
@@ -633,10 +705,18 @@ impl ContextMenu {
             });
             if let Some(cb) = &oc { cb(s.reborrow(), true, tx); }
         }));
+        self.parts.apply_root(target, cx.theme())
+    }
+
+    /// Attaches secondary-press (right-click / `Shift+F10` / `Menu`) context menu behavior onto
+    /// `target` and emits any open overlay popups into `cx.push_popup(...)`.
+    pub fn attach(self, cx: &UiCtx, target: El) -> El {
+        let trigger_key = self.trigger_focus_key.clone().or_else(|| target.key_ref().map(str::to_owned)).unwrap_or_else(|| format!("{}-trigger", self.key));
+        let target = self.clone().attach_silent(cx, target);
         let controlled_rt = self.open.map(|open| ContextMenuRtState { open, ..Default::default() });
         let rt_state = cx.store().resolve_state(cx.scope(), &self.key, controlled_rt.as_ref(), ContextMenuRtState::default);
         if self.open.unwrap_or(rt_state.open) { self.emit_open_overlays(cx, &rt_state, &trigger_key); }
-        self.parts.apply_root(target, cx.theme())
+        target
     }
 }
 
@@ -666,108 +746,153 @@ impl ContextMenuExt for El { fn with_context_menu(self, cx: &UiCtx, menu: Contex
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
-    use std::rc::Rc;
-    use rune::{Key, el, text};
-    use super::*;
-    use antd_primitives::testing::RuneTestHarness;
-    use antd_primitives::testing::assertions::{assert_focus_returned, assert_no_sticky_mouse_focus};
-    use antd_tokens::locale::AntLocale;
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+        use rune::{Key, el, text};
+        use super::*;
+        use antd_primitives::testing::RuneTestHarness;
+        use antd_primitives::testing::assertions::{assert_focus_returned, assert_no_sticky_mouse_focus};
+        use antd_tokens::locale::AntLocale;
 
-    #[test]
-    fn right_click_near_bottom_right_clamps_and_flips_inside_viewport() {
-        let mut h = RuneTestHarness::new((), |_, ui| {
-            let menu = ContextMenu::new("edge-ctx").items([
-                ContextMenuItem::copy(), ContextMenuItem::paste(),
-                ContextMenuItem::submenu("more", "More", [ContextMenuItem::new("sub-a", "Action A")]),
-            ]);
-            el().key("edge-area").w_full().h_full().with_context_menu(ui, menu)
-        }, (400.0, 300.0));
+        #[test]
+        fn programmatic_push_open_click_activates_item() {
+            struct St { clicked: bool }
+            let mut h = RuneTestHarness::new(St { clicked: false }, |s, cx| {
+                let menu = ContextMenu::new("pm").item(ContextMenuItem::new("a", "A").on_press(|st: &mut St, _| st.clicked = true));
+                if !s.clicked {
+                    menu.push_open(cx, None, [20.0, 20.0], "pm-trigger");
+                }
+                el().key("pm-trigger").size(200.0, 100.0).focusable(true)
+            }, (420.0, 320.0));
+            h.pump_frames(20, 1.0 / 60.0);
+            h.click_key("pm/d0/a");
+            h.pump_frames(2, 1.0 / 60.0);
+            assert!(h.state().clicked, "push_open menu item click should fire handler");
+        }
 
-        h.right_click_at((380.0, 285.0));
-        let els = h.elements();
-        let menu_el = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("edge-ctx/menu")).expect("menu open");
-        assert!(menu_el.rect[0] >= 8.0 && menu_el.rect[0] + menu_el.rect[2] <= 392.0, "x clamped: {:?}", menu_el.rect);
-        assert!(menu_el.rect[1] >= 8.0 && menu_el.rect[1] + menu_el.rect[3] <= 292.0, "y flipped: {:?}", menu_el.rect);
+        #[test]
+        fn programmatic_push_open_over_grid_like_body() {
+            use std::cell::Cell;
+            let clicked_menu = Rc::new(Cell::new(false));
+            let clicked_cell = Rc::new(Cell::new(false));
+            let cm = Rc::clone(&clicked_menu);
+            let cc = Rc::clone(&clicked_cell);
+            let mut h = RuneTestHarness::new((), move |_, cx| {
+                let cm = Rc::clone(&cm);
+                let cc = Rc::clone(&cc);
+                let menu = ContextMenu::new("pm2")
+                    .item(ContextMenuItem::new("a", "A").on_press(move |_: &mut (), _| cm.set(true)));
+                menu.push_open(cx, None, [160.0, 58.0], "pm2-trigger");
+                col().key("pm2-trigger").w(520.0).h(260.0)
+                    .child(
+                        col().key("pm2-frame").w_full().h_full().clip_rounded(8.0).role("grid")
+                            .child(
+                                row().key("pm2-cell").size(520.0, 260.0).on_press(move |_: &mut (), _: &mut Tx| {
+                                    cc.set(true);
+                                })
+                            )
+                    )
+            }, (620.0, 560.0));
+            h.pump_frames(20, 1.0 / 60.0);
+            h.click_key("pm2/d0/a");
+            h.pump_frames(2, 1.0 / 60.0);
+            assert!(clicked_menu.get() && !clicked_cell.get(), "menu={} cell={}", clicked_menu.get(), clicked_cell.get());
+        }
 
-        h.press_key(Key::Down); h.press_key(Key::Down); h.press_key(Key::Down); h.press_key(Key::Right);
-        let els2 = h.elements();
-        let parent_r = els2.iter().find(|e| !e.exiting && e.key.as_deref() == Some("edge-ctx/menu")).unwrap().rect;
-        let sub_r = els2.iter().find(|e| !e.exiting && e.key.as_deref() == Some("edge-ctx/sub/more")).unwrap().rect;
-        assert!(sub_r[0] < parent_r[0], "submenu flipped left: sub={sub_r:?} parent={parent_r:?}");
+        #[test]
+        fn right_click_near_bottom_right_clamps_and_flips_inside_viewport() {
+            let mut h = RuneTestHarness::new((), |_, ui| {
+                let menu = ContextMenu::new("edge-ctx").items([
+                    ContextMenuItem::copy(), ContextMenuItem::paste(),
+                    ContextMenuItem::submenu("more", "More", [ContextMenuItem::new("sub-a", "Action A")]),
+                ]);
+                el().key("edge-area").w_full().h_full().with_context_menu(ui, menu)
+            }, (400.0, 300.0));
 
-        h.click_at(20.0, 20.0);
-        assert_no_sticky_mouse_focus(h.runtime());
-        assert!(h.elements().into_iter().all(|e| e.exiting || e.key.as_deref() != Some("edge-ctx/menu")));
-        assert!(h.next_wake().is_none(), "ContextMenu must idle at 0 FPS once dismissed");
-    }
+            h.right_click_at((380.0, 285.0));
+            let els = h.elements();
+            let menu_el = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("edge-ctx/menu")).expect("menu open");
+            assert!(menu_el.rect[0] >= 8.0 && menu_el.rect[0] + menu_el.rect[2] <= 392.0, "x clamped: {:?}", menu_el.rect);
+            assert!(menu_el.rect[1] >= 8.0 && menu_el.rect[1] + menu_el.rect[3] <= 292.0, "y flipped: {:?}", menu_el.rect);
 
-    #[test]
-    fn cascading_submenu_keyboard_traversal_and_escape_focus_return() {
-        let picked: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-        let picked_ref = Rc::clone(&picked);
-        let mut h = RuneTestHarness::new((), move |_, ui| {
-            let p = Rc::clone(&picked_ref);
-            let menu = ContextMenu::new("nav-ctx")
-                .item(ContextMenuItem::new("open", "Open"))
-                .item(ContextMenuItem::submenu("share", "Share", [ContextMenuItem::new("email", "Email"), ContextMenuItem::new("link", "Copy Link")]))
-                .on_select(move |_: &mut (), id, _| p.borrow_mut().push(id.to_owned()));
-            ContextMenuArea::new("nav-area", text("Doc").key("doc-label")).menu(menu).build(ui)
-        }, (480.0, 320.0));
+            h.press_key(Key::Down); h.press_key(Key::Down); h.press_key(Key::Down); h.press_key(Key::Right);
+            let els2 = h.elements();
+            let parent_r = els2.iter().find(|e| !e.exiting && e.key.as_deref() == Some("edge-ctx/menu")).unwrap().rect;
+            let sub_r = els2.iter().find(|e| !e.exiting && e.key.as_deref() == Some("edge-ctx/sub/more")).unwrap().rect;
+            assert!(sub_r[0] < parent_r[0], "submenu flipped left: sub={sub_r:?} parent={parent_r:?}");
 
-        h.right_click_key("nav-area-trigger");
-        h.press_key(Key::Down); h.press_key(Key::Down); h.press_key(Key::Right);
-        assert!(h.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("nav-ctx/sub/share")));
-        h.press_key(Key::Left);
-        assert!(h.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("nav-ctx/sub/share")));
-        h.press_key(Key::Right); h.press_key(Key::Down); h.press_key(Key::Enter);
-        assert_eq!(*picked.borrow(), vec!["link".to_string()]);
-        assert_focus_returned(h.runtime(), "nav-area-trigger");
+            h.click_at(20.0, 20.0);
+            assert_no_sticky_mouse_focus(h.runtime());
+            assert!(h.elements().into_iter().all(|e| e.exiting || e.key.as_deref() != Some("edge-ctx/menu")));
+            assert!(h.next_wake().is_none(), "ContextMenu must idle at 0 FPS once dismissed");
+        }
 
-        h.right_click_key("nav-area-trigger");
-        assert!(h.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("nav-ctx/menu")));
-        h.press_key(Key::Escape);
-        assert!(h.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("nav-ctx/menu")));
-        assert_focus_returned(h.runtime(), "nav-area-trigger");
-    }
+        #[test]
+        fn cascading_submenu_keyboard_traversal_and_escape_focus_return() {
+            let picked: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+            let picked_ref = Rc::clone(&picked);
+            let mut h = RuneTestHarness::new((), move |_, ui| {
+                let p = Rc::clone(&picked_ref);
+                let menu = ContextMenu::new("nav-ctx")
+                    .item(ContextMenuItem::new("open", "Open"))
+                    .item(ContextMenuItem::submenu("share", "Share", [ContextMenuItem::new("email", "Email"), ContextMenuItem::new("link", "Copy Link")]))
+                    .on_select(move |_: &mut (), id, _| p.borrow_mut().push(id.to_owned()));
+                ContextMenuArea::new("nav-area", text("Doc").key("doc-label")).menu(menu).build(ui)
+            }, (480.0, 320.0));
 
-    #[test]
-    fn checkable_radio_and_localized_standard_edit_actions() {
-        let (paste_reads, wrap_val) = (Rc::new(Cell::new(0usize)), Rc::new(Cell::new(false)));
-        let (pr_ref, wv_ref) = (Rc::clone(&paste_reads), Rc::clone(&wrap_val));
-        let mut h = RuneTestHarness::new((), move |_, ui| {
-            let (pr, wv, host) = (Rc::clone(&pr_ref), Rc::clone(&wv_ref), Rc::clone(ui.host()));
-            let menu = ContextMenu::new("edit-ctx").items([
-                ContextMenuItem::cut(), ContextMenuItem::copy(), ContextMenuItem::select_all(), ContextMenuItem::divider(),
-                ContextMenuItem::checkbox("wrap", "Word Wrap").on_checked_change(move |_: &mut (), v, _| wv.set(v)),
-                ContextMenuItem::radio("lf", "eol", "LF").default_checked(true),
-                ContextMenuItem::radio("crlf", "eol", "CRLF"),
-                ContextMenuItem::paste().on_press(move |_: &mut (), _| {
-                    if host.read_clipboard_text().as_deref() == Some("hello-clip") { pr.set(pr.get() + 1); }
-                }),
-            ]);
-            ContextMenuArea::new("edit-area", text("Editor")).menu(menu).build(ui)
-        }, (520.0, 420.0));
-        h.host().set_clipboard_text("hello-clip");
+            h.right_click_key("nav-area-trigger");
+            h.press_key(Key::Down); h.press_key(Key::Down); h.press_key(Key::Right);
+            assert!(h.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("nav-ctx/sub/share")));
+            h.press_key(Key::Left);
+            assert!(h.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("nav-ctx/sub/share")));
+            h.press_key(Key::Right); h.press_key(Key::Down); h.press_key(Key::Enter);
+            assert_eq!(*picked.borrow(), vec!["link".to_string()]);
+            assert_focus_returned(h.runtime(), "nav-area-trigger");
 
-        h.right_click_key("edit-area-trigger");
-        let texts_en: Vec<String> = h.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
-        for expected in ["Cut", "Copy", "Paste", "Select All"] { assert!(texts_en.iter().any(|t| t == expected), "missing {expected}"); }
-        h.click_key("edit-ctx/d0/wrap");
-        assert!(wrap_val.get());
+            h.right_click_key("nav-area-trigger");
+            assert!(h.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("nav-ctx/menu")));
+            h.press_key(Key::Escape);
+            assert!(h.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("nav-ctx/menu")));
+            assert_focus_returned(h.runtime(), "nav-area-trigger");
+        }
 
-        h.set_locale(AntLocale::zh_cn());
-        h.right_click_key("edit-area-trigger");
-        let els_zh = h.elements();
-        assert!(els_zh.iter().any(|e| !e.exiting && e.key.as_deref() == Some("edit-ctx/d0/wrap/checked")));
-        let texts_zh: Vec<String> = els_zh.iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
-        for expected in ["剪切", "复制", "粘贴", "全选"] { assert!(texts_zh.iter().any(|t| t == expected), "missing zh-CN {expected}"); }
+        #[test]
+        fn checkable_radio_and_localized_standard_edit_actions() {
+            let (paste_reads, wrap_val) = (Rc::new(Cell::new(0usize)), Rc::new(Cell::new(false)));
+            let (pr_ref, wv_ref) = (Rc::clone(&paste_reads), Rc::clone(&wrap_val));
+            let mut h = RuneTestHarness::new((), move |_, ui| {
+                let (pr, wv, host) = (Rc::clone(&pr_ref), Rc::clone(&wv_ref), Rc::clone(ui.host()));
+                let menu = ContextMenu::new("edit-ctx").items([
+                    ContextMenuItem::cut(), ContextMenuItem::copy(), ContextMenuItem::select_all(), ContextMenuItem::divider(),
+                    ContextMenuItem::checkbox("wrap", "Word Wrap").on_checked_change(move |_: &mut (), v, _| wv.set(v)),
+                    ContextMenuItem::radio("lf", "eol", "LF").default_checked(true),
+                    ContextMenuItem::radio("crlf", "eol", "CRLF"),
+                    ContextMenuItem::paste().on_press(move |_: &mut (), _| {
+                        if host.read_clipboard_text().as_deref() == Some("hello-clip") { pr.set(pr.get() + 1); }
+                    }),
+                ]);
+                ContextMenuArea::new("edit-area", text("Editor")).menu(menu).build(ui)
+            }, (520.0, 420.0));
+            h.host().set_clipboard_text("hello-clip");
 
-        h.click_key("edit-ctx/d0/crlf");
-        h.right_click_key("edit-area-trigger");
-        assert!(h.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("edit-ctx/d0/crlf/checked")));
-        h.press_key(Key::Up);
-        h.press_key(Key::Enter);
-        assert_eq!(paste_reads.get(), 1);
-    }
+            h.right_click_key("edit-area-trigger");
+            let texts_en: Vec<String> = h.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+            for expected in ["Cut", "Copy", "Paste", "Select All"] { assert!(texts_en.iter().any(|t| t == expected), "missing {expected}"); }
+            h.click_key("edit-ctx/d0/wrap");
+            assert!(wrap_val.get());
+
+            h.set_locale(AntLocale::zh_cn());
+            h.right_click_key("edit-area-trigger");
+            let els_zh = h.elements();
+            assert!(els_zh.iter().any(|e| !e.exiting && e.key.as_deref() == Some("edit-ctx/d0/wrap/checked")));
+            let texts_zh: Vec<String> = els_zh.iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
+            for expected in ["剪切", "复制", "粘贴", "全选"] { assert!(texts_zh.iter().any(|t| t == expected), "missing zh-CN {expected}"); }
+
+            h.click_key("edit-ctx/d0/crlf");
+            h.right_click_key("edit-area-trigger");
+            assert!(h.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("edit-ctx/d0/crlf/checked")));
+            h.press_key(Key::Up);
+            h.press_key(Key::Enter);
+            assert_eq!(paste_reads.get(), 1);
+        }
 }

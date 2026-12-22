@@ -31,7 +31,7 @@ use rune::{BoolHandler, Color, Cursor, Drag, El, Phase, StateAccess, TextStyle, 
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::host::WindowAction;
-use antd_primitives::icons::{AntIcon, CLOSE, COMPRESS, EXPAND, MINUS};
+use antd_primitives::icons::{AntIcon, CLOSE};
 use antd_primitives::primitives::{IconSource, PartModifiers, Slot};
 use antd_tokens::theme::{AntTheme, DensityProfile};
 use antd_tokens::types::hex;
@@ -136,7 +136,9 @@ fn win_caption_btn(
 fn mac_traffic_dot(
     key: String,
     tip: &str,
-    bg: Color,
+    rest_bg: Color,
+    active_bg: Color,
+    rim_color: Color,
     handler: TxHandler,
     glyph: El,
 ) -> El {
@@ -144,9 +146,11 @@ fn mac_traffic_dot(
         .w(12.0)
         .h(12.0)
         .radius(6.0)
-        .fill(bg)
+        .fill(rest_bg)
+        .group_fill(active_bg)
+        .border(0.5, rim_color)
         .center()
-        .child(glyph);
+        .child(glyph.group_opacity(0.0, 1.0));
     el().key(key)
         .role("button")
         .label(tip.to_owned())
@@ -160,6 +164,34 @@ fn mac_traffic_dot(
         .press_on_return()
         .on_press(handler)
         .child(circle)
+}
+
+fn mac_zoom_glyph(key: String, is_restore: bool, ink: Color) -> El {
+    if is_restore {
+        let top_right = el()
+            .w(3.0)
+            .h(3.0)
+            .border_sides([0.0, 0.0, 1.25, 1.25], ink)
+            .pin(None, Some(0.0), Some(0.0), None);
+        let bot_left = el()
+            .w(3.0)
+            .h(3.0)
+            .border_sides([1.25, 1.25, 0.0, 0.0], ink)
+            .pin(Some(0.0), None, None, Some(0.0));
+        el().key(key).w(6.0).h(6.0).inert().child(top_right).child(bot_left)
+    } else {
+        let top_left = el()
+            .w(3.5)
+            .h(3.5)
+            .border_sides([1.25, 0.0, 0.0, 1.25], ink)
+            .pin(Some(0.0), Some(0.0), None, None);
+        let bot_right = el()
+            .w(3.5)
+            .h(3.5)
+            .border_sides([0.0, 1.25, 1.25, 0.0], ink)
+            .pin(None, None, Some(0.0), Some(0.0));
+        el().key(key).w(6.0).h(6.0).inert().child(top_left).child(bot_right)
+    }
 }
 
 /// Customizable desktop title bar with isolated interactive slots, a sibling drag spacer,
@@ -418,39 +450,76 @@ impl TitleBar {
         let theme = cx.theme();
         let (min_tip, max_tip, close_tip) = tips;
         let muted = if theme.dark { hex(0x434343) } else { hex(0xD9D9D9) };
+        let rim = if theme.dark { Color::WHITE.alpha(0.10) } else { Color::BLACK.alpha(0.12) };
         let mut capsule = row()
             .key(format!("{}/caption-controls", self.key))
             .pl(theme.padding_sm)
             .pr(theme.padding_xs)
             .gap(6.0)
             .center_y()
-            .shrink_by(0.0);
+            .shrink_by(0.0)
+            .hover_group();
 
         if self.closable {
-            let glyph = AntIcon::new(&CLOSE).size(7.0).color(hex(0x4D0000)).build(cx)
+            let glyph = AntIcon::new(&CLOSE)
+                .size(6.5)
+                .color(hex(0x4D0000))
+                .build(cx)
                 .key(format!("{}/icon-close", self.key));
-            let bg = if focused { hex(0xFF5F57) } else { muted };
-            let btn = mac_traffic_dot(format!("{}/close", self.key), close_tip, bg, self.action_press_handler(cx, WindowAction::Close, false), glyph);
+            let active_c = hex(0xFF5F57);
+            let rest_c = if focused { active_c } else { muted };
+            let btn = mac_traffic_dot(
+                format!("{}/close", self.key),
+                close_tip,
+                rest_c,
+                active_c,
+                rim,
+                self.action_press_handler(cx, WindowAction::Close, false),
+                glyph,
+            );
             capsule = capsule.child(self.parts.apply_part(WindowChromePart::CloseButton, btn, theme));
         }
 
         if self.minimizable {
-            let glyph = AntIcon::new(&MINUS).size(7.0).color(hex(0x995700)).build(cx)
-                .key(format!("{}/icon-minimize", self.key));
-            let bg = if focused { hex(0xFEBC2E) } else { muted };
-            let btn = mac_traffic_dot(format!("{}/minimize", self.key), min_tip, bg, self.action_press_handler(cx, WindowAction::Minimize, false), glyph);
+            let glyph = el()
+                .key(format!("{}/icon-minimize", self.key))
+                .w(6.0)
+                .h(1.25)
+                .radius(0.5)
+                .fill(hex(0x995700))
+                .inert();
+            let active_c = hex(0xFEBC2E);
+            let rest_c = if focused { active_c } else { muted };
+            let btn = mac_traffic_dot(
+                format!("{}/minimize", self.key),
+                min_tip,
+                rest_c,
+                active_c,
+                rim,
+                self.action_press_handler(cx, WindowAction::Minimize, false),
+                glyph,
+            );
             capsule = capsule.child(self.parts.apply_part(WindowChromePart::MinimizeButton, btn, theme));
         }
 
         if self.maximizable {
-            let (icon_ref, icon_key) = if is_maximized {
-                (&COMPRESS, format!("{}/icon-restore", self.key))
+            let icon_key = if is_maximized {
+                format!("{}/icon-restore", self.key)
             } else {
-                (&EXPAND, format!("{}/icon-maximize", self.key))
+                format!("{}/icon-maximize", self.key)
             };
-            let glyph = AntIcon::new(icon_ref).size(7.0).color(hex(0x006500)).build(cx).key(icon_key);
-            let bg = if focused { hex(0x28C840) } else { muted };
-            let btn = mac_traffic_dot(format!("{}/maximize", self.key), max_tip, bg, self.action_press_handler(cx, WindowAction::ToggleMaximize, true), glyph);
+            let glyph = mac_zoom_glyph(icon_key, is_maximized, hex(0x006500));
+            let active_c = hex(0x28C840);
+            let rest_c = if focused { active_c } else { muted };
+            let btn = mac_traffic_dot(
+                format!("{}/maximize", self.key),
+                max_tip,
+                rest_c,
+                active_c,
+                rim,
+                self.action_press_handler(cx, WindowAction::ToggleMaximize, true),
+                glyph,
+            );
             capsule = capsule.child(self.parts.apply_part(WindowChromePart::MaximizeButton, btn, theme));
         }
 
@@ -614,8 +683,7 @@ impl WindowFrame {
             .min_h(0.0)
             .radius(radius)
             .fill(self.bg.unwrap_or(theme.color_bg_container))
-            .clip_x()
-            .clip_y();
+            .clip_rounded(radius);
         if !is_maximized {
             frame = frame.border(1.0, border_c);
         }
@@ -635,6 +703,7 @@ impl WindowFrame {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::rc::Rc;
 
     use rune::{el, row, text};
 
@@ -655,11 +724,33 @@ mod tests {
         let mut h = RuneTestHarness::new(
             ChromeState { tab: 0, focused: true },
             |state, ui| {
-                let tabs = row().gap(4.0)
-                    .child(el().key("tab-0").size(64.0, 24.0).focusable(true).keyboard_focus_only().on_press(|s: &mut ChromeState| s.tab = 0).child(text("Files")))
-                    .child(el().key("tab-1").size(64.0, 24.0).focusable(true).keyboard_focus_only().on_press(|s: &mut ChromeState| s.tab = 1).child(text("Search")));
-                let tb = TitleBar::new("tb").title("Workbench").caption_style(CaptionStyle::Windows).focused(state.focused).center(Slot::el(tabs));
-                WindowFrame::new("win").title_bar(tb).body(el().key("body").w_full().h_full()).build(ui)
+                let tabs = row()
+                    .gap(4.0)
+                    .child(
+                        el().key("tab-0")
+                            .size(64.0, 24.0)
+                            .focusable(true)
+                            .keyboard_focus_only()
+                            .on_press(|s: &mut ChromeState| s.tab = 0)
+                            .child(text("Files")),
+                    )
+                    .child(
+                        el().key("tab-1")
+                            .size(64.0, 24.0)
+                            .focusable(true)
+                            .keyboard_focus_only()
+                            .on_press(|s: &mut ChromeState| s.tab = 1)
+                            .child(text("Search")),
+                    );
+                let tb = TitleBar::new("tb")
+                    .title("Workbench")
+                    .caption_style(CaptionStyle::Windows)
+                    .focused(state.focused)
+                    .center(Slot::el(tabs));
+                WindowFrame::new("win")
+                    .title_bar(tb)
+                    .body(el().key("body").w_full().h_full())
+                    .build(ui)
             },
             (720.0, 360.0),
         );
@@ -678,7 +769,14 @@ mod tests {
         h.click_key("tb/minimize");
         h.click_key("tb/maximize");
         h.click_key("tb/close");
-        assert_eq!(h.host().window_actions(), vec![WindowAction::Minimize, WindowAction::ToggleMaximize, WindowAction::Close]);
+        assert_eq!(
+            h.host().window_actions(),
+            vec![
+                WindowAction::Minimize,
+                WindowAction::ToggleMaximize,
+                WindowAction::Close
+            ]
+        );
         h.assert_no_sticky_mouse_focus();
     }
 
@@ -687,7 +785,11 @@ mod tests {
         let mut h = RuneTestHarness::new(
             ChromeState { tab: 0, focused: true },
             |state, ui| {
-                TitleBar::new("mac-tb").title("Studio").caption_style(CaptionStyle::MacOs).focused(state.focused).build(ui)
+                TitleBar::new("mac-tb")
+                    .title("Studio")
+                    .caption_style(CaptionStyle::MacOs)
+                    .focused(state.focused)
+                    .build(ui)
             },
             (600.0, 120.0),
         );
@@ -703,14 +805,56 @@ mod tests {
         assert!(h.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("mac-tb/icon-restore")));
 
         let active_bg = h.elements().into_iter().find(|e| e.key.as_deref() == Some("mac-tb")).unwrap().fill;
-        let active_ink = h.elements().into_iter().find(|e| e.key.as_deref() == Some("mac-tb/title")).and_then(|e| e.text_color).unwrap();
+        let active_ink = h
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("mac-tb/title"))
+            .and_then(|e| e.text_color)
+            .unwrap();
         h.state_mut().focused = false;
         h.pump_rendered_frames(1, 1.0 / 60.0);
         let inactive_bg = h.elements().into_iter().find(|e| e.key.as_deref() == Some("mac-tb")).unwrap().fill;
-        let inactive_ink = h.elements().into_iter().find(|e| e.key.as_deref() == Some("mac-tb/title")).and_then(|e| e.text_color).unwrap();
+        let inactive_ink = h
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("mac-tb/title"))
+            .and_then(|e| e.text_color)
+            .unwrap();
         assert_ne!(active_bg, inactive_bg);
         assert_ne!(active_ink, inactive_ink);
         assert!(h.next_wake().is_none(), "TitleBar must remain 0-FPS idle");
+    }
+
+    #[test]
+    fn macos_traffic_lights_capsule_hover_stays_zero_rebuild_and_idle() {
+        let mut h = RuneTestHarness::new(
+            ChromeState { tab: 0, focused: false },
+            |state, ui| {
+                TitleBar::new("mac-hov")
+                    .title("Unfocused")
+                    .caption_style(CaptionStyle::MacOs)
+                    .focused(state.focused)
+                    .build(ui)
+            },
+            (520.0, 100.0),
+        );
+        h.assert_no_duplicate_keys();
+        let rebuilds_before = h.runtime().stats.rebuilds;
+        let close_rect = h
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("mac-hov/close"))
+            .unwrap()
+            .rect;
+        h.move_to(close_rect[0] + close_rect[2] * 0.5, close_rect[1] + close_rect[3] * 0.5);
+        h.pump_frames(2, 0.016);
+        assert_eq!(
+            h.runtime().stats.rebuilds,
+            rebuilds_before,
+            "hovering macOS traffic-light capsule must use GPU hover_group with 0 view rebuilds"
+        );
+        h.pump_secs(0.3, 0.016);
+        assert!(h.next_wake().is_none(), "after the hover tooltip's show delay, traffic-light hover must be idle");
     }
 
     #[test]
@@ -751,9 +895,13 @@ mod tests {
             (),
             move |_, cx, ui| {
                 let s = Rc::clone(&seen_ref);
-                let tb = TitleBar::new("wf-tb").caption_style(CaptionStyle::Windows).on_action_any(move |act, _| {
-                    if act == WindowAction::Close { s.set(s.get() + 1); }
-                });
+                let tb = TitleBar::new("wf-tb")
+                    .caption_style(CaptionStyle::Windows)
+                    .on_action_any(move |act, _| {
+                        if act == WindowAction::Close {
+                            s.set(s.get() + 1);
+                        }
+                    });
                 WindowFrame::new("wf")
                     .title_bar(tb)
                     .focused(cx.window_focused())
@@ -772,15 +920,23 @@ mod tests {
         assert_ne!(active_border, inactive_border);
 
         let state = (WidgetStore::new(), Rc::new(NoopHost) as Rc<dyn DesktopHost>);
-        let mut rt = rune::Runtime::new(state, |(store, host), _| {
-            let ui = UiCtx::new(AntTheme::light(), AntLocale::en_us(), store.clone(), Rc::clone(host));
-            let built = WindowFrame::new("root-wf").title("Standalone").build(&ui);
-            let _ = ui.finish_frame();
-            built
-        }, (400.0, 200.0), rune::Env::default());
-        rt.window_focus(true); rt.frame(0.0);
+        let mut rt = rune::Runtime::new(
+            state,
+            |(store, host), _| {
+                let ui = UiCtx::new(AntTheme::light(), AntLocale::en_us(), store.clone(), Rc::clone(host));
+                let built = WindowFrame::new("root-wf").title("Standalone").build(&ui);
+                let _ = ui.finish_frame();
+                built
+            },
+            (400.0, 200.0),
+            rune::Env::default(),
+        );
+        rt.window_focus(true);
+        rt.frame(0.0);
         let root_active = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("root-wf")).unwrap().border_color;
-        rt.window_focus(false); rt.frame(0.0); rt.frame(0.0);
+        rt.window_focus(false);
+        rt.frame(0.0);
+        rt.frame(0.0);
         let root_inactive = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("root-wf")).unwrap().border_color;
         assert_ne!(root_active, root_inactive);
 
