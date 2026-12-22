@@ -2,8 +2,8 @@
 //! - Task 4.1: `Form` (`FieldScope` cascade, `FormModel` dependencies, `warningOnly`,
 //!   `validateTrigger`, `ValidateMessages`, animated disclosure, `Form::submit_and_scroll`),
 //!   `FormList` (add / insert-head / remove / drag-sort + Escape rollback).
-//! - Task 4.4: `List` (`ListGrid` responsive, drag-sort + Escape rollback, `infinite` load-more,
-//!   `ListPart`), `Listy` (10k virtual bounded nodes, `sticky` groups, `scroll_width`, `ListyPart`),
+//! - Task 4.4: `Listy` (10k virtual bounded nodes, `sticky` groups, `scroll_width`,
+//!   `drag_handle` + Escape rollback + real commit, `on_scroll_end`, `ListyPart`),
 //!   `Transfer` (selection menu, pagination, `TableTransfer`, `TreeTransfer`, `Slot`, `FieldScope`),
 //!   `Upload` (`HeadlessHost` folder pick, `Ctrl+V` paste, `accept`, `picture-card` avatar &
 //!   preview/crop `Modal` + Escape `focus_return`, `UploadProgressConfig`, `UploadPart`, 0-FPS idle).
@@ -12,9 +12,7 @@
 
 use std::collections::HashSet;
 
-use antd_rune::data_display::list_listy::{
-    List, ListGrid, ListItem, ListPart, Listy, ListyPart, array_move,
-};
+use antd_rune::data_display::listy::{Listy, ListyPart, array_move};
 use antd_rune::data_entry::form::{FormItemPart, FormPart};
 use antd_rune::prelude::*;
 use antd_rune::testing::assertions::{
@@ -311,8 +309,37 @@ fn form_list_dynamic_add_insert_remove_drag_sort_and_escape_rollback() {
     );
     harness.step(0.0);
 
-    // Drag first handle (entry.key == 1) and cancel with Escape -> zero reorder!
-    drag_and_cancel_with_escape(harness.runtime_mut(), "fl/drag-1", (0.0, 80.0), 4);
+    let row_y = |rt: &rune::Runtime<ListApp>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing element `{key}`"))
+            .rect[1]
+    };
+    let y1_0 = row_y(harness.runtime(), "fl/item-1");
+    let y2_0 = row_y(harness.runtime(), "fl/item-2");
+
+    // Drag first handle (entry.key == 1) and verify mid-drag smooth sibling slide + Escape flyback
+    let (hx, hy) = antd_rune::testing::drivers::key_center(harness.runtime(), "fl/drag-1");
+    harness.runtime_mut().pointer_move(hx, hy);
+    harness.pump_frames(1, 1.0 / 60.0);
+    harness.runtime_mut().pointer_down(hx, hy);
+    harness.pump_frames(1, 1.0 / 60.0);
+    harness.runtime_mut().pointer_move(hx, hy + 44.0);
+    harness.pump_frames(2, 1.0 / 60.0);
+    let y1_mid = row_y(harness.runtime(), "fl/item-1");
+    let y2_mid = row_y(harness.runtime(), "fl/item-2");
+    assert!(y1_mid > y1_0 + 36.0, "FormList row 1 must track pointer 1:1: {y1_0} -> {y1_mid}");
+    assert!(
+        y2_mid < y2_0 - 2.0 && y2_mid > y1_0 + 2.0,
+        "Sibling row 2 must smoothly slide partway toward slot 1: y1_0={y1_0}, y2_0={y2_0}, mid={y2_mid}"
+    );
+    let esc = KeyEvent::from(Key::Escape);
+    harness.runtime_mut().key(esc.clone());
+    let _ = harness.runtime_mut().key_up(esc);
+    harness.pump_frames(1, 1.0 / 60.0);
+    harness.runtime_mut().pointer_up(hx, hy + 44.0);
+    harness.pump_until_idle(1.0 / 60.0, 30);
     let order_after_esc: Vec<String> = harness
         .state()
         .list
@@ -321,9 +348,12 @@ fn form_list_dynamic_add_insert_remove_drag_sort_and_escape_rollback() {
         .map(|e| e.value.clone())
         .collect();
     assert_eq!(order_after_esc, vec!["Alpha", "Beta", "Gamma"]);
+    assert!((row_y(harness.runtime(), "fl/item-1") - y1_0).abs() < 1.0);
+    assert!((row_y(harness.runtime(), "fl/item-2") - y2_0).abs() < 1.0);
 
     // Commit drag down 2 rows (80px / 40px = 2) -> ["Beta", "Gamma", "Alpha"]
-    drag_key(harness.runtime_mut(), "fl/drag-1", (0.0, 80.0), 4);
+    drag_key(harness.runtime_mut(), "fl/drag-1", (0.0, 80.0), 6);
+    harness.pump_until_idle(1.0 / 60.0, 30);
     let order_after_drag: Vec<String> = harness
         .state()
         .list
@@ -347,58 +377,55 @@ fn form_list_dynamic_add_insert_remove_drag_sort_and_escape_rollback() {
 }
 
 #[test]
-fn list_grid_drag_sort_escape_rollback_and_listy_virtual_sticky_reorder() {
+fn listy_drag_handle_escape_rollback_and_virtual_sticky_reorder() {
     struct CollApp {
         cards: Vec<String>,
         loaded_count: usize,
     }
 
     fn view(s: &CollApp, cx: &UiCtx) -> El {
-        let items: Vec<ListItem> = s
-            .cards
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                ListItem::new(Slot::text(t.clone()))
-                    .item_key(format!("c-{i}"))
-                    .description("Card item")
-            })
-            .collect();
-
-        let grid_list = List::new(items)
-            .key("glist")
-            .grid(ListGrid::new().gutter(12.0).column(3))
-            .drag_handle(true)
-            .grid_row_pitch(110.0)
-            .map_part(ListPart::GridCard, |el, _| el)
-            .on_reorder(|st: &mut CollApp, f, t, _| array_move(&mut st.cards, f, t))
-            .build(cx);
-
-        let virt_listy = Listy::<CollApp>::new(
-            "vlisty",
-            10_000,
-            32.0,
-            160.0,
-            |_, i| format!("vr-{i}").into(),
-            |_, i| {
-                row()
-                    .w_full()
-                    .h(32.0)
-                    .px(12.0)
-                    .center_y()
-                    .child(text(format!("Row {i}")))
+        let cards = s.cards.clone();
+        let drag_listy = Listy::new(
+            "dlisty",
+            cards.len(),
+            |i| format!("c-{i}").into(),
+            move |i, rcx| {
+                let th = rcx.theme();
+                text(cards[i].clone()).font(th.font_base()).color(th.color_text).into()
             },
         )
+        .drag_handle(true)
+        .map_part(ListyPart::Item, |el, _| el)
+        .on_reorder(|st: &mut CollApp, f, t, _| array_move(&mut st.cards, f, t))
+        .build(cx);
+
+        let virt_listy = Listy::new(
+            "vlisty",
+            10_000,
+            |i| format!("vr-{i}").into(),
+            |i, rcx| {
+                let th = rcx.theme();
+                row()
+                    .w_full()
+                    .px(12.0)
+                    .center_y()
+                    .child(text(format!("Row {i}")).font(th.font_base()).color(th.color_text))
+                    .into()
+            },
+        )
+        .virtual_scroll(true)
+        .height(160.0)
+        .item_height(32.0)
         .scroll_width(480.0)
         .sticky(true)
-        .group(|_, i| format!("{}", i / 25), |gk| format!("Group {gk}"))
-        .map_part(ListyPart::Row, |el, _| el)
-        .on_scroll_end(|st| {
+        .group_text(|i| format!("{}", i / 25), |gk| format!("Group {gk}"))
+        .map_part(ListyPart::Item, |el, _| el)
+        .on_scroll_end(|st: &mut CollApp| {
             st.loaded_count += 20;
         })
         .build(cx);
 
-        col().padding(12.0).gap(16.0).child(grid_list).child(virt_listy)
+        col().padding(12.0).gap(16.0).child(drag_listy).child(virt_listy)
     }
 
     let mut harness = RuneTestHarness::new(
@@ -419,11 +446,12 @@ fn list_grid_drag_sort_escape_rollback_and_listy_virtual_sticky_reorder() {
         "10k virtual Listy should mount bounded viewport nodes, got {total_nodes}"
     );
 
-    // 2. Grid drag handle Escape rollback then real commit (move card 0 -> 1 horizontally)
-    drag_and_cancel_with_escape(harness.runtime_mut(), "glist/drag-0", (220.0, 0.0), 4);
+    // 2. Drag handle Escape rollback then real commit (move item 0 -> 1 vertically)
+    drag_and_cancel_with_escape(harness.runtime_mut(), "dlisty/drag-h-c-0", (0.0, 48.0), 4);
+    harness.pump_until_idle(1.0 / 60.0, 30);
     assert_eq!(harness.state().cards[0], "Card 1");
 
-    drag_key(harness.runtime_mut(), "glist/drag-0", (220.0, 0.0), 4);
+    drag_key(harness.runtime_mut(), "dlisty/drag-h-c-0", (0.0, 48.0), 4);
     assert_eq!(harness.state().cards[1], "Card 1");
 
     assert_no_duplicate_keys(harness.runtime());

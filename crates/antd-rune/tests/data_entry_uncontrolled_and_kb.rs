@@ -17,6 +17,8 @@ fn all_text<S: 'static>(rt: &Runtime<S>) -> String {
 }
 
 fn click_key<S: 'static>(rt: &mut Runtime<S>, key: &str) {
+    rt.update(|_, tx| tx.scroll_into_view(key));
+    rt.frame(0.016);
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("expected clickable key `{key}`"));
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);

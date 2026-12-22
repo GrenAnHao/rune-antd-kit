@@ -354,11 +354,11 @@ fn tag_group_add_close_drag_reorder_escape_rollback_and_checkable() {
     let gamma_r = find_rect(&h, "tg-grp/item/gamma");
     let dx = (gamma_r[0] + gamma_r[2] * 0.5) - (alpha_r[0] + alpha_r[2] * 0.5);
     h.drag_and_cancel_with_escape("tg-grp/item/alpha", (dx, 0.0), 8);
-    h.settle_all();
+    h.pump_until_idle(1.0 / 60.0, 60);
     assert_eq!(h.state().order, vec!["alpha", "beta", "gamma"], "Escape must roll back TagGroup reorder");
 
     h.drag_key("tg-grp/item/alpha", (dx + 8.0, 0.0), 8);
-    h.settle_all();
+    h.pump_until_idle(1.0 / 60.0, 60);
     assert_ne!(h.state().order[0], "alpha", "Committed drag must reorder items: {:?}", h.state().order);
 
     h.click_key("tg-grp/item/beta-close");

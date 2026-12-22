@@ -5,8 +5,14 @@
 use std::rc::Rc;
 
 use antd_rune::prelude::*;
-use rune::{App, AppSpec, Color, Cx, El, Env, Key, KeyEvent, TextEdit, col, row};
-use serde_json::Value;
+use rune::{App, AppSpec, Color, Cx, El, Env, Key, KeyEvent, Runtime, TextEdit, col, row};
+use rune::rune_json::Value;
+
+fn click_scrolled<S: 'static>(rt: &mut Runtime<S>, key: &str) {
+    rt.update(|_, tx| tx.scroll_into_view(key));
+    rt.frame(0.016);
+    rt.click(key);
+}
 
 fn find_a11y<'a>(node: &'a Value, pred: &impl Fn(&Value) -> bool) -> Option<&'a Value> {
     if pred(node) {
@@ -533,9 +539,9 @@ fn gate2_all_18_data_entry_components_headless_interactions() {
 
     rt.click("e-tp/trigger");
     rt.frame(0.016);
-    rt.click("e-tp/hr-9");
+    click_scrolled(&mut rt, "e-tp/hr-9");
     rt.frame(0.016);
-    rt.click("e-tp/min-15");
+    click_scrolled(&mut rt, "e-tp/min-15");
     rt.frame(0.016);
     rt.click("e-tp/ok");
     rt.frame(0.016);

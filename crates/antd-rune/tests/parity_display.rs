@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-//! Comprehensive headless `Runtime` real-pointer & keyboard parity suite for all 21 Ant Design v6.7.3
+//! Comprehensive headless `Runtime` real-pointer & keyboard parity suite for all 20 Ant Design v6.7.3
 //! Data Display components (`Avatar`, `Badge`, `Calendar`, `Card`, `Carousel`, `Collapse`,
-//! `Descriptions`, `Empty`, `Image`, `List`, `Listy`, `Popover`, `QRCode`, `Segmented`,
+//! `Descriptions`, `Empty`, `Image`, `Listy`, `Popover`, `QRCode`, `Segmented`,
 //! `Statistic`, `Table`, `Tag`, `Timeline`, `Tooltip`, `Tour`, `Tree`).
 
 use std::rc::Rc;
@@ -303,7 +303,7 @@ fn parity_card_collapse_descriptions_empty_statistic() {
 }
 
 #[test]
-fn parity_image_list_listy_table() {
+fn parity_image_listy_table() {
     #[derive(Clone)]
     struct RowData {
         id: &'static str,
@@ -341,25 +341,15 @@ fn parity_image_list_listy_table() {
                     .child(AntImage::new("img-noprev", "Static").size(120.0, 80.0).preview(false).build(&ui_cx)),
             )
             .child(
-                List::new(vec![
-                    ListItem::new("Item 1").content(text("Page 1 Content").key("l-p1")),
-                    ListItem::new("Item 2").content(text("Page 2 Content").key("l-p2")),
-                ])
-                .key("list-vert")
-                .item_layout(ListLayout::Vertical)
-                .bordered(true)
-                .pagination(1, 1, 2)
-                .build(&ui_cx),
-            )
-            .child(
-                Listy::<State>::new(
+                Listy::new(
                     "listy-virt",
                     5_000,
-                    32.0,
-                    96.0,
-                    |_, i| format!("lv-{i}").into(),
-                    |_, i| text(format!("Row {i}")),
+                    |i| format!("lv-{i}").into(),
+                    |i, rcx| text(format!("Row {i}")).color(rcx.theme().color_text).into(),
                 )
+                .virtual_scroll(true)
+                .height(96.0)
+                .item_height(32.0)
                 .row_hoverable(true)
                 .header(text("Virtual Header").key("listy-hdr"))
                 .footer(text("Virtual Footer").key("listy-ftr"))
@@ -405,12 +395,171 @@ fn parity_image_list_listy_table() {
     click_key(&mut rt, "img-noprev/thumb");
     assert!(!has_key(&rt, "img-noprev/modal"));
 
-    // List vertical uncontrolled pagination page 1 -> page 2
-    assert!(has_key(&rt, "l-p1") && !has_key(&rt, "l-p2"));
-    click_key(&mut rt, "list-vert/pager/page-2");
-    assert!(!has_key(&rt, "l-p1") && has_key(&rt, "l-p2"), "List pagination must slice to page 2");
-
     // Listy header/footer + Table title/summary/footer present
     assert!(has_key(&rt, "listy-hdr") && has_key(&rt, "listy-ftr"));
     assert!(has_key(&rt, "tbl-t") && has_key(&rt, "tbl-s") && has_key(&rt, "tbl-f"));
+}
+
+#[test]
+fn table_whole_row_drag_sorting_cursor_animation_rollback_and_commit() {
+    #[derive(Clone)]
+    struct RowItem {
+        key: String,
+        name: String,
+        dept: String,
+    }
+    struct State {
+        rows: Vec<RowItem>,
+        commits: usize,
+        store: WidgetStore,
+    }
+
+    fn view(s: &State, cx: &mut Cx<State>) -> El {
+        let theme = ConfigProvider::new().resolve();
+        configure_cx(cx, &theme);
+        let ui_cx = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(antd_rune::HeadlessHost::new()),
+        );
+        let body = Table::new(
+            "t-whole",
+            vec![
+                TableColumn::text("name", "Name", ColumnWidth::Flex(1.0), |r: &RowItem| r.name.clone()),
+                TableColumn::text("dept", "Dept", ColumnWidth::Flex(1.0), |r: &RowItem| r.dept.clone()),
+            ],
+            &s.rows,
+            |r| r.key.clone(),
+        )
+        .draggable_rows(true)
+        .on_row_reorder(|st: &mut State, order, _| {
+            let ord = order.to_vec();
+            st.rows.sort_by_key(|r| ord.iter().position(|k| k == &r.key).unwrap_or(usize::MAX));
+            st.commits += 1;
+        })
+        .build(&ui_cx);
+
+        AntApp::new(col().w(520.0).padding(16.0).child(body)).build(&ui_cx)
+    }
+
+    let make_row = |i: usize| RowItem {
+        key: format!("r{i}"),
+        name: format!("Row {i} Name"),
+        dept: format!("Dept {i}"),
+    };
+    let mut rt = Runtime::new(
+        State {
+            rows: (0..4).map(make_row).collect(),
+            commits: 0,
+            store: WidgetStore::new(),
+        },
+        view,
+        (600.0, 400.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    for _ in 0..20 {
+        if !rt.animating() {
+            break;
+        }
+        rt.frame(1.0 / 60.0);
+    }
+
+    let find_el = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing element `{key}`"))
+    };
+    let pump_idle = |rt: &mut Runtime<State>| {
+        for _ in 0..35 {
+            if !rt.animating() {
+                break;
+            }
+            rt.frame(1.0 / 60.0);
+        }
+    };
+
+    let r0_y0 = find_el(&rt, "t-whole/row-r0").rect[1];
+    let r1_y0 = find_el(&rt, "t-whole/row-r1").rect[1];
+    let txt_rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.text.as_deref() == Some("Row 0 Name"))
+        .expect("missing row 0 cell text")
+        .rect;
+    let (hx, hy) = (txt_rect[0] + txt_rect[2] * 0.5, txt_rect[1] + txt_rect[3] * 0.5);
+
+    // 1. Hover directly over cell text must resolve Cursor::Grab (not Cursor::Text)
+    rt.pointer_move(hx, hy);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), rune::Cursor::Grab);
+
+    // 2. Press + move down 52pt: r0 tracks 1:1 with Grabbing & raise(), r1 eases partway up
+    rt.pointer_down(hx, hy);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(hx, hy + 52.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), rune::Cursor::Grabbing);
+
+    let r0_mid = find_el(&rt, "t-whole/row-r0");
+    let r1_mid = find_el(&rt, "t-whole/row-r1");
+    assert!(r0_mid.raised, "Dragged whole row must raise()");
+    assert!(
+        r0_mid.rect[1] > r0_y0 + 38.0,
+        "Dragged whole row must track pointer 1:1: {r0_y0} -> {}",
+        r0_mid.rect[1]
+    );
+    assert!(
+        r1_mid.rect[1] < r1_y0 - 2.0 && r1_mid.rect[1] > r0_y0 + 2.0,
+        "Sibling r1 must ease smoothly partway toward r0 slot: r0_y0={r0_y0}, r1_y0={r1_y0}, mid={}",
+        r1_mid.rect[1]
+    );
+
+    // 3. Held settle + Escape rollback
+    pump_idle(&mut rt);
+    let r1_held = find_el(&rt, "t-whole/row-r1").rect[1];
+    assert!(
+        (r1_held - r0_y0).abs() < 2.0,
+        "Sibling r1 must settle in r0 slot while held: expected ~{r0_y0}, got {r1_held}"
+    );
+
+    let esc = KeyEvent::from(Key::Escape);
+    rt.key(esc.clone());
+    let _ = rt.key_up(esc);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(hx, hy + 52.0);
+    pump_idle(&mut rt);
+    assert_eq!(rt.state.commits, 0, "Escape must cancel whole-row drag without committing");
+    assert!((find_el(&rt, "t-whole/row-r0").rect[1] - r0_y0).abs() < 1.0);
+    assert!((find_el(&rt, "t-whole/row-r1").rect[1] - r1_y0).abs() < 1.0);
+
+    // 4. Commit first whole-row drag (r0 -> past r1/r2) and second whole-row drag (r1 -> down 1)
+    let drag_whole = |rt: &mut Runtime<State>, key: &str, dy: f32| {
+        let r = rect_of(rt, key);
+        let (sx, sy) = (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+        rt.pointer_move(sx, sy);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(sx, sy);
+        rt.frame(1.0 / 60.0);
+        for step in 1..=6 {
+            rt.pointer_move(sx, sy + dy * (step as f32 / 6.0));
+            rt.frame(1.0 / 60.0);
+        }
+        rt.pointer_up(sx, sy + dy);
+        rt.frame(1.0 / 60.0);
+        pump_idle(rt);
+    };
+
+    drag_whole(&mut rt, "t-whole/row-r0", 96.0);
+    assert_eq!(rt.state.commits, 1);
+    assert!(find_el(&rt, "t-whole/row-r2").rect[1] < find_el(&rt, "t-whole/row-r0").rect[1]);
+
+    drag_whole(&mut rt, "t-whole/row-r1", 52.0);
+    assert_eq!(rt.state.commits, 2);
+    assert!(find_el(&rt, "t-whole/row-r2").rect[1] < find_el(&rt, "t-whole/row-r1").rect[1]);
+    assert!(rt.duplicate_keys().is_empty());
+    assert!(!rt.animating());
 }

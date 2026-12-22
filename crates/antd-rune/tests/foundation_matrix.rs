@@ -490,14 +490,20 @@ fn general_parts_icon_source_slot_and_motion_zero_fps_idle() {
 fn data_entry_field_chrome_input_part_host_upload_and_zh_cn_i18n() {
     #[derive(Clone)]
     struct EntryI18nState {
-        edit: TextEdit,
+        edit_out: TextEdit,
+        edit_fill: TextEdit,
+        edit_under: TextEdit,
+        edit_none: TextEdit,
         transfer: TransferState,
         show_popups: bool,
     }
 
     let mut h = RuneTestHarness::with_config(
         EntryI18nState {
-            edit: TextEdit::new("abc"),
+            edit_out: TextEdit::new("abc"),
+            edit_fill: TextEdit::new("abc"),
+            edit_under: TextEdit::new("abc"),
+            edit_none: TextEdit::new("abc"),
             transfer: TransferState::default(),
             show_popups: false,
         },
@@ -508,29 +514,29 @@ fn data_entry_field_chrome_input_part_host_upload_and_zh_cn_i18n() {
                 .map_part(InputPart::Suffix, |e, _| e.key("in-mod-suf"))
                 .map_part(InputPart::Count, |e, _| e.key("in-mod-cnt"));
 
-            let inp_out = Input::new("fc-out", &s.edit)
+            let inp_out = Input::new("fc-out", &s.edit_out)
                 .width(180.0)
                 .prefix_icon(&icons::USER)
                 .suffix_icon(&icons::INFO_CIRCLE)
                 .allow_clear(true)
                 .show_count(true)
                 .parts(input_mods)
-                .on_edit(|st: &mut EntryI18nState| &mut st.edit)
+                .on_edit(|st: &mut EntryI18nState| &mut st.edit_out)
                 .build(cx);
-            let inp_fill = Input::new("fc-fill", &s.edit)
+            let inp_fill = Input::new("fc-fill", &s.edit_fill)
                 .width(180.0)
                 .variant(Variant::Filled)
-                .on_edit(|st: &mut EntryI18nState| &mut st.edit)
+                .on_edit(|st: &mut EntryI18nState| &mut st.edit_fill)
                 .build(cx);
-            let inp_under = Input::new("fc-under", &s.edit)
+            let inp_under = Input::new("fc-under", &s.edit_under)
                 .width(180.0)
                 .variant(Variant::Underlined)
-                .on_edit(|st: &mut EntryI18nState| &mut st.edit)
+                .on_edit(|st: &mut EntryI18nState| &mut st.edit_under)
                 .build(cx);
-            let inp_none = Input::new("fc-none", &s.edit)
+            let inp_none = Input::new("fc-none", &s.edit_none)
                 .width(180.0)
                 .variant(Variant::Borderless)
-                .on_edit(|st: &mut EntryI18nState| &mut st.edit)
+                .on_edit(|st: &mut EntryI18nState| &mut st.edit_none)
                 .build(cx);
 
             let sel = Select::new("de-sel", Vec::new()).open(s.show_popups).build(cx);

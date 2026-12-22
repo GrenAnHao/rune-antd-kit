@@ -36,7 +36,7 @@ pub use antd_widgets::navigation;
 #[cfg(feature = "other")]
 pub use antd_widgets::other;
 
-pub use antd_primitives::{context, host, motion, overlay, primitives, store, wave};
+pub use antd_primitives::{context, dnd, host, motion, overlay, primitives, store, wave};
 #[cfg(any(test, feature = "testing"))]
 pub use antd_primitives::testing;
 pub use antd_tokens::{breakpoint, calendar, locale, types};
@@ -62,6 +62,14 @@ pub use data_display::*;
 pub use data_entry::*;
 #[cfg(feature = "desktop")]
 pub use desktop::*;
+pub use dnd::{
+    ActiveDrag, CollisionArgs, CollisionDetection, CollisionDetectorFn, DndContext, DndData,
+    DndHandle, DndId, DndItemRef, DragCancelEvent, DragEndEvent, DragModifier, DragModifierFn,
+    DragMoveEvent, DragOverEvent, DragOverlay, DragOverlayStyle, DragStartEvent, DraggableHandle,
+    DroppableEntry, DroppableHandle, ModifierArgs, PersistentDragOffset, PointerActivation,
+    SortableContext, SortableDragStyle, SortableItem, SortingStrategy, VerticalDropZone,
+    array_move, array_move_vec, reorder_keys_at, resolve_vertical_drop_zone, sortable_curve,
+};
 #[cfg(feature = "feedback")]
 pub use feedback::*;
 #[cfg(feature = "general")]
@@ -86,8 +94,8 @@ pub use overlay::{OverlayCollector, OverlayLayer, OverlaySink, OverlaySlice, Ove
 pub use primitives::{
     CircularArc, CircularArcCap, ConcentricRing, DragAxis, DragOutcome, DragSession,
     DrawerEdge, DrawerTransition, FieldChrome, FieldChromePalette, IconSource, ModalTransition,
-    MotionPrimitives, OpenChangeFn, PartModifierFn, PartModifiers, PopupFrame,
-    PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode,
+    MotionPrimitives, OpenChangeFn, PartModifierFn, PartModifiers, PopupDismiss, PopupFrame,
+    PopupSurface, PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode,
     SelectionKeyOutcome, SelectionMode, SelectionModel, Slot,
 };
 #[cfg(feature = "pro")]
@@ -121,6 +129,14 @@ pub mod prelude {
     pub use crate::data_entry::*;
     #[cfg(feature = "desktop")]
     pub use crate::desktop::*;
+    pub use crate::dnd::{
+        ActiveDrag, CollisionArgs, CollisionDetection, CollisionDetectorFn, DndContext, DndData,
+        DndHandle, DndId, DndItemRef, DragCancelEvent, DragEndEvent, DragModifier, DragModifierFn,
+        DragMoveEvent, DragOverEvent, DragOverlay, DragOverlayStyle, DragStartEvent, DraggableHandle,
+        DroppableEntry, DroppableHandle, ModifierArgs, PersistentDragOffset, PointerActivation,
+        SortableContext, SortableDragStyle, SortableItem, SortingStrategy, VerticalDropZone,
+        array_move, array_move_vec, reorder_keys_at, resolve_vertical_drop_zone, sortable_curve,
+    };
     #[cfg(feature = "feedback")]
     pub use crate::feedback::*;
     #[cfg(feature = "general")]
@@ -146,8 +162,8 @@ pub mod prelude {
     pub use crate::primitives::{
         CircularArc, CircularArcCap, ConcentricRing, DragAxis, DragOutcome, DragSession,
         DrawerEdge, DrawerTransition, FieldChrome, FieldChromePalette, IconSource, ModalTransition,
-        MotionPrimitives, OpenChangeFn, PartModifierFn, PartModifiers, PopupFrame,
-        PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode,
+        MotionPrimitives, OpenChangeFn, PartModifierFn, PartModifiers, PopupDismiss, PopupFrame,
+        PopupSurface, PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode,
         SelectionKeyOutcome, SelectionMode, SelectionModel, Slot,
     };
     #[cfg(feature = "pro")]

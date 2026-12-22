@@ -110,11 +110,20 @@ fn popconfirm_uncontrolled_disabled_placements_and_anchored_fit() {
     assert_eq!(rt.state.confirms, 1);
     assert!(!has_key(&rt, "pc-u/card"));
 
-    // Reopen and press Escape -> cancels and auto-closes
+    // Reopen and press Escape -> auto-closes without invoking on_cancel
     click_key(&mut rt, "pc-u/trigger");
     rt.frame(0.35);
     assert!(has_key(&rt, "pc-u/card"));
     rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(0.35);
+    assert!(!has_key(&rt, "pc-u/card"));
+    assert_eq!(rt.state.cancels, 0, "Escape must not invoke on_cancel");
+
+    // Reopen and click No -> invokes on_cancel and auto-closes
+    click_key(&mut rt, "pc-u/trigger");
+    rt.frame(0.35);
+    assert!(has_key(&rt, "pc-u/card"));
+    click_key(&mut rt, "pc-u/no");
     rt.frame(0.35);
     assert!(!has_key(&rt, "pc-u/card"));
     assert_eq!(rt.state.cancels, 1);

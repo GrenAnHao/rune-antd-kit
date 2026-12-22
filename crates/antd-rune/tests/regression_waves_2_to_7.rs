@@ -590,6 +590,7 @@ fn wave7_modal_drawer_popconfirm_escape_and_focus_return() {
                     "Confirm action?",
                     Button::new("Trigger PC").key("w7-pc-trig").on_press(|st: &mut State| st.popconfirm_open = true).build(&ui_cx),
                 )
+                .on_open_change(|st: &mut State, open, _| st.popconfirm_open = open)
                 .on_cancel(|st: &mut State, _| st.popconfirm_open = false)
                 .on_confirm(|st: &mut State, _| st.popconfirm_open = false)
                 .build(&ui_cx),

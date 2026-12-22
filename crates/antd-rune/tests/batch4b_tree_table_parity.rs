@@ -17,20 +17,15 @@ use antd_rune::prelude::*;
 use antd_rune::testing::{MotionCurveSpec, RuneTestHarness};
 use rune::{Key, col, el, text};
 
-fn rect_of<S: 'static>(h: &RuneTestHarness<S>, key: &str) -> [f32; 4] {
-    h.runtime()
-        .elements()
-        .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+fn rect_of<S: 'static>(h: &RuneTestHarness<S>, key: &str) -> [f32; 4] { el_of(h, key).rect }
+
+fn el_of<S: 'static>(h: &RuneTestHarness<S>, key: &str) -> rune::ElementInfo {
+    h.runtime().elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key))
         .unwrap_or_else(|| panic!("missing element `{key}`"))
-        .rect
 }
 
 fn has_el<S: 'static>(h: &RuneTestHarness<S>, key: &str) -> bool {
-    h.runtime()
-        .elements()
-        .into_iter()
-        .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+    h.runtime().elements().into_iter().any(|e| !e.exiting && e.key.as_deref() == Some(key))
 }
 
 #[test]
@@ -470,6 +465,22 @@ fn table_multisort_filters_expand_tree_sticky_fixed_spans_and_parts() {
                 t_vt = t_vt.scroll_to(rk.clone(), seq);
             }
 
+            let t_vtx = Table::new(
+                "t-vtx",
+                vec![
+                    TableColumn::text("name", "Name", ColumnWidth::Fixed(110.0), |r: &Row| r.name.clone())
+                        .fixed(TableFixed::Left),
+                    TableColumn::text("tel", "Details", ColumnWidth::Fixed(420.0), |r: &Row| r.tel.clone()),
+                    TableColumn::text("chi", "Score", ColumnWidth::Fixed(120.0), |r: &Row| r.chi.to_string()),
+                ],
+                &s.virt_rows,
+                |r| r.key.clone(),
+            )
+            .scroll_x(650.0)
+            .virtual_scroll(120.0)
+            .virtual_row_height(36.0)
+            .build(cx);
+
             let _ = &s.sorts;
             let _ = &s.custom_filter_applied;
             AntApp::new(
@@ -480,15 +491,17 @@ fn table_multisort_filters_expand_tree_sticky_fixed_spans_and_parts() {
                     .child(t_exp)
                     .child(t_tree)
                     .child(t_span)
-                    .child(t_fix)
+                    .child(el().w(420.0).child(t_fix))
                     .child(t_rd)
                     .child(t_cd)
-                    .child(t_vt.build(cx)),
+                    .child(t_vt.build(cx))
+                    .child(el().w(420.0).child(t_vtx)),
             )
             .build(cx)
         },
-        (760.0, 1800.0),
+        (760.0, 2400.0),
     );
+    h.runtime_mut().check_live_only(false);
     h.pump_frames(10, 0.016);
     h.assert_no_duplicate_keys();
 
@@ -557,48 +570,187 @@ fn table_multisort_filters_expand_tree_sticky_fixed_spans_and_parts() {
     assert!(r0_box[3] >= 36.0);
     assert_eq!(h.runtime().elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some("t-span/hdr")).count(), 1);
 
-    // 5. Sticky + fixed horizontal/vertical scroll check
-    let fix_left_x0 = rect_of(&h, "t-fix/col-name")[0];
-    let fix_hdr_y0 = rect_of(&h, "t-fix/hdr")[1];
+    // 5. Split Header/Body fixed horizontal/vertical scroll check & overlay scrollbars (`Always`)
     let fix_scr = rect_of(&h, "t-fix/scroll-x");
-    h.runtime_mut().wheel_xy(fix_scr[0] + 150.0, fix_scr[1] + 50.0, -120.0, -40.0);
+    let fix_sy = rect_of(&h, "t-fix/scroll-y");
+    let fix_hdr = rect_of(&h, "t-fix/hdr");
+    let fix_v_bar = el_of(&h, "t-fix/v-scrollbar");
+    let fix_h_bar = el_of(&h, "t-fix/h-scrollbar");
+    assert!(
+        (fix_v_bar.rect[2] - 8.0).abs() < 0.5 && fix_v_bar.opacity > 0.99,
+        "t-fix/v-scrollbar width={}, op={}",
+        fix_v_bar.rect[2],
+        fix_v_bar.opacity
+    );
+    assert!(
+        fix_v_bar.rect[1] >= fix_hdr[1] + fix_hdr[3] - 0.5,
+        "t-fix/v-scrollbar top {} must stay strictly below header bottom {}",
+        fix_v_bar.rect[1],
+        fix_hdr[1] + fix_hdr[3]
+    );
+    assert!(
+        (fix_v_bar.rect[3] - fix_sy[3]).abs() < 0.5,
+        "t-fix/v-scrollbar height {} must match body scroll-y height {}",
+        fix_v_bar.rect[3],
+        fix_sy[3]
+    );
+    assert!(
+        (fix_h_bar.rect[3] - 8.0).abs() < 0.5 && fix_h_bar.opacity > 0.99,
+        "t-fix/h-scrollbar height={}, op={}",
+        fix_h_bar.rect[3],
+        fix_h_bar.opacity
+    );
+    assert!(
+        fix_h_bar.rect[1] >= fix_scr[1] + fix_scr[3] - 0.5,
+        "t-fix/h-scrollbar top {} must sit in bottom gutter below scroll-x bottom {}",
+        fix_h_bar.rect[1],
+        fix_scr[1] + fix_scr[3]
+    );
+    assert!(
+        (fix_h_bar.rect[2] - fix_scr[2]).abs() < 0.5,
+        "gutter h_len={} vs scroll-x width={}",
+        fix_h_bar.rect[2],
+        fix_scr[2]
+    );
+
+    let fix_left_x0 = rect_of(&h, "t-fix/col-name")[0];
+    let tel_x0 = rect_of(&h, "t-fix/col-tel")[0];
+    let right_x0 = rect_of(&h, "t-fix/col-chi")[0];
+    let fix_hdr_y0 = rect_of(&h, "t-fix/hdr")[1];
+    let fix_r1_y0 = rect_of(&h, "t-fix/row-r1")[1];
+    h.runtime_mut().wheel_xy(fix_scr[0] + 150.0, fix_scr[1] + 50.0, -120.0, 0.0);
     h.pump_frames(8, 0.016);
     let fix_left_x1 = rect_of(&h, "t-fix/col-name")[0];
+    let tel_x1 = rect_of(&h, "t-fix/col-tel")[0];
+    let right_x1 = rect_of(&h, "t-fix/col-chi")[0];
     let fix_hdr_y1 = rect_of(&h, "t-fix/hdr")[1];
+    assert!(tel_x1 < tel_x0 - 15.0, "Horizontal scroll must shift scrollable column: {tel_x0} -> {tel_x1}");
     assert!((fix_left_x1 - fix_left_x0).abs() <= 1.0, "Left-fixed column drifted: {fix_left_x0} -> {fix_left_x1}");
+    assert!((right_x1 - right_x0).abs() <= 1.0, "Right-fixed column drifted: {right_x0} -> {right_x1}");
     assert!((fix_hdr_y1 - fix_hdr_y0).abs() <= 1.0, "Sticky header drifted: {fix_hdr_y0} -> {fix_hdr_y1}");
 
-    // 6. Row drag-sorting + Escape rollback
+    let commits_before_sb = h.runtime().present_view_commits();
+    h.drag_and_cancel_with_escape("t-fix/h-scrollbar-thumb", (40.0, 0.0), 4);
+    let tel_after_esc = rect_of(&h, "t-fix/col-tel")[0];
+    assert!(
+        (tel_after_esc - tel_x1).abs() <= 1.0,
+        "Escape must roll back h-scrollbar drag: {tel_x1} -> {tel_after_esc}"
+    );
+    h.drag_key("t-fix/h-scrollbar-thumb", (-40.0, 0.0), 4);
+    h.drag_key("t-fix/v-scrollbar-thumb", (0.0, 30.0), 4);
+    assert_eq!(
+        h.runtime().present_view_commits(),
+        commits_before_sb,
+        "t-fix scrollbar thumb drags must cause zero view commits"
+    );
+    let fix_r1_y1 = rect_of(&h, "t-fix/row-r1")[1];
+    let fix_hdr_y2 = rect_of(&h, "t-fix/hdr")[1];
+    assert!(fix_r1_y1 < fix_r1_y0 - 10.0, "v-scrollbar drag must scroll rows: {fix_r1_y0} -> {fix_r1_y1}");
+    assert!((fix_hdr_y2 - fix_hdr_y0).abs() <= 1.0, "Sticky header drifted on v-scrollbar drag: {fix_hdr_y0} -> {fix_hdr_y2}");
+
+    // 6. Row drag-sorting + live sibling slide animation + Escape rollback
     let ry0 = rect_of(&h, "t-rd/row-r1")[1];
-    let ry2 = rect_of(&h, "t-rd/row-r3")[1];
-    assert!(ry0 < ry2);
-    h.drag_and_cancel_with_escape("t-rd/drag-handle-r1", (0.0, 90.0), 8);
-    h.pump_frames(4, 0.016);
+    let ry2 = rect_of(&h, "t-rd/row-r2")[1];
+    let ry3 = rect_of(&h, "t-rd/row-r3")[1];
+    assert!(ry0 < ry2 && ry2 < ry3);
+    let (rhx, rhy) = antd_rune::testing::drivers::key_center(h.runtime(), "t-rd/drag-handle-r1");
+    h.runtime_mut().pointer_move(rhx, rhy);
+    h.pump_frames(1, 0.016);
+    h.runtime_mut().pointer_down(rhx, rhy);
+    h.pump_frames(1, 0.016);
+    h.runtime_mut().pointer_move(rhx, rhy + 52.0);
+    h.pump_frames(2, 0.016);
+    let r1_mid = rect_of(&h, "t-rd/row-r1")[1];
+    let r2_mid = rect_of(&h, "t-rd/row-r2")[1];
+    assert!(r1_mid > ry0 + 38.0, "Row r1 must track pointer mid-drag: {ry0} -> {r1_mid}");
+    assert!(
+        r2_mid < ry2 - 2.0 && r2_mid > ry0 + 2.0,
+        "Row r2 must animate smoothly partway toward r1's slot mid-drag: ry0={ry0}, ry2={ry2}, mid={r2_mid}"
+    );
+    h.pump_until_idle(0.016, 30);
+    let r2_held = rect_of(&h, "t-rd/row-r2")[1];
+    assert!(
+        (r2_held - ry0).abs() < 2.0,
+        "Row r2 must settle into displaced slot while held: expected ~{ry0}, got {r2_held}"
+    );
+    let esc_r = rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    };
+    h.runtime_mut().key(esc_r.clone());
+    let _ = h.runtime_mut().key_up(esc_r);
+    h.pump_frames(1, 0.016);
+    h.runtime_mut().pointer_up(rhx, rhy + 52.0);
+    h.pump_until_idle(0.016, 30);
     assert!(h.state().drag_row_commits.is_empty(), "Escape must cancel row drag");
-    assert!(rect_of(&h, "t-rd/row-r1")[1] < rect_of(&h, "t-rd/row-r3")[1]);
+    assert!((rect_of(&h, "t-rd/row-r1")[1] - ry0).abs() < 1.0);
+    assert!((rect_of(&h, "t-rd/row-r2")[1] - ry2).abs() < 1.0);
 
     h.drag_key("t-rd/drag-handle-r1", (0.0, 96.0), 10);
-    h.pump_frames(8, 0.016);
+    h.pump_until_idle(0.016, 30);
     assert_eq!(h.state().drag_row_commits.len(), 1);
     assert!(rect_of(&h, "t-rd/row-r3")[1] < rect_of(&h, "t-rd/row-r1")[1]);
 
-    // 7. Column drag-sorting + Escape rollback
-    assert!(rect_of(&h, "t-cd/col-c1")[0] < rect_of(&h, "t-cd/col-c2")[0]);
-    h.drag_and_cancel_with_escape("t-cd/col-c1", (140.0, 0.0), 8);
-    h.pump_frames(4, 0.016);
+    // 7. Column drag-sorting + DragOverlay ghost + edge indicator + Escape rollback
+    let c1_x0 = rect_of(&h, "t-cd/col-c1")[0];
+    assert!(c1_x0 < rect_of(&h, "t-cd/col-c2")[0]);
+    let (chx, chy) = antd_rune::testing::drivers::key_center(h.runtime(), "t-cd/col-c1");
+    h.runtime_mut().pointer_move(chx, chy);
+    h.pump_frames(1, 0.016);
+    h.runtime_mut().pointer_down(chx, chy);
+    h.pump_frames(1, 0.016);
+    h.runtime_mut().pointer_move(chx + 140.0, chy);
+    h.pump_frames(2, 0.016);
+    let col_overlay = el_of(&h, "t-cd/col-drag-overlay");
+    assert!(
+        col_overlay.rect[0] > c1_x0 + 100.0,
+        "Column DragOverlay must follow cursor horizontally: {c1_x0} -> {}",
+        col_overlay.rect[0]
+    );
+    assert!(el_of(&h, "t-cd/col-c1").opacity <= 0.55, "Source column header should dim mid-drag");
+    assert!(has_el(&h, "t-cd/col-drop-c2"), "Target column drop indicator bar must render mid-drag");
+    let esc_c = rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    };
+    h.runtime_mut().key(esc_c.clone());
+    let _ = h.runtime_mut().key_up(esc_c);
+    h.pump_frames(1, 0.016);
+    h.runtime_mut().pointer_up(chx + 140.0, chy);
+    h.pump_until_idle(0.016, 30);
     assert!(h.state().col_commits.is_empty(), "Escape must cancel column drag");
+    assert!(!has_el(&h, "t-cd/col-drag-overlay"));
+    assert!(el_of(&h, "t-cd/col-c1").opacity > 0.99);
     assert!(rect_of(&h, "t-cd/col-c1")[0] < rect_of(&h, "t-cd/col-c2")[0]);
 
     h.drag_key("t-cd/col-c1", (140.0, 0.0), 10);
-    h.pump_frames(8, 0.016);
+    h.pump_until_idle(0.016, 30);
     assert_eq!(h.state().col_commits.len(), 1);
     assert!(rect_of(&h, "t-cd/col-c2")[0] < rect_of(&h, "t-cd/col-c1")[0]);
 
-    // 8. Virtual table bounded nodes & scroll_to
-    let mounted_rows: usize = h
-        .runtime()
-        .elements()
-        .into_iter()
+    // 8. Virtual table bounded nodes, `Optional` overlay scrollbar & `scroll_to`,
+    //    plus combined `scroll_x + virtual_scroll` visible-edge alignment (`t-vtx`).
+    let vt_area = rect_of(&h, "t-vt/scroll-area");
+    let vt_hdr = rect_of(&h, "t-vt/hdr");
+    let vt_v_bar = el_of(&h, "t-vt/v-scrollbar");
+    assert!(
+        (vt_v_bar.rect[2] - 8.0).abs() < 0.5 && vt_v_bar.opacity <= 0.01,
+        "t-vt/v-scrollbar must default Optional (hidden at rest): width={}, op={}",
+        vt_v_bar.rect[2],
+        vt_v_bar.opacity
+    );
+    assert!(vt_v_bar.rect[1] >= vt_hdr[1] + vt_hdr[3] - 0.5);
+    h.runtime_mut().pointer_move(vt_area[0] + 40.0, vt_area[1] + 50.0);
+    h.pump_frames(15, 1.0 / 60.0);
+    assert!(
+        el_of(&h, "t-vt/v-scrollbar").opacity > 0.99,
+        "t-vt/v-scrollbar must reveal on hover"
+    );
+    let commits_before_vt_sb = h.runtime().present_view_commits();
+    h.drag_key("t-vt/v-scrollbar-thumb", (0.0, 45.0), 4);
+    assert_eq!(h.runtime().present_view_commits(), commits_before_vt_sb);
+
+    let mounted_rows: usize = h.runtime().elements().into_iter()
         .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("t-vt/row-vr-")))
         .count();
     assert!(mounted_rows > 0 && mounted_rows < 45, "Expected bounded virtual rows, got {mounted_rows}");
@@ -606,7 +758,34 @@ fn table_multisort_filters_expand_tree_sticky_fixed_spans_and_parts() {
     h.pump_frames(6, 0.016);
     assert!(has_el(&h, "t-vt/row-vr-170"), "scroll_to must jump to virtual row vr-170");
 
-    // 9. Zero-FPS idle verification
+    // Combined `scroll_x + virtual_scroll`: vertical bar anchored to visible right edge below hdr
+    let (vtx_area, vtx_hdr, vtx_v_idle) = (
+        rect_of(&h, "t-vtx/scroll-area"),
+        rect_of(&h, "t-vtx/hdr"),
+        el_of(&h, "t-vtx/v-scrollbar"),
+    );
+    assert!(vtx_v_idle.opacity <= 0.01 && vtx_v_idle.rect[1] >= vtx_hdr[1] + vtx_hdr[3] - 0.5);
+    assert!(((vtx_v_idle.rect[0] + vtx_v_idle.rect[2]) - (vtx_area[0] + vtx_area[2])).abs() < 1.0);
+    h.runtime_mut().pointer_move(vtx_area[0] + 40.0, vtx_area[1] + 50.0);
+    h.pump_frames(15, 1.0 / 60.0);
+    let (vtx_v, vtx_h) = (el_of(&h, "t-vtx/v-scrollbar"), el_of(&h, "t-vtx/h-scrollbar"));
+    assert!(vtx_v.opacity > 0.99 && vtx_h.opacity > 0.99);
+    assert!((vtx_v.rect[3] - (120.0 - 8.0)).abs() < 1.0, "t-vtx corner clearance v_len={}", vtx_v.rect[3]);
+    assert!((vtx_h.rect[2] - (vtx_area[2] - 8.0)).abs() < 1.0, "t-vtx corner clearance h_len={}", vtx_h.rect[2]);
+    let vtx_tel_0 = rect_of(&h, "t-vtx/col-tel")[0];
+    let commits_vtx = h.runtime().present_view_commits();
+    h.drag_key("t-vtx/h-scrollbar-thumb", (60.0, 0.0), 4);
+    assert_eq!(h.runtime().present_view_commits(), commits_vtx);
+    assert!(rect_of(&h, "t-vtx/col-tel")[0] < vtx_tel_0 - 15.0);
+
+    // 9. Zero-FPS idle verification (settle past 3s `Optional` auto-hide hold)
+    h.runtime_mut().pointer_move(750.0, 2.0);
+    h.pump_frames(2, 1.0 / 60.0);
+    for _ in 0..25 { let _ = h.step(0.2); }
+    for _ in 0..30 {
+        if !h.runtime().animating() && h.runtime().next_wake().is_none() { break; }
+        let _ = h.step(1.0 / 60.0);
+    }
     let _ = MotionCurveSpec::new("t-ms", 0.016, 0.25);
     h.assert_motion_curve_and_zero_fps_idle("t-ms", 0.016, 0.25);
     h.assert_no_sticky_mouse_focus();

@@ -201,21 +201,15 @@ fn view_df(s: &DisplayFeedbackState, _cx: &mut Cx<DisplayFeedbackState>) -> El {
             .grow(1.0),
         )
         .child(
-            List::new(vec![ListItem::new("Deploy #1").description("Green")])
-                .key("d-list")
-                .bordered(true)
-                .build(&ui_cx)
-                .grow(1.0),
-        )
-        .child(
             Listy::new(
                 "d-listy",
                 50,
-                28.0,
-                90.0,
-                |_st: &DisplayFeedbackState, i| std::borrow::Cow::Owned(format!("vr-{i}")),
-                |_st: &DisplayFeedbackState, i| text(format!("Virtual row {i}")),
+                |i| std::borrow::Cow::Owned(format!("vr-{i}")),
+                |i, rcx| text(format!("Virtual row {i}")).color(rcx.theme().color_text).into(),
             )
+            .virtual_scroll(true)
+            .height(90.0)
+            .item_height(28.0)
             .build(&ui_cx)
             .grow(1.0),
         );
@@ -502,7 +496,7 @@ fn gate2_all_data_display_feedback_and_other_components_headless_interactions() 
     assert!(rt.state.img_open);
     rt.click("d-img/zin");
     rt.frame(0.016);
-    assert!((rt.state.img_zoom - 1.25).abs() < 0.01);
+    assert!((rt.state.img_zoom - 1.5).abs() < 0.01);
     rt.key(KeyEvent::from(Key::Escape));
     rt.frame(0.016);
     assert!(!rt.state.img_open);

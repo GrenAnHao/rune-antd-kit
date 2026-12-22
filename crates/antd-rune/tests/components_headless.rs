@@ -8,7 +8,7 @@ use antd_rune::{
     toggle_tree_node_checked,
 };
 use rune::{AppSpec, Cx, El, Env, Key, KeyEvent, col, text};
-use serde_json::Value;
+use rune::rune_json::Value;
 
 fn find_node<'a>(node: &'a Value, pred: &impl Fn(&Value) -> bool) -> Option<&'a Value> {
     if pred(node) {

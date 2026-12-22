@@ -719,3 +719,96 @@ fn splitter_collapse_expand_and_drag_have_zero_text_overshoot_or_bounce() {
     }
     assert!((prev_c0 - 150.0).abs() <= 1.5);
 }
+
+#[test]
+fn splitter_collapsed_min_pane_still_reveals_and_clicks_expand_icon() {
+    struct S {
+        store: WidgetStore,
+    }
+
+    fn view(s: &S, cx: &mut Cx<S>) -> El {
+        let theme = ConfigProvider::new().resolve();
+        configure_cx(cx, &theme);
+        let ui_cx = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(antd_rune::HeadlessHost::new()),
+        );
+        let out = el().size(600.0, 200.0).child(
+            Splitter::panels(
+                "sp-min",
+                vec![
+                    SplitterPanel::new(el().w_full().h_full())
+                        .collapsible(true)
+                        .min(0.2),
+                    SplitterPanel::new(el().w_full().h_full()).collapsible(true),
+                ],
+            )
+            .build(&ui_cx),
+        );
+        let _ = ui_cx.finish_frame();
+        out
+    }
+
+    let center_x = |r: [f32; 4]| r[0] + r[2] * 0.5;
+
+    let mut rt = Runtime::new(
+        S {
+            store: WidgetStore::new(),
+        },
+        view,
+        (600.0, 200.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(0.016);
+
+    // Reveal Auto collapse icon on bar hover and collapse pane 0 (now min=0.2 makes bar non-resizable).
+    let b0 = elem_of(&rt, "sp-min/bar").rect;
+    rt.pointer_move(center_x(b0), b0[1] + b0[3] * 0.5);
+    for _ in 0..10 {
+        rt.frame(0.02);
+    }
+    assert!(elem_of(&rt, "sp-min/collapse-start").opacity >= 0.9);
+    rt.click("sp-min/collapse-start");
+    for _ in 0..25 {
+        rt.frame(0.02);
+    }
+    assert!(elem_of(&rt, "sp-min/panel-0").rect[2] < 2.0);
+
+    // Move away so Auto hides collapse-end, then hover collapsed bar -> collapse-end must reveal & click back open.
+    rt.pointer_move(500.0, 20.0);
+    for _ in 0..15 {
+        rt.frame(0.02);
+    }
+    assert!(elem_of(&rt, "sp-min/collapse-end").opacity <= 0.05);
+
+    let b_col = elem_of(&rt, "sp-min/bar").rect;
+    rt.pointer_move(center_x(b_col), b_col[1] + b_col[3] * 0.5);
+    for _ in 0..10 {
+        rt.frame(0.02);
+    }
+    let ce = elem_of(&rt, "sp-min/collapse-end");
+    assert!(
+        ce.opacity >= 0.9,
+        "hovering collapsed bar must reveal Auto expand icon even when non-resizable (opacity={})",
+        ce.opacity
+    );
+    rt.pointer_move(center_x(ce.rect), ce.rect[1] + ce.rect[3] * 0.5);
+    for _ in 0..10 {
+        rt.frame(0.02);
+    }
+    assert!(
+        elem_of(&rt, "sp-min/collapse-end").opacity >= 0.9,
+        "moving onto expand button must keep hover group lit"
+    );
+    rt.click("sp-min/collapse-end");
+    for _ in 0..25 {
+        rt.frame(0.02);
+    }
+    assert!(
+        elem_of(&rt, "sp-min/panel-0").rect[2] >= 110.0,
+        "clicking revealed expand icon must expand collapsed pane 0 back"
+    );
+}
