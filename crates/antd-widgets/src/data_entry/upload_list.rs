@@ -9,6 +9,7 @@ use super::upload_parts::{
     UploadFile, UploadListType, UploadPart, UploadProgressConfig, UploadShowListConfig,
     UploadStatus, build_progress_track,
 };
+use antd_primitives::dnd::{DndHandle, SortableContext, SortableDragStyle};
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
 use crate::primitives::{IconSource, PartModifiers};
@@ -24,6 +25,8 @@ pub(crate) struct ListUploadCfg<'a> {
     pub(crate) remove_h: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
     pub(crate) preview_h: Rc<dyn Fn(rune::StateAccess<'_>, &str, &str, &str, &mut Tx)>,
     pub(crate) on_download: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
+    pub(crate) dnd: Option<&'a DndHandle>,
+    pub(crate) sortable: Option<&'a SortableContext>,
     pub(crate) parts: &'a PartModifiers<UploadPart>,
 }
 
@@ -105,6 +108,11 @@ pub(crate) fn render_upload_file_list(cx: &UiCtx, cfg: ListUploadCfg<'_>) -> El 
                         pv2(s, &uid2, &fname2, &nk2, tx);
                     }));
             }
+            if let Some(sc) = cfg.sortable {
+                let item = sc.item(&file.uid).cursor(Cursor::Move, Cursor::Grabbing);
+                thumb = item.attach_listeners(thumb);
+                name_el = item.attach_listeners(name_el);
+            }
             let mut mid = col().grow(1.0).min_w(0.0).gap(4.0).child(name_el);
             if let UploadStatus::Uploading(pct) = file.status {
                 mid = mid.child(build_progress_track(pct, cfg.progress_config, theme));
@@ -163,6 +171,14 @@ pub(crate) fn render_upload_file_list(cx: &UiCtx, cfg: ListUploadCfg<'_>) -> El 
                         .child(AntIcon::new(rm_icon).size(14.0).color(icon_c).build(cx)),
                 );
             }
+            let card_row = if let Some(sc) = cfg.sortable {
+                sc.item(&file.uid)
+                    .drag_style(SortableDragStyle::Lift)
+                    .cursor(Cursor::Move, Cursor::Grabbing)
+                    .attach_draggable_node(card_row, theme)
+            } else {
+                card_row
+            };
             list = list.child(cfg.parts.apply_part(UploadPart::FileItem, card_row, theme));
             continue;
         }
@@ -195,6 +211,12 @@ pub(crate) fn render_upload_file_list(cx: &UiCtx, cfg: ListUploadCfg<'_>) -> El 
                 .on_press(TxHandler::from_erased(move |s, tx| {
                     pv(s, &uid, &fname, &nk_c, tx);
                 }));
+        }
+        if let Some(sc) = cfg.sortable {
+            name_el = sc
+                .item(&file.uid)
+                .cursor(Cursor::Move, Cursor::Grabbing)
+                .attach_listeners(name_el);
         }
 
         let mut name_group = row().grow(1.0).min_w(0.0).center_y().gap(2.0).child(name_el);
@@ -297,11 +319,16 @@ pub(crate) fn render_upload_file_list(cx: &UiCtx, cfg: ListUploadCfg<'_>) -> El 
             item_row = item_row.child(del);
         }
 
+        let row_body = if let Some(sc) = cfg.sortable {
+            sc.item(&file.uid).wrap_content(item_row)
+        } else {
+            item_row
+        };
         let mut item_wrap = col()
             .key(format!("{}/file-{}", cfg.key, file.uid))
             .w_full()
             .gap(2.0)
-            .child(item_row);
+            .child(row_body);
 
         if let UploadStatus::Uploading(pct) = file.status {
             item_wrap = item_wrap.child(
@@ -312,8 +339,19 @@ pub(crate) fn render_upload_file_list(cx: &UiCtx, cfg: ListUploadCfg<'_>) -> El 
                 )),
             );
         }
+        let item_wrap = if let Some(sc) = cfg.sortable {
+            sc.item(&file.uid)
+                .drag_style(SortableDragStyle::Lift)
+                .cursor(Cursor::Move, Cursor::Grabbing)
+                .attach_draggable_node(item_wrap, theme)
+        } else {
+            item_wrap
+        };
         list = list.child(cfg.parts.apply_part(UploadPart::FileItem, item_wrap, theme));
     }
 
+    if let Some(dnd) = cfg.dnd {
+        list = dnd.attach_container(list);
+    }
     list
 }

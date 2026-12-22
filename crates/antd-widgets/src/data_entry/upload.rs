@@ -34,6 +34,10 @@ use upload_parts::{
     push_preview_modal,
 };
 
+use antd_primitives::dnd::{
+    CollisionDetection, DndContext, DndHandle, DragModifier, SortableContext, SortingStrategy,
+    array_move,
+};
 use crate::context::UiCtx;
 use crate::general::Button;
 use crate::host::{ClipboardData, DesktopHost, FileDialogOptions, HostState};
@@ -54,6 +58,7 @@ pub struct Upload {
     manual: bool,
     crop_image: bool,
     drag_over: bool,
+    draggable_list: bool,
     show_upload_list: bool,
     show_list_config: UploadShowListConfig,
     progress_config: Option<UploadProgressConfig>,
@@ -73,6 +78,7 @@ pub struct Upload {
     on_preview: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
     on_download: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
     on_start_upload: Option<TxHandler>,
+    on_file_reorder: Option<Rc<dyn Fn(rune::StateAccess<'_>, &[UploadFile], &mut Tx)>>,
     parts: PartModifiers<UploadPart>,
 }
 
@@ -88,6 +94,7 @@ impl Upload {
             manual: false,
             crop_image: false,
             drag_over: false,
+            draggable_list: false,
             show_upload_list: true,
             show_list_config: UploadShowListConfig::default(),
             progress_config: None,
@@ -107,6 +114,7 @@ impl Upload {
             on_preview: None,
             on_download: None,
             on_start_upload: None,
+            on_file_reorder: None,
             parts: PartModifiers::new(),
         }
     }
@@ -127,6 +135,8 @@ impl Upload {
     pub fn crop_image(mut self, crop: bool) -> Self { self.crop_image = crop; self }
     /// Forces active drag-over visual border/tint on the drop zone.
     pub fn drag_over(mut self, active: bool) -> Self { self.drag_over = active; self }
+    /// Enables drag-and-drop sorting of uploaded file list items (`upload/demo/drag-sorting.tsx`).
+    pub fn draggable_list(mut self, draggable: bool) -> Self { self.draggable_list = draggable; self }
     /// Controls file list visibility (`false` renders `avatar` single-tile upload inside `picture-card`/`picture-circle`).
     pub fn show_upload_list(mut self, show: bool) -> Self { self.show_upload_list = show; self }
     pub fn show_upload_list_config(mut self, cfg: UploadShowListConfig) -> Self {
@@ -194,6 +204,24 @@ impl Upload {
     }
     pub fn on_start_upload<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
         self.on_start_upload = Some(TxHandler::new(f));
+        self
+    }
+    /// Callback invoked after a drag-sorting reorder with the reordered file slice.
+    pub fn on_file_reorder<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, &[UploadFile], &mut Tx) + 'static,
+    ) -> Self {
+        self.on_file_reorder = Some(Rc::new(move |s: rune::StateAccess<'_>, files, tx| {
+            f(s.downcast::<S>(), files, tx);
+        }));
+        self
+    }
+    /// State-erased variant of [`Self::on_file_reorder`].
+    pub fn on_file_reorder_erased(
+        mut self,
+        f: Rc<dyn Fn(rune::StateAccess<'_>, &[UploadFile], &mut Tx)>,
+    ) -> Self {
+        self.on_file_reorder = Some(f);
         self
     }
 
@@ -455,6 +483,93 @@ impl Upload {
             ui_state.drag_hover
         };
 
+        let (list_dnd, list_sortable): (Option<DndHandle>, Option<SortableContext>) =
+            if self.draggable_list && !self.disabled && self.show_upload_list && files.len() > 1 {
+                let ids: Vec<String> = files.iter().map(|f| f.uid.clone()).collect();
+                let files_snap = files.clone();
+                let st_ord = store.clone();
+                let sc_ord = scope.to_owned();
+                let k_ord = self.key.clone();
+                let oc_ord = on_chg_cb.clone();
+                let or_ord = self.on_file_reorder.clone();
+                let mut dnd_builder = DndContext::new(format!("{}/dnd-list", self.key))
+                    .activation_distance(10.0)
+                    .collision_detection(if is_card {
+                        CollisionDetection::ClosestCenter
+                    } else {
+                        CollisionDetection::ClosestCenterY
+                    })
+                    .on_drag_end_erased(move |mut s, ev, tx| {
+                        let uids: Vec<String> = files_snap.iter().map(|f| f.uid.clone()).collect();
+                        let Some((from, to)) = ev.sortable_indices(&uids) else {
+                            return;
+                        };
+                        let mut next = files_snap.clone();
+                        array_move(&mut next, from, to);
+                        if !controlled {
+                            let _ = st_ord.update::<UploadUiState>(
+                                &sc_ord,
+                                &k_ord,
+                                UploadUiState::default,
+                                |st| st.files = Some(next.clone()),
+                            );
+                        }
+                        if let Some(cb) = &or_ord {
+                            cb(s.reborrow(), &next, tx);
+                        }
+                        if let Some(oc) = &oc_ord {
+                            oc(HostState::Access(s), &next, tx);
+                        }
+                    });
+                if !is_card {
+                    dnd_builder = dnd_builder.modifier(DragModifier::RestrictToVerticalAxis);
+                }
+                let dnd_h = dnd_builder.open(cx);
+                let strategy = if is_card {
+                    SortingStrategy::RectSorting
+                } else {
+                    SortingStrategy::VerticalList
+                };
+                let fallback_sz = if is_card {
+                    (theme.control_height_lg * 2.55).round()
+                } else if self.list_type == UploadListType::Picture {
+                    66.0
+                } else {
+                    28.0
+                };
+                let sc = dnd_h
+                    .sortable(ids)
+                    .strategy(strategy)
+                    .fallback_item_size(fallback_sz);
+                (Some(dnd_h), Some(sc))
+            } else {
+                (None, None)
+            };
+
+        let preview_h: Rc<dyn Fn(rune::StateAccess<'_>, &str, &str, &str, &mut Tx)> =
+            if let Some(ref dnd) = list_dnd {
+                let dnd_c = dnd.clone();
+                let inner = preview_h;
+                Rc::new(move |s, uid, name, tk, tx| {
+                    if !dnd_c.is_dragging() {
+                        inner(s, uid, name, tk, tx);
+                    }
+                })
+            } else {
+                preview_h
+            };
+        let remove_h = match (remove_h, &list_dnd) {
+            (Some(inner), Some(dnd)) => {
+                let dnd_c = dnd.clone();
+                Some(Rc::new(move |s: rune::StateAccess<'_>, uid: &str, tx: &mut Tx| {
+                    if !dnd_c.is_dragging() {
+                        inner(s, uid, tx);
+                    }
+                }) as Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>)
+            }
+            (other, _) => other,
+        };
+
         if is_card {
             return render_picture_card_upload(
                 cx,
@@ -475,6 +590,8 @@ impl Upload {
                     trigger_h,
                     remove_h,
                     preview_h,
+                    dnd: list_dnd.as_ref(),
+                    sortable: list_sortable.as_ref(),
                     parts: &self.parts,
                 },
                 attach_paste,
@@ -626,6 +743,8 @@ impl Upload {
                 remove_h,
                 preview_h,
                 on_download: self.on_download,
+                dnd: list_dnd.as_ref(),
+                sortable: list_sortable.as_ref(),
                 parts: &self.parts,
             },
         )

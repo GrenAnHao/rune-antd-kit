@@ -693,7 +693,13 @@ impl<'a> ColorPicker<'a> {
 
         if is_open {
             if hover_ctrl.is_none() {
-                cx.push_popup(rune_headless::scrim_handler(format!("{}/scrim", self.key), close_handler.clone()));
+                crate::primitives::PopupDismiss::new(
+                    format!("{}/scrim", self.key),
+                    close_handler.clone(),
+                )
+                .protect_popup(format!("{}/popup", self.key))
+                .protect_trigger_opt((!has_custom_trig).then(|| trigger_key.clone()))
+                .push(cx);
             }
             let key_for_bridge = self.key.clone();
             let mut popup = color_picker_panel::build_panel_content(

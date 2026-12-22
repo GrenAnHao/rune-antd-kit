@@ -1,24 +1,23 @@
-//! Persistent `TableUiState` (`WidgetStore`) and 1:1 row/column drag-sorting with
-//! monotonic `Phase::Down` slot snapshotting and `Escape` (`Drag::cancelled`) rollback.
+//! Persistent `TableUiState` (`WidgetStore`) and shared Ant Design Table drag-sorting
+//! overlay / column-chrome helpers powered by `antd_primitives::dnd`.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{Drag, DragHandler, Phase, StateAccess, Tx};
+use rune::{Anim, Color, El, Shadow, StateAccess, Tx, el, text};
+
+use antd_primitives::dnd::{
+    CollisionDetection, DndContext, DndHandle, DragModifier, DragOverlay, DragOverlayStyle,
+    SortableContext, SortingStrategy, sortable_curve,
+};
+
+use crate::context::UiCtx;
 
 use crate::data_display::table_column::TableSortState;
 use crate::store::WidgetStore;
+use crate::theme::AntTheme;
+use crate::types::alpha_over;
 
 pub(crate) type TableReorderHandler = Rc<dyn Fn(StateAccess<'_>, &[String], &mut Tx)>;
-
-#[derive(Clone, Debug, Default)]
-pub(crate) struct ActiveTableDrag {
-    pub key: String,
-    pub active: bool,
-    pub start_order: Vec<String>,
-    pub slot_rects: Vec<[f32; 4]>,
-    pub target_index: Option<usize>,
-}
 
 /// Persistent uncontrolled UI state stored per `Table` in `WidgetStore`.
 #[derive(Clone, Default)]
@@ -38,10 +37,6 @@ pub(crate) struct TableUiState {
     pub last_row_sig: u64,
     pub col_order: Option<Vec<String>>,
     pub last_col_sig: u64,
-    pub row_rects: HashMap<String, [f32; 4]>,
-    pub col_rects: HashMap<String, [f32; 4]>,
-    pub drag_row: Option<ActiveTableDrag>,
-    pub drag_col: Option<ActiveTableDrag>,
     pub last_scroll_req: Option<(String, u64)>,
 }
 
@@ -58,211 +53,171 @@ pub(crate) fn update_table_state<R>(
     out.expect("WidgetStore::update always invokes callback")
 }
 
-/// Moves `item_key` in `order` to `target_idx` cleanly.
-pub(crate) fn reorder_keys_at(order: &mut Vec<String>, item_key: &str, target_idx: usize) {
-    let Some(cur_idx) = order.iter().position(|k| k == item_key) else {
-        return;
+/// Applies Ant Design column drag-sorting source dimming + target edge drop indicator.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_col_drag_cell_chrome(
+    mut cell: El,
+    table_key: &str,
+    col_key: &str,
+    is_header: bool,
+    base_bg: Color,
+    col_sortable: Option<&SortableContext>,
+    visible_col_keys: &[String],
+    theme: &AntTheme,
+) -> El {
+    let curve = sortable_curve();
+    cell = if theme.motion {
+        cell.animated_changes()
+            .frame_motion(curve)
+            .opacity_motion(Anim::INSTANT)
+    } else {
+        cell.instant_changes()
+            .frame_motion(Anim::INSTANT)
+            .opacity_motion(Anim::INSTANT)
     };
-    if cur_idx == target_idx || target_idx >= order.len() {
-        return;
+    let Some(sc) = col_sortable else {
+        return cell;
+    };
+    let Some(from_idx) = sc.active_index() else {
+        return cell;
+    };
+    let active_key = visible_col_keys.get(from_idx).map(String::as_str);
+    if active_key == Some(col_key) {
+        let dim_bg = alpha_over(theme.color_fill_secondary, base_bg);
+        return cell.fill(dim_bg).opacity(0.5);
     }
-    let item = order.remove(cur_idx);
-    order.insert(target_idx, item);
-}
-
-/// Computes deterministic target slot index from captured `Phase::Down` rects (`axis = 0` X or `1` Y).
-fn slot_index_for_coord(slot_rects: &[[f32; 4]], coord: f32, axis: usize) -> usize {
-    if slot_rects.is_empty() {
-        return 0;
-    }
-    let size_idx = axis + 2;
-    let mut best = 0usize;
-    let mut best_dist = f32::INFINITY;
-    for (idx, r) in slot_rects.iter().enumerate() {
-        let center = r[axis] + r[size_idx] * 0.5;
-        let dist = (coord - center).abs();
-        if dist < best_dist {
-            best_dist = dist;
-            best = idx;
+    if let Some(target_idx) = sc.over_index()
+        && from_idx != target_idx
+        && visible_col_keys.get(target_idx).map(String::as_str) == Some(col_key)
+    {
+        let on_right = target_idx > from_idx;
+        let mut bar = el().w(2.0).fill(theme.primary.base).inert().instant_changes();
+        if is_header {
+            bar = bar.key(format!("{table_key}/col-drop-{col_key}"));
         }
+        bar = if on_right {
+            bar.pin(None, Some(0.0), Some(0.0), Some(0.0))
+        } else {
+            bar.pin(Some(0.0), Some(0.0), None, Some(0.0))
+        };
+        cell = cell.child(bar);
     }
-    best
+    cell
 }
 
-/// Builds a 1:1 row drag handler (for drag handle or whole-row drag) with `Escape` rollback.
-pub(crate) fn make_row_drag_handler(
-    store: WidgetStore,
-    scope: String,
-    table_key: String,
-    row_key: String,
-    visible_row_keys: Vec<String>,
+/// Builds the raised `<DragOverlay>` floating header ghost matching `drag-column-sorting.tsx`.
+pub(crate) fn build_col_drag_overlay(
+    table_key: &str,
+    resolve_title: impl FnOnce(&str) -> String,
+    col_dnd: &DndHandle,
+    pad_x: f32,
+    theme: &AntTheme,
+) -> Option<El> {
+    let origin = col_dnd
+        .container_rect()
+        .map_or([0.0, 0.0], |r| [r[0], r[1]]);
+    DragOverlay::new(col_dnd)
+        .key(format!("{table_key}/col-drag-overlay"))
+        .style(DragOverlayStyle::Raw)
+        .build_inline(origin, theme, |active| {
+            let title = resolve_title(&active.id);
+            let lift_shadow = Color::BLACK.alpha(if theme.dark { 0.42 } else { 0.14 });
+            let bg = alpha_over(theme.color_fill_alter, theme.color_bg_elevated);
+            el().w_full()
+                .h_full()
+                .min_w(48.0)
+                .min_h(32.0)
+                .px(pad_x)
+                .center_y()
+                .fill(bg)
+                .border(1.0, theme.primary.border)
+                .radius(theme.border_radius_sm)
+                .box_shadow(Shadow {
+                    y: 6.0,
+                    blur: 16.0,
+                    color: lift_shadow,
+                    ..Shadow::default()
+                })
+                .child(
+                    text(title)
+                        .font(theme.font_strong())
+                        .color(theme.color_text),
+                )
+        })
+}
+
+pub(crate) fn open_table_row_dnd(
+    cx: &UiCtx,
+    enabled: bool,
+    dnd_id: String,
+    table_key: &str,
+    visible_row_keys: &[String],
+    fallback_row_h: f32,
     on_reorder: Option<TableReorderHandler>,
-) -> DragHandler {
-    DragHandler::from_erased(move |s, d: &mut Drag, tx| match d.phase {
-        Phase::Down => {
-            update_table_state(&store, &scope, &table_key, |st| {
-                let start_order = st
-                    .row_order
-                    .clone()
-                    .unwrap_or_else(|| visible_row_keys.clone());
-                let slot_rects: Vec<[f32; 4]> = start_order
-                    .iter()
-                    .filter_map(|k| st.row_rects.get(k).copied())
-                    .collect();
-                st.drag_row = Some(ActiveTableDrag {
-                    key: row_key.clone(),
-                    active: false,
-                    start_order,
-                    slot_rects,
-                    target_index: None,
-                });
+) -> (Option<DndHandle>, Option<SortableContext>) {
+    if !enabled {
+        return (None, None);
+    }
+    let st_r = cx.store().clone();
+    let sc_r = cx.scope().to_owned();
+    let tk_r = table_key.to_owned();
+    let vis_r = visible_row_keys.to_vec();
+    let dnd = DndContext::new(dnd_id)
+        .collision_detection(CollisionDetection::ClosestCenterY)
+        .modifier(DragModifier::RestrictToVerticalAxis)
+        .activation_distance(1.0)
+        .on_drag_end_erased(move |s, ev, tx| {
+            let Some(next) = ev.reordered_ids(&vis_r) else {
+                return;
+            };
+            update_table_state(&st_r, &sc_r, &tk_r, |st| {
+                st.row_order = Some(next.clone());
             });
-        }
-        Phase::Move => {
-            let moved = d.dx.abs() >= 4.0 || d.dy.abs() >= 4.0;
-            let [_, wy] = d.window_point();
-            update_table_state(&store, &scope, &table_key, |st| {
-                let Some(drag) = &mut st.drag_row else {
-                    return;
-                };
-                if !drag.active && moved {
-                    drag.active = true;
-                }
-                if !drag.active {
-                    return;
-                }
-                let target_idx = if drag.slot_rects.len() == drag.start_order.len() {
-                    slot_index_for_coord(&drag.slot_rects, wy, 1)
-                } else {
-                    let mut list: Vec<(usize, [f32; 4])> = drag
-                        .start_order
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, k)| st.row_rects.get(k).map(|r| (i, *r)))
-                        .collect();
-                    list.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
-                    list.into_iter()
-                        .min_by(|a, b| {
-                            (wy - (a.1[1] + a.1[3] * 0.5))
-                                .abs()
-                                .total_cmp(&(wy - (b.1[1] + b.1[3] * 0.5)).abs())
-                        })
-                        .map_or(0, |(i, _)| i)
-                };
-                drag.target_index = Some(target_idx);
-                let mut next = drag.start_order.clone();
-                reorder_keys_at(&mut next, &drag.key, target_idx);
-                st.row_order = Some(next);
-            });
-        }
-        Phase::Up => {
-            let committed = update_table_state(&store, &scope, &table_key, |st| {
-                let Some(drag) = st.drag_row.take() else {
-                    return None;
-                };
-                if d.cancelled() || !drag.active {
-                    if d.cancelled() {
-                        st.row_order = Some(drag.start_order);
-                    }
-                    return None;
-                }
-                let order = st.row_order.clone().unwrap_or(drag.start_order);
-                Some(order)
-            });
-            if let Some(new_order) = committed
-                && let Some(cb) = &on_reorder
-            {
-                cb(s, &new_order, tx);
+            if let Some(cb) = &on_reorder {
+                cb(s, &next, tx);
             }
-        }
-    })
+        })
+        .open(cx);
+    let sortable = dnd
+        .sortable(visible_row_keys.to_vec())
+        .strategy(SortingStrategy::VerticalList)
+        .fallback_item_size(fallback_row_h);
+    (Some(dnd), Some(sortable))
 }
 
-/// Builds a 1:1 header column drag-reorder handler with `Escape` rollback.
-pub(crate) fn make_col_drag_handler(
-    store: WidgetStore,
-    scope: String,
-    table_key: String,
-    col_key: String,
-    visible_col_keys: Vec<String>,
+pub(crate) fn open_table_col_dnd(
+    cx: &UiCtx,
+    enabled: bool,
+    dnd_id: String,
+    table_key: &str,
+    visible_col_keys: &[String],
     on_reorder: Option<TableReorderHandler>,
-) -> DragHandler {
-    DragHandler::from_erased(move |s, d: &mut Drag, tx| match d.phase {
-        Phase::Down => {
-            update_table_state(&store, &scope, &table_key, |st| {
-                let start_order = st
-                    .col_order
-                    .clone()
-                    .unwrap_or_else(|| visible_col_keys.clone());
-                let slot_rects: Vec<[f32; 4]> = start_order
-                    .iter()
-                    .filter_map(|k| st.col_rects.get(k).copied())
-                    .collect();
-                st.drag_col = Some(ActiveTableDrag {
-                    key: col_key.clone(),
-                    active: false,
-                    start_order,
-                    slot_rects,
-                    target_index: None,
-                });
+) -> (Option<DndHandle>, Option<SortableContext>) {
+    if !enabled {
+        return (None, None);
+    }
+    let st_c = cx.store().clone();
+    let sc_c = cx.scope().to_owned();
+    let tk_c = table_key.to_owned();
+    let vis_c = visible_col_keys.to_vec();
+    let dnd = DndContext::new(dnd_id)
+        .collision_detection(CollisionDetection::ClosestCenterX)
+        .modifier(DragModifier::RestrictToHorizontalAxis)
+        .activation_distance(1.0)
+        .on_drag_end_erased(move |s, ev, tx| {
+            let Some(next) = ev.reordered_ids(&vis_c) else {
+                return;
+            };
+            update_table_state(&st_c, &sc_c, &tk_c, |st| {
+                st.col_order = Some(next.clone());
             });
-        }
-        Phase::Move => {
-            let moved = d.dx.abs() >= 4.0 || d.dy.abs() >= 4.0;
-            let [wx, _] = d.window_point();
-            update_table_state(&store, &scope, &table_key, |st| {
-                let Some(drag) = &mut st.drag_col else {
-                    return;
-                };
-                if !drag.active && moved {
-                    drag.active = true;
-                }
-                if !drag.active {
-                    return;
-                }
-                let target_idx = if drag.slot_rects.len() == drag.start_order.len() {
-                    slot_index_for_coord(&drag.slot_rects, wx, 0)
-                } else {
-                    let mut list: Vec<(usize, [f32; 4])> = drag
-                        .start_order
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, k)| st.col_rects.get(k).map(|r| (i, *r)))
-                        .collect();
-                    list.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
-                    list.into_iter()
-                        .min_by(|a, b| {
-                            (wx - (a.1[0] + a.1[2] * 0.5))
-                                .abs()
-                                .total_cmp(&(wx - (b.1[0] + b.1[2] * 0.5)).abs())
-                        })
-                        .map_or(0, |(i, _)| i)
-                };
-                drag.target_index = Some(target_idx);
-                let mut next = drag.start_order.clone();
-                reorder_keys_at(&mut next, &drag.key, target_idx);
-                st.col_order = Some(next);
-            });
-        }
-        Phase::Up => {
-            let committed = update_table_state(&store, &scope, &table_key, |st| {
-                let Some(drag) = st.drag_col.take() else {
-                    return None;
-                };
-                if d.cancelled() || !drag.active {
-                    if d.cancelled() {
-                        st.col_order = Some(drag.start_order);
-                    }
-                    return None;
-                }
-                let order = st.col_order.clone().unwrap_or(drag.start_order);
-                Some(order)
-            });
-            if let Some(new_order) = committed
-                && let Some(cb) = &on_reorder
-            {
-                cb(s, &new_order, tx);
+            if let Some(cb) = &on_reorder {
+                cb(s, &next, tx);
             }
-        }
-    })
+        })
+        .open(cx);
+    let sortable = dnd
+        .sortable(visible_col_keys.to_vec())
+        .strategy(SortingStrategy::Disabled);
+    (Some(dnd), Some(sortable))
 }

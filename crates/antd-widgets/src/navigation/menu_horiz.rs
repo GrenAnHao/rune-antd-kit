@@ -77,10 +77,10 @@ pub(crate) fn build_horizontal(cfg: &HorizBuildCfg<'_>, cx: &UiCtx) -> El {
         None
     };
     let dark_pill_geom = active_dark_key.and_then(|ak| {
-        let bx = cfg.horiz_bar_x?;
-        let ix = *cfg.item_xs.get(ak)?;
+        let _ = cfg.horiz_bar_x?;
+        let rel_x = *cfg.item_xs.get(ak)?;
         let iw = *cfg.item_widths.get(ak)?;
-        (iw > 0.0).then_some(((ix - bx).max(0.0), iw))
+        (iw > 0.0).then_some((rel_x.max(0.0), iw))
     });
     let has_dark_pill = dark_pill_geom.is_some();
 
@@ -103,14 +103,11 @@ pub(crate) fn build_horizontal(cfg: &HorizBuildCfg<'_>, cx: &UiCtx) -> El {
             let mut changed = false;
             store_lay.update(&scope_lay, &k_lay, MenuUiState::default, |st| {
                 let w_diff = st.horiz_width.is_none_or(|prev| (prev - rect[2]).abs() > 0.5);
-                let x_diff = st.horiz_bar_x.is_none_or(|prev| (prev - rect[0]).abs() > 0.5);
                 if w_diff {
                     st.horiz_width = Some(rect[2]);
                 }
-                if x_diff {
-                    st.horiz_bar_x = Some(rect[0]);
-                }
-                changed = w_diff || x_diff;
+                st.horiz_bar_x = Some(rect[0]);
+                changed = w_diff;
             });
             if changed {
                 tx.instant();
@@ -195,21 +192,25 @@ fn build_horiz_item(
         .on_layout_any(move |rect, tx| {
             let mut changed = false;
             store_lay.update(&scope_lay, &ik_lay, MenuUiState::default, |st| {
+                let rel_x = st.horiz_bar_x.map(|bx| (rect[0] - bx).max(0.0));
                 let w_diff = st
                     .horiz_item_widths
                     .get(&it_key)
                     .copied()
                     .is_none_or(|p| (p - rect[2]).abs() > 0.5);
-                let x_diff = st
-                    .horiz_item_x
-                    .get(&it_key)
-                    .copied()
-                    .is_none_or(|p| (p - rect[0]).abs() > 0.5);
+                let x_diff = rel_x.is_some_and(|rx| {
+                    st.horiz_item_x
+                        .get(&it_key)
+                        .copied()
+                        .is_none_or(|p| (p - rx).abs() > 0.5)
+                });
                 if w_diff {
                     st.horiz_item_widths.insert(it_key.clone(), rect[2]);
                 }
-                if x_diff {
-                    st.horiz_item_x.insert(it_key.clone(), rect[0]);
+                if let Some(rx) = rel_x
+                    && x_diff
+                {
+                    st.horiz_item_x.insert(it_key.clone(), rx);
                 }
                 changed = w_diff || x_diff;
             });
@@ -397,23 +398,27 @@ fn build_horiz_overflow_item(
         .on_layout_any(move |rect, tx| {
             let mut changed = false;
             store_ov.update(&scope_ov, &ov_menu_key, MenuUiState::default, |st| {
+                let rel_x = st.horiz_bar_x.map(|bx| (rect[0] - bx).max(0.0));
                 let w_diff = st
                     .horiz_item_widths
                     .get(OVERFLOW_SUBMENU_KEY)
                     .copied()
                     .is_none_or(|p| (p - rect[2]).abs() > 0.5);
-                let x_diff = st
-                    .horiz_item_x
-                    .get(OVERFLOW_SUBMENU_KEY)
-                    .copied()
-                    .is_none_or(|p| (p - rect[0]).abs() > 0.5);
+                let x_diff = rel_x.is_some_and(|rx| {
+                    st.horiz_item_x
+                        .get(OVERFLOW_SUBMENU_KEY)
+                        .copied()
+                        .is_none_or(|p| (p - rx).abs() > 0.5)
+                });
                 if w_diff {
                     st.horiz_item_widths
                         .insert(OVERFLOW_SUBMENU_KEY.to_owned(), rect[2]);
                 }
-                if x_diff {
+                if let Some(rx) = rel_x
+                    && x_diff
+                {
                     st.horiz_item_x
-                        .insert(OVERFLOW_SUBMENU_KEY.to_owned(), rect[0]);
+                        .insert(OVERFLOW_SUBMENU_KEY.to_owned(), rx);
                 }
                 changed = w_diff || x_diff;
             });

@@ -10,6 +10,7 @@ use std::rc::Rc;
 use rune::{El, StateAccess, Tx, TxHandler};
 
 use crate::context::UiCtx;
+use crate::data_display::overlay_scrollbar::ScrollBarVisibility;
 use crate::data_display::table_filter::TableFilterHandler;
 use crate::navigation::pagination::PageChangeHandler;
 use crate::primitives::{PartModifiers, Slot};
@@ -22,6 +23,8 @@ mod table_body;
 mod table_build;
 #[path = "table_header.rs"]
 mod table_header;
+#[path = "table_scroll.rs"]
+mod table_scroll;
 #[path = "table_drag.rs"]
 mod table_drag;
 #[path = "table_expand.rs"]
@@ -69,6 +72,7 @@ pub struct Table<'a, T: 'static> {
     pub(crate) empty_slot: Option<Slot>,
     pub(crate) scroll_x: Option<f32>,
     pub(crate) scroll_y: Option<f32>,
+    pub(crate) show_scroll_bar: Option<ScrollBarVisibility>,
     pub(crate) auto_height: bool,
     pub(crate) sticky: Option<TableSticky>,
     pub(crate) virtual_height: Option<f32>,
@@ -126,6 +130,7 @@ impl<'a, T: 'static> Table<'a, T> {
             empty_slot: None,
             scroll_x: None,
             scroll_y: None,
+            show_scroll_bar: None,
             auto_height: false,
             sticky: None,
             virtual_height: None,
@@ -251,6 +256,14 @@ impl<'a, T: 'static> Table<'a, T> {
 
     pub fn scroll_to(mut self, row_key: impl Into<String>, seq: u64) -> Self {
         self.scroll_to_row = Some((row_key.into(), seq));
+        self
+    }
+
+    /// Configures custom overlay scrollbar visibility (`Always` default for standard/sticky
+    /// tables, `Optional` hover/3s-scroll reveal for virtual tables; accepts `bool` or
+    /// [`ScrollBarVisibility`]).
+    pub fn show_scroll_bar(mut self, show: impl Into<ScrollBarVisibility>) -> Self {
+        self.show_scroll_bar = Some(show.into());
         self
     }
 

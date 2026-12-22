@@ -4,10 +4,14 @@
 use std::rc::Rc;
 
 use rune::{
-    Color, Cursor, Drag, DragHandler, El, Key, KeyHandler, Phase, Span, StateAccess,
-    TextHighlight, Tx, TxHandler, el, icon, rich, text,
+    Color, Cursor, El, Key, KeyHandler, Span, StateAccess, TextHighlight, Tx, TxHandler, el, icon,
+    rich, text,
 };
 
+use antd_primitives::dnd::{
+    CollisionArgs, CollisionDetection, DndContext, DndHandle, DndId, VerticalDropZone,
+    resolve_vertical_drop_zone,
+};
 use crate::context::UiCtx;
 use crate::icons;
 use crate::primitives::{IconSource, PartModifiers};
@@ -41,6 +45,7 @@ pub(crate) struct TreeRenderEnv {
     pub show_icon: bool,
     pub block_node: bool,
     pub draggable: bool,
+    pub dnd: Option<DndHandle>,
     pub item_height: f32,
     pub search_query: String,
     pub switcher_icon: Option<IconSource>,
@@ -471,133 +476,178 @@ pub(crate) fn render_node_icon(
     ))
 }
 
-pub(crate) fn make_node_drag_handler(env: TreeRenderEnv, node_key: String) -> DragHandler {
-    DragHandler::from_erased(move |mut s, d: &mut Drag, tx| match d.phase {
-        Phase::Down => {
-            let nodes_snap = (*env.effective_nodes).clone();
-            let ordered_snap = (*env.visible_order).clone();
-            update_tree_state(&env.store, &env.scope, &env.tree_key, |st| {
+fn tree_collision_detection(args: &CollisionArgs<'_>) -> Option<DndId> {
+    let mut rows: Vec<(&str, [f32; 4])> = args
+        .droppables
+        .iter()
+        .filter(|e| !e.disabled)
+        .map(|e| (e.id.as_str(), e.rect))
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    rows.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+    let wy = args.pointer[1];
+    if let Some((first_id, first_r)) = rows.first()
+        && wy < first_r[1]
+    {
+        return Some((*first_id).to_owned());
+    }
+    if let Some((last_id, last_r)) = rows.last()
+        && wy > last_r[1] + last_r[3]
+    {
+        return Some((*last_id).to_owned());
+    }
+    for (id, r) in &rows {
+        if wy >= r[1] && wy <= r[1] + r[3] {
+            return Some((*id).to_owned());
+        }
+    }
+    rows.iter()
+        .min_by(|a, b| {
+            let da = (wy - (a.1[1] + a.1[3] * 0.5)).abs();
+            let db = (wy - (b.1[1] + b.1[3] * 0.5)).abs();
+            da.total_cmp(&db)
+        })
+        .map(|(id, _)| (*id).to_owned())
+}
+
+fn zone_to_drop_position(zone: VerticalDropZone) -> TreeDropPosition {
+    match zone {
+        VerticalDropZone::Before => TreeDropPosition::Before,
+        VerticalDropZone::Inside => TreeDropPosition::Inside,
+        VerticalDropZone::After => TreeDropPosition::After,
+    }
+}
+
+fn is_drop_allowed(
+    backup_nodes: &[TreeNode],
+    drag_key: &str,
+    drop_key: &str,
+    drop_pos: TreeDropPosition,
+    allow_drop: Option<&TreeAllowDropFn>,
+) -> bool {
+    if drop_key == drag_key || is_tree_descendant(backup_nodes, drag_key, drop_key) {
+        return false;
+    }
+    if let Some(allow_fn) = allow_drop {
+        let drag_node = find_tree_node(backup_nodes, drag_key).cloned();
+        let drop_node = find_tree_node(backup_nodes, drop_key).cloned();
+        match (drag_node, drop_node) {
+            (Some(dn), Some(tn)) => allow_fn(&TreeAllowDrop {
+                drag_node: dn,
+                drop_node: tn,
+                drop_position: drop_pos,
+            }),
+            _ => false,
+        }
+    } else {
+        true
+    }
+}
+
+pub(crate) fn open_tree_dnd(cx: &UiCtx, env: &TreeRenderEnv) -> DndHandle {
+    let env_start = env.clone();
+    let env_over = env.clone();
+    let env_move = env.clone();
+    let env_cancel = env.clone();
+    let env_end = env.clone();
+
+    DndContext::new(format!("{}/dnd", env.tree_key))
+        .activation_distance(4.0)
+        .collision_detection(CollisionDetection::Custom(Rc::new(tree_collision_detection)))
+        .on_drag_start_erased(move |s, ev, tx| {
+            let nodes_snap = (*env_start.effective_nodes).clone();
+            update_tree_state(&env_start.store, &env_start.scope, &env_start.tree_key, |st| {
                 st.drag = Some(TreeDragUiState {
-                    drag_key: node_key.clone(),
-                    active: false,
+                    drag_key: ev.active.id.clone(),
+                    active: true,
                     drop_key: None,
                     drop_pos: None,
                     valid: false,
                     backup_nodes: nodes_snap,
                     backup_expanded: st.expanded_keys.clone(),
-                    backup_ordered: ordered_snap,
                 });
             });
-            if let Some(cb) = &env.on_drag_start {
-                cb(s, &TreeDragInfo { key: node_key.clone() }, tx);
+            if let Some(cb) = &env_start.on_drag_start {
+                cb(s, &TreeDragInfo { key: ev.active.id.clone() }, tx);
             }
-        }
-        Phase::Move => {
-            let moved_far = d.dx.abs() >= 4.0 || d.dy.abs() >= 4.0;
-            let [_, wy] = d.window_point();
-            let newly_entered = update_tree_state(&env.store, &env.scope, &env.tree_key, |st| {
+        })
+        .on_drag_over_erased(move |s, ev, tx| {
+            if let Some(ref over) = ev.over
+                && let Some(cb) = &env_over.on_drag_enter
+            {
+                cb(s, &TreeDragInfo { key: over.id.clone() }, tx);
+            }
+        })
+        .on_drag_move_erased(move |_, ev, _| {
+            update_tree_state(&env_move.store, &env_move.scope, &env_move.tree_key, |st| {
                 let Some(drag) = &mut st.drag else {
-                    return None;
+                    return;
                 };
-                if !drag.active && moved_far {
-                    drag.active = true;
-                }
-                if !drag.active {
-                    return None;
-                }
-
-                let mut candidates: Vec<(&String, [f32; 4])> = drag
-                    .backup_ordered
-                    .iter()
-                    .filter_map(|k| st.node_rects.get(k).map(|r| (k, *r)))
-                    .collect();
-                candidates.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
-
-                let mut picked: Option<(String, TreeDropPosition)> = None;
-                if let Some((first_k, first_r)) = candidates.first()
-                    && wy < first_r[1]
-                {
-                    picked = Some(((*first_k).clone(), TreeDropPosition::Before));
-                } else if let Some((last_k, last_r)) = candidates.last()
-                    && wy > last_r[1] + last_r[3]
-                {
-                    picked = Some(((*last_k).clone(), TreeDropPosition::After));
-                } else {
-                    for (k, r) in &candidates {
-                        if wy >= r[1] && wy <= r[1] + r[3] {
-                            let ratio = ((wy - r[1]) / r[3].max(1.0)).clamp(0.0, 1.0);
-                            let pos = if ratio < 0.25 {
-                                TreeDropPosition::Before
-                            } else if ratio > 0.75 {
-                                TreeDropPosition::After
-                            } else {
-                                TreeDropPosition::Inside
-                            };
-                            picked = Some(((*k).clone(), pos));
-                            break;
-                        }
-                    }
-                }
-
-                let prev_key = drag.drop_key.clone();
-                if let Some((dk, dp)) = picked {
-                    let same_or_desc = dk == drag.drag_key
-                        || is_tree_descendant(&drag.backup_nodes, &drag.drag_key, &dk);
-                    let allowed = if same_or_desc {
-                        false
-                    } else if let Some(allow_fn) = &env.allow_drop {
-                        let drag_node = find_tree_node(&drag.backup_nodes, &drag.drag_key).cloned();
-                        let drop_node = find_tree_node(&drag.backup_nodes, &dk).cloned();
-                        match (drag_node, drop_node) {
-                            (Some(dn), Some(tn)) => allow_fn(&TreeAllowDrop {
-                                drag_node: dn,
-                                drop_node: tn,
-                                drop_position: dp,
-                            }),
-                            _ => false,
-                        }
-                    } else {
-                        true
-                    };
-                    let entered = if prev_key.as_deref() != Some(dk.as_str()) {
-                        Some(dk.clone())
-                    } else {
-                        None
-                    };
-                    drag.drop_key = Some(dk);
+                if let Some(ref over) = ev.over {
+                    let dp = zone_to_drop_position(resolve_vertical_drop_zone(
+                        over.rect,
+                        ev.pointer[1],
+                        0.25,
+                    ));
+                    let allowed = is_drop_allowed(
+                        &drag.backup_nodes,
+                        &drag.drag_key,
+                        &over.id,
+                        dp,
+                        env_move.allow_drop.as_ref(),
+                    );
+                    drag.drop_key = Some(over.id.clone());
                     drag.drop_pos = Some(dp);
                     drag.valid = allowed;
-                    entered
                 } else {
                     drag.drop_key = None;
                     drag.drop_pos = None;
                     drag.valid = false;
-                    None
                 }
             });
-            if let Some(dk) = newly_entered
-                && let Some(cb) = &env.on_drag_enter
-            {
-                cb(s, &TreeDragInfo { key: dk }, tx);
+        })
+        .on_drag_cancel_erased(move |s, ev, tx| {
+            update_tree_state(&env_cancel.store, &env_cancel.scope, &env_cancel.tree_key, |st| {
+                if let Some(drag) = st.drag.take() {
+                    st.expanded_keys = drag.backup_expanded;
+                    st.nodes_override = Some(drag.backup_nodes);
+                }
+            });
+            if let Some(cb) = &env_cancel.on_drag_end {
+                cb(s, &TreeDragInfo { key: ev.active.id.clone() }, tx);
             }
-        }
-        Phase::Up => {
-            if let Some(cb) = &env.on_drag_end {
-                cb(s.reborrow(), &TreeDragInfo { key: node_key.clone() }, tx);
+        })
+        .on_drag_end_erased(move |mut s, ev, tx| {
+            if let Some(cb) = &env_end.on_drag_end {
+                cb(s.reborrow(), &TreeDragInfo { key: ev.active.id.clone() }, tx);
             }
-            let drop_action = update_tree_state(&env.store, &env.scope, &env.tree_key, |st| {
-                let Some(drag) = st.drag.take() else {
+            let drop_action = update_tree_state(&env_end.store, &env_end.scope, &env_end.tree_key, |st| {
+                let drag = st.drag.take()?;
+                let (dk, dp) = if let Some(ref over) = ev.over {
+                    (
+                        over.id.clone(),
+                        zone_to_drop_position(resolve_vertical_drop_zone(
+                            over.rect,
+                            ev.pointer[1],
+                            0.25,
+                        )),
+                    )
+                } else if drag.valid {
+                    (drag.drop_key?, drag.drop_pos?)
+                } else {
                     return None;
                 };
-                if d.cancelled() || !drag.active || !drag.valid {
-                    if d.cancelled() {
-                        st.expanded_keys = drag.backup_expanded;
-                        st.nodes_override = Some(drag.backup_nodes);
-                    }
+                if !is_drop_allowed(
+                    &drag.backup_nodes,
+                    &drag.drag_key,
+                    &dk,
+                    dp,
+                    env_end.allow_drop.as_ref(),
+                ) {
                     return None;
                 }
-                let dk = drag.drop_key?;
-                let dp = drag.drop_pos?;
                 let next_nodes = apply_tree_drop(drag.backup_nodes, &drag.drag_key, &dk, dp)?;
                 st.nodes_override = Some(next_nodes.clone());
                 if dp == TreeDropPosition::Inside && !st.expanded_keys.iter().any(|x| x == &dk) {
@@ -612,12 +662,12 @@ pub(crate) fn make_node_drag_handler(env: TreeRenderEnv, node_key: String) -> Dr
                 })
             });
             if let Some(info) = drop_action
-                && let Some(cb) = &env.on_drop
+                && let Some(cb) = &env_end.on_drop
             {
                 cb(s, &info, tx);
             }
-        }
-    })
+        })
+        .open(cx)
 }
 
 #[allow(clippy::too_many_arguments)]

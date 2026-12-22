@@ -1,7 +1,7 @@
 //! Sticky header/summary geometry, left/right pinned column offsets, summary row builders,
 //! scroll & pagination configuration, and sticky edge modifiers for [`Table`](super::Table).
 
-use rune::{Align, Color, El, spacer, text};
+use rune::{Align, Color, El, Shadow, spacer, text};
 
 use crate::data_display::table_column::{
     ColumnWidth, TableColumn, TableFixed, TablePaginationPosition,
@@ -227,26 +227,47 @@ pub(crate) fn compute_sticky_offsets<T: 'static>(
 }
 
 /// Applies `sticky_left` / `sticky_right`, opaque background fill, and fixed-column shadow divider.
+/// Applies `sticky_left` / `sticky_right`, opaque background fill, continuous divider borders,
+/// and dynamic scrolled `.stuck_shadow` dividers.
 pub(crate) fn apply_sticky_cell_chrome<T: 'static>(
     mut cell: El,
     slot: &ResolvedColumnSlot<T>,
     bg: Color,
     theme: &AntTheme,
+    bottom_border: bool,
+    right_border: bool,
 ) -> El {
     let is_sticky = slot.sticky_left_offset.is_some() || slot.sticky_right_offset.is_some();
     if is_sticky {
         cell = cell.fill(bg);
+        if bottom_border {
+            cell = cell.border_sides(
+                [0.0, if right_border { 1.0 } else { 0.0 }, 1.0, 0.0],
+                theme.color_border_secondary,
+            );
+        }
     }
+    let pin_shadow = Color::BLACK.alpha(if theme.dark { 0.30 } else { 0.08 });
     if let Some(left) = slot.sticky_left_offset {
         cell = cell.sticky_left(left);
         if slot.is_last_left_fixed {
-            cell = cell.border_sides([0.0, 1.5, 0.0, 0.0], theme.color_border_secondary);
+            cell = cell.stuck_shadow(Shadow {
+                x: 6.0,
+                blur: 8.0,
+                color: pin_shadow,
+                ..Shadow::default()
+            });
         }
     }
     if let Some(right) = slot.sticky_right_offset {
         cell = cell.sticky_right(right);
         if slot.is_first_right_fixed {
-            cell = cell.border_sides([0.0, 0.0, 0.0, 1.5], theme.color_border_secondary);
+            cell = cell.stuck_shadow(Shadow {
+                x: -6.0,
+                blur: 8.0,
+                color: pin_shadow,
+                ..Shadow::default()
+            });
         }
     }
     cell
@@ -308,7 +329,7 @@ pub(crate) fn build_summary_cell_el<T: 'static>(
         Align::End => el_cell.child(spacer()).child(rendered),
     };
     if let Some(first) = span_slots.first() {
-        el_cell = apply_sticky_cell_chrome(el_cell, first, bg, theme);
+        el_cell = apply_sticky_cell_chrome(el_cell, first, bg, theme, false, bordered);
     }
     el_cell
 }

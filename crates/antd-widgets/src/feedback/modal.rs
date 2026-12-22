@@ -5,8 +5,9 @@
 
 use std::rc::Rc;
 
-use rune::{Anim, Color, Cursor, El, Phase, Tx, col, el, row, text};
+use rune::{Anim, Color, Cursor, El, Tx, col, el, row, text};
 
+use antd_primitives::dnd::{DndContext, DragModifier, PersistentDragOffset};
 use crate::context::UiCtx;
 use crate::feedback::skeleton::Skeleton;
 use crate::feedback::watermark::inherited_watermark;
@@ -39,13 +40,7 @@ pub enum ModalMaskStyle {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct ModalDragState {
-    dx: f32,
-    dy: f32,
-    dragging: bool,
-    rest_rect: Option<[f32; 4]>,
-    viewport: Option<[f32; 2]>,
-}
+struct ModalViewport([f32; 2]);
 
 /// Custom modal container wrapper callback receiving `(modal_el, cx)`.
 pub type ModalRenderFn = Rc<dyn Fn(El, &UiCtx) -> El>;
@@ -282,9 +277,10 @@ impl Modal {
         let store = cx.store();
         let scope = cx.scope();
         let drag_key = format!("{}/drag", self.key);
+        let vp_key = format!("{}/vp", self.key);
         if !self.open {
             if self.draggable && self.reset_drag_on_close {
-                store.remove::<ModalDragState>(scope, &drag_key);
+                PersistentDragOffset::reset(store, scope, &drag_key);
             }
             return el();
         }
@@ -410,64 +406,36 @@ impl Modal {
         };
         let title_el = self.parts.apply_part(ModalPart::Title, title_el, theme);
 
-        let attach_header_drag = |hdr: El| {
-            if !self.draggable {
-                return hdr;
-            }
+        let modal_drag = self.draggable.then(|| {
+            let vp_fallback = [theme.viewport_width, (theme.viewport_width * 0.75).max(480.0)];
+            let [vp_w, vp_h] = store
+                .get::<ModalViewport>(scope, &vp_key)
+                .map_or(vp_fallback, |v| v.0);
+            let saved = PersistentDragOffset::read(cx, &drag_key);
             let st_drag = store.clone();
             let sc_drag = scope.to_owned();
             let dk_drag = drag_key.clone();
-            let vp_w_fallback = theme.viewport_width;
-            let vp_h_fallback = (theme.viewport_width * 0.75).max(480.0);
-            let fallback_top = if self.centered {
-                (vp_h_fallback * 0.5 - 120.0).max(16.0)
+            let dnd = DndContext::new(format!("{}/dnd", self.key))
+                .activation_distance(1.0)
+                .move_instant(true)
+                .modifier(DragModifier::RestrictToRect([0.0, 0.0, vp_w, vp_h]))
+                .on_drag_end_erased(move |_, ev, _| {
+                    PersistentDragOffset::commit(&st_drag, &sc_drag, &dk_drag, ev.delta);
+                })
+                .open(cx);
+            let handle = dnd
+                .draggable(self.key.clone())
+                .cursor(Cursor::Move, Cursor::Move);
+            let offset = saved.combined_with(handle.transform());
+            (handle, offset)
+        });
+
+        let attach_header_drag = |hdr: El| -> El {
+            if let Some((ref handle, _)) = modal_drag {
+                handle.attach_listeners(hdr)
             } else {
-                self.top
-            };
-            hdr.cursor(Cursor::Move).on_drag_any(move |d, tx| match d.phase {
-                Phase::Down => {
-                    let cur = st_drag
-                        .get::<ModalDragState>(&sc_drag, &dk_drag)
-                        .unwrap_or_default();
-                    d.set_data_rect([cur.dx, cur.dy, 0.0, 0.0]);
-                    st_drag.update(&sc_drag, &dk_drag, ModalDragState::default, |st| {
-                        st.dragging = true;
-                    });
-                    tx.live_only();
-                }
-                Phase::Move | Phase::Up => {
-                    let [saved_dx, saved_dy, _, _] = d.data_rect();
-                    let cur = st_drag
-                        .get::<ModalDragState>(&sc_drag, &dk_drag)
-                        .unwrap_or_default();
-                    let [vp_w, vp_h] = cur.viewport.unwrap_or([vp_w_fallback, vp_h_fallback]);
-                    let (min_dx, max_dx, min_dy, max_dy) = if let Some(rest) = cur.rest_rect {
-                        (
-                            (-rest[0]).min(0.0),
-                            (vp_w - rest[2]).max(0.0),
-                            (-rest[1]).min(0.0),
-                            (vp_h - rest[3]).max(0.0),
-                        )
-                    } else {
-                        let hx = ((vp_w - modal_w) * 0.5).max(0.0);
-                        (-hx, hx, -fallback_top, (vp_h - fallback_top - 140.0).max(0.0))
-                    };
-                    let (next_dx, next_dy) = if d.phase == Phase::Up && d.cancelled() {
-                        (saved_dx, saved_dy)
-                    } else {
-                        (
-                            (saved_dx + d.dx).clamp(min_dx, max_dx),
-                            (saved_dy + d.dy).clamp(min_dy, max_dy),
-                        )
-                    };
-                    let still_dragging = d.phase == Phase::Move;
-                    st_drag.update(&sc_drag, &dk_drag, ModalDragState::default, |st| {
-                        st.dx = next_dx;
-                        st.dy = next_dy;
-                        st.dragging = still_dragging;
-                    });
-                }
-            })
+                hdr
+            }
         };
 
         let mut dialog = col()
@@ -543,58 +511,33 @@ impl Modal {
         dialog = theme.apply_shadow(dialog, &theme.box_shadow);
         dialog = modal_tr.apply_dialog(dialog);
 
-        if self.draggable {
-            let drag = store
-                .get::<ModalDragState>(scope, &drag_key)
-                .unwrap_or_default();
-            let st_layout = store.clone();
-            let sc_layout = scope.to_owned();
-            let dk_layout = drag_key.clone();
-            dialog = dialog
-                .offset(drag.dx, drag.dy)
-                .offset_motion(Anim::INSTANT)
-                .on_layout_any(move |rect, tx| {
-                    let cur = st_layout
-                        .get::<ModalDragState>(&sc_layout, &dk_layout)
-                        .unwrap_or_default();
-                    if !cur.dragging {
-                        let next_rest = [
-                            rect[0] - cur.dx,
-                            rect[1] - cur.dy,
-                            rect[2] - cur.dx,
-                            rect[3] - cur.dy,
-                        ];
-                        let diff = cur.rest_rect.map_or(f32::INFINITY, |prev| {
-                            (prev[0] - next_rest[0])
-                                .abs()
-                                .max((prev[1] - next_rest[1]).abs())
-                                .max((prev[2] - next_rest[2]).abs())
-                                .max((prev[3] - next_rest[3]).abs())
-                        });
-                        if diff > 0.5 {
-                            st_layout.update(&sc_layout, &dk_layout, ModalDragState::default, |st| {
-                                st.rest_rect = Some(next_rest);
-                            });
-                        }
-                    }
-                    tx.live_only();
-                });
+        if let Some((ref handle, [ox, oy])) = modal_drag {
+            dialog = handle.attach_node(dialog)
+                .offset(ox, oy)
+                .offset_motion(Anim::INSTANT);
         }
 
         if let Some(ret) = self.focus_return_key {
             dialog = dialog.focus_return(ret);
         }
         let has_mask = !matches!(self.mask_style, ModalMaskStyle::None);
-        if let Some(ch) = close_h {
-            if self.keyboard {
-                dialog = dialog
-                    .modal_handler(has_mask && self.mask_closable, ch.clone())
-                    .on_escape_handler(ch);
+        dialog = dialog.hit();
+        if has_mask {
+            if let Some(ch) = close_h {
+                if self.keyboard {
+                    dialog = dialog
+                        .modal_handler(self.mask_closable, ch.clone())
+                        .on_escape_handler(ch);
+                } else {
+                    dialog = dialog.modal_trap();
+                }
             } else {
                 dialog = dialog.modal_trap();
             }
-        } else {
-            dialog = dialog.modal_trap();
+        } else if self.keyboard
+            && let Some(ch) = close_h
+        {
+            dialog = dialog.on_escape_handler(ch);
         }
         if let Some(mr) = self.modal_render {
             dialog = mr(dialog, cx);
@@ -607,14 +550,12 @@ impl Modal {
         if self.draggable {
             let st_vp = store.clone();
             let sc_vp = scope.to_owned();
-            let dk_vp = drag_key;
+            let vk = vp_key;
             backdrop = backdrop.on_layout_any(move |rect, tx| {
-                let w = (rect[2] - rect[0]).max(0.0);
-                let h = (rect[3] - rect[1]).max(0.0);
+                let w = rect[2].max(0.0);
+                let h = rect[3].max(0.0);
                 if w > 0.0 && h > 0.0 {
-                    st_vp.update(&sc_vp, &dk_vp, ModalDragState::default, |st| {
-                        st.viewport = Some([w, h]);
-                    });
+                    st_vp.set(&sc_vp, &vk, ModalViewport([w, h]));
                 }
                 tx.live_only();
             });

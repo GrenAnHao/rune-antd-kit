@@ -619,7 +619,13 @@ impl TimePicker {
         let enter_tween = crate::motion::sync_picker_open_motion(cx, &self.key, is_open);
 
         if is_open {
-            cx.push_popup(rune_headless::scrim_handler(format!("{}/scrim", self.key), close_handler.clone()));
+            crate::primitives::PopupDismiss::new(
+                format!("{}/scrim", self.key),
+                close_handler.clone(),
+            )
+            .protect_popup(format!("{}/popup", self.key))
+            .protect_trigger(trigger_key.clone())
+            .push(cx);
             let dis_t = self.disabled_time.as_ref().map_or_else(DisabledTime::default, |f| f());
             let k_pend = self.key.clone();
             let (store_p, scope_p) = (store.clone(), scope.to_owned());

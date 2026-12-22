@@ -1,11 +1,9 @@
 //! Ant Design `General` category (`Button`, `FloatButton`, `Typography`, `AntIcon`).
 
 pub mod button;
-mod button_style;
 pub mod float_button;
 pub mod typography;
 pub mod typography_edit;
-mod typography_extra;
 
 pub use button::{
     Button, ButtonColor, ButtonGroup, ButtonPart, ButtonShape, ButtonType, ButtonVariant,

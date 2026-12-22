@@ -2,30 +2,24 @@
 //! vertical, round shape, dynamic items, keyboard roving focus, `PartModifiers<SegmentedPart>`, uncontrolled)
 //! and `Timeline` (colors, Left/Right/Alternate mode, pending, reverse, label column) (`Data Display`).
 
-#[path = "segmented_parts.rs"]
-mod segmented_parts;
-
-pub use segmented_parts::SegmentedPart;
-
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{Anim, Color, Cursor, El, Tx, col, el, row, text};
+use rune::{Anim, Color, Cursor, El, Key, KeyEvent, KeyHandler, Tx, col, el, row, text};
 use rune_headless::StrHandler;
 
 use crate::context::UiCtx;
-use crate::theme::AntThemeExt;
 use crate::icons::AntIcon;
 use crate::primitives::{IconSource, PartModifiers, Slot};
+use crate::store::WidgetStore;
+use crate::theme::AntThemeExt;
 use crate::types::ComponentSize;
-
-use segmented_parts::make_segmented_key_handler;
 
 #[derive(Clone, Default)]
 struct SegmentedUiState {
     value: Option<String>,
     track_origin: Option<[f32; 2]>,
-    item_rects: HashMap<String, [f32; 4]>,
+    item_rel_rects: HashMap<String, [f32; 4]>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -190,15 +184,9 @@ impl Segmented {
         }
         let valid_active = self.options.iter().any(|o| o.value == cur_val);
         let thumb_rect = if valid_active {
-            ui.as_ref().and_then(|s| {
-                let [tx, ty] = s.track_origin?;
-                let [ix, iy, iw, ih] = *s.item_rects.get(&cur_val)?;
-                if iw > 0.0 && ih > 0.0 {
-                    Some([(ix - tx).max(0.0), (iy - ty).max(0.0), iw, ih])
-                } else {
-                    None
-                }
-            })
+            ui.as_ref()
+                .and_then(|s| s.item_rel_rects.get(&cur_val).copied())
+                .filter(|r| r[2] > 0.0 && r[3] > 0.0)
         } else {
             None
         };
@@ -233,27 +221,10 @@ impl Segmented {
             .radius(track_r)
             .fill(theme.color_bg_layout)
             .on_layout_any(move |rect, tx| {
-                let mut changed = false;
-                let mut had_origin = false;
                 st_track.update(&sc_track, &k_track, SegmentedUiState::default, |st| {
-                    had_origin = st.track_origin.is_some();
-                    let diff = st
-                        .track_origin
-                        .is_none_or(|[ox, oy]| (ox - rect[0]).abs() > 0.5 || (oy - rect[1]).abs() > 0.5);
-                    if diff {
-                        st.track_origin = Some([rect[0], rect[1]]);
-                    }
-                    changed = diff;
+                    st.track_origin = Some([rect[0], rect[1]]);
                 });
-                if changed {
-                    if had_origin && track_motion {
-                        tx.animated();
-                    } else {
-                        tx.instant();
-                    }
-                } else {
-                    tx.live_only();
-                }
+                tx.live_only();
             });
         if self.block && !self.vertical {
             track = track.w_full();
@@ -334,17 +305,25 @@ impl Segmented {
                     let mut changed = false;
                     let mut had_active = false;
                     st_item.update(&sc_item, &k_seg_item, SegmentedUiState::default, |st| {
-                        had_active = st.item_rects.contains_key(&cur_val_snap)
-                            && st.track_origin.is_some();
-                        let prev = st.item_rects.get(&v_seg_item).copied();
+                        let Some([ox, oy]) = st.track_origin else {
+                            return;
+                        };
+                        had_active = st.item_rel_rects.contains_key(&cur_val_snap);
+                        let rel = [
+                            (rect[0] - ox).max(0.0),
+                            (rect[1] - oy).max(0.0),
+                            rect[2],
+                            rect[3],
+                        ];
+                        let prev = st.item_rel_rects.get(&v_seg_item).copied();
                         let diff = prev.is_none_or(|p| {
-                            (p[0] - rect[0]).abs() > 0.5
-                                || (p[1] - rect[1]).abs() > 0.5
-                                || (p[2] - rect[2]).abs() > 0.5
-                                || (p[3] - rect[3]).abs() > 0.5
+                            (p[0] - rel[0]).abs() > 0.5
+                                || (p[1] - rel[1]).abs() > 0.5
+                                || (p[2] - rel[2]).abs() > 0.5
+                                || (p[3] - rel[3]).abs() > 0.5
                         });
                         if diff {
-                            st.item_rects.insert(v_seg_item.clone(), rect);
+                            st.item_rel_rects.insert(v_seg_item.clone(), rel);
                         }
                         changed = diff;
                     });
@@ -450,3 +429,84 @@ pub use timeline::{
     Timeline, TimelineColor, TimelineItem, TimelineMode, TimelineOrientation, TimelinePart,
     TimelineTitleSpan, TimelineVariant,
 };
+
+// ─── Merged from `segmented_parts.rs (SegmentedPart, keyboard handler)` ────────────────────────────────────────────────
+
+/// Sub-part identifiers for `Segmented` styling overrides via `PartModifiers<SegmentedPart>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SegmentedPart {
+    Root,
+    Track,
+    Thumb,
+    Item,
+    Icon,
+    Label,
+}
+
+pub(crate) fn make_segmented_key_handler(
+    seg_key: String,
+    item_val: String,
+    enabled_vals: Vec<String>,
+    vertical: bool,
+    store: WidgetStore,
+    scope: String,
+    on_change: Option<StrHandler>,
+) -> KeyHandler {
+    KeyHandler::from_erased(move |s, ev: &KeyEvent, tx: &mut Tx| {
+        if enabled_vals.is_empty() {
+            return false;
+        }
+        let target: Option<&str> = match &ev.key {
+            Key::Left if !vertical => {
+                if let Some(pos) = enabled_vals.iter().position(|v| v == &item_val) {
+                    let prev = (pos + enabled_vals.len() - 1) % enabled_vals.len();
+                    Some(enabled_vals[prev].as_str())
+                } else {
+                    enabled_vals.first().map(String::as_str)
+                }
+            }
+            Key::Right if !vertical => {
+                if let Some(pos) = enabled_vals.iter().position(|v| v == &item_val) {
+                    let next = (pos + 1) % enabled_vals.len();
+                    Some(enabled_vals[next].as_str())
+                } else {
+                    enabled_vals.first().map(String::as_str)
+                }
+            }
+            Key::Up if vertical => {
+                if let Some(pos) = enabled_vals.iter().position(|v| v == &item_val) {
+                    let prev = (pos + enabled_vals.len() - 1) % enabled_vals.len();
+                    Some(enabled_vals[prev].as_str())
+                } else {
+                    enabled_vals.first().map(String::as_str)
+                }
+            }
+            Key::Down if vertical => {
+                if let Some(pos) = enabled_vals.iter().position(|v| v == &item_val) {
+                    let next = (pos + 1) % enabled_vals.len();
+                    Some(enabled_vals[next].as_str())
+                } else {
+                    enabled_vals.first().map(String::as_str)
+                }
+            }
+            Key::Home => enabled_vals.first().map(String::as_str),
+            Key::End => enabled_vals.last().map(String::as_str),
+            Key::Enter => Some(item_val.as_str()),
+            Key::Text(c) if c == " " => Some(item_val.as_str()),
+            _ => None,
+        };
+        let Some(next_val) = target else {
+            return false;
+        };
+        if let Some(ref cb) = on_change {
+            cb(s, next_val, tx);
+        } else {
+            let v_owned = next_val.to_owned();
+            store.update(&scope, &seg_key, SegmentedUiState::default, |st| {
+                st.value = Some(v_owned);
+            });
+        }
+        tx.focus(format!("{seg_key}/{next_val}"), true);
+        true
+    })
+}

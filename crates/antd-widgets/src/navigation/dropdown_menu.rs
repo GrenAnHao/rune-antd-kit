@@ -8,7 +8,7 @@ use rune_headless::StrHandler;
 
 use super::dropdown::{DropdownItem, DropdownOpenSource, DropdownPart, DropdownPopupRenderFn, DropdownTrigger};
 use super::dropdown_popup::{
-    build_arrow, build_menu_card, build_menu_list, slide_transition, wrap_hover_bridge,
+    build_dropdown_surface, build_menu_card, build_menu_list, slide_transition, wrap_hover_bridge,
 };
 use crate::context::UiCtx;
 use crate::primitives::PartModifiers;
@@ -303,14 +303,6 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
         let can_self_close =
             !controlled || spec.on_open_change.is_some() || spec.on_close.is_some();
 
-        // Hover-opened dropdowns omit full-screen scrim so adjacent hover triggers work smoothly.
-        if !is_hover_session && can_self_close {
-            cx.push_popup(rune_headless::scrim_handler(
-                format!("{}/scrim", spec.key),
-                close_from_trigger.clone(),
-            ));
-        }
-
         let ctx_anchor_pt = has_context.then_some(rt_snap.context_point).flatten();
         let anchor_key = if let Some([px, py]) = ctx_anchor_pt {
             let ak = format!("{}/ctx-anchor", spec.key);
@@ -342,7 +334,50 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
             &mut active_sub_out,
         );
 
-        let mut card = build_menu_card(format!("{}/menu", spec.key), list, theme);
+        // Hover-opened dropdowns omit passive dismiss observer so adjacent hover triggers work smoothly.
+        if !is_hover_session && can_self_close {
+            let protect_trig = (has_click
+                && !spec.disabled
+                && (!controlled || spec.on_open_change.is_some())
+                && ctx_anchor_pt.is_none())
+            .then(|| trigger_key.clone());
+            let mut dismiss = crate::primitives::PopupDismiss::new(
+                format!("{}/scrim", spec.key),
+                close_from_trigger.clone(),
+            )
+            .protect_popup(format!("{}/menu", spec.key))
+            .protect_trigger_opt(protect_trig);
+            if let Some((ref sk, _)) = active_sub_out {
+                dismiss = dismiss.protect_popup(format!("{}/submenu-{sk}", spec.key));
+            }
+            dismiss.push(cx);
+        }
+
+        let probe_key = if has_hover && ctx_anchor_pt.is_none() {
+            format!("{}/menu-shell", spec.key)
+        } else {
+            format!("{}/menu", spec.key)
+        };
+        let (resolved_side, resolved_align) = if ctx_anchor_pt.is_none() {
+            rune::memo::anchor_placement(&probe_key).unwrap_or((side, align))
+        } else {
+            (side, align)
+        };
+        let menu_surface = (spec.arrow && ctx_anchor_pt.is_none()).then(|| {
+            build_dropdown_surface(
+                resolved_side,
+                resolved_align,
+                spec.arrow_point_at_center,
+                rt_snap.trigger_size,
+                theme,
+            )
+        });
+        let mut card = build_menu_card(
+            format!("{}/menu", spec.key),
+            list,
+            menu_surface.as_ref(),
+            theme,
+        );
         if let Some(footer) = spec.popup_footer {
             card = card
                 .child(el().w_full().h(1.0).my(theme.margin_xxs).fill(theme.color_split))
@@ -357,19 +392,13 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
         if let Some(ref render_fn) = spec.popup_render {
             card = render_fn(card, cx);
         }
-        if spec.arrow && ctx_anchor_pt.is_none() {
-            let arrow = spec.parts.apply_part(
+        if let Some(ref surf) = menu_surface {
+            let probe = spec.parts.apply_part(
                 DropdownPart::Arrow,
-                build_arrow(
-                    side,
-                    align,
-                    spec.arrow_point_at_center,
-                    rt_snap.trigger_size,
-                    theme,
-                ),
+                surf.build_arrow_probe(),
                 theme,
             );
-            card = card.child(arrow);
+            card = card.child(probe);
         }
         if can_self_close {
             card = card.on_escape_handler(close_from_trigger);
@@ -421,7 +450,7 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
         popup_root = if theme.motion {
             popup_root.transition(slide_transition(side))
         } else {
-            popup_root.transition(Transition::none())
+            popup_root.transition(Transition::none()).instant_changes()
         };
         cx.push_popup(popup_root);
 
@@ -442,7 +471,7 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
             );
             let sub_card = spec.parts.apply_part(
                 DropdownPart::Popup,
-                build_menu_card(format!("{}/submenu-{sub_key}", spec.key), sub_list, theme),
+                build_menu_card(format!("{}/submenu-{sub_key}", spec.key), sub_list, None, theme),
                 theme,
             );
 

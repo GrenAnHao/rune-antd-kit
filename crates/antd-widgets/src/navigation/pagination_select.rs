@@ -227,10 +227,10 @@ pub(super) fn build_size_changer(
     if is_open {
         trig = trig.on_escape_handler(close_h.clone());
 
-        cx.push_popup(rune_headless::scrim_handler(
-            format!("{trigger_key}/scrim"),
-            close_h.clone(),
-        ));
+        crate::primitives::PopupDismiss::new(format!("{trigger_key}/scrim"), close_h.clone())
+            .protect_popup(format!("{trigger_key}/popup"))
+            .protect_trigger(&trigger_key)
+            .push(cx);
 
         let pop_min_w = match size {
             ComponentSize::Small => 92.0,

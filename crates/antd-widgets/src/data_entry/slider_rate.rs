@@ -3,27 +3,19 @@
 
 #[path = "rate.rs"]
 mod rate;
-#[path = "slider_build.rs"]
-mod slider_build;
-#[path = "slider_drag.rs"]
-mod slider_drag;
-#[path = "slider_types.rs"]
-mod slider_types;
 
 pub use rate::{Rate, RatePart};
-pub use slider_types::SliderPart;
 
 use std::rc::Rc;
 
-use rune::{Color, El, Tx};
+use rune::{
+    Color, Cursor, Drag, DragHandler, El, Key, KeyEvent, KeyHandler, Phase, StepHandler, Tx, col,
+    el, row, text,
+};
 
 use crate::context::UiCtx;
 use crate::primitives::PartModifiers;
-use crate::theme::AntTheme;
-use slider_build::build_slider;
-use slider_types::{
-    MultiEmit, SliderMark, SliderRenderSpec, SliderUiState, TipFormat, TooltipMode,
-};
+use crate::theme::{AntTheme, AntThemeExt};
 
 /// Ant Design `Slider` supporting single, dual-thumb range, 2+ multi-handle, `editable` dynamic
 /// add/remove handles, per-handle `disabled_handles`, horizontal & vertical orientations, reverse
@@ -332,6 +324,758 @@ impl Slider {
         };
         build_slider(spec, cur_values, emit_live, emit_done, cx)
     }
+}
+
+// ─── Merged from `slider_types.rs` ────────────────────────────────────────────────
+
+const HANDLE_SZ: f32 = 14.0;
+const HANDLE_R: f32 = HANDLE_SZ * 0.5;
+const DOT_SZ: f32 = 8.0;
+const DOT_INSET: f32 = HANDLE_R - DOT_SZ * 0.5;
+
+/// Stabilized semantic sub-parts for `Slider`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SliderPart {
+    Root,
+    Rail,
+    Track,
+    Tracks,
+    Handle,
+    Tooltip,
+    Marks,
+}
+
+#[derive(Clone, Copy)]
+struct SliderRect([f32; 4]);
+
+#[derive(Clone, Default)]
+struct SliderUiState {
+    pub(crate) values: Option<Vec<f32>>,
+    pub(crate) active: usize,
+    pub(crate) drag_snapshot: Option<Vec<f32>>,
+    pub(crate) drag_base: Option<Vec<f32>>,
+    pub(crate) drag_added: bool,
+}
+
+struct SliderMark {
+    pub(crate) value: f32,
+    pub(crate) label: String,
+    pub(crate) color: Option<Color>,
+    pub(crate) strong: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TooltipMode {
+    Hover,
+    Always,
+    Hidden,
+}
+
+#[derive(Clone)]
+enum TipFormat {
+    Default,
+    Hidden,
+    Custom(Rc<dyn Fn(f32) -> String>),
+}
+
+type MultiEmit = Rc<dyn Fn(rune::StateAccess<'_>, Vec<f32>, &mut Tx)>;
+
+struct SliderRenderSpec {
+    pub(crate) key: String,
+    pub(crate) min: f32,
+    pub(crate) max: f32,
+    pub(crate) step: f32,
+    pub(crate) width: Option<f32>,
+    pub(crate) height: Option<f32>,
+    pub(crate) disabled: bool,
+    pub(crate) disabled_handles: Vec<bool>,
+    pub(crate) included: bool,
+    pub(crate) reverse: bool,
+    pub(crate) vertical: bool,
+    pub(crate) dots: bool,
+    pub(crate) marks_only: bool,
+    pub(crate) draggable_track: bool,
+    pub(crate) editable: bool,
+    pub(crate) min_count: usize,
+    pub(crate) max_count: Option<usize>,
+    pub(crate) single_handle_key: bool,
+    pub(crate) tooltip_mode: TooltipMode,
+    pub(crate) tip_format: TipFormat,
+    pub(crate) marks: Vec<SliderMark>,
+    pub(crate) parts: PartModifiers<SliderPart>,
+}
+
+impl SliderRenderSpec {
+    pub(crate) fn is_handle_disabled(&self, idx: usize) -> bool {
+        self.disabled || self.disabled_handles.get(idx).copied().unwrap_or(false)
+    }
+
+    pub(crate) fn tooltip_visible(&self) -> bool {
+        self.tooltip_mode != TooltipMode::Hidden && !matches!(self.tip_format, TipFormat::Hidden)
+    }
+}
+
+fn format_slider_value(v: f32, step: f32, fmt: &TipFormat) -> String {
+    if let TipFormat::Custom(f) = fmt {
+        return f(v);
+    }
+    if step >= 1.0 || (v - v.round()).abs() < 1e-3 {
+        format!("{:.0}", v.round())
+    } else if step >= 0.1 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.2}")
+    }
+}
+
+fn value_to_axis(v: f32, min_v: f32, max_v: f32, reverse: bool, vertical: bool) -> f32 {
+    let norm = ((v - min_v) / (max_v - min_v).max(1e-6)).clamp(0.0, 1.0);
+    if vertical {
+        if reverse { norm } else { 1.0 - norm }
+    } else if reverse {
+        1.0 - norm
+    } else {
+        norm
+    }
+}
+
+fn snap_value(
+    raw: f32,
+    min_v: f32,
+    max_v: f32,
+    step: f32,
+    marks_only: bool,
+    mark_vals: &[f32],
+) -> f32 {
+    if marks_only && !mark_vals.is_empty() {
+        return mark_vals
+            .iter()
+            .copied()
+            .min_by(|a, b| (a - raw).abs().total_cmp(&(b - raw).abs()))
+            .unwrap_or(min_v)
+            .clamp(min_v, max_v);
+    }
+    (((raw - min_v) / step).round() * step + min_v).clamp(min_v, max_v)
+}
+
+fn pixel_to_value(
+    local_pos: f32,
+    usable: f32,
+    min_v: f32,
+    max_v: f32,
+    step: f32,
+    marks_only: bool,
+    mark_vals: &[f32],
+    reverse: bool,
+    vertical: bool,
+) -> f32 {
+    let axis = ((local_pos - HANDLE_R) / usable.max(1.0)).clamp(0.0, 1.0);
+    let norm = if vertical {
+        if reverse { axis } else { 1.0 - axis }
+    } else if reverse {
+        1.0 - axis
+    } else {
+        axis
+    };
+    let raw = min_v + norm * (max_v - min_v).max(1e-6);
+    snap_value(raw, min_v, max_v, step, marks_only, mark_vals)
+}
+
+fn step_in_marks(
+    cur: f32,
+    delta: isize,
+    min_v: f32,
+    max_v: f32,
+    step: f32,
+    marks_only: bool,
+    marks: &[f32],
+) -> f32 {
+    if marks_only && !marks.is_empty() {
+        let mut sorted = marks.to_vec();
+        sorted.sort_by(f32::total_cmp);
+        sorted.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        let idx = sorted
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| (*a - cur).abs().total_cmp(&(*b - cur).abs()))
+            .map_or(0, |(i, _)| i);
+        let next = (idx as isize + delta).clamp(0, sorted.len().saturating_sub(1) as isize) as usize;
+        return sorted[next].clamp(min_v, max_v);
+    }
+    (cur + (delta as f32) * step).clamp(min_v, max_v)
+}
+
+fn insert_sorted_with_active(base: &[f32], val: f32) -> (Vec<f32>, usize) {
+    let mut out = base.to_vec();
+    let pos = out.iter().position(|&x| val < x).unwrap_or(out.len());
+    out.insert(pos, val);
+    (out, pos)
+}
+
+// ─── Merged from `slider_drag.rs` ────────────────────────────────────────────────
+
+fn attach_slider_interactions(
+    mut bar: El,
+    spec: &SliderRenderSpec,
+    cur_values: Vec<f32>,
+    mark_vals: Vec<f32>,
+    emit_live: MultiEmit,
+    emit_done: MultiEmit,
+    cx: &UiCtx,
+) -> El {
+    let store = cx.store().clone();
+    let scope = cx.scope().to_owned();
+    let all_handles_disabled = !cur_values.is_empty()
+        && (0..cur_values.len()).all(|i| spec.is_handle_disabled(i));
+
+    if spec.disabled || all_handles_disabled {
+        return bar.disabled(true).cursor(Cursor::NotAllowed);
+    }
+
+    bar = bar.hover_group().cursor(Cursor::Pointer);
+    let (min_v, max_v, step) = (spec.min, spec.max, spec.step);
+    let (rev, vert, mo) = (spec.reverse, spec.vertical, spec.marks_only);
+    let (drag_track, editable, min_count, max_count) =
+        (spec.draggable_track, spec.editable, spec.min_count, spec.max_count);
+    let disabled_handles = spec.disabled_handles.clone();
+    let dir_sign: isize = if rev { -1 } else { 1 };
+
+    // Keyboard handler: Space cycles enabled handles, arrows step active handle, Delete removes handle when editable
+    let (k_kb, st_kb, sc_kb) = (spec.key.clone(), store.clone(), scope.clone());
+    let (vals_kb, dis_kb, mv_kb) = (cur_values.clone(), disabled_handles.clone(), mark_vals.clone());
+    let (live_kb, done_kb) = (emit_live.clone(), emit_done.clone());
+
+    bar = bar.on_key_handler(KeyHandler::from_erased(move |mut s, ev: &KeyEvent, tx| {
+        if vals_kb.is_empty() {
+            return false;
+        }
+        let enabled_indices: Vec<usize> = (0..vals_kb.len())
+            .filter(|i| !dis_kb.get(*i).copied().unwrap_or(false))
+            .collect();
+        if enabled_indices.is_empty() {
+            return false;
+        }
+        let cur_active = st_kb
+            .get::<SliderUiState>(&sc_kb, &k_kb)
+            .map(|u| u.active)
+            .filter(|i| enabled_indices.contains(i))
+            .unwrap_or_else(|| *enabled_indices.last().unwrap_or(&0));
+
+        if matches!(&ev.key, Key::Text(t) if t == " ") && enabled_indices.len() > 1 {
+            let pos = enabled_indices.iter().position(|&i| i == cur_active).unwrap_or(0);
+            let next_act = enabled_indices[(pos + 1) % enabled_indices.len()];
+            st_kb.update(&sc_kb, &k_kb, SliderUiState::default, |u| u.active = next_act);
+            return true;
+        }
+        if matches!(ev.key, Key::Delete | Key::Backspace) && editable && vals_kb.len() > min_count {
+            let mut next = vals_kb.clone();
+            next.remove(cur_active);
+            let next_act = cur_active.min(next.len().saturating_sub(1));
+            st_kb.update(&sc_kb, &k_kb, SliderUiState::default, |u| u.active = next_act);
+            live_kb(s.reborrow(), next.clone(), tx);
+            done_kb(s, next, tx);
+            return true;
+        }
+
+        let cur = vals_kb[cur_active];
+        let next_v = match ev.key {
+            Key::Right | Key::Up => step_in_marks(cur, dir_sign, min_v, max_v, step, mo, &mv_kb),
+            Key::Left | Key::Down => step_in_marks(cur, -dir_sign, min_v, max_v, step, mo, &mv_kb),
+            Key::Home => min_v,
+            Key::End => max_v,
+            _ => return false,
+        };
+        let mut base = vals_kb.clone();
+        base.remove(cur_active);
+        let (next, new_act) = insert_sorted_with_active(&base, next_v);
+        st_kb.update(&sc_kb, &k_kb, SliderUiState::default, |u| u.active = new_act);
+        live_kb(s.reborrow(), next.clone(), tx);
+        done_kb(s, next, tx);
+        true
+    }));
+
+    if cur_values.len() == 1 && !editable {
+        let (live_st, done_st) = (emit_live.clone(), emit_done.clone());
+        let (v0, mv_st) = (cur_values[0], mark_vals.clone());
+        bar = bar.on_step_handler(StepHandler::from_erased(move |mut s, delta, tx| {
+            let next = vec![step_in_marks(v0, delta as isize, min_v, max_v, step, mo, &mv_st)];
+            live_st(s.reborrow(), next.clone(), tx);
+            done_st(s, next, tx);
+        }));
+    }
+
+    // 1:1 drag handler supporting N handles, track-shift, editable add/drag-off remove, and Escape rollback
+    let (key_drag, focus_key, st_drag, sc_drag) = (spec.key.clone(), spec.key.clone(), store, scope);
+    let (vals_drag, dis_drag, mv_drag) = (cur_values, disabled_handles, mark_vals);
+    bar.on_drag_handler(DragHandler::from_erased(move |mut s, d: &mut Drag, tx| {
+        if d.phase == Phase::Down {
+            let measured = st_drag
+                .get::<SliderRect>(&sc_drag, &key_drag)
+                .map(|r| if vert { r.0[3] } else { r.0[2] })
+                .filter(|&len| len > HANDLE_SZ + 1.0)
+                .unwrap_or_else(|| (if vert { d.h } else { d.w }).max(HANDLE_SZ + 1.0));
+            let usable = (measured - HANDLE_SZ).max(1.0);
+            let pos = if vert { d.y } else { d.x };
+            let clicked = pixel_to_value(pos, usable, min_v, max_v, step, mo, &mv_drag, rev, vert);
+
+            let pxs: Vec<f32> = vals_drag
+                .iter()
+                .map(|&v| HANDLE_R + value_to_axis(v, min_v, max_v, rev, vert) * usable)
+                .collect();
+            let lo_px = pxs.iter().copied().fold(f32::INFINITY, f32::min);
+            let hi_px = pxs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let in_track = drag_track && vals_drag.len() >= 2 && pos > lo_px + HANDLE_R && pos < hi_px - HANDLE_R;
+            let track_blocked = (0..vals_drag.len()).any(|i| dis_drag.get(i).copied().unwrap_or(false));
+            let near_any_handle = pxs.iter().any(|&hx| (pos - hx).abs() <= HANDLE_R + 4.0);
+
+            if editable && !near_any_handle && !in_track && max_count.is_none_or(|m| vals_drag.len() < m) {
+                let base_before = vals_drag.clone();
+                let (next, new_act) = insert_sorted_with_active(&base_before, clicked);
+                st_drag.update(&sc_drag, &key_drag, SliderUiState::default, |u| {
+                    u.drag_snapshot = Some(vals_drag.clone());
+                    u.drag_base = Some(base_before);
+                    u.drag_added = true;
+                    u.active = new_act;
+                });
+                d.set_data_rect([0.0, 0.0, usable, 0.0]);
+                tx.focus(&focus_key, false);
+                emit_live(s, next, tx);
+                return;
+            }
+
+            if in_track && !track_blocked {
+                let v_lo = vals_drag.iter().copied().fold(f32::INFINITY, f32::min);
+                let v_hi = vals_drag.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                st_drag.update(&sc_drag, &key_drag, SliderUiState::default, |u| {
+                    u.drag_snapshot = Some(vals_drag.clone());
+                    u.drag_base = Some(vals_drag.clone());
+                    u.drag_added = false;
+                });
+                d.set_data_rect([v_lo, v_hi, usable, 2.0]);
+                tx.focus(&focus_key, false);
+                return;
+            }
+
+            // Pick closest handle; ignore drag if that closest handle is individually disabled
+            let closest = pxs
+                .iter()
+                .enumerate()
+                .min_by(|(ia, a), (ib, b)| {
+                    ((*a - pos).abs()).total_cmp(&((*b - pos).abs())).then_with(|| {
+                        let va = (vals_drag[*ia] - clicked).abs();
+                        let vb = (vals_drag[*ib] - clicked).abs();
+                        va.total_cmp(&vb)
+                    })
+                })
+                .map_or(0, |(i, _)| i);
+            if dis_drag.get(closest).copied().unwrap_or(false) {
+                return;
+            }
+            let mut base = vals_drag.clone();
+            base.remove(closest);
+            let (next, new_act) = insert_sorted_with_active(&base, clicked);
+            st_drag.update(&sc_drag, &key_drag, SliderUiState::default, |u| {
+                u.drag_snapshot = Some(vals_drag.clone());
+                u.drag_base = Some(base);
+                u.drag_added = false;
+                u.active = new_act;
+            });
+            d.set_data_rect([0.0, 0.0, usable, 0.0]);
+            tx.focus(&focus_key, false);
+            emit_live(s, next, tx);
+            return;
+        }
+
+        let Some(ui_snap) = st_drag.get::<SliderUiState>(&sc_drag, &key_drag) else { return; };
+        let Some(orig_snap) = ui_snap.drag_snapshot else { return; };
+        let [start_lo, start_hi, usable, mode] = d.data_rect();
+
+        if d.cancelled() {
+            st_drag.update(&sc_drag, &key_drag, SliderUiState::default, |u| {
+                u.drag_snapshot = None;
+                u.drag_base = None;
+                u.drag_added = false;
+            });
+            emit_live(s, orig_snap, tx);
+            return;
+        }
+
+        let next = if mode >= 1.5 {
+            let delta_px = if vert { d.dy } else { d.dx };
+            let delta_axis = delta_px / usable.max(1.0);
+            let delta_norm = if vert {
+                if rev { delta_axis } else { -delta_axis }
+            } else if rev {
+                -delta_axis
+            } else {
+                delta_axis
+            };
+            let span = (start_hi - start_lo).max(0.0);
+            let raw_lo = (start_lo + delta_norm * (max_v - min_v)).clamp(min_v, (max_v - span).max(min_v));
+            let snapped_lo = snap_value(raw_lo, min_v, (max_v - span).max(min_v), step, false, &[]);
+            let shift = snapped_lo - start_lo;
+            orig_snap.iter().map(|&v| (v + shift).clamp(min_v, max_v)).collect()
+        } else {
+            let base = ui_snap.drag_base.unwrap_or_else(|| orig_snap.clone());
+            let perp = if vert { d.dx.abs() } else { d.dy.abs() };
+            if editable && perp > 28.0 && base.len() >= min_count {
+                base
+            } else {
+                let pos = if vert { d.start_y + d.dy } else { d.start_x + d.dx };
+                let v = pixel_to_value(pos, usable, min_v, max_v, step, mo, &mv_drag, rev, vert);
+                let (sorted, new_act) = insert_sorted_with_active(&base, v);
+                st_drag.update(&sc_drag, &key_drag, SliderUiState::default, |u| u.active = new_act);
+                sorted
+            }
+        };
+
+        if d.phase == Phase::Up {
+            st_drag.update(&sc_drag, &key_drag, SliderUiState::default, |u| {
+                u.drag_snapshot = None;
+                u.drag_base = None;
+                u.drag_added = false;
+            });
+            emit_live(s.reborrow(), next.clone(), tx);
+            emit_done(s, next, tx);
+        } else {
+            emit_live(s, next, tx);
+        }
+    }))
+}
+
+// ─── Merged from `slider_build.rs` ────────────────────────────────────────────────
+
+fn build_handle_slot(
+    handle_key: String,
+    val: f32,
+    handle_disabled: bool,
+    spec: &SliderRenderSpec,
+    theme: &AntTheme,
+) -> El {
+    let disabled_ring = crate::types::alpha_over(theme.color_text_disabled, theme.color_bg_container);
+    let handle_border = if handle_disabled { disabled_ring } else { theme.primary.border };
+    let inner_sz = (HANDLE_SZ - 4.0).max(4.0);
+    let mut handle_circle = el()
+        .key(handle_key)
+        .w(HANDLE_SZ)
+        .h(HANDLE_SZ)
+        .radius(HANDLE_R)
+        .fill(handle_border)
+        .center()
+        .child(el().w(inner_sz).h(inner_sz).radius(inner_sz * 0.5).fill(theme.color_bg_elevated));
+    if !handle_disabled {
+        handle_circle = handle_circle.group_fill(theme.primary.base).group_scale(1.14);
+    }
+    let handle_circle = spec.parts.apply_part(SliderPart::Handle, handle_circle, theme);
+
+    let mut slot = el().w(HANDLE_SZ).h(HANDLE_SZ).center();
+    if !handle_disabled {
+        slot = slot.hover_group_pointer();
+    }
+    let mut adornments = el().w(0.0).h(0.0).absolute(0.0, 0.0).inert();
+    let mut has_adornments = false;
+    if !handle_disabled {
+        has_adornments = true;
+        adornments = adornments.child(
+            el().w(24.0)
+                .h(24.0)
+                .radius(12.0)
+                .fill(theme.primary.base.alpha(0.20))
+                .absolute(-5.0, -5.0)
+                .group_opacity(0.0, 1.0)
+                .inert(),
+        );
+    }
+    if spec.tooltip_visible() && !handle_disabled {
+        has_adornments = true;
+        let tip = theme.apply_shadow(
+            el().min_w(28.0)
+                .px(7.0)
+                .py(2.0)
+                .center()
+                .radius(theme.border_radius_sm)
+                .fill(theme.color_bg_spotlight)
+                .child(
+                    text(format_slider_value(val, spec.step, &spec.tip_format))
+                        .font(theme.font_sm())
+                        .color(theme.color_text_light_solid),
+                ),
+            &theme.box_shadow_tertiary,
+        );
+        let tip = spec.parts.apply_part(SliderPart::Tooltip, tip, theme);
+        let (ax, ay) = if spec.vertical { (22.0, -6.0) } else { (-25.0, -30.0) };
+        let mut tip_wrap = row().w(64.0).center().absolute(ax, ay).inert().child(tip);
+        if spec.tooltip_mode == TooltipMode::Hover {
+            tip_wrap = tip_wrap.group_opacity(0.0, 1.0);
+        }
+        adornments = adornments.child(tip_wrap);
+    }
+    if has_adornments {
+        // Zero-width anchor keeps decorative halo/tooltip out of HANDLE_SZ overflow checks.
+        slot = slot.child(adornments);
+    }
+    slot.child(handle_circle)
+}
+
+fn collect_dot_values(spec: &SliderRenderSpec) -> Vec<f32> {
+    let mut vals: Vec<f32> = spec.marks.iter().map(|m| m.value).collect();
+    if spec.dots {
+        let count = ((spec.max - spec.min) / spec.step).round() as usize;
+        if count <= 25 {
+            for i in 0..=count {
+                let v = (spec.min + (i as f32) * spec.step).clamp(spec.min, spec.max);
+                if !vals.iter().any(|x| (x - v).abs() < 1e-3) {
+                    vals.push(v);
+                }
+            }
+        }
+    }
+    vals
+}
+
+fn value_in_included(v: f32, values: &[f32], included: bool) -> bool {
+    if !included || values.is_empty() {
+        return false;
+    }
+    if values.len() == 1 {
+        v <= values[0] + 1e-4
+    } else {
+        let lo = values.iter().copied().fold(f32::INFINITY, f32::min);
+        let hi = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        v >= lo - 1e-4 && v <= hi + 1e-4
+    }
+}
+
+fn build_track_bar(spec: &SliderRenderSpec, values: &[f32], theme: &AntTheme) -> El {
+    let (min_v, max_v) = (spec.min, spec.max);
+    let track_bg = if spec.disabled { theme.color_bg_container_disabled } else { theme.primary.border };
+
+    let mut positions: Vec<f32> = if !spec.included || values.is_empty() {
+        vec![0.0, 0.0]
+    } else if values.len() == 1 {
+        let a = value_to_axis(min_v, min_v, max_v, spec.reverse, spec.vertical);
+        let b = value_to_axis(values[0], min_v, max_v, spec.reverse, spec.vertical);
+        vec![a.min(b), a.max(b)]
+    } else {
+        let mut p: Vec<f32> = values
+            .iter()
+            .map(|&v| value_to_axis(v, min_v, max_v, spec.reverse, spec.vertical))
+            .collect();
+        p.sort_by(f32::total_cmp);
+        p
+    };
+    if positions.len() < 2 {
+        positions = vec![0.0, 0.0];
+    }
+    let overall_start = positions[0].clamp(0.0, 1.0);
+    let overall_end = positions[positions.len() - 1].clamp(overall_start, 1.0);
+    let overall_len = (overall_end - overall_start).max(0.0);
+    let overall_tail = (1.0 - overall_end).max(0.0);
+
+    let make_seg = |fraction: f32| -> El {
+        let mut s = if spec.vertical {
+            el().w(4.0).h(0.0).grow(fraction).radius(2.0).fill(track_bg)
+        } else {
+            el().w(0.0).grow(fraction).h(4.0).radius(2.0).fill(track_bg)
+        };
+        if !spec.disabled {
+            s = s.group_fill(theme.primary.border_hover);
+        }
+        spec.parts.apply_part(SliderPart::Track, s, theme)
+    };
+
+    let mut tracks_inner = if spec.vertical {
+        col().w(4.0).h(0.0).grow(overall_len).radius(2.0)
+    } else {
+        row().w(0.0).grow(overall_len).h(4.0).radius(2.0)
+    };
+    if overall_len > 1e-6 {
+        for pair in positions.windows(2) {
+            let sub = ((pair[1] - pair[0]) / overall_len).max(0.0);
+            tracks_inner = tracks_inner.child(make_seg(sub));
+        }
+    }
+    let tracks_el = spec.parts.apply_part(SliderPart::Tracks, tracks_inner, theme);
+
+    let mut rail_track = if spec.vertical {
+        col().w(4.0).h_full().radius(2.0).fill(theme.color_fill_tertiary)
+            .child(el().w(4.0).h(0.0).grow(overall_start))
+            .child(tracks_el)
+            .child(el().w(4.0).h(0.0).grow(overall_tail))
+    } else {
+        row().w_full().h(4.0).radius(2.0).fill(theme.color_fill_tertiary)
+            .child(el().w(0.0).grow(overall_start).h(4.0))
+            .child(tracks_el)
+            .child(el().w(0.0).grow(overall_tail).h(4.0))
+    };
+    if !spec.disabled {
+        rail_track = rail_track.group_fill(theme.color_fill_secondary);
+    }
+    let rail_track = spec.parts.apply_part(SliderPart::Rail, rail_track, theme);
+    if spec.vertical {
+        col().w_full().h_full().py(HANDLE_R).items_center().child(rail_track)
+    } else {
+        el().w_full().px(HANDLE_R).child(rail_track)
+    }
+}
+
+fn build_slider(
+    spec: SliderRenderSpec,
+    values: Vec<f32>,
+    emit_live: MultiEmit,
+    emit_done: MultiEmit,
+    cx: &UiCtx,
+) -> El {
+    let theme = cx.theme();
+    let store = cx.store();
+    let scope = cx.scope();
+    let _ = store.get::<SliderRect>(scope, &spec.key);
+    let _ = store.get::<SliderUiState>(scope, &spec.key);
+
+    let (min_v, max_v, step) = (spec.min, spec.max, spec.step);
+    let mark_vals: Vec<f32> = spec.marks.iter().map(|m| m.value).collect();
+    let rail = build_track_bar(&spec, &values, theme);
+
+    let (k_lay, store_lay, scope_lay) = (spec.key.clone(), store.clone(), scope.to_owned());
+    let summary: Vec<String> = values.iter().map(|&v| format_slider_value(v, step, &spec.tip_format)).collect();
+    let mut bar = el()
+        .key(spec.key.clone())
+        .role("slider")
+        .label(format!("Slider {}", summary.join(" - ")))
+        .focusable(!spec.disabled)
+        .keyboard_focus_only()
+        .on_layout_any(move |rect, tx| {
+            store_lay.set(&scope_lay, &k_lay, SliderRect(rect));
+            tx.live_only();
+        })
+        .child(rail);
+
+    bar = if spec.vertical {
+        bar.w(24.0).h(spec.height.unwrap_or(200.0)).items_center()
+    } else {
+        let b = bar.h(22.0).center_y();
+        if spec.marks.is_empty() {
+            match spec.width {
+                Some(w) => b.w(w),
+                None => b.w_full().min_w(120.0),
+            }
+        } else {
+            b.w_full()
+        }
+    };
+
+    // Rail mark dots (concentric borderless circles)
+    for dot_val in collect_dot_values(&spec) {
+        let d_pos = value_to_axis(dot_val, min_v, max_v, spec.reverse, spec.vertical);
+        let active = value_in_included(dot_val, &values, spec.included);
+        let dot_c = if spec.disabled {
+            theme.color_bg_container_disabled
+        } else if active {
+            theme.primary.border
+        } else {
+            theme.color_border_secondary
+        };
+        let inner_dot = (DOT_SZ - 4.0).max(2.0);
+        let mut dot = el().w(DOT_SZ).h(DOT_SZ).radius(DOT_SZ * 0.5).fill(dot_c).center()
+            .child(el().w(inner_dot).h(inner_dot).radius(inner_dot * 0.5).fill(theme.color_bg_elevated));
+        if !spec.disabled {
+            dot = dot.group_fill(if active { theme.primary.border_hover } else { theme.color_border });
+        }
+        let dot_layer = if spec.vertical {
+            col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).py(DOT_INSET).items_center().inert()
+                .child(el().h(0.0).grow(d_pos)).child(dot).child(el().h(0.0).grow(1.0 - d_pos))
+        } else {
+            row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).px(DOT_INSET).center_y().inert()
+                .child(el().w(0.0).grow(d_pos)).child(dot).child(el().w(0.0).grow(1.0 - d_pos))
+        };
+        bar = bar.child(dot_layer);
+    }
+
+    // Handle slots
+    for (i, &val) in values.iter().enumerate() {
+        let pct = value_to_axis(val, min_v, max_v, spec.reverse, spec.vertical);
+        let h_key = if spec.single_handle_key && values.len() == 1 {
+            format!("{}/handle", spec.key)
+        } else {
+            format!("{}/handle-{i}", spec.key)
+        };
+        let slot = build_handle_slot(h_key, val, spec.is_handle_disabled(i), &spec, theme);
+        let placed = if spec.vertical {
+            col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).items_center()
+                .child(el().h(0.0).grow(pct).inert()).child(slot).child(el().h(0.0).grow(1.0 - pct).inert())
+        } else {
+            row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center_y()
+                .child(el().w(0.0).grow(pct).inert()).child(slot).child(el().w(0.0).grow(1.0 - pct).inert())
+        };
+        bar = bar.child(placed);
+    }
+
+    bar = attach_slider_interactions(bar, &spec, values.clone(), mark_vals, emit_live.clone(), emit_done.clone(), cx);
+
+    if spec.marks.is_empty() {
+        return spec.parts.apply_root(bar, theme);
+    }
+
+    let build_mark_label = |label: String, color: Option<Color>, strong: bool, val: f32| {
+        let active = value_in_included(val, &values, spec.included);
+        let fg = if spec.disabled {
+            theme.color_text_disabled
+        } else if let Some(c) = color {
+            c
+        } else if active {
+            theme.color_text
+        } else {
+            theme.color_text_tertiary
+        };
+        let font = if strong { rune::TextStyle::new(theme.font_size_sm, 600.0).lh(18.0) } else { theme.font_sm() };
+        let mut lbl = text(label).font(font).color(fg);
+        if !spec.disabled && !values.is_empty() {
+            let target = val.clamp(min_v, max_v);
+            let (live_m, done_m, vals_m, dis_m) =
+                (emit_live.clone(), emit_done.clone(), values.clone(), spec.disabled_handles.clone());
+            lbl = lbl.cursor(Cursor::Pointer).on_press(rune::TxHandler::from_erased(move |mut s, tx| {
+                if let Some((idx, _)) = vals_m.iter().enumerate()
+                    .filter(|(i, _)| !dis_m.get(*i).copied().unwrap_or(false))
+                    .min_by(|(_, a), (_, b)| ((*a - target).abs()).total_cmp(&((*b - target).abs())))
+                {
+                    let mut next = vals_m.clone();
+                    next[idx] = target;
+                    next.sort_by(f32::total_cmp);
+                    live_m(s.reborrow(), next.clone(), tx);
+                    done_m(s, next, tx);
+                }
+            }));
+        }
+        lbl
+    };
+
+    if spec.vertical {
+        let vh = spec.height.unwrap_or(200.0);
+        let mut marks_layer = el().w(56.0).h(vh);
+        for mark in spec.marks {
+            let m_pos = value_to_axis(mark.value, min_v, max_v, spec.reverse, true);
+            let lbl = build_mark_label(mark.label, mark.color, mark.strong, mark.value);
+            marks_layer = marks_layer.child(
+                col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).items_start()
+                    .child(el().h(0.0).grow(m_pos).inert()).child(lbl).child(el().h(0.0).grow(1.0 - m_pos).inert()),
+            );
+        }
+        let marks_el = spec.parts.apply_part(SliderPart::Marks, marks_layer, theme);
+        return spec.parts.apply_root(row().w_fit().h(vh).gap(6.0).child(bar).child(marks_el), theme);
+    }
+
+    let mut marks_layer = el().w_full().h(20.0);
+    for mark in spec.marks {
+        let m_pos = value_to_axis(mark.value, min_v, max_v, spec.reverse, false);
+        let lbl = build_mark_label(mark.label, mark.color, mark.strong, mark.value);
+        marks_layer = marks_layer.child(
+            row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center_y()
+                .child(el().w(0.0).grow(m_pos).inert()).child(lbl).child(el().w(0.0).grow(1.0 - m_pos).inert()),
+        );
+    }
+    let marks_el = spec.parts.apply_part(SliderPart::Marks, marks_layer, theme);
+    let outer = match spec.width { Some(w) => col().w(w), None => col().w_full().min_w(120.0) };
+    spec.parts.apply_root(outer.gap(2.0).child(bar).child(marks_el), theme)
 }
 
 #[cfg(test)]

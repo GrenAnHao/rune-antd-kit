@@ -382,10 +382,13 @@ pub(crate) fn build_selection_menu_popup(
         .child(item_btn("Deselect all", "none", Vec::new()));
 
     let cl_scrim = close_fn.clone();
-    cx.push_popup(rune_headless::scrim_handler(
+    crate::primitives::PopupDismiss::new(
         format!("{menu_key}/scrim"),
         TxHandler::any(move |tx| cl_scrim(tx)),
-    ));
+    )
+    .protect_popup(&menu_key)
+    .protect_trigger(trigger_key)
+    .push(cx);
     let cl_esc = close_fn;
     let popup = PopupFrame::new(menu_key, trigger_key)
         .placement(Placement::BottomLeft)

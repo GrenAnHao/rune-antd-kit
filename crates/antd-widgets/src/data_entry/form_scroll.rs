@@ -127,6 +127,7 @@ pub(crate) fn register_form_item_target(
         let vp_top = if st.has_viewport {
             let vp = st.vp_rect.get();
             if vp[2] <= 0.0 || vp[3] <= 0.0 {
+                tx.live_only();
                 return;
             }
             vp[1]

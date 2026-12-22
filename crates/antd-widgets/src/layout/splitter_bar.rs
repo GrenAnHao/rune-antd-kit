@@ -433,6 +433,10 @@ pub(crate) fn render_splitter(spec: SplitterRenderSpec, cx: &UiCtx) -> El {
                     }
                 },
             ));
+        } else if cap.start_collapsible || cap.end_collapsible {
+            // Even when non-resizable (e.g. collapsed pane with min > 0), keep bar hoverable
+            // so ShowCollapsibleIcon::Auto collapse/expand buttons can reveal on bar hover.
+            dragger = dragger.hit();
         }
 
         if let Some(dbl) = &spec.on_dragger_double_click {

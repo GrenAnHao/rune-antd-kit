@@ -12,7 +12,7 @@ use super::dropdown::{DropdownItem, DropdownPart};
 use super::dropdown_menu::DropdownRtState;
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
-use crate::primitives::PartModifiers;
+use crate::primitives::{PartModifiers, PopupSurface};
 use crate::theme::{AntTheme, AntThemeExt};
 
 fn menu_item_colors(
@@ -360,66 +360,46 @@ pub(super) fn build_menu_list(
     list
 }
 
-pub(super) fn build_arrow(
+pub(super) fn build_dropdown_surface(
     side: Side,
     align: Align,
     point_at_center: bool,
     trigger_size: [f32; 2],
     theme: &AntTheme,
-) -> El {
-    let mut diamond = el()
-        .w(8.0)
-        .h(8.0)
-        .radius(1.5)
-        .fill(theme.color_bg_elevated)
-        .rotate(std::f32::consts::FRAC_PI_4);
-    if theme.dark {
-        diamond = diamond.border(1.0, theme.color_border_secondary);
-    }
-    let edge_inset = |sz: f32| {
-        if point_at_center && sz > 8.0 {
-            (sz * 0.5 - 4.0).clamp(10.0, 128.0)
-        } else {
-            16.0
-        }
-    };
+) -> PopupSurface {
     let horiz = matches!(side, Side::Top | Side::Bottom);
-    let cross_px = edge_inset(trigger_size[if horiz { 0 } else { 1 }]);
-    let (l, t, r, b) = match (side, align) {
-        (Side::Bottom, Align::Start) => (Some(cross_px), Some(-4.0), None, None),
-        (Side::Bottom, Align::End) => (None, Some(-4.0), Some(cross_px), None),
-        (Side::Bottom, Align::Center) => (Some(0.0), Some(-4.0), Some(0.0), None),
-        (Side::Top, Align::Start) => (Some(cross_px), None, None, Some(-4.0)),
-        (Side::Top, Align::End) => (None, None, Some(cross_px), Some(-4.0)),
-        (Side::Top, Align::Center) => (Some(0.0), None, Some(0.0), Some(-4.0)),
-        (Side::Right, Align::Start) => (Some(-4.0), Some(cross_px), None, None),
-        (Side::Right, Align::End) => (Some(-4.0), None, None, Some(cross_px)),
-        (Side::Right, Align::Center) => (Some(-4.0), Some(0.0), None, Some(0.0)),
-        (Side::Left, Align::Start) => (None, Some(cross_px), Some(-4.0), None),
-        (Side::Left, Align::End) => (None, None, Some(-4.0), Some(cross_px)),
-        (Side::Left, Align::Center) => (None, Some(0.0), Some(-4.0), Some(0.0)),
+    let trig_span = trigger_size[if horiz { 0 } else { 1 }];
+    let inset = if point_at_center && trig_span > 8.0 {
+        (trig_span * 0.5).clamp(13.5, 132.0)
+    } else if horiz {
+        16.5
+    } else {
+        14.5
     };
-    let mut wrap = el().pin(l, t, r, b);
-    wrap = match (horiz, align) {
-        (true, Align::Center) => wrap.h(8.0).center(),
-        (false, Align::Center) => wrap.w(8.0).center(),
-        _ => wrap.w(8.0).h(8.0),
-    };
-    wrap.child(diamond)
+    PopupSurface::elevated(side, align, theme).edge_inset(inset)
 }
 
-pub(super) fn build_menu_card(key: String, list: El, theme: &AntTheme) -> El {
+pub(super) fn build_menu_card(
+    key: String,
+    list: El,
+    surface: Option<&PopupSurface>,
+    theme: &AntTheme,
+) -> El {
     let mut card = col()
         .key(key)
         .role("menu")
         .padding(theme.padding_xxs)
-        .radius(theme.border_radius_lg)
-        .fill(theme.color_bg_elevated)
-        .child(list.max_h(312.0).scroll(ScrollSpec { stick_bottom: false }));
-    if theme.dark {
-        card = card.border(1.0, theme.color_border_secondary);
+        .radius(theme.border_radius_lg);
+    if let Some(surf) = surface {
+        card = card.hit().child(surf.build_canvas());
+    } else {
+        card = card.fill(theme.color_bg_elevated);
+        if theme.dark {
+            card = card.border(1.0, theme.color_border_secondary);
+        }
+        card = theme.apply_shadow(card, &theme.box_shadow_secondary);
     }
-    theme.apply_shadow(card, &theme.box_shadow_secondary)
+    card.child(list.max_h(312.0).scroll(ScrollSpec { stick_bottom: false }))
 }
 
 pub(super) fn wrap_hover_bridge(shell_key: String, side: Side, gap: f32, child: El) -> El {

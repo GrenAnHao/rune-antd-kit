@@ -1,60 +1,42 @@
-//! Ant Design v6 `Carousel` (`Scrollx`/`Fade`, `arrows`, `infinite`, 4 dot placements,
-//! `dotDuration` live linear progress with pause-on-hover + `0-FPS` idle when paused/static,
-//! `PartModifiers<CarouselPart>`, and `WidgetStore` fallback).
+//! Ant Design v6 `Carousel` (`Scrollx` horizontal & vertical / `Fade`, `arrows`, `infinite`,
+//! 4 dot placements, `dotDuration` live linear progress with pause-on-hover + `0-FPS` idle,
+//! 1:1 `draggable` swipe with `Escape` rollback, `PartModifiers<CarouselPart>`, and `WidgetStore`
+//! fallback).
+
+#[path = "carousel_parts.rs"]
+mod carousel_parts;
+
+pub use carousel_parts::{CarouselPart, DotPosition};
 
 use std::rc::Rc;
-use std::time::Duration;
 
-use rune::{Anim, Color, Cursor, El, LoopSpec, Transition, Tween, Tx, col, el, row, text};
+use rune::{Anim, Color, Drag, DragHandler, El, LoopSpec, Phase, Transition, Tx, el, row, text};
 
 use crate::context::UiCtx;
-use crate::icons::AntIcon;
-use crate::primitives::{IconSource, PartModifiers};
+use crate::primitives::PartModifiers;
 use crate::types::rgba;
+use carousel_parts::{
+    ArrowsCfg, CarouselUiState, ChangeEmitFn, DEFAULT_CAROUSEL_SPEED_MS, DotsCfg, advance_slots,
+    build_carousel_arrows, build_carousel_dots, carousel_anim, carousel_wake_key, initial_slots,
+    sync_dot_tween, tick_carousel,
+};
 
-#[derive(Clone, Debug, Default, PartialEq)]
-struct CarouselUiState {
-    active: usize,
-    paused: bool,
-    width: Option<f32>,
-    last_slide: Option<usize>,
-    last_advance_at: Option<f64>,
-    run_gen: u64,
-}
-
-/// Semantic part identifiers for `Carousel` styling overrides via [`PartModifiers<CarouselPart>`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CarouselPart {
-    Root,
-    Slide,
-    PrevArrow,
-    NextArrow,
-    Dots,
-    Dot,
-    DotProgress,
-}
-
-/// Indicator placement for `Carousel` (`Top`, `Bottom`, `Left`, `Right`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum DotPosition {
-    #[default]
-    Bottom,
-    Top,
-    Left,
-    Right,
-}
-
-/// Slide `Carousel` aligned with Ant Design v6 (`Scrollx` / `Fade`, `arrows`, `infinite`,
-/// `dot_position`, `autoplay`, `autoplay_speed`, `dot_duration`, `pause_on_hover`, and `PartModifiers`).
+/// Slide `Carousel` aligned with Ant Design v6 (`Scrollx` / `Fade`, `vertical`, `arrows`,
+/// `infinite`, `draggable`, `speed`, `dot_position`, `autoplay`, `autoplay_speed`, `dot_duration`,
+/// `pause_on_hover`, and `PartModifiers`).
 pub struct Carousel {
     key: String,
     active: usize,
     slides: Vec<El>,
     height: f32,
+    speed: f32,
     arrows: bool,
     infinite: bool,
     dots: bool,
     dot_position: DotPosition,
+    vertical: Option<bool>,
+    draggable: bool,
+    wait_for_animate: bool,
     autoplay: bool,
     autoplay_speed: f32,
     autoplay_badge: bool,
@@ -72,10 +54,14 @@ impl Carousel {
             active,
             slides,
             height: 160.0,
+            speed: DEFAULT_CAROUSEL_SPEED_MS,
             arrows: true,
             infinite: true,
             dots: true,
             dot_position: DotPosition::Bottom,
+            vertical: None,
+            draggable: false,
+            wait_for_animate: false,
             autoplay: false,
             autoplay_speed: 3000.0,
             autoplay_badge: true,
@@ -89,7 +75,10 @@ impl Carousel {
 
     /// Advances an uncontrolled `Carousel` from `AppSpec::poll` when `autoplay` is enabled and not hovered.
     ///
-    /// Returns `Some(next_index)` when a transition occurs and schedules `tx.wake_at(...)` for the next interval.
+    /// Returns `Some(next_index)` when a transition occurs, calls `tx.animated()` so slide/fade
+    /// and `dotDuration` transitions play smoothly, and schedules `tx.wake_at(...)` for the next
+    /// interval. Returns `None` without waking when unmounted, hovered/paused, dragging, or stopped
+    /// at the end of a non-infinite carousel.
     pub fn tick(
         cx: &UiCtx,
         key: impl AsRef<str>,
@@ -98,38 +87,17 @@ impl Carousel {
         now: f64,
         tx: &mut Tx,
     ) -> Option<usize> {
-        if slide_count <= 1 {
-            return None;
-        }
-        let store = cx.store();
-        let scope = cx.scope();
-        let mut st = store
-            .get::<CarouselUiState>(scope, key.as_ref())
-            .unwrap_or_default();
-        if st.paused {
-            st.last_advance_at = Some(now);
-            store.set(scope, key.as_ref(), st);
-            return None;
-        }
-        let interval = f64::from((autoplay_speed_ms / 1000.0).max(0.2));
-        let start = *st.last_advance_at.get_or_insert(now);
-        if now - start >= interval {
-            st.active = (st.active + 1) % slide_count;
-            st.last_advance_at = Some(now);
-            st.run_gen = st.run_gen.saturating_add(1);
-            let next = st.active;
-            store.set(scope, key.as_ref(), st);
-            tx.wake_at(now + interval);
-            Some(next)
-        } else {
-            store.set(scope, key.as_ref(), st);
-            tx.wake_at(start + interval);
-            None
-        }
+        tick_carousel(cx, key.as_ref(), slide_count, autoplay_speed_ms, now, tx)
     }
 
     pub fn height(mut self, h: f32) -> Self {
         self.height = h;
+        self
+    }
+
+    /// Slide/fade transition duration in milliseconds (default `500.0`, matching Ant Design).
+    pub fn speed(mut self, ms: f32) -> Self {
+        self.speed = ms.max(0.0);
         self
     }
 
@@ -138,7 +106,7 @@ impl Carousel {
         self
     }
 
-    /// Enables or disables looping past the first/last slide via arrows (`infinite`, default `true`).
+    /// Enables or disables looping past the first/last slide (`infinite`, default `true`).
     pub fn infinite(mut self, infinite: bool) -> Self {
         self.infinite = infinite;
         self
@@ -151,6 +119,24 @@ impl Carousel {
 
     pub fn dot_position(mut self, pos: DotPosition) -> Self {
         self.dot_position = pos;
+        self
+    }
+
+    /// Explicitly overrides vertical sliding axis (`None` infers `true` for `DotPosition::Left | Right`).
+    pub fn vertical(mut self, vertical: bool) -> Self {
+        self.vertical = Some(vertical);
+        self
+    }
+
+    /// Enables 1:1 pointer swipe/drag slide transitions with `Escape` rollback (default `false`).
+    pub fn draggable(mut self, draggable: bool) -> Self {
+        self.draggable = draggable;
+        self
+    }
+
+    /// Controls whether consecutive transition triggers wait for the current animation (`waitForAnimate`, default `false`).
+    pub fn wait_for_animate(mut self, wait: bool) -> Self {
+        self.wait_for_animate = wait;
         self
     }
 
@@ -202,59 +188,227 @@ impl Carousel {
     }
 
     pub fn build(self, cx: &UiCtx) -> El {
+        let _ = self.wait_for_animate;
         let theme = cx.theme();
         let store = cx.store();
         let scope = cx.scope();
 
         let len = self.slides.len().max(1);
-        let mut ui = store
-            .get::<CarouselUiState>(scope, &self.key)
-            .unwrap_or_else(|| CarouselUiState {
-                active: self.active,
-                ..CarouselUiState::default()
-            });
+        let vertical = self
+            .vertical
+            .unwrap_or(matches!(self.dot_position, DotPosition::Left | DotPosition::Right));
+        let layout_sig = (len, vertical, self.fade, self.infinite);
         let controlled = self.on_change.is_some();
+
+        let existing = store.get::<CarouselUiState>(scope, &self.key);
+        let had_store = existing.is_some();
+        let mut ui = existing.unwrap_or_else(|| CarouselUiState {
+            active: self.active % len,
+            layout_sig,
+            slide_count: len,
+            infinite: self.infinite,
+            ..CarouselUiState::default()
+        });
         let effective_active = if controlled { self.active } else { ui.active };
         let cur = effective_active % len;
+
+        let mut store_dirty = false;
+        if ui.slide_count != len || ui.infinite != self.infinite {
+            ui.slide_count = len;
+            ui.infinite = self.infinite;
+            store_dirty = true;
+        }
+        if controlled && ui.active != cur {
+            ui.active = cur;
+            store_dirty = true;
+        }
+
+        let mut snap_all = false;
+        let mut snap_mask = vec![false; len];
+        if ui.layout_sig != layout_sig {
+            ui.layout_sig = layout_sig;
+            ui.slots = initial_slots(cur, len, self.infinite);
+            ui.slots_for = Some(cur);
+            ui.snap_mask.clear();
+            ui.wrap2_enter = None;
+            ui.drag_px = 0.0;
+            ui.dragging = false;
+            ui.transition_gen = ui.transition_gen.saturating_add(1);
+            ui.last_applied_gen = ui.transition_gen;
+            snap_all = true;
+            store_dirty = true;
+        } else {
+            match ui.slots_for {
+                Some(prev) if prev == cur && ui.slots.len() == len => {
+                    if ui.transition_gen != ui.last_applied_gen {
+                        for (i, flag) in snap_mask.iter_mut().enumerate() {
+                            *flag = ui.snap_mask.get(i).copied().unwrap_or(false);
+                        }
+                        ui.last_applied_gen = ui.transition_gen;
+                        ui.snap_mask.clear();
+                        store_dirty = true;
+                    }
+                }
+                Some(prev) => {
+                    let (new_slots, next_snap, wrap2_dir) =
+                        advance_slots(&ui.slots, prev, cur, None, len, self.infinite);
+                    ui.slots = new_slots;
+                    ui.slots_for = Some(cur);
+                    ui.snap_mask.clear();
+                    ui.transition_gen = ui.transition_gen.saturating_add(1);
+                    ui.last_applied_gen = ui.transition_gen;
+                    ui.wrap2_enter = wrap2_dir.map(|d| (cur, d, ui.transition_gen));
+                    ui.last_slide = Some(cur);
+                    ui.last_advance_at = None;
+                    ui.paused_elapsed_secs = None;
+                    ui.dot_tween = None;
+                    ui.run_gen = ui.run_gen.saturating_add(1);
+                    snap_mask = next_snap;
+                    store_dirty = true;
+                }
+                None => {
+                    ui.slots = initial_slots(cur, len, self.infinite);
+                    if had_store || self.autoplay {
+                        ui.slots_for = Some(cur);
+                        ui.last_slide = Some(cur);
+                        if ui.run_gen == 0 {
+                            ui.run_gen = 1;
+                        }
+                        snap_all = true;
+                        store_dirty = true;
+                    }
+                }
+            }
+        }
+
         if (self.autoplay && self.dot_duration || ui.last_slide.is_some())
             && ui.last_slide != Some(cur)
         {
             ui.last_slide = Some(cur);
+            ui.last_advance_at = None;
+            ui.paused_elapsed_secs = None;
+            ui.dot_tween = None;
             ui.run_gen = ui.run_gen.saturating_add(1);
+            store_dirty = true;
+        }
+
+        let width_resized = ui.width_resized;
+        if ui.width_resized {
+            ui.width_resized = false;
+            store_dirty = true;
+        }
+
+        let is_paused = self.pause_on_hover && ui.paused;
+        if (had_store || self.autoplay)
+            && sync_dot_tween(
+                &mut ui,
+                cur,
+                self.autoplay,
+                self.dot_duration,
+                is_paused,
+                theme.motion,
+                self.autoplay_speed,
+            )
+        {
+            store_dirty = true;
+        }
+
+        if store_dirty && (had_store || self.autoplay) {
             store.set(scope, &self.key, ui.clone());
         }
-        let is_paused = self.pause_on_hover && ui.paused;
+
         let run_gen = ui.run_gen;
         let known_w = ui.width.filter(|w| *w > 1.0);
+        let drag_px = if self.draggable && ui.dragging { ui.drag_px } else { 0.0 };
+        let dragging = self.draggable && ui.dragging;
+        let active_tween = ui.dot_tween.as_ref().map(|t| t.3.clone());
+        let slide_anim = carousel_anim(theme, self.speed);
+        let paused_elapsed_secs = ui.paused_elapsed_secs;
+        let wrap2_enter = ui.wrap2_enter;
+        let motion_enabled = theme.motion;
 
         let st_chg = store.clone();
         let sc_chg = scope.to_owned();
         let k_chg = self.key.clone();
         let user_chg = self.on_change.clone();
-        let emit_change: Rc<dyn Fn(rune::StateAccess<'_>, usize, &mut Tx)> =
-            Rc::new(move |s, idx, tx| {
-                st_chg.update(&sc_chg, &k_chg, CarouselUiState::default, |st| {
-                    st.active = idx;
-                    st.last_slide = Some(idx);
+        let inf_flag = self.infinite;
+        let auto_flag = self.autoplay;
+        let auto_secs = f64::from((self.autoplay_speed / 1000.0).max(0.2));
+        let wk = carousel_wake_key(&sc_chg, &k_chg);
+        let emit_change: ChangeEmitFn = Rc::new(move |s, idx, step_hint, tx| {
+            let target = idx % len;
+            let mut is_paused_now = false;
+            st_chg.update(
+                &sc_chg,
+                &k_chg,
+                || CarouselUiState {
+                    active: cur,
+                    slots: initial_slots(cur, len, inf_flag),
+                    slots_for: Some(cur),
+                    layout_sig,
+                    slide_count: len,
+                    infinite: inf_flag,
+                    last_slide: Some(cur),
+                    ..CarouselUiState::default()
+                },
+                |st| {
+                    let from = st.active % len;
+                    let old_slots = if st.slots.len() == len && st.slots[from] == 0 {
+                        st.slots.clone()
+                    } else {
+                        initial_slots(from, len, inf_flag)
+                    };
+                    let (new_slots, next_snap, wrap2_dir) =
+                        advance_slots(&old_slots, from, target, step_hint, len, inf_flag);
+                    st.active = target;
+                    st.slots = new_slots;
+                    st.slots_for = Some(target);
+                    st.snap_mask = next_snap;
+                    st.transition_gen = st.transition_gen.saturating_add(1);
+                    st.wrap2_enter = wrap2_dir.map(|d| (target, d, st.transition_gen));
+                    st.layout_sig = layout_sig;
+                    st.slide_count = len;
+                    st.infinite = inf_flag;
+                    st.last_slide = Some(target);
+                    is_paused_now = st.paused;
+                    st.last_advance_at = if auto_flag && !st.paused {
+                        Some(tx.clock())
+                    } else {
+                        None
+                    };
+                    st.paused_elapsed_secs = None;
+                    st.dot_tween = None;
+                    st.drag_px = 0.0;
+                    st.dragging = false;
                     st.run_gen = st.run_gen.saturating_add(1);
-                });
-                if let Some(cb) = &user_chg {
-                    cb(s, idx, tx);
-                }
-            });
-
-        let viewport_stage = if self.fade {
-            let mut stack = el()
-                .key(format!("{}/stage", self.key))
-                .w_full()
-                .h(self.height);
-            let fade_anim = if theme.motion {
-                crate::motion::slide_anim(theme)
+                },
+            );
+            if auto_flag && !is_paused_now {
+                tx.wake_at_key(wk, tx.clock() + auto_secs);
             } else {
-                Anim::INSTANT
-            };
-            for (i, slide) in self.slides.into_iter().enumerate() {
-                let is_cur = i == cur;
+                tx.cancel_wake(wk);
+            }
+            if let Some(cb) = &user_chg {
+                cb(s, target, tx);
+            }
+            if !motion_enabled {
+                tx.instant();
+            }
+        });
+
+        let mut stack = el()
+            .key(format!("{}/stage", self.key))
+            .w_full()
+            .h(self.height)
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT);
+
+        let span = if vertical { self.height } else { known_w.unwrap_or(0.0) };
+        let slides = if self.slides.is_empty() { vec![el()] } else { self.slides };
+        let mut stage_children = Vec::with_capacity(len);
+        for (i, slide) in slides.into_iter().enumerate() {
+            let is_cur = i == cur;
+            if self.fade {
                 let mut wrapped = el()
                     .key(format!("{}/slide-{i}", self.key))
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -262,88 +416,202 @@ impl Carousel {
                     .h(self.height)
                     .opacity(if is_cur { 1.0 } else { 0.0 })
                     .transition(Transition::none())
-                    .opacity_motion(fade_anim.clone())
+                    .frame_motion(Anim::INSTANT)
+                    .opacity_motion(slide_anim.clone())
                     .child(slide.w_full().h_full());
-                if !is_cur {
+                if is_cur {
+                    wrapped = wrapped.paint_order(1);
+                } else {
                     wrapped = wrapped.inert().a11y_hidden();
                 }
-                if theme.motion {
+                if theme.motion && !snap_all {
                     wrapped = wrapped.animated_changes();
                 } else {
                     wrapped = wrapped.instant_changes();
                 }
-                wrapped = self.parts.apply_part(CarouselPart::Slide, wrapped, theme);
-                stack = stack.child(wrapped);
-            }
-            stack
-        } else if let Some(vp_w) = known_w {
-            let mut strip = row()
-                .key(format!("{}/track", self.key))
-                .w(vp_w * (len as f32))
-                .h(self.height)
-                .offset(-(cur as f32) * vp_w, 0.0);
-            if theme.motion {
-                strip = strip
-                    .offset_motion(crate::motion::slide_anim(theme))
-                    .animated_changes();
-            } else {
-                strip = strip.offset_motion(Anim::INSTANT).instant_changes();
-            }
-            for (i, slide) in self.slides.into_iter().enumerate() {
-                let is_cur = i == cur;
-                let mut item = el()
+                stage_children.push(self.parts.apply_part(CarouselPart::Slide, wrapped, theme));
+            } else if !vertical && known_w.is_none() {
+                let mut wrapped = el()
                     .key(format!("{}/slide-{i}", self.key))
-                    .w(vp_w)
+                    .pin(Some(0.0), Some(0.0), None, None)
+                    .w_full()
                     .h(self.height)
-                    .shrink_by(0.0)
+                    .opacity(if is_cur { 1.0 } else { 0.0 })
+                    .transition(Transition::none())
+                    .frame_motion(Anim::INSTANT)
+                    .offset_motion(Anim::INSTANT)
+                    .opacity_motion(Anim::INSTANT)
+                    .instant_changes()
                     .child(slide.w_full().h_full());
                 if !is_cur {
-                    item = item.inert().a11y_hidden();
+                    wrapped = wrapped.inert().a11y_hidden();
                 }
-                item = self.parts.apply_part(CarouselPart::Slide, item, theme);
-                strip = strip.child(item);
+                stage_children.push(self.parts.apply_part(CarouselPart::Slide, wrapped, theme));
+            } else {
+                let slot_pos = ui.slots.get(i).copied().unwrap_or(0) as f32 * span + drag_px;
+                let (ox, oy) = if vertical { (0.0, slot_pos) } else { (slot_pos, 0.0) };
+                let wrap2_match =
+                    wrap2_enter.filter(|&(wi, _, _)| wi == i && theme.motion && !snap_all && !width_resized && !dragging);
+                let mut wrapped = if let Some((_, dir, tgen)) = wrap2_match {
+                    let enter_tr = if vertical {
+                        Transition::offset(0.0, f32::from(dir) * span)
+                    } else {
+                        Transition::offset(f32::from(dir) * span, 0.0)
+                    };
+                    el().key(format!("{}/slide-{i}-w{tgen}", self.key))
+                        .transition(enter_tr)
+                        .transition_motion(slide_anim.clone(), Anim::INSTANT)
+                        .animated_changes()
+                } else {
+                    let use_instant = !theme.motion
+                        || dragging
+                        || snap_all
+                        || width_resized
+                        || snap_mask.get(i).copied().unwrap_or(false);
+                    let mut node = el()
+                        .key(format!("{}/slide-{i}", self.key))
+                        .transition(Transition::none())
+                        .offset_motion(if use_instant { Anim::INSTANT } else { slide_anim.clone() });
+                    node = if use_instant { node.instant_changes() } else { node.animated_changes() };
+                    node
+                };
+                wrapped = wrapped
+                    .pin(Some(0.0), Some(0.0), None, None)
+                    .h(self.height)
+                    .offset(ox, oy)
+                    .frame_motion(Anim::INSTANT);
+                wrapped = if vertical {
+                    wrapped.w_full()
+                } else if let Some(vp_w) = known_w {
+                    wrapped.w(vp_w)
+                } else {
+                    wrapped.w_full()
+                };
+                wrapped = wrapped.child(slide.w_full().h_full());
+                if !is_cur {
+                    wrapped = wrapped.inert().a11y_hidden();
+                }
+                stage_children.push(self.parts.apply_part(CarouselPart::Slide, wrapped, theme));
             }
-            strip
-        } else {
-            let active_el = self
-                .slides
-                .into_iter()
-                .nth(cur)
-                .unwrap_or_else(el)
-                .w_full()
-                .h(self.height);
-            let wrapped = el()
-                .key(format!("{}/slide-{cur}", self.key))
-                .w_full()
-                .h(self.height)
-                .child(active_el);
-            self.parts.apply_part(CarouselPart::Slide, wrapped, theme)
-        };
+        }
+        stack = stack.children(stage_children);
 
-        let k_vp = self.key.clone();
-        let st_vp = store.clone();
-        let sc_vp = scope.to_owned();
         let mut root = el()
             .key(self.key.clone())
             .w_full()
             .h(self.height)
             .clip_soft(0.0)
-            .on_layout_any(move |rect, tx| {
+            .child(stack);
+
+        if !self.fade && (!vertical || self.arrows) {
+            let k_vp = self.key.clone();
+            let st_vp = store.clone();
+            let sc_vp = scope.to_owned();
+            root = root.on_layout_any(move |rect, tx| {
                 let mut changed = false;
-                st_vp.update(&sc_vp, &k_vp, CarouselUiState::default, |st| {
-                    let prev = st.width.unwrap_or(0.0);
-                    if rect[2] > 1.0 && (rect[2] - prev).abs() > 0.5 {
-                        st.width = Some(rect[2]);
-                        changed = true;
-                    }
-                });
+                st_vp.update(
+                    &sc_vp,
+                    &k_vp,
+                    || CarouselUiState {
+                        active: cur,
+                        slots: initial_slots(cur, len, inf_flag),
+                        slots_for: Some(cur),
+                        layout_sig,
+                        slide_count: len,
+                        infinite: inf_flag,
+                        last_slide: Some(cur),
+                        ..CarouselUiState::default()
+                    },
+                    |st| {
+                        let prev = st.width.unwrap_or(0.0);
+                        if rect[2] > 1.0 && (rect[2] - prev).abs() > 0.5 {
+                            st.width = Some(rect[2]);
+                            st.width_resized = true;
+                            changed = true;
+                        }
+                    },
+                );
                 if changed {
                     tx.instant();
                 } else {
                     tx.live_only();
                 }
-            })
-            .child(viewport_stage);
+            });
+        }
+
+        if self.draggable && len > 1 && (vertical || known_w.is_some()) {
+            let st_d = store.clone();
+            let sc_d = scope.to_owned();
+            let k_d = self.key.clone();
+            let ec_d = Rc::clone(&emit_change);
+            let drag_span = span.max(1.0);
+            let edge_clamp = move |raw: f32| -> f32 {
+                if inf_flag {
+                    raw
+                } else if (raw > 0.0 && cur == 0) || (raw < 0.0 && cur + 1 >= len) {
+                    raw * 0.35
+                } else {
+                    raw
+                }
+            };
+            root = root.on_drag_handler(DragHandler::from_erased(move |s, d: &mut Drag, tx: &mut Tx| {
+                let raw = if vertical { d.dy } else { d.dx };
+                let eff = edge_clamp(raw);
+                match d.phase {
+                    Phase::Down => {
+                        st_d.update(
+                            &sc_d,
+                            &k_d,
+                            || CarouselUiState {
+                                active: cur,
+                                slots: initial_slots(cur, len, inf_flag),
+                                slots_for: Some(cur),
+                                layout_sig,
+                                slide_count: len,
+                                infinite: inf_flag,
+                                last_slide: Some(cur),
+                                ..CarouselUiState::default()
+                            },
+                            |st| {
+                                st.dragging = true;
+                                st.drag_px = 0.0;
+                                st.dot_tween = None;
+                            },
+                        );
+                        tx.live_only();
+                    }
+                    Phase::Move => {
+                        st_d.update(&sc_d, &k_d, CarouselUiState::default, |st| {
+                            st.dragging = true;
+                            st.drag_px = eff;
+                        });
+                        tx.instant();
+                    }
+                    Phase::Up => {
+                        st_d.update(&sc_d, &k_d, CarouselUiState::default, |st| {
+                            st.dragging = false;
+                            st.drag_px = 0.0;
+                        });
+                        if d.cancelled() {
+                            tx.instant();
+                            return;
+                        }
+                        if eff.abs() >= drag_span / 5.0 {
+                            let step = if eff < 0.0 { 1isize } else { -1isize };
+                            let can_step = inf_flag || (step < 0 && cur > 0) || (step > 0 && cur + 1 < len);
+                            if can_step {
+                                let target = (cur as isize + step).rem_euclid(len as isize) as usize;
+                                ec_d(s, target, Some(step), tx);
+                                return;
+                            }
+                        }
+                        if !motion_enabled {
+                            tx.instant();
+                        }
+                    }
+                }
+            }));
+        }
 
         if self.autoplay && self.pause_on_hover {
             let k_hov = self.key.clone();
@@ -354,11 +622,19 @@ impl Carousel {
                 st_hov.update(&sc_hov, &k_hov, CarouselUiState::default, |st| {
                     if st.paused != inside {
                         st.paused = inside;
+                        if inside {
+                            st.dot_tween = None;
+                        }
                         changed = true;
                     }
                 });
                 if changed {
                     tx.instant();
+                    if inside {
+                        tx.cancel_wake(wk);
+                    } else {
+                        tx.wake_after_key(wk, std::time::Duration::ZERO);
+                    }
                 } else {
                     tx.live_only();
                 }
@@ -366,76 +642,21 @@ impl Carousel {
         }
 
         if self.arrows {
-            let prev_disabled = !self.infinite && cur == 0;
-            let next_disabled = !self.infinite && cur + 1 >= len;
-            let prev_idx = if cur == 0 { len - 1 } else { cur - 1 };
-            let next_idx = (cur + 1) % len;
-            let vertical = matches!(self.dot_position, DotPosition::Left | DotPosition::Right);
-            let prev_icon: IconSource = if vertical {
-                (&crate::icons::UP).into()
-            } else {
-                (&crate::icons::LEFT).into()
-            };
-            let next_icon: IconSource = if vertical {
-                (&crate::icons::DOWN).into()
-            } else {
-                (&crate::icons::RIGHT).into()
-            };
-
-            let nav_arrow = |sub: &str, glyph: IconSource, target: usize, disabled: bool, part: CarouselPart| {
-                let ec = emit_change.clone();
-                let mut btn = el()
-                    .key(format!("{}/{sub}", self.key))
-                    .role("button")
-                    .label(sub.to_owned())
-                    .w(20.0)
-                    .h(20.0)
-                    .center()
-                    .fill(Color::TRANSPARENT)
-                    .opacity(if disabled { 0.0 } else { 1.0 })
-                    .child(
-                        AntIcon::new(glyph)
-                            .size(16.0)
-                            .color(Color::WHITE.alpha(0.4))
-                            .group_color(Color::WHITE)
-                            .build(cx),
-                    );
-                if disabled {
-                    btn = btn.disabled(true).inert();
-                } else {
-                    btn = btn
-                        .hover_group_pointer()
-                        .cursor(Cursor::Pointer)
-                        .focusable(true)
-                        .keyboard_focus_only()
-                        .on_press(rune::TxHandler::from_erased(move |s, tx| ec(s, target, tx)));
-                }
-                self.parts.apply_part(part, btn, theme)
-            };
-
-            let prev_btn = nav_arrow("prev", prev_icon, prev_idx, prev_disabled, CarouselPart::PrevArrow);
-            let next_btn = nav_arrow("next", next_icon, next_idx, next_disabled, CarouselPart::NextArrow);
-            if vertical {
-                root = root
-                    .child(
-                        row()
-                            .w_full()
-                            .justify_center()
-                            .pin(Some(0.0), Some(theme.margin_xs), Some(0.0), None)
-                            .child(prev_btn),
-                    )
-                    .child(
-                        row()
-                            .w_full()
-                            .justify_center()
-                            .pin(Some(0.0), None, Some(0.0), Some(theme.margin_xs))
-                            .child(next_btn),
-                    );
-            } else {
-                root = root
-                    .child(prev_btn.pin(Some(theme.margin_xs), Some(self.height * 0.5 - 10.0), None, None))
-                    .child(next_btn.pin(None, Some(self.height * 0.5 - 10.0), Some(theme.margin_xs), None));
-            }
+            root = build_carousel_arrows(
+                cx,
+                root,
+                ArrowsCfg {
+                    key: &self.key,
+                    cur,
+                    len,
+                    height: self.height,
+                    known_w,
+                    infinite: self.infinite,
+                    vertical,
+                    emit_change: &emit_change,
+                    parts: &self.parts,
+                },
+            );
         }
 
         if self.autoplay && self.autoplay_badge {
@@ -467,121 +688,56 @@ impl Carousel {
         }
 
         if self.dots {
-            let vertical = matches!(self.dot_position, DotPosition::Left | DotPosition::Right);
-            let mut dots_box = if vertical {
-                col().gap(8.0).items_center()
-            } else {
-                row().gap(8.0).center_y()
-            };
-            let dur = Duration::from_secs_f32((self.autoplay_speed / 1000.0).max(0.1));
-            for i in 0..len {
-                let is_cur = i == cur;
-                let ec = emit_change.clone();
-                let (dw, dh) = if vertical {
-                    (3.0, if is_cur { 24.0 } else { 16.0 })
-                } else {
-                    (if is_cur { 24.0 } else { 16.0 }, 3.0)
-                };
-                let show_progress = is_cur && self.dot_duration;
-                let track_fill = if show_progress {
-                    Color::WHITE.alpha(0.20)
-                } else if is_cur {
-                    theme.color_text_light_solid
-                } else {
-                    Color::WHITE.alpha(0.20)
-                };
-                let mut dot = el()
-                    .key(format!("{}/dot-{i}", self.key))
-                    .role("button")
-                    .label(format!("{}", i + 1))
-                    .w(dw)
-                    .h(dh)
-                    .radius(1.5)
-                    .clip_rounded(1.5)
-                    .fill(track_fill)
-                    .hover_fill(if is_cur && !show_progress {
-                        theme.color_text_light_solid
-                    } else if show_progress {
-                        Color::WHITE.alpha(0.45)
-                    } else {
-                        Color::WHITE.alpha(0.75)
-                    })
-                    .frame_motion(if theme.motion {
-                        crate::motion::slide_anim(theme)
-                    } else {
-                        Anim::INSTANT
-                    })
-                    .hover_motion_within(
-                        crate::motion::picker_hover_anim(theme),
-                        crate::motion::picker_hover_anim(theme),
-                    )
-                    .cursor(Cursor::Pointer)
-                    .focusable(true)
-                    .keyboard_focus_only()
-                    .on_press(rune::TxHandler::from_erased(move |s, tx| ec(s, i, tx)));
-                if theme.motion {
-                    dot = dot.animated_changes();
-                }
-                if show_progress {
-                    let mut prog = el()
-                        .key(format!("{}/dot-prog-{i}-{run_gen}", self.key))
-                        .radius(1.5)
-                        .fill(theme.color_text_light_solid)
-                        .inert();
-                    if self.autoplay && !is_paused && theme.motion {
-                        let tw = Tween::linear(0.0_f32, 24.0_f32, dur);
-                        prog = if vertical {
-                            prog.w(3.0).live_height(&tw)
-                        } else {
-                            prog.h(3.0).live_width(&tw)
-                        };
-                    } else if is_paused && self.autoplay {
-                        // Paused on hover: freeze progress bar cleanly at rest for 0-FPS idle.
-                        prog = if vertical {
-                            prog.w(3.0).h(12.0)
-                        } else {
-                            prog.w(12.0).h(3.0)
-                        };
-                    } else {
-                        prog = if vertical {
-                            prog.w(3.0).h(24.0)
-                        } else {
-                            prog.w(24.0).h(3.0)
-                        };
-                    }
-                    prog = self.parts.apply_part(CarouselPart::DotProgress, prog, theme);
-                    dot = dot.child(prog);
-                }
-                dot = self.parts.apply_part(CarouselPart::Dot, dot, theme);
-                dots_box = dots_box.child(dot);
-            }
-
-            let dots_box = self.parts.apply_part(CarouselPart::Dots, dots_box, theme);
-            let dots_wrap = match self.dot_position {
-                DotPosition::Bottom => row()
-                    .w_full()
-                    .justify_center()
-                    .pin(Some(0.0), None, Some(0.0), Some(12.0))
-                    .child(dots_box),
-                DotPosition::Top => row()
-                    .w_full()
-                    .justify_center()
-                    .pin(Some(0.0), Some(12.0), Some(0.0), None)
-                    .child(dots_box),
-                DotPosition::Left => col()
-                    .h_full()
-                    .justify_center()
-                    .pin(Some(12.0), Some(0.0), None, Some(0.0))
-                    .child(dots_box),
-                DotPosition::Right => col()
-                    .h_full()
-                    .justify_center()
-                    .pin(None, Some(0.0), Some(12.0), Some(0.0))
-                    .child(dots_box),
-            };
+            let dots_wrap = build_carousel_dots(
+                cx,
+                DotsCfg {
+                    key: &self.key,
+                    cur,
+                    len,
+                    dot_position: self.dot_position,
+                    vertical_axis: vertical,
+                    autoplay: self.autoplay,
+                    dot_duration: self.dot_duration,
+                    is_paused,
+                    autoplay_speed: self.autoplay_speed,
+                    paused_elapsed_secs,
+                    run_gen,
+                    active_tween,
+                    emit_change: &emit_change,
+                    parts: &self.parts,
+                },
+            );
             root = root.child(dots_wrap);
         }
+
         let root = self.parts.apply_part(CarouselPart::Root, root, theme);
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slot_math_handles_linear_3slide_and_4slide_wraps_without_crossing() {
+        let init4 = initial_slots(0, 4, true);
+        assert_eq!(init4, vec![0, 1, 2, -1]);
+
+        let (fwd, snap_fwd, w2_fwd) = advance_slots(&init4, 0, 1, Some(1), 4, true);
+        assert_eq!(fwd, vec![-1, 0, 1, 2]);
+        assert_eq!(snap_fwd, vec![false, false, false, true]);
+        assert_eq!(w2_fwd, None);
+
+        let (bwd, snap_bwd, _) = advance_slots(&init4, 0, 3, Some(-1), 4, true);
+        assert_eq!(bwd, vec![1, 2, -1, 0]);
+        assert_eq!(snap_bwd, vec![false, false, true, false]);
+
+        let init2 = initial_slots(0, 2, true);
+        assert_eq!(init2, vec![0, 1]);
+        let (s1, sn1, w1) = advance_slots(&init2, 0, 1, Some(1), 2, true);
+        assert_eq!((s1.clone(), sn1, w1), (vec![-1, 0], vec![false, false], None));
+        let (s0, sn0, w0) = advance_slots(&s1, 1, 0, Some(1), 2, true);
+        assert_eq!((s0, sn0, w0), (vec![0, -1], vec![false, true], Some(1)));
     }
 }

@@ -65,9 +65,10 @@ pub use overlay::{OverlayCollector, OverlayLayer, OverlaySink, OverlaySlice, Ove
 pub use primitives::{
     CircularArc, CircularArcCap, ConcentricRing, DragAxis, DragOutcome, DragSession,
     DrawerEdge, DrawerTransition, FieldChrome, FieldChromePalette, IconSource, ModalTransition,
-    MotionPrimitives, OpenChangeFn, PartModifierFn, PartModifiers, PopupFrame,
-    PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode,
-    SelectionKeyOutcome, SelectionMode, SelectionModel, Slot,
+    MotionPrimitives, OpenChangeFn, POPUP_ARROW_ALONG_PT, POPUP_ARROW_OUT_EXT_PT,
+    POPUP_SURFACE_APRON_PT, PartModifierFn, PartModifiers, PopupArrow, PopupDismiss, PopupFrame,
+    PopupSurface, PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode,
+    SelectionKeyOutcome, SelectionMode, SelectionModel, Slot, resolve_popup_arrow_cross_offset,
 };
 pub use store::WidgetStore;
 pub use theme::{

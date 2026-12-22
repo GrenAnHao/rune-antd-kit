@@ -9,8 +9,8 @@ use crate::context::UiCtx;
 use crate::data_entry::Checkbox;
 
 use super::tree_dnd::{
-    INDENT_WIDTH, TreeRenderEnv, make_node_drag_handler, make_node_key_handler, render_node_icon,
-    render_node_title, render_switcher, trigger_check, trigger_select, update_tree_state,
+    INDENT_WIDTH, TreeRenderEnv, make_node_key_handler, render_node_icon, render_node_title,
+    render_switcher, trigger_check, trigger_select, update_tree_state,
 };
 use super::tree_model::{
     FlatTreeRow, TreeDragUiState, TreeDropPosition, TreePart, TreeScrollAlign, TreeUiState,
@@ -170,10 +170,11 @@ pub(crate) fn render_tree_row(
         let nk = node.key.clone();
         let has_children = !is_leaf;
         node_box = node_box.on_press(TxHandler::from_erased(move |s, tx| {
-            let skip_for_drag = env_s
-                .store
-                .get::<TreeUiState>(&env_s.scope, &env_s.tree_key)
-                .is_some_and(|st| st.drag.as_ref().is_some_and(|d| d.active));
+            let skip_for_drag = env_s.dnd.as_ref().is_some_and(|d| d.is_dragging())
+                || env_s
+                    .store
+                    .get::<TreeUiState>(&env_s.scope, &env_s.tree_key)
+                    .is_some_and(|st| st.drag.as_ref().is_some_and(|d| d.active));
             if !skip_for_drag {
                 trigger_select(&env_s, &nk, can_select, has_children, s, tx);
             }
@@ -188,21 +189,16 @@ pub(crate) fn render_tree_row(
             can_select,
             chk_enabled,
         ));
-        if env.draggable {
-            node_box = node_box.on_drag_handler(make_node_drag_handler(env.clone(), node.key.clone()));
+        if let Some(ref dnd) = env.dnd {
+            node_box = dnd
+                .draggable(node.key.clone())
+                .cursor(Cursor::Pointer, Cursor::Grabbing)
+                .attach_listeners(node_box);
         }
     }
 
-    if env.draggable {
-        let store_l = env.store.clone();
-        let scope_l = env.scope.clone();
-        let tk_l = env.tree_key.clone();
-        let nk_l = node.key.clone();
-        node_box = node_box.on_layout_any(move |rect, _| {
-            update_tree_state(&store_l, &scope_l, &tk_l, |st| {
-                st.node_rects.insert(nk_l.clone(), rect);
-            });
-        });
+    if let Some(ref dnd) = env.dnd {
+        node_box = dnd.droppable(node.key.clone()).attach(node_box);
     }
 
     node_box = node_box.child(row_el);
@@ -283,6 +279,9 @@ pub(crate) fn render_virtual_tree(
         d.drop_key.hash(&mut hasher);
         d.drop_pos.hash(&mut hasher);
     }
+    if let Some(ref dnd) = env.dnd {
+        dnd.state_version_hash().hash(&mut hasher);
+    }
     let version = hasher.finish();
 
     let vlist = col()
@@ -346,6 +345,8 @@ pub(crate) fn render_virtual_tree(
                     TreeScrollAlign::Bottom => (rect[3] - item_h).max(0.0),
                 };
                 tx.scroll_key_to(format!("{tk_s}/node-{target_key}"), offset);
+            } else {
+                tx.live_only();
             }
         });
     }

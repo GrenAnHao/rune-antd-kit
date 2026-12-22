@@ -10,12 +10,8 @@ mod picker_chrome_mod;
 mod picker_date_mod;
 #[path = "picker_panel.rs"]
 mod picker_panel_mod;
-#[path = "picker_panel_extra.rs"]
-mod picker_panel_extra_mod;
 #[path = "picker_panel_matrix.rs"]
 mod picker_panel_matrix_mod;
-#[path = "picker_panel_week.rs"]
-mod picker_panel_week_mod;
 #[path = "picker_range.rs"]
 mod picker_range_mod;
 #[path = "picker_range_popup.rs"]
@@ -48,7 +44,7 @@ pub use picker_date_mod::{
     PickerCellInfo, PickerMode, PickerPanelMode, PickerPopupStyles, PickerStyleInfo, PickerStyles,
     RangePart, RangePreset, ShowTimeConfig,
 };
-pub use picker_panel_extra_mod::{DatePanel, push_external_panel};
+pub use picker_panel_mod::{DatePanel, push_external_panel};
 pub use picker_range_mod::RangePicker;
 use picker_single_ui_mod::{
     DatePopupCfg, EmitCommitFn, EmitMultiFn, build_mask_trigger_inner, build_multi_trigger_inner,

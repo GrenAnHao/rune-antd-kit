@@ -549,7 +549,9 @@ impl Drawer {
             panel = panel.focus_return(ret);
         }
         let has_mask = !matches!(self.mask_style, ModalMaskStyle::None);
-        let apply_modal_isolation = !self.render_in_current || self.container_key.is_some();
+        panel = panel.hit();
+        let apply_modal_isolation =
+            has_mask && (!self.render_in_current || self.container_key.is_some());
         if apply_modal_isolation {
             if let Some(ch) = self.on_close.clone() {
                 if self.keyboard {

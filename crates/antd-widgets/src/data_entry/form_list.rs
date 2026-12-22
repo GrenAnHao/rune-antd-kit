@@ -4,7 +4,11 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Cursor, Drag, DragHandler, El, Phase, Tx, TxHandler, col, el, row, text};
+use rune::{Color, Cursor, El, Tx, TxHandler, col, el, row, text};
+
+use antd_primitives::dnd::{
+    CollisionDetection, DndContext, DragModifier, SortableDragStyle, SortingStrategy,
+};
 
 use crate::context::UiCtx;
 use crate::general::{Button, ButtonVariant};
@@ -97,12 +101,6 @@ impl<T> FormListState<T> {
         let item = self.entries.remove(from);
         self.entries.insert(to, item);
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct DragPreviewState {
-    dragging: Option<usize>,
-    target: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -260,9 +258,6 @@ impl<T: Clone + 'static> FormList<T> {
                 .and_then(|c| c.state)
                 .unwrap_or_else(|| self.state.clone())
         };
-        let drag_preview = store
-            .get::<DragPreviewState>(scope, &self.key)
-            .unwrap_or_default();
 
         // Unified emitters
         let init_add = effective_state.clone();
@@ -332,26 +327,41 @@ impl<T: Clone + 'static> FormList<T> {
 
         let total = effective_state.entries().len();
         let mut list_col = col().key(self.key.clone()).w_full().gap(8.0);
-        let pitch = self.row_pitch;
-        let show_indicator = drag_preview.dragging.is_some()
-            && drag_preview.target.is_some()
-            && drag_preview.dragging != drag_preview.target;
+        let entry_ids: Vec<String> = effective_state
+            .entries()
+            .iter()
+            .map(|e| e.key.to_string())
+            .collect();
+        let dnd = if self.draggable && !self.disabled {
+            let entry_ids_end = entry_ids.clone();
+            let mv = emit_move.clone();
+            Some(
+                DndContext::new(format!("{}/dnd", self.key))
+                    .collision_detection(CollisionDetection::ClosestCenterY)
+                    .modifier(DragModifier::RestrictToVerticalAxis)
+                    .activation_distance(1.0)
+                    .on_drag_end_erased(move |s, ev, tx| {
+                        if let Some((from, to)) = ev.sortable_indices(&entry_ids_end) {
+                            mv(s, from, to, tx);
+                        }
+                    })
+                    .open(cx),
+            )
+        } else {
+            None
+        };
+        let sortable = dnd.as_ref().map(|d| {
+            d.sortable(entry_ids)
+                .strategy(SortingStrategy::VerticalList)
+                .fallback_item_size(self.row_pitch)
+        });
 
         for (idx, entry) in effective_state.entries().iter().enumerate() {
-            if show_indicator && drag_preview.target == Some(idx) && drag_preview.dragging.is_some_and(|d| d > idx) {
-                list_col = list_col.child(
-                    el().key(format!("{}/drop-indicator", self.key))
-                        .w_full()
-                        .h(2.0)
-                        .radius(1.0)
-                        .fill(theme.primary.base),
-                );
-            }
-
+            let s_item = sortable.as_ref().map(|sc| {
+                sc.item(&entry.key.to_string())
+                    .drag_style(SortableDragStyle::Lift)
+            });
             let drag_handle = if self.draggable {
-                let (k_d, st_d, sc_d) = (self.key.clone(), store.clone(), scope.to_owned());
-                let mv = emit_move.clone();
-                let last_idx = total.saturating_sub(1);
                 let mut h = el()
                     .key(format!("{}/drag-{}", self.key, entry.key))
                     .role("button")
@@ -372,62 +382,8 @@ impl<T: Clone + 'static> FormList<T> {
                             })
                             .build(cx),
                     );
-                if !self.disabled {
-                    h = h
-                        .cursor(Cursor::Grab)
-                        .hover_fill(theme.color_fill_tertiary)
-                        .on_drag_handler(DragHandler::from_erased(move |s, d: &mut Drag, tx| {
-                            match d.phase {
-                                Phase::Down => {
-                                    d.set_data_rect([idx as f32, pitch, 0.0, 0.0]);
-                                    st_d.set(
-                                        &sc_d,
-                                        &k_d,
-                                        DragPreviewState {
-                                            dragging: Some(idx),
-                                            target: Some(idx),
-                                        },
-                                    );
-                                    tx.instant();
-                                }
-                                Phase::Move => {
-                                    let [start_idx, row_p, _, _] = d.data_rect();
-                                    let delta = (d.dy / row_p.max(24.0)).round() as isize;
-                                    let target = (start_idx as isize + delta)
-                                        .clamp(0, last_idx as isize)
-                                        as usize;
-                                    let prev = st_d
-                                        .get::<DragPreviewState>(&sc_d, &k_d)
-                                        .unwrap_or_default();
-                                    if prev.target != Some(target) {
-                                        st_d.set(
-                                            &sc_d,
-                                            &k_d,
-                                            DragPreviewState {
-                                                dragging: Some(start_idx as usize),
-                                                target: Some(target),
-                                            },
-                                        );
-                                        tx.instant();
-                                    }
-                                }
-                                Phase::Up => {
-                                    let [start_idx, row_p, _, _] = d.data_rect();
-                                    st_d.remove::<DragPreviewState>(&sc_d, &k_d);
-                                    if !d.cancelled() {
-                                        let delta = (d.dy / row_p.max(24.0)).round() as isize;
-                                        let target = (start_idx as isize + delta)
-                                            .clamp(0, last_idx as isize)
-                                            as usize;
-                                        let from = start_idx as usize;
-                                        if from != target {
-                                            mv(s, from, target, tx);
-                                        }
-                                    }
-                                    tx.instant();
-                                }
-                            }
-                        }));
+                if let Some(ref si) = s_item {
+                    h = si.attach_handle(h.hover_fill(theme.color_fill_tertiary));
                 }
                 Some(h)
             } else {
@@ -477,31 +433,21 @@ impl<T: Clone + 'static> FormList<T> {
                 },
             );
 
-            let is_being_dragged = drag_preview.dragging == Some(idx);
+            let wrapped_row = if let Some(ref si) = s_item {
+                si.wrap_content(row_el)
+            } else {
+                row_el
+            };
             let mut row_wrap = el()
                 .key(format!("{}/item-{}", self.key, entry.key))
                 .w_full()
                 .radius(theme.border_radius)
-                .child(row_el);
-            if is_being_dragged {
-                row_wrap = row_wrap
-                    .fill(theme.primary.bg)
-                    .border(1.0, theme.primary.border)
-                    .border_layout();
-            } else {
-                row_wrap = row_wrap.fill(Color::TRANSPARENT);
+                .fill(Color::TRANSPARENT)
+                .child(wrapped_row);
+            if let Some(ref si) = s_item {
+                row_wrap = si.attach_node(row_wrap, theme);
             }
             list_col = list_col.child(row_wrap);
-
-            if show_indicator && drag_preview.target == Some(idx) && drag_preview.dragging.is_some_and(|d| d < idx) {
-                list_col = list_col.child(
-                    el().key(format!("{}/drop-indicator", self.key))
-                        .w_full()
-                        .h(2.0)
-                        .radius(1.0)
-                        .fill(theme.primary.base),
-                );
-            }
         }
 
         if self.show_add_button {

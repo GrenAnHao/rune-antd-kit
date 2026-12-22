@@ -155,6 +155,8 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
+    let use_grad = u_rune.params[6u].w > 0.5;
+
     let base_t = select(0.18, fract((u_rune.time - delay) / dur * dir), motion_on > 0.5);
     var acc_rgb = vec3<f32>(0.0);
     var acc_a = 0.0;
@@ -170,8 +172,9 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
         let trail = raw_delta - perim * floor(raw_delta / perim);
         if (trail <= b_len) {
             let u = 1.0 - (trail / b_len); // 0 at tail -> 1 at head
-            let fade = smoothstep(0.0, 0.85, u) * smoothstep(1.0, 0.94, u);
-            let col_rgb = select(b_param.rgb, sample_stop_rgb(u, stop_count), beam_count == 1u && stop_count >= 2u);
+            let grad_t = clamp((1.0 - u) / 0.70, 0.0, 1.0);
+            let fade = smoothstep(0.0, 0.35, u) * smoothstep(1.0, 0.96, u);
+            let col_rgb = select(b_param.rgb, sample_stop_rgb(grad_t, stop_count), use_grad);
             let a = clamp(fade * band_cov * active_vis, 0.0, 1.0);
             acc_rgb = max(acc_rgb, col_rgb * a);
             acc_a = max(acc_a, a);
@@ -240,12 +243,18 @@ impl BorderBeam {
         self
     }
 
-    pub fn colors(mut self, from: Color, to: Color) -> Self {
-        self.color_stops = vec![(0.0, Color::TRANSPARENT), (0.45, from), (1.0, to)];
+    /// Solid single-color beam (`border-beam` `color: string`).
+    pub fn color(mut self, color: Color) -> Self {
+        self.color_stops = vec![(0.0, color), (1.0, color)];
         self
     }
 
-    /// Multi-stop gradient stops (`(t_in_0_1, Color)`, matching `border-beam/demo/customized-color.tsx`).
+    pub fn colors(mut self, from: Color, to: Color) -> Self {
+        self.color_stops = vec![(0.0, from), (1.0, to)];
+        self
+    }
+
+    /// Multi-stop gradient stops (`(t_in_0_1_or_0_100, Color)`, matching `border-beam/demo/customized-color.tsx`).
     pub fn color_stops(mut self, stops: impl Into<Vec<(f32, Color)>>) -> Self {
         self.color_stops = stops.into();
         self
@@ -353,31 +362,48 @@ impl BorderBeam {
 
         let radii = self.radii.unwrap_or([theme.border_radius_lg; 4]);
         let def_stops = vec![
-            (0.0, theme.primary.hover),
-            (0.6, theme.primary.base),
-            (1.0, theme.primary.base),
+            (0.0, theme.primary.base),
+            (1.0, theme.primary.hover),
         ];
-        let stops = if self.color_stops.is_empty() {
+        let raw_stops = if self.color_stops.is_empty() {
             &def_stops
         } else {
             &self.color_stops
         };
-        let s0 = stops.first().copied().unwrap_or((0.0, theme.primary.base));
-        let s1 = stops.get(1).copied().unwrap_or((0.5, theme.primary.hover));
-        let s2 = stops.last().copied().unwrap_or((1.0, theme.primary.active));
+        let scale_pct = if raw_stops.iter().any(|(t, _)| *t > 1.0) {
+            0.01
+        } else {
+            1.0
+        };
+        let mut norm_stops: Vec<(f32, Color)> = raw_stops
+            .iter()
+            .map(|&(t, c)| ((t * scale_pct).clamp(0.0, 1.0), c))
+            .collect();
+        norm_stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let stop_count = norm_stops.len().min(3);
+        let s0 = norm_stops.first().copied().unwrap_or((0.0, theme.primary.base));
+        let s1 = if norm_stops.len() >= 3 {
+            norm_stops[norm_stops.len() / 2]
+        } else {
+            norm_stops.get(1).copied().unwrap_or((1.0, s0.1))
+        };
+        let s2 = norm_stops.last().copied().unwrap_or((1.0, s1.1));
         let c0 = srgb_rgb(s0.1);
         let c1 = srgb_rgb(s1.1);
         let c2 = srgb_rgb(s2.1);
 
+        let use_gradient = if self.items.is_empty() && norm_stops.len() >= 2 {
+            1.0
+        } else {
+            0.0
+        };
         let effective_items: Vec<BorderBeamItem> = if !self.items.is_empty() {
             self.items.into_iter().take(4).collect()
         } else {
             let n = self.count.clamp(1, 4);
             (0..n)
-                .map(|i| {
-                    let col = if i % 2 == 0 { s1.1 } else { s2.1 };
-                    BorderBeamItem::new(col).size(self.size)
-                })
+                .map(|_| BorderBeamItem::new(s0.1).size(self.size))
                 .collect()
         };
         let beam_count = effective_items.len().max(1);
@@ -393,12 +419,12 @@ impl BorderBeam {
             .vec4([c0[0], c0[1], c0[2], 1.0])
             .vec4([c1[0], c1[1], c1[2], 1.0])
             .vec4([c2[0], c2[1], c2[2], 1.0])
-            .vec4([s0.0, s1.0, s2.0, stops.len().min(3) as f32])
+            .vec4([s0.0, s1.0, s2.0, stop_count as f32])
             .vec4([
                 beam_count as f32,
                 if theme.motion { 1.0 } else { 0.0 },
                 active_vis,
-                0.0,
+                use_gradient,
             ]);
 
         for b_idx in 0..4 {

@@ -3,8 +3,6 @@
 #[cfg(feature = "navigation")]
 pub mod anchor;
 #[cfg(feature = "navigation")]
-mod anchor_spy;
-#[cfg(feature = "navigation")]
 pub mod breadcrumb;
 #[cfg(feature = "navigation")]
 pub mod dropdown;

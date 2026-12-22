@@ -1,4 +1,4 @@
-//! Ant Design `Data Display` category (all 21 display components).
+//! Ant Design `Data Display` category (all 20 display components).
 
 #[cfg(feature = "data-display")]
 pub mod avatar_badge;
@@ -19,9 +19,13 @@ pub mod collapse_desc;
 #[cfg(feature = "data-display")]
 pub mod image;
 #[cfg(feature = "data-display")]
-pub mod list_listy;
+pub mod listy;
 #[cfg(feature = "data-display")]
 pub mod list_table;
+#[cfg(feature = "data-display")]
+pub(crate) mod overlay_scrollbar;
+#[cfg(feature = "data-display")]
+pub use overlay_scrollbar::ScrollBarVisibility;
 #[cfg(feature = "data-display")]
 pub mod popover;
 #[cfg(feature = "data-display")]
@@ -70,12 +74,12 @@ pub use collapse_desc::{
 #[cfg(feature = "data-display")]
 pub use image::{
     AntImage, ImageCoverPlacement, ImageGroupUiState, ImagePart, ImagePlaceholder, ImagePreviewCtx,
-    ImagePreviewGroup, ImageRenderFn, ImageTransform, PreviewImageItem,
+    ImagePreviewGroup, ImageRenderFn, ImageSource, ImageTransform, PreviewImageItem,
 };
 #[cfg(feature = "data-display")]
-pub use list_listy::{
-    List, ListGrid, ListItem, ListLayout, ListPart, ListReorderHandler, Listy, ListyGroupSpec,
-    ListyPart, array_move,
+pub use listy::{
+    Listy, ListyGroupSpec, ListyPart, ListyReorderHandler, ListyScrollAlign, ListyScrollHandler,
+    ListyScrollTo, array_move,
 };
 #[cfg(feature = "data-display")]
 pub use popover::{Popover, PopoverPart, PopoverTrigger};

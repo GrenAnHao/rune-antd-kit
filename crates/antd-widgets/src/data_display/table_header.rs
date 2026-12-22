@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use antd_primitives::dnd::{DndHandle, SortableContext, SortableDragStyle};
 use rune::{
     Color, Cursor, El, Tx, TxHandler, col, el, icon, row, text,
 };
@@ -24,8 +25,7 @@ use crate::store::WidgetStore;
 use crate::types::Placement;
 
 use super::table_drag::{
-    TableReorderHandler, TableUiState, make_col_drag_handler,
-    update_table_state,
+    TableUiState, apply_col_drag_cell_chrome, update_table_state,
 };
 use super::table_expand::{
     TableExpandable, TableRowSelection, apply_selection_item,
@@ -60,6 +60,10 @@ pub(crate) struct TableBodyEnv<T: 'static> {
     pub draggable_rows: bool,
     pub has_drag_handle_col: bool,
     pub draggable_columns: bool,
+    pub row_dnd: Option<DndHandle>,
+    pub row_sortable: Option<SortableContext>,
+    pub col_dnd: Option<DndHandle>,
+    pub col_sortable: Option<SortableContext>,
     pub visible_row_keys: Vec<String>,
     pub visible_col_keys: Vec<String>,
     pub all_enabled_keys: Vec<String>,
@@ -68,8 +72,6 @@ pub(crate) struct TableBodyEnv<T: 'static> {
     pub on_filter: Option<TableFilterHandler>,
     pub on_toggle_row: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
     pub on_toggle_all: Option<TxHandler>,
-    pub on_row_reorder: Option<TableReorderHandler>,
-    pub on_col_reorder: Option<TableReorderHandler>,
     pub parts: PartModifiers<TablePart>,
 }
 
@@ -239,7 +241,7 @@ fn render_leaf_header_cell<T: 'static>(
                     }));
                 cell = cell.center().child(btn);
             }
-            cell = apply_sticky_cell_chrome(cell, slot, hdr_bg, theme);
+            cell = apply_sticky_cell_chrome(cell, slot, hdr_bg, theme, true, env.bordered);
             return env.parts.apply_part(TablePart::HeaderCell, cell, theme);
         }
         TableSlotKind::Selection => {
@@ -379,7 +381,7 @@ fn render_leaf_header_cell<T: 'static>(
                     }
                 }
             }
-            cell = apply_sticky_cell_chrome(cell, slot, hdr_bg, theme);
+            cell = apply_sticky_cell_chrome(cell, slot, hdr_bg, theme, true, env.bordered);
             return env.parts.apply_part(TablePart::HeaderCell, cell, theme);
         }
         TableSlotKind::Data(col_def) => {
@@ -449,6 +451,7 @@ fn render_leaf_header_cell<T: 'static>(
                 let sc_s = env.scope.clone();
                 let tk_s = env.key.clone();
                 let ck_s = ck.clone();
+                let col_dnd_s = env.col_dnd.clone();
                 let dirs = col_def.sort_directions.clone();
                 let col_prio = col_def.sorter_multiple;
                 let on_sort = env.on_sort.clone();
@@ -463,9 +466,7 @@ fn render_leaf_header_cell<T: 'static>(
                     .keyboard_focus_only()
                     .hover_fill(theme.color_fill_secondary)
                     .on_press(TxHandler::from_erased(move |mut s, tx| {
-                        let skip_drag = st_s
-                            .get::<TableUiState>(&sc_s, &tk_s)
-                            .is_some_and(|st| st.drag_col.as_ref().is_some_and(|d| d.active));
+                        let skip_drag = col_dnd_s.as_ref().is_some_and(DndHandle::is_dragging);
                         if skip_drag {
                             return;
                         }
@@ -520,28 +521,27 @@ fn render_leaf_header_cell<T: 'static>(
                 cell = cell.child(trig);
             }
 
-            if env.draggable_columns {
-                let st_l = env.store.clone();
-                let sc_l = env.scope.clone();
-                let tk_l = env.key.clone();
-                let ck_l = ck.clone();
-                cell = cell
-                    .on_layout_any(move |rect, _| {
-                        update_table_state(&st_l, &sc_l, &tk_l, |st| {
-                            st.col_rects.insert(ck_l.clone(), rect);
-                        });
-                    })
-                    .on_drag_handler(make_col_drag_handler(
-                        env.store.clone(),
-                        env.scope.clone(),
-                        env.key.clone(),
-                        ck.clone(),
-                        env.visible_col_keys.clone(),
-                        env.on_col_reorder.clone(),
-                    ));
+            if env.draggable_columns
+                && let Some(ref sc) = env.col_sortable
+            {
+                let col_item = sc.item(&ck).drag_style(SortableDragStyle::Custom);
+                cell = col_item.attach_droppable(cell);
+                cell = col_item.attach_handle(cell);
             }
 
-            cell = apply_sticky_cell_chrome(cell, slot, hdr_bg, theme);
+            cell = apply_sticky_cell_chrome(cell, slot, hdr_bg, theme, true, env.bordered);
+            if env.draggable_columns {
+                cell = apply_col_drag_cell_chrome(
+                    cell,
+                    &env.key,
+                    &ck,
+                    true,
+                    hdr_bg,
+                    env.col_sortable.as_ref(),
+                    &env.visible_col_keys,
+                    theme,
+                );
+            }
             let built = env.parts.apply_part(TablePart::HeaderCell, cell, theme);
             if col_def.sortable && tip_mode == TableSorterTooltipMode::FullHeader {
                 let tip_el = Tooltip::new(
@@ -587,6 +587,11 @@ pub(crate) fn render_table_header<T: 'static>(
             .w_full()
             .fill(theme.color_fill_alter)
             .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary);
+        if env.draggable_columns
+            && let Some(ref col_dnd) = env.col_dnd
+        {
+            hdr = col_dnd.attach_container(hdr);
+        }
 
         let mut i = 0usize;
         while i < slots.len() {
@@ -613,7 +618,7 @@ pub(crate) fn render_table_header<T: 'static>(
     }
 
     let mut leaf_cursor = 0usize;
-    let hdr = render_grouped_header_level(
+    let mut hdr = render_grouped_header_level(
         cx,
         raw_columns,
         slots,
@@ -623,6 +628,11 @@ pub(crate) fn render_table_header<T: 'static>(
     .key(format!("{}/hdr", env.key))
     .fill(theme.color_fill_alter)
     .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary);
+    if env.draggable_columns
+        && let Some(ref col_dnd) = env.col_dnd
+    {
+        hdr = col_dnd.attach_container(hdr);
+    }
 
     env.parts.apply_part(TablePart::Header, hdr, theme)
 }

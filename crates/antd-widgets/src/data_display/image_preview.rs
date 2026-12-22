@@ -2,11 +2,13 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, Tx, row, text};
+use rune::{Anim, Color, Cursor, Curve, Easing, El, SurfaceFit, Tx, col, row, text};
 
+use super::image_media;
 use super::image_modal::build_preview_modal;
 use super::{
-    AntImage, ImagePart, ImageRenderFn, ImageTransform, build_thumb_surface,
+    AntImage, ImageCoverPlacement, ImagePart, ImageRenderFn, ImageSource, ImageTransform,
+    build_thumb_surface, resolve_thumb_dimensions,
 };
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
@@ -18,9 +20,16 @@ use crate::types::rgba;
 pub struct PreviewImageItem {
     pub title: String,
     pub src: String,
+    pub source: ImageSource,
+    pub preview_src: Option<String>,
+    pub preview_source: ImageSource,
     pub alt: String,
+    pub alt_explicit: bool,
     pub width: f32,
     pub height: f32,
+    pub radius: f32,
+    pub blur_thumb: bool,
+    pub fit: Option<SurfaceFit>,
     pub accent: Color,
     pub accent_end: Color,
     pub custom_content: Option<Slot>,
@@ -31,10 +40,17 @@ impl PreviewImageItem {
         let t = title.into();
         Self {
             src: t.clone(),
+            source: ImageSource::None,
+            preview_src: None,
+            preview_source: ImageSource::None,
             alt: t.clone(),
+            alt_explicit: false,
             title: t,
             width: 150.0,
             height: 150.0,
+            radius: 0.0,
+            blur_thumb: false,
+            fit: None,
             accent: rgba(22, 119, 255, 1.0),
             accent_end: rgba(105, 177, 255, 1.0),
             custom_content: None,
@@ -46,14 +62,60 @@ impl PreviewImageItem {
         self
     }
 
+    pub fn pixels(mut self, pixels: rune::Pixels) -> Self {
+        self.source = ImageSource::Pixels(pixels);
+        self
+    }
+
+    pub fn bytes(mut self, bytes: impl Into<ImageSource>) -> Self {
+        self.source = bytes.into();
+        self
+    }
+
+    pub fn source(mut self, source: ImageSource) -> Self {
+        self.source = source;
+        self
+    }
+
+    pub fn preview_src(mut self, src: impl Into<String>) -> Self {
+        self.preview_src = Some(src.into());
+        self
+    }
+
+    pub fn preview_pixels(mut self, pixels: rune::Pixels) -> Self {
+        self.preview_source = ImageSource::Pixels(pixels);
+        self
+    }
+
+    pub fn preview_bytes(mut self, bytes: impl Into<ImageSource>) -> Self {
+        self.preview_source = bytes.into();
+        self
+    }
+
     pub fn alt(mut self, alt: impl Into<String>) -> Self {
         self.alt = alt.into();
+        self.alt_explicit = true;
         self
     }
 
     pub fn size(mut self, w: f32, h: f32) -> Self {
         self.width = w.max(24.0);
         self.height = h.max(24.0);
+        self
+    }
+
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = radius.max(0.0);
+        self
+    }
+
+    pub fn blur_thumb(mut self, blurred: bool) -> Self {
+        self.blur_thumb = blurred;
+        self
+    }
+
+    pub fn fit(mut self, fit: SurfaceFit) -> Self {
+        self.fit = Some(fit);
         self
     }
 
@@ -71,12 +133,21 @@ impl PreviewImageItem {
 
 impl From<AntImage> for PreviewImageItem {
     fn from(img: AntImage) -> Self {
+        let w = img.width.unwrap_or(200.0);
+        let h = img.height.unwrap_or(w);
         Self {
             title: img.title,
             src: img.src,
+            source: img.source,
+            preview_src: img.preview_src,
+            preview_source: img.preview_source,
             alt: img.alt,
-            width: img.width,
-            height: img.height,
+            alt_explicit: img.alt_explicit,
+            width: w,
+            height: h,
+            radius: img.radius,
+            blur_thumb: img.blur_thumb,
+            fit: img.fit,
             accent: img.accent.unwrap_or_else(|| rgba(22, 119, 255, 1.0)),
             accent_end: img.accent_end.unwrap_or_else(|| rgba(105, 177, 255, 1.0)),
             custom_content: img.custom_content,
@@ -102,8 +173,9 @@ impl Default for ImageGroupUiState {
 }
 
 /// Multi-image preview gallery (`Image.PreviewGroup`) supporting prev/next cycling,
-/// `1 / N` count indicator, keyboard arrows, zoom/wheel zoom, mouse drag pan, rotate, flip X/Y,
-/// custom `countRender`/`imageRender`/`actionsRender`, and controlled or uncontrolled state.
+/// bottom-footer `1 / N` count indicator, keyboard arrows, zoom/wheel zoom, double-click zoom,
+/// mouse drag pan, rotate, flip X/Y, custom `countRender`/`imageRender`/`actionsRender`, and
+/// controlled or uncontrolled state.
 pub struct ImagePreviewGroup {
     key: String,
     items: Vec<PreviewImageItem>,
@@ -115,6 +187,10 @@ pub struct ImagePreviewGroup {
     scale_step: f32,
     min_scale: f32,
     max_scale: f32,
+    mask_enabled: bool,
+    mask_blur: bool,
+    cover: Option<Slot>,
+    cover_placement: ImageCoverPlacement,
     show_actions: bool,
     count_render: Option<Rc<dyn Fn(usize, usize) -> String>>,
     image_render: Option<ImageRenderFn>,
@@ -130,13 +206,17 @@ impl ImagePreviewGroup {
             key: key.into(),
             items: Vec::new(),
             visible_count: None,
-            gap: 12.0,
+            gap: 8.0,
             preview_enabled: true,
             open: None,
             current: None,
-            scale_step: 0.25,
-            min_scale: 0.5,
-            max_scale: 5.0,
+            scale_step: 0.5,
+            min_scale: 1.0,
+            max_scale: 50.0,
+            mask_enabled: true,
+            mask_blur: false,
+            cover: None,
+            cover_placement: ImageCoverPlacement::Center,
             show_actions: true,
             count_render: None,
             image_render: None,
@@ -184,7 +264,7 @@ impl ImagePreviewGroup {
     }
 
     pub fn scale_step(mut self, step: f32) -> Self {
-        self.scale_step = step.clamp(0.05, 2.0);
+        self.scale_step = step.clamp(0.05, 5.0);
         self
     }
 
@@ -196,12 +276,32 @@ impl ImagePreviewGroup {
         self
     }
 
+    pub fn mask_enabled(mut self, enabled: bool) -> Self {
+        self.mask_enabled = enabled;
+        self
+    }
+
+    pub fn mask_blur(mut self, blur: bool) -> Self {
+        self.mask_blur = blur;
+        self
+    }
+
+    pub fn cover(mut self, cover: impl Into<Slot>) -> Self {
+        self.cover = Some(cover.into());
+        self
+    }
+
+    pub fn cover_placement(mut self, placement: ImageCoverPlacement) -> Self {
+        self.cover_placement = placement;
+        self
+    }
+
     pub fn no_actions(mut self) -> Self {
         self.show_actions = false;
         self
     }
 
-    /// Customises top count text (`(current_1_based, total) -> String`).
+    /// Customises footer count text (`(current_1_based, total) -> String`).
     pub fn count_render(mut self, f: impl Fn(usize, usize) -> String + 'static) -> Self {
         self.count_render = Some(Rc::new(f));
         self
@@ -278,42 +378,87 @@ impl ImagePreviewGroup {
         let cur_idx = self.current.unwrap_or(snap.current).min(total - 1);
         let preview_lbl = locale.image.preview.clone();
         let visible_n = self.visible_count.unwrap_or(total).min(total);
+        let fade_anim = if theme.motion {
+            Anim::from(Curve::tween(0.30, Easing::EASE))
+        } else {
+            Anim::INSTANT
+        };
 
         let mut thumbs = row().key(self.key.clone()).gap(self.gap).flex_wrap().center_y();
         for (idx, item) in self.items.iter().take(visible_n).enumerate() {
             let thumb_key = format!("{}/item/{}", self.key, idx);
+            let thumb_max_side = ((item.width.max(item.height) * 2.0).ceil() as u32).clamp(256, 1024);
+            let resolved = image_media::resolve_media(
+                cx,
+                &self.key,
+                &format!("item-{idx}"),
+                &item.source,
+                &item.src,
+                thumb_max_side,
+            );
+            let (eff_w, eff_h) = if item.source.is_none() && resolved.intrinsic.is_none() {
+                (item.width, item.height)
+            } else if (item.width - item.height).abs() < 1e-3 && resolved.intrinsic.is_some() {
+                resolve_thumb_dimensions(Some(item.width), None, resolved.intrinsic, (item.width, item.height))
+            } else {
+                (item.width, item.height)
+            };
+
             let mut thumb = build_thumb_surface(
                 cx,
                 &thumb_key,
                 &item.title,
+                &item.alt,
+                item.alt_explicit,
                 &preview_lbl,
-                item.width,
-                item.height,
+                eff_w,
+                eff_h,
+                item.radius,
                 item.accent,
                 item.accent_end,
                 self.preview_enabled,
-                false,
+                item.blur_thumb,
+                resolved.pixels.as_ref(),
+                item.fit,
                 item.custom_content.clone(),
             );
             if self.preview_enabled {
-                let mask = row()
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .radius(theme.border_radius_lg)
-                    .fill(rgba(0, 0, 0, 0.5))
-                    .center()
-                    .gap(6.0)
-                    .group_opacity(0.0, 1.0)
-                    .child(
-                        AntIcon::new(&crate::icons::EYE)
-                            .size(15.0)
-                            .color(Color::WHITE)
-                            .build(cx),
-                    )
-                    .child(
-                        text(preview_lbl.clone())
-                            .font(theme.font_base())
-                            .color(Color::WHITE),
-                    );
+                let mut mask = match self.cover_placement {
+                    ImageCoverPlacement::Center => col()
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .center(),
+                    ImageCoverPlacement::Top => col()
+                        .pin(Some(0.0), Some(0.0), Some(0.0), None)
+                        .py(8.0)
+                        .center(),
+                    ImageCoverPlacement::Bottom => col()
+                        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+                        .py(8.0)
+                        .center(),
+                }
+                .radius(item.radius)
+                .fill(rgba(0, 0, 0, 0.30))
+                .group_opacity(0.0, 1.0)
+                .group_motion(fade_anim, fade_anim)
+                .a11y_hidden();
+                let cover_el = match self.cover.clone() {
+                    Some(slot) => slot.render_styled(cx, theme.font_base(), Color::WHITE),
+                    None => row()
+                        .center_y()
+                        .gap(6.0)
+                        .child(
+                            AntIcon::new(&crate::icons::EYE)
+                                .size(15.0)
+                                .color(Color::WHITE)
+                                .build(cx),
+                        )
+                        .child(
+                            text(preview_lbl.clone())
+                                .font(theme.font_base())
+                                .color(Color::WHITE),
+                        ),
+                };
+                mask = mask.child(self.parts.apply_part(ImagePart::Cover, cover_el, theme));
                 thumb = thumb
                     .hover_group_pointer()
                     .cursor(Cursor::Pointer)
@@ -399,13 +544,15 @@ impl ImagePreviewGroup {
             let modal = build_preview_modal(
                 cx,
                 &self.key,
-                &return_key,
+                Some(return_key.as_str()),
                 &self.items,
                 cur_idx,
                 snap.transform,
                 self.scale_step,
                 self.min_scale,
                 self.max_scale,
+                self.mask_enabled,
+                self.mask_blur,
                 self.show_actions,
                 self.count_render.as_ref(),
                 self.image_render.as_ref(),

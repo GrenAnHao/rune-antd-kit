@@ -10,6 +10,7 @@ use super::upload_parts::{
     DragHoverKind, UploadFile, UploadListType, UploadPart, UploadProgressConfig,
     UploadShowListConfig, UploadStatus, build_progress_track,
 };
+use antd_primitives::dnd::{DndHandle, SortableContext, SortableDragStyle};
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
 use crate::primitives::{IconSource, PartModifiers};
@@ -32,6 +33,8 @@ pub(crate) struct CardUploadCfg<'a> {
     pub(crate) trigger_h: Option<TxHandler>,
     pub(crate) remove_h: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
     pub(crate) preview_h: Rc<dyn Fn(rune::StateAccess<'_>, &str, &str, &str, &mut Tx)>,
+    pub(crate) dnd: Option<&'a DndHandle>,
+    pub(crate) sortable: Option<&'a SortableContext>,
     pub(crate) parts: &'a PartModifiers<UploadPart>,
 }
 
@@ -329,6 +332,14 @@ pub(crate) fn render_picture_card_upload(
             }
             tile = tile.child(actions);
         }
+        let tile = if let Some(sc) = cfg.sortable {
+            sc.item(&file.uid)
+                .drag_style(SortableDragStyle::Lift)
+                .cursor(Cursor::Move, Cursor::Grabbing)
+                .attach_draggable_node(tile, theme)
+        } else {
+            tile
+        };
         grid = grid.child(cfg.parts.apply_part(UploadPart::FileItem, tile, theme));
     }
 
@@ -377,6 +388,9 @@ pub(crate) fn render_picture_card_upload(
         }
         add_tile = attach_paste(add_tile);
         grid = grid.child(cfg.parts.apply_part(UploadPart::Trigger, add_tile, theme));
+    }
+    if let Some(dnd) = cfg.dnd {
+        grid = dnd.attach_container(grid);
     }
     let out = if let Some(notice) = cfg.notice {
         col().w_full().gap(6.0).child(grid).child(

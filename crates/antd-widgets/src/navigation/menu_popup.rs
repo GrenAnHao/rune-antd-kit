@@ -647,7 +647,20 @@ pub(crate) fn push_submenu_popups(
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
         let mid = ctx.menu_key.clone();
-        cx.push_popup(rune_headless::scrim_handler(
+        let sub0 = &popup_path[0];
+        let trig0 = if ctx.mode == MenuMode::Horizontal {
+            if sub0 == OVERFLOW_SUBMENU_KEY {
+                format!("{}/overflow", ctx.menu_key)
+            } else {
+                format!("{}/h-{sub0}", ctx.menu_key)
+            }
+        } else {
+            format!("{}/item-{sub0}", ctx.menu_key)
+        };
+        let pop_keys = popup_path
+            .iter()
+            .map(|sk| format!("{}/popup-{sk}", ctx.menu_key));
+        crate::primitives::PopupDismiss::new(
             format!("{}/scrim", ctx.menu_key),
             TxHandler::any(move |_| {
                 store.update(&scope, &mid, MenuUiState::default, |st| {
@@ -656,7 +669,10 @@ pub(crate) fn push_submenu_popups(
                     st.hovered_popups.clear();
                 });
             }),
-        ));
+        )
+        .protect_popups(pop_keys)
+        .protect_trigger(trig0)
+        .push(cx);
     }
 
     let mut current_theme = ctx.parent_theme;

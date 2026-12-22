@@ -486,12 +486,15 @@ impl Cascader {
         );
 
         if is_open {
-            cx.push_popup(rune_headless::scrim_handler(
+            crate::primitives::PopupDismiss::new(
                 format!("{}/scrim", self.key),
                 close_handler.clone(),
-            ));
-            let body_list = if self.show_search && !snap.query.trim().is_empty() {
-                render_cascader_search_list(
+            )
+            .protect_popup(format!("{}/popup", self.key))
+            .protect_trigger(trigger_key.clone())
+            .push(cx);
+            let (body_list, body_width) = if self.show_search && !snap.query.trim().is_empty() {
+                (render_cascader_search_list(
                     cx,
                     &self.key,
                     &nodes,
@@ -508,9 +511,9 @@ impl Cascader {
                     &emit_change,
                     &emit_multi,
                     &close_handler,
-                )
+                ), 0.0)
             } else {
-                render_cascader_columns(
+                let (cols, col_count) = render_cascader_columns(
                     cx,
                     CascaderColumnsArgs {
                         widget_key: &self.key,
@@ -534,7 +537,8 @@ impl Cascader {
                         on_load_data: self.on_load_data.as_ref(),
                         close_handler: Some(&close_handler),
                     },
-                )
+                );
+                (cols, col_count as f32 * 120.0)
             };
 
             let popup = render_cascader_popup(
@@ -551,6 +555,7 @@ impl Cascader {
                 self.popup_render,
                 &self.parts,
                 body_list,
+                body_width,
                 close_handler,
             );
             cx.push_popup(popup);

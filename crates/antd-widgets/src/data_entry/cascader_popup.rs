@@ -41,17 +41,18 @@ pub(crate) struct CascaderColumnsArgs<'a> {
     pub(crate) close_handler: Option<&'a TxHandler>,
 }
 
-pub(crate) fn render_cascader_columns(cx: &UiCtx, args: CascaderColumnsArgs<'_>) -> El {
+pub(crate) fn render_cascader_columns(cx: &UiCtx, args: CascaderColumnsArgs<'_>) -> (El, usize) {
     let theme = cx.theme();
     let store = cx.store();
     let scope = cx.scope();
 
     if args.nodes.is_empty() {
         let emp = render_cascader_empty(cx, args.empty_text, args.not_found_slot);
-        return args.parts.apply_part(CascaderPart::Empty, emp, theme);
+        return (args.parts.apply_part(CascaderPart::Empty, emp, theme), 1);
     }
 
     let mut cols_row = row().gap(0.0);
+    let mut col_count = 0usize;
     let mut level_nodes: &[CascaderNode] = args.nodes;
     let mut prefix_path = Vec::new();
     let mut depth = 0usize;
@@ -269,8 +270,9 @@ pub(crate) fn render_cascader_columns(cx: &UiCtx, args: CascaderColumnsArgs<'_>)
                             cl.call(s, tx);
                         }
                     } else if cos {
-                        chg_h(s, path_press.clone(), tx);
+                        chg_h(s.reborrow(), path_press.clone(), tx);
                     }
+                    tx.instant();
                 });
 
                 item = item
@@ -292,6 +294,7 @@ pub(crate) fn render_cascader_columns(cx: &UiCtx, args: CascaderColumnsArgs<'_>)
 
         col_list = args.parts.apply_part(CascaderPart::Column, col_list, theme);
         cols_row = cols_row.child(col_list);
+        col_count += 1;
         if let Some(val) = active_val {
             prefix_path.push(val);
         }
@@ -304,7 +307,12 @@ pub(crate) fn render_cascader_columns(cx: &UiCtx, args: CascaderColumnsArgs<'_>)
         }
     }
 
-    cols_row
+    (
+        cols_row
+            .key(format!("{}/cols-{col_count}", args.widget_key))
+            .w(col_count as f32 * 120.0),
+        col_count,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -454,6 +462,7 @@ pub(crate) fn render_cascader_popup(
     popup_render: Option<CascaderPopupRender>,
     parts: &PartModifiers<CascaderPart>,
     body_list: El,
+    body_width: f32,
     close_handler: TxHandler,
 ) -> El {
     let theme = cx.theme();
@@ -461,8 +470,11 @@ pub(crate) fn render_cascader_popup(
     let scope = cx.scope();
 
     let (side, align) = placement.to_side_align();
-    let mut popup = col()
-        .key(format!("{widget_key}/popup"))
+    let mut popup = col().key(format!("{widget_key}/popup"));
+    if body_width > 0.0 {
+        popup = popup.w(body_width);
+    }
+    popup = popup
         .hit()
         .preserve_focus_on_press(true)
         .on_press(TxHandler::any(|tx: &mut Tx| tx.live_only()))

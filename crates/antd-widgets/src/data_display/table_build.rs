@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rune::{El, ScrollSpec, col, el, row, spacer};
+use antd_primitives::dnd::DndContext;
+use rune::{El, col, el, row, spacer};
 
 use crate::context::UiCtx;
 use crate::types::ComponentSize;
@@ -21,9 +22,12 @@ use super::table_body::{
     body_has_row_spans, render_data_row, render_spanned_body, render_summary_rows,
     render_virtual_body,
 };
-use super::table_drag::update_table_state;
+use super::table_drag::{
+    build_col_drag_overlay, open_table_col_dnd, open_table_row_dnd, update_table_state,
+};
 use super::table_expand::{collect_all_expandable_keys, flatten_visible_rows};
 use super::table_header::{TableBodyEnv, render_table_header};
+use super::table_scroll::{TableScrollFrameArgs, build_table_scroll_frame, prepare_table_scroll_handles};
 use super::table_sticky::{
     TablePaginationConfig, TableSlotKind, TableSummaryFixed, TableSummaryRow,
     ResolvedColumnSlot, compute_sticky_offsets,
@@ -56,8 +60,13 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
             .collect();
         let col_sig = keys_hash(&leaf_keys);
 
+        let col_dnd_id = format!("{}/dnd-cols", t.key);
+        let col_dnd_dragging = t.draggable_columns && DndContext::is_active(cx, &col_dnd_id);
+        let row_dnd_id = format!("{}/dnd-rows", t.key);
+        let row_dnd_dragging = t.draggable_rows && DndContext::is_active(cx, &row_dnd_id);
+
         let mut ui_state = update_table_state(&store, &scope, &t.key, |st| {
-            if st.last_col_sig != col_sig && st.drag_col.is_none() {
+            if st.last_col_sig != col_sig && !col_dnd_dragging {
                 st.col_order = None;
                 st.last_col_sig = col_sig;
             }
@@ -259,7 +268,7 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
         // Uncontrolled row drag-sorting order
         let top_keys: Vec<String> = row_refs.iter().map(|r| (t.row_key)(r)).collect();
         let row_sig = keys_hash(&top_keys);
-        if ui_state.last_row_sig != row_sig && ui_state.drag_row.is_none() {
+        if ui_state.last_row_sig != row_sig && !row_dnd_dragging {
             ui_state.row_order = None;
             update_table_state(&store, &scope, &t.key, |st| {
                 st.row_order = None;
@@ -358,6 +367,24 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
             theme.color_fill_alter
         };
 
+        let (row_dnd, row_sortable) = open_table_row_dnd(
+            cx,
+            t.draggable_rows,
+            row_dnd_id,
+            &t.key,
+            &visible_row_keys,
+            t.virtual_row_height.unwrap_or(row_min_h),
+            t.on_row_reorder,
+        );
+        let (col_dnd, col_sortable) = open_table_col_dnd(
+            cx,
+            t.draggable_columns,
+            col_dnd_id,
+            &t.key,
+            &visible_col_keys,
+            t.on_col_reorder,
+        );
+
         let env = TableBodyEnv {
             key: t.key.clone(),
             store: store.clone(),
@@ -383,6 +410,10 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
             draggable_rows: t.draggable_rows,
             has_drag_handle_col,
             draggable_columns: t.draggable_columns,
+            row_dnd,
+            row_sortable,
+            col_dnd: col_dnd.clone(),
+            col_sortable,
             visible_row_keys: visible_row_keys.clone(),
             visible_col_keys,
             all_enabled_keys,
@@ -391,17 +422,25 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
             on_filter: t.on_filter,
             on_toggle_row: t.on_toggle_row,
             on_toggle_all: t.on_toggle_all,
-            on_row_reorder: t.on_row_reorder,
-            on_col_reorder: t.on_col_reorder,
             parts: t.parts.clone(),
         };
 
         let mut hdr_el = render_table_header(cx, &raw_columns, &slots, &env);
         if let Some(st_cfg) = t.sticky {
             hdr_el = hdr_el.sticky_top(st_cfg.offset_header);
-        } else if t.scroll_y.is_some() && t.virtual_height.is_none() {
-            hdr_el = hdr_el.sticky_top(0.0);
         }
+
+        let prepared_scroll = prepare_table_scroll_handles(
+            &t.key,
+            &store,
+            &scope,
+            theme,
+            effective_scroll_x.is_some(),
+            t.scroll_y,
+            t.virtual_height,
+            flat_entries.is_empty(),
+            t.show_scroll_bar,
+        );
 
         let empty_el = if flat_entries.is_empty() {
             let empty_inner = if let Some(slot_e) = &t.empty_slot {
@@ -434,11 +473,11 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
                 .map(|(i, e)| render_data_row(cx, e, i, &slots, &env))
                 .collect();
             render_virtual_body(
-                cx,
                 visible_row_keys,
                 rendered_rows,
                 vh,
                 t.scroll_to_row,
+                prepared_scroll.handles.as_ref(),
                 &env,
             )
         } else if body_has_row_spans(&flat_entries, &slots) {
@@ -473,74 +512,63 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
             .cloned()
             .collect();
 
-        let mut table_content = col().w_full().gap(0.0);
-        if t.show_header {
-            table_content = table_content.child(hdr_el);
-        }
-        if !top_summaries.is_empty() {
-            table_content = table_content.children(render_summary_rows(cx, &top_summaries, &slots, &env));
-        }
-        table_content = table_content.child(body_el);
-        if !bottom_summaries.is_empty() {
-            let mut sum_els = render_summary_rows(cx, &bottom_summaries, &slots, &env);
-            if let Some(st_cfg) = t.sticky {
-                sum_els = sum_els
-                    .into_iter()
-                    .map(|e| e.sticky_bottom(st_cfg.offset_scroll))
-                    .collect();
-            }
-            table_content = table_content.children(sum_els);
-        }
-        if let Some(sum_el) = t.summary {
-            table_content = table_content.child(env.parts.apply_part(
-                TablePart::Summary,
-                el().w_full()
-                    .px(pad_x)
-                    .py(pad_y)
-                    .fill(theme.color_fill_alter)
-                    .border_sides([1.0, 0.0, 0.0, 0.0], theme.color_border_secondary)
-                    .child(sum_el),
-                theme,
-            ));
-        }
-
-        let inner_frame = if let Some(min_x) = effective_scroll_x {
-            let total_w: f32 = slots.iter().map(|s| s.resolved_px).sum::<f32>().max(min_x);
-            let inner_box = table_content
-                .key(format!("{}/scroll-inner", t.key))
-                .w_full()
-                .min_w(total_w);
-            let mut scroller = el()
-                .key(format!("{}/scroll-x", t.key))
-                .w_full()
-                .scroll(ScrollSpec { stick_bottom: false });
-            if let Some(sy) = t.scroll_y
-                && t.virtual_height.is_none()
-            {
-                if t.auto_height {
-                    scroller = scroller.max_h(sy);
-                } else {
-                    scroller = scroller.h(sy);
-                }
-            }
-            scroller.child(inner_box)
-        } else if let Some(sy) = t.scroll_y
-            && t.virtual_height.is_none()
-        {
-            let mut sy_box = col()
-                .key(format!("{}/scroll-y", t.key))
-                .w_full()
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(table_content);
-            if t.auto_height {
-                sy_box = sy_box.max_h(sy);
-            } else {
-                sy_box = sy_box.h(sy);
-            }
-            sy_box
+        let top_sum_els = if !top_summaries.is_empty() {
+            render_summary_rows(cx, &top_summaries, &slots, &env)
         } else {
-            table_content
+            Vec::new()
         };
+        let bottom_sum_els = if !bottom_summaries.is_empty() {
+            render_summary_rows(cx, &bottom_summaries, &slots, &env)
+        } else {
+            Vec::new()
+        };
+        let total_col_w = effective_scroll_x
+            .map(|min_x| slots.iter().map(|s| s.resolved_px).sum::<f32>().max(min_x))
+            .unwrap_or(0.0);
+        let col_drag_overlay = if t.draggable_columns
+            && let Some(ref c_dnd) = col_dnd
+        {
+            build_col_drag_overlay(
+                &t.key,
+                |col_id| {
+                    slots
+                        .iter()
+                        .find_map(|s| match &s.kind {
+                            TableSlotKind::Data(c) if c.key == col_id => Some(c.title.clone()),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| col_id.to_owned())
+                },
+                c_dnd,
+                pad_x,
+                theme,
+            )
+        } else {
+            None
+        };
+
+        let inner_frame = build_table_scroll_frame(TableScrollFrameArgs {
+            key: &t.key,
+            theme,
+            show_header: t.show_header,
+            hdr_el,
+            col_drag_overlay,
+            top_summaries: top_sum_els,
+            body_el,
+            bottom_summaries: bottom_sum_els,
+            summary_el: t.summary,
+            effective_scroll_x,
+            total_col_w,
+            scroll_y: t.scroll_y,
+            auto_height: t.auto_height,
+            virtual_height: t.virtual_height,
+            is_empty: flat_entries.is_empty(),
+            sticky: t.sticky,
+            pad_x,
+            pad_y,
+            parts: &env.parts,
+            prepared: prepared_scroll,
+        });
 
         let mut table_card = col()
             .w_full()

@@ -2,24 +2,27 @@
 //! `customTabBar` / `render_tab_node`, zero-overshoot `slide_anim` ink bar, keyboard roving focus,
 //! and `PartModifiers<TabsPart>`.
 
-#[path = "tabs_parts.rs"]
-mod tabs_parts;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
-pub use tabs_parts::{TabsBarContext, TabsPart};
-
-use rune::{Anim, Color, Cursor, El, TextStyle, Tx, col, el, row, text};
+use antd_primitives::dnd::{
+    CollisionDetection, DndContext, DndHandle, DragModifier, SortableContext, SortableDragStyle,
+    SortingStrategy,
+};
+use antd_tokens::theme::AntTheme;
+use rune::{Anim, Color, Cursor, El, Key, KeyEvent, KeyHandler, StateAccess, TextStyle, Tx, col, el, row, text};
 use rune_headless::StrHandler;
 
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
 use crate::primitives::{IconSource, PartModifiers, Slot};
+use crate::store::WidgetStore;
 use crate::types::ComponentSize;
-
-use tabs_parts::{CustomTabBarFn, TabNodeRenderFn, make_tab_key_handler};
 
 /// Store-backed uncontrolled active tab key fallback when `Tabs` omits `on_change`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TabsActiveState(pub(crate) String);
+struct TabsActiveState(String);
 
 #[derive(Clone, Debug, Default)]
 struct TabsClosedUiState(Vec<String>);
@@ -107,6 +110,7 @@ pub struct Tabs {
     size: Option<ComponentSize>,
     centered: bool,
     hide_add: bool,
+    draggable_tabs: bool,
     tab_bar_gutter: Option<f32>,
     indicator_size: Option<f32>,
     indicator_align: TabIndicatorAlign,
@@ -121,6 +125,7 @@ pub struct Tabs {
     on_change: Option<StrHandler>,
     on_close: Option<StrHandler>,
     on_add: Option<rune::TxHandler>,
+    on_tab_reorder: Option<TabReorderCb>,
 }
 
 impl Tabs {
@@ -133,6 +138,7 @@ impl Tabs {
             size: None,
             centered: false,
             hide_add: false,
+            draggable_tabs: false,
             tab_bar_gutter: None,
             indicator_size: None,
             indicator_align: TabIndicatorAlign::Center,
@@ -147,6 +153,7 @@ impl Tabs {
             on_change: None,
             on_close: None,
             on_add: None,
+            on_tab_reorder: None,
         }
     }
 
@@ -276,6 +283,17 @@ impl Tabs {
         self
     }
 
+    /// Enables built-in drag-and-drop tab reordering powered by `antd_primitives::dnd`.
+    pub fn draggable_tabs(mut self, draggable: bool) -> Self { self.draggable_tabs = draggable; self }
+
+    /// Callback invoked with the updated tab key sequence after a drag-and-drop reorder.
+    pub fn on_tab_reorder<S: 'static>(mut self, f: impl Fn(&mut S, &[String], &mut Tx) + 'static) -> Self {
+        self.on_tab_reorder = Some(std::rc::Rc::new(move |s: rune::StateAccess<'_>, keys, tx| {
+            f(s.downcast::<S>(), keys, tx);
+        }));
+        self
+    }
+
     pub fn on_add<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
         self.on_add = Some(rune::TxHandler::new(f));
         self
@@ -396,10 +414,20 @@ impl Tabs {
             }
         }
 
-        let items: Vec<TabPane> = std::mem::take(&mut self.items)
+        let mut items: Vec<TabPane> = std::mem::take(&mut self.items)
             .into_iter()
             .filter(|p| close_controlled || !closed_keys.iter().any(|ck| ck == &p.key))
             .collect();
+        if self.draggable_tabs {
+            apply_tab_order_if_uncontrolled(&store, &scope, &self.key, self.on_tab_reorder.is_some(), &mut items);
+        }
+        let (tab_dnd, tab_sortable) = if self.draggable_tabs && items.len() > 1 {
+            let ids: Vec<String> = items.iter().map(|p| p.key.clone()).collect();
+            let (d, s) = open_tabs_dnd(cx, &self.key, vertical, ids, self.on_tab_reorder.is_some(), self.on_tab_reorder.clone());
+            (Some(d), Some(s))
+        } else {
+            (None, None)
+        };
         if !controlled && !items.is_empty() && !items.iter().any(|p| p.key == active_key) {
             if let Some(first_enabled) = items.iter().find(|p| !p.disabled).or_else(|| items.first()) {
                 active_key = first_enabled.key.clone();
@@ -616,11 +644,15 @@ impl Tabs {
                     scope.clone(),
                     self.on_change.clone(),
                 );
+                let dnd_guard = tab_dnd.clone();
                 tab = tab
                     .hover_group_pointer()
                     .cursor(Cursor::Pointer)
                     .focus_ring(2.0, 1.0, theme.primary.border)
                     .on_press(rune::TxHandler::from_erased(move |s, tx| {
+                        if dnd_guard.as_ref().is_some_and(DndHandle::is_dragging) {
+                            return;
+                        }
                         if !controlled {
                             store_p.set(&scope_p, &tabs_id, TabsActiveState(k.clone()));
                         }
@@ -633,6 +665,9 @@ impl Tabs {
                 tab = tab.disabled(true).cursor(Cursor::NotAllowed);
             }
 
+            if let Some(ref sc) = tab_sortable {
+                tab = attach_draggable_tab(tab, &pane.key, pane.disabled, sc, theme);
+            }
             tab = self.parts.apply_part(TabsPart::TabItem, tab, theme);
             if let Some(ref node_fn) = self.render_tab_node {
                 tab = node_fn(&pane.key, tab, cx);
@@ -698,6 +733,9 @@ impl Tabs {
             }
         }
 
+        if let Some(ref dnd) = tab_dnd {
+            tab_strip = dnd.attach_container(tab_strip);
+        }
         tab_strip = self.parts.apply_part(TabsPart::TabBar, tab_strip, theme);
         if let Some(ref render_bar) = self.custom_tab_bar {
             tab_strip = render_bar(&bar_ctx, tab_strip, cx);
@@ -744,4 +782,216 @@ impl Tabs {
         let root = self.parts.apply_part(TabsPart::Root, root, theme);
         self.parts.apply_root(root, theme)
     }
+}
+
+// ─── Merged from `tabs_parts.rs (TabsPart, TabsBarContext, DnD, keyboard)` ────────────────────────────────────────────────
+
+/// Sub-part identifiers for `Tabs` styling overrides via `PartModifiers<TabsPart>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TabsPart {
+    Root,
+    TabBar,
+    TabItem,
+    Indicator,
+    AddButton,
+    RemoveButton,
+    Content,
+    ExtraLeft,
+    ExtraRight,
+}
+
+/// Metadata passed into `Tabs::custom_tab_bar` (`renderTabBar` slot).
+#[derive(Clone, Debug)]
+pub struct TabsBarContext {
+    pub active_key: String,
+    pub position: TabPosition,
+    pub tabs_type: TabsType,
+    pub centered: bool,
+    pub panes: Vec<(String, String)>,
+}
+
+type TabChangeCb = Rc<dyn Fn(StateAccess<'_>, &str, &mut Tx)>;
+type TabReorderCb = Rc<dyn Fn(StateAccess<'_>, &[String], &mut Tx)>;
+type CustomTabBarFn = Rc<dyn Fn(&TabsBarContext, El, &UiCtx) -> El>;
+type TabNodeRenderFn = Rc<dyn Fn(&str, El, &UiCtx) -> El>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct TabsOrderUiState {
+    order: Vec<String>,
+    prop_sig: u64,
+}
+
+fn tab_keys_sig(keys: &[String]) -> u64 {
+    let mut sorted = keys.to_vec();
+    sorted.sort();
+    let mut h = DefaultHasher::new();
+    sorted.hash(&mut h);
+    h.finish()
+}
+
+fn apply_tab_order_if_uncontrolled(
+    store: &WidgetStore,
+    scope: &str,
+    tabs_key: &str,
+    controlled: bool,
+    items: &mut Vec<TabPane>,
+) {
+    let order_key = format!("{tabs_key}/order");
+    let raw_keys: Vec<String> = items.iter().map(|p| p.key.clone()).collect();
+    let sig = tab_keys_sig(&raw_keys);
+    if controlled {
+        store.remove::<TabsOrderUiState>(scope, &order_key);
+        return;
+    }
+    let saved = store.update(scope, &order_key, TabsOrderUiState::default, |st| {
+        if st.prop_sig != sig {
+            st.prop_sig = sig;
+            st.order.clear();
+        }
+    });
+    if saved.order.is_empty() {
+        return;
+    }
+    let mut ordered = Vec::with_capacity(items.len());
+    let mut remaining = std::mem::take(items);
+    for k in &saved.order {
+        if let Some(pos) = remaining.iter().position(|p| &p.key == k) {
+            ordered.push(remaining.remove(pos));
+        }
+    }
+    ordered.extend(remaining);
+    *items = ordered;
+}
+
+fn open_tabs_dnd(
+    cx: &UiCtx,
+    tabs_key: &str,
+    vertical: bool,
+    item_ids: Vec<String>,
+    controlled: bool,
+    on_reorder: Option<TabReorderCb>,
+) -> (DndHandle, SortableContext) {
+    let store = cx.store().clone();
+    let scope = cx.scope().to_owned();
+    let order_key = format!("{tabs_key}/order");
+    let ids_end = item_ids.clone();
+    let sig = tab_keys_sig(&item_ids);
+    let dnd = DndContext::new(format!("{tabs_key}/dnd"))
+        .activation_distance(8.0)
+        .collision_detection(if vertical {
+            CollisionDetection::ClosestCenterY
+        } else {
+            CollisionDetection::ClosestCenterX
+        })
+        .modifier(if vertical {
+            DragModifier::RestrictToVerticalAxis
+        } else {
+            DragModifier::RestrictToHorizontalAxis
+        })
+        .on_drag_end_erased(move |s, ev, tx| {
+            let Some(next) = ev.reordered_ids(&ids_end) else {
+                return;
+            };
+            if !controlled {
+                store.set(
+                    &scope,
+                    &order_key,
+                    TabsOrderUiState {
+                        order: next.clone(),
+                        prop_sig: sig,
+                    },
+                );
+            }
+            if let Some(cb) = &on_reorder {
+                cb(s, &next, tx);
+            }
+        })
+        .open(cx);
+    let sortable = dnd.sortable(item_ids).strategy(if vertical {
+        SortingStrategy::VerticalList
+    } else {
+        SortingStrategy::HorizontalList
+    });
+    (dnd, sortable)
+}
+
+fn attach_draggable_tab(
+    tab: El,
+    pane_key: &str,
+    disabled: bool,
+    sortable: &SortableContext,
+    theme: &AntTheme,
+) -> El {
+    sortable
+        .item(pane_key)
+        .disabled(disabled)
+        .drag_style(SortableDragStyle::TranslateOnly)
+        .cursor(Cursor::Grab, Cursor::Grabbing)
+        .attach_draggable_node(tab, theme)
+}
+
+fn make_tab_key_handler(
+    tabs_id: String,
+    pane_key: String,
+    enabled_keys: Vec<String>,
+    vertical: bool,
+    store: WidgetStore,
+    scope: String,
+    chg_h: Option<TabChangeCb>,
+) -> KeyHandler {
+    KeyHandler::from_erased(move |s, ev: &KeyEvent, tx| {
+        if enabled_keys.is_empty() {
+            return false;
+        }
+        let target: Option<&str> = match &ev.key {
+            Key::Left if !vertical => {
+                if let Some(pos) = enabled_keys.iter().position(|k| k == &pane_key) {
+                    let prev = (pos + enabled_keys.len() - 1) % enabled_keys.len();
+                    Some(enabled_keys[prev].as_str())
+                } else {
+                    enabled_keys.first().map(String::as_str)
+                }
+            }
+            Key::Right if !vertical => {
+                if let Some(pos) = enabled_keys.iter().position(|k| k == &pane_key) {
+                    let next = (pos + 1) % enabled_keys.len();
+                    Some(enabled_keys[next].as_str())
+                } else {
+                    enabled_keys.first().map(String::as_str)
+                }
+            }
+            Key::Up if vertical => {
+                if let Some(pos) = enabled_keys.iter().position(|k| k == &pane_key) {
+                    let prev = (pos + enabled_keys.len() - 1) % enabled_keys.len();
+                    Some(enabled_keys[prev].as_str())
+                } else {
+                    enabled_keys.first().map(String::as_str)
+                }
+            }
+            Key::Down if vertical => {
+                if let Some(pos) = enabled_keys.iter().position(|k| k == &pane_key) {
+                    let next = (pos + 1) % enabled_keys.len();
+                    Some(enabled_keys[next].as_str())
+                } else {
+                    enabled_keys.first().map(String::as_str)
+                }
+            }
+            Key::Home => enabled_keys.first().map(String::as_str),
+            Key::End => enabled_keys.last().map(String::as_str),
+            Key::Enter => Some(pane_key.as_str()),
+            Key::Text(c) if c == " " => Some(pane_key.as_str()),
+            _ => None,
+        };
+
+        let Some(next_key) = target else {
+            return false;
+        };
+        if let Some(ref cb) = chg_h {
+            cb(s, next_key, tx);
+        } else {
+            store.set(&scope, &tabs_id, TabsActiveState(next_key.to_owned()));
+        }
+        tx.focus(format!("{tabs_id}/tab-{next_key}"), true);
+        true
+    })
 }

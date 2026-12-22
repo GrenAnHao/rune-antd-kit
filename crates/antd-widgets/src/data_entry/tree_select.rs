@@ -715,10 +715,13 @@ impl<'a> TreeSelect<'a> {
         trigger = self.parts.apply_part(TreeSelectPart::Trigger, trigger, theme);
 
         if is_open {
-            cx.push_popup(rune_headless::scrim_handler(
+            crate::primitives::PopupDismiss::new(
                 format!("{}/scrim", self.key),
                 close_handler.clone(),
-            ));
+            )
+            .protect_popup(format!("{}/popup", self.key))
+            .protect_trigger(trigger_key.clone())
+            .push(cx);
             let popup = render_tree_select_popup(
                 cx,
                 TreeSelectPopupArgs {

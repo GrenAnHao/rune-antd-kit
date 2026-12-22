@@ -15,7 +15,7 @@ use super::picker_date_mod::{
     DateViewCb, DisabledDateFn, DisabledTime, DisabledTimeFn, ExtraFooterFn, PickerMode,
     PickerPanelMode, PickerStyles, ShowTimeConfig,
 };
-use super::picker_panel_extra_mod::{
+use super::picker_panel_mod::{
     FooterOpts, append_panel_footer, build_date_presets_rail, build_time_subpanel,
 };
 use super::picker_panel_mod::{CalendarPanelOpts, DualSide, PanelExtraOpts, build_calendar_panel};
@@ -324,11 +324,6 @@ pub(crate) fn push_date_popup(cfg: DatePopupCfg<'_>, cx: &UiCtx) {
     let store = cx.store();
     let scope = cx.scope();
 
-    cx.push_popup(rune_headless::scrim_handler(
-        format!("{}/scrim", cfg.key),
-        cfg.close_handler.clone(),
-    ));
-
     let cur_time = cfg.cur_time;
     let has_time = cfg.has_time;
     let need_conf = cfg.need_conf;
@@ -505,7 +500,7 @@ pub(crate) fn push_date_popup(cfg: DatePopupCfg<'_>, cx: &UiCtx) {
         let dt_row = row().key(format!("{}/datetime", cfg.key)).gap(0.0).child(panel).child(time_sub);
         append_panel_footer(
             cx,
-            rune::col().child(dt_row),
+            rune::col().key(format!("{}/datetime-col", cfg.key)).child(dt_row),
             cfg.key,
             FooterOpts {
                 show_today: false,
@@ -525,7 +520,7 @@ pub(crate) fn push_date_popup(cfg: DatePopupCfg<'_>, cx: &UiCtx) {
         panel
     };
 
-    let popup_body = if cfg.presets.is_empty() {
+    let mut popup_body = if cfg.presets.is_empty() {
         core
     } else {
         let ec_p = cfg.emit_commit;
@@ -544,6 +539,18 @@ pub(crate) fn push_date_popup(cfg: DatePopupCfg<'_>, cx: &UiCtx) {
         );
         row().key(format!("{}/popup", cfg.key)).gap(0.0).child(rail).child(core)
     };
+    let popup_key = if let Some(k) = popup_body.key_ref() {
+        k.to_owned()
+    } else {
+        let fallback = format!("{}/popup", cfg.key);
+        popup_body = popup_body.key(fallback.clone());
+        fallback
+    };
+
+    crate::primitives::PopupDismiss::new(format!("{}/scrim", cfg.key), cfg.close_handler.clone())
+        .protect_popup(popup_key)
+        .protect_trigger(cfg.trigger_key.clone())
+        .push(cx);
 
     let popup_el = finish_picker_popup_placed(
         cx,

@@ -4,6 +4,11 @@ pub use super::message::{
     MessageEntry, MessagePart, MessageStackConfig, MessageState, MessageStyle, NoticeKind,
 };
 pub use super::notification::{
-    NotificationEntry, NotificationPart, NotificationPlacement, NotificationSpec,
-    NotificationStackConfig, NotificationState,
+    DEFAULT_NOTIFICATION_DURATION_SECS, DesktopIcon, DesktopNotificationEvent,
+    DesktopNotificationEventKind, DesktopNotificationHost, DesktopNotificationItem,
+    DesktopOverlayConfig, DesktopOverlayEntry, DesktopOverlayState, DesktopThemeSnapshot,
+    NotificationAskSpec, NotificationBeforeCloseFn, NotificationContainer, NotificationEntry,
+    NotificationPart, NotificationPlacement, NotificationShowMode, NotificationSpec,
+    NotificationStackConfig, NotificationState, NotificationTarget, NotificationTransition,
+    NotificationVariant, format_local_timestamp, format_utc_offset_timestamp,
 };

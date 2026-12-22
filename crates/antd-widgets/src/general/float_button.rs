@@ -2,9 +2,10 @@
 //! rollback, `CircularArc` progress ring, `FloatGroupTrigger` (`Click` / `Hover`), animated
 //! expand/collapse motion, `BackTop` visibility height, and `FloatButtonPart` overrides.
 
-use rune::{Color, Cursor, Drag, El, Phase, Transition, Tx, col, el, row, text};
+use rune::{Anim, Color, Cursor, El, Transition, Tx, col, el, row, text};
 use rune_headless::Acts;
 
+use antd_primitives::dnd::{DndContext, PersistentDragOffset};
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
 use crate::primitives::{IconSource, PartModifiers};
@@ -23,13 +24,6 @@ pub enum FloatButtonPart {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct FloatGroupOpenState(bool);
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct FloatDragPos {
-    x: f32,
-    y: f32,
-    dragging: bool,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FloatButtonType {
@@ -203,13 +197,28 @@ impl FloatButton {
         };
 
         let drag_key = self.key.clone().unwrap_or_else(|| "float-button".to_owned());
-        let drag_pos = if self.draggable {
-            store
-                .get::<FloatDragPos>(scope, &drag_key)
-                .unwrap_or_default()
+        let offset_key = format!("{drag_key}/offset");
+        let (drag_handle, drag_offset) = if self.draggable && !self.disabled {
+            let saved = PersistentDragOffset::read(cx, &offset_key);
+            let st_d = store.clone();
+            let sc_d = scope.to_owned();
+            let ok_d = offset_key.clone();
+            let dnd = DndContext::new(format!("{drag_key}/dnd"))
+                .activation_distance(1.0)
+                .move_instant(true)
+                .on_drag_end_erased(move |_, ev, _| {
+                    PersistentDragOffset::commit(&st_d, &sc_d, &ok_d, ev.delta);
+                })
+                .open(cx);
+            let h = dnd
+                .draggable(drag_key.clone())
+                .cursor(Cursor::Grab, Cursor::Grabbing);
+            let combined = saved.combined_with(h.transform());
+            (Some(h), combined)
         } else {
-            FloatDragPos::default()
+            (None, [0.0, 0.0])
         };
+        let is_dragging = drag_handle.as_ref().is_some_and(|h| h.is_dragging());
 
         let mut btn = col()
             .role("button")
@@ -227,7 +236,7 @@ impl FloatButton {
             btn = btn
                 .hover_fill(hover_bg)
                 .cursor(if self.draggable {
-                    if drag_pos.dragging { Cursor::Grabbing } else { Cursor::Grab }
+                    if is_dragging { Cursor::Grabbing } else { Cursor::Grab }
                 } else {
                     Cursor::Pointer
                 })
@@ -374,41 +383,12 @@ impl FloatButton {
             }
         }
 
-        if self.draggable && !self.disabled {
-            let st_d = store.clone();
-            let sc_d = scope.to_owned();
-            let k_d = drag_key.clone();
-            let cur_x = drag_pos.x;
-            let cur_y = drag_pos.y;
+        if let Some(ref handle) = drag_handle {
+            out = handle.attach_node(out);
+            out = handle.attach_listeners(out);
             out = out
-                .offset(drag_pos.x, drag_pos.y)
-                .on_drag_handler(rune::DragHandler::from_erased(move |_, d: &mut Drag, tx: &mut Tx| {
-                    match d.phase {
-                        Phase::Down => {
-                            d.set_data_rect([cur_x, cur_y, 0.0, 0.0]);
-                            st_d.update(&sc_d, &k_d, FloatDragPos::default, |p| p.dragging = true);
-                        }
-                        Phase::Move => {
-                            let [sx, sy, _, _] = d.data_rect();
-                            tx.instant();
-                            st_d.update(&sc_d, &k_d, FloatDragPos::default, |p| {
-                                p.x = sx + d.dx;
-                                p.y = sy + d.dy;
-                            });
-                        }
-                        Phase::Up => {
-                            let [sx, sy, _, _] = d.data_rect();
-                            let cancelled = d.cancelled();
-                            st_d.update(&sc_d, &k_d, FloatDragPos::default, |p| {
-                                if cancelled {
-                                    p.x = sx;
-                                    p.y = sy;
-                                }
-                                p.dragging = false;
-                            });
-                        }
-                    }
-                }));
+                .offset(drag_offset[0], drag_offset[1])
+                .offset_motion(Anim::INSTANT);
         }
 
         if let (Some(r), Some(b)) = (self.right, self.bottom) {

@@ -199,7 +199,7 @@ impl CascaderPanel {
             }
         });
 
-        let cols = render_cascader_columns(
+        let (cols, _) = render_cascader_columns(
             cx,
             CascaderColumnsArgs {
                 widget_key: &self.key,

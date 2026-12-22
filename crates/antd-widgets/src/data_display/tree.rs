@@ -20,7 +20,7 @@ mod tree_row;
 #[path = "tree_model.rs"]
 mod tree_model;
 
-use tree_dnd::{TreeRenderEnv, resolve_tree_state, update_tree_state};
+use tree_dnd::{TreeRenderEnv, open_tree_dnd, resolve_tree_state, update_tree_state};
 use tree_row::{render_tree_row, render_virtual_tree};
 use tree_model::{
     FlatTreeRow, StrHandler, TreeAllowDropFn, TreeDragHandler, TreeDropHandler, TreeLoadDataFn,
@@ -439,6 +439,7 @@ impl Tree {
             show_icon: self.show_icon,
             block_node: self.block_node,
             draggable: self.draggable,
+            dnd: None,
             item_height,
             search_query: self.search_query.clone(),
             switcher_icon: self.switcher_icon,
@@ -475,6 +476,9 @@ impl Tree {
         let visible_order: Vec<String> = flat_rows.iter().map(|r| r.node.key.clone()).collect();
         env.effective_nodes = Rc::new(nodes.clone());
         env.visible_order = Rc::new(visible_order);
+        if env.draggable {
+            env.dnd = Some(open_tree_dnd(cx, &env));
+        }
 
         let body = if let Some(vh) = self.virtual_height {
             render_virtual_tree(
@@ -527,18 +531,23 @@ impl Tree {
                             TreeScrollAlign::Bottom => (rect[3] - item_height).max(0.0),
                         };
                         tx.scroll_key_to(format!("{tk_s}/node-{target_key}"), offset);
+                    } else {
+                        tx.live_only();
                     }
                 });
             }
             root_col
         };
 
-        let root_el = col()
+        let mut root_el = col()
             .key(self.key)
             .w_full()
             .gap(0.0)
             .role("tree")
             .child(body);
+        if let Some(ref dnd) = env.dnd {
+            root_el = dnd.attach_container(root_el);
+        }
         env.parts.apply_part(TreePart::Root, root_el, theme)
     }
 }

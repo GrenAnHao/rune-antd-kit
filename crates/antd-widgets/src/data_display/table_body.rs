@@ -3,10 +3,12 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Cursor, DragHandler, El, ScrollSpec, TxHandler, col, el, icon, row};
+use antd_primitives::dnd::{DndHandle, SortableDragStyle};
+use rune::{Color, Cursor, El, ScrollPos, ScrollSpec, TxHandler, col, el, icon, row};
 use rune::el::GrowthSpec;
 
 use crate::context::UiCtx;
+use crate::data_display::overlay_scrollbar::OverlayScrollBarHandles;
 use crate::data_display::table_column::{TableCellSpan, TablePart, TableSelectionType};
 use crate::data_display::tooltip::Tooltip;
 use crate::data_entry::{Checkbox, Radio};
@@ -14,7 +16,7 @@ use crate::icons;
 use crate::primitives::{MotionPrimitives, Slot};
 use crate::types::Placement;
 
-use super::table_drag::{make_row_drag_handler, update_table_state};
+use super::table_drag::{apply_col_drag_cell_chrome, update_table_state};
 use super::table_expand::{FlatRowEntry, TableExpandIconProps};
 use super::table_header::{TableBodyEnv, slot_sized_el};
 use super::table_sticky::{
@@ -46,17 +48,21 @@ pub(crate) fn render_data_row<T: 'static>(
         .and_then(|s| s.get_disabled.as_ref())
         .is_some_and(|f| f(entry.item));
 
+    let row_drag_active = env.draggable_rows && env.row_dnd.as_ref().is_some_and(DndHandle::is_dragging);
+
     let mut row_el = row()
         .key(format!("{}/row-{}", env.key, rk))
         .w_full()
         .min_h(env.row_min_h)
         .fill(row_bg)
-        .hover_fill(if is_sel {
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary);
+    if !row_drag_active {
+        row_el = row_el.hover_fill(if is_sel {
             theme.primary.bg_hover
         } else {
             env.row_hover_bg
-        })
-        .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary);
+        });
+    }
 
     let mut first_data_seen = false;
     let mut c_idx = 0usize;
@@ -91,29 +97,19 @@ pub(crate) fn render_data_row<T: 'static>(
         c_idx = end_idx;
     }
 
-    if env.draggable_rows {
-        let st_l = env.store.clone();
-        let sc_l = env.scope.clone();
-        let tk_l = env.key.clone();
-        let rk_l = rk.clone();
-        row_el = row_el.on_layout_any(move |rect, _| {
-            update_table_state(&st_l, &sc_l, &tk_l, |st| {
-                st.row_rects.insert(rk_l.clone(), rect);
-            });
-        });
-        if !env.has_drag_handle_col {
-            row_el = row_el.cursor(Cursor::Grab).on_drag_handler(make_row_drag_handler(
-                env.store.clone(),
-                env.scope.clone(),
-                env.key.clone(),
-                rk.clone(),
-                env.visible_row_keys.clone(),
-                env.on_row_reorder.clone(),
-            ));
-        }
-    }
-
     let styled_row = env.parts.apply_part(TablePart::Row, row_el, theme);
+    let styled_row = if env.draggable_rows
+        && let Some(ref sc) = env.row_sortable
+    {
+        let row_item = sc.item(&rk).drag_style(SortableDragStyle::Lift);
+        if env.has_drag_handle_col {
+            row_item.attach_node(styled_row, theme)
+        } else {
+            row_item.attach_draggable_node(styled_row, theme)
+        }
+    } else {
+        styled_row
+    };
 
     // Optional expandable detail row (`expandedRowRender`)
     let can_expand_detail = env.expandable.as_ref().is_some_and(|ex| {
@@ -188,7 +184,7 @@ fn render_cell_content<T: 'static>(
                 let btn = build_expand_button(cx, &rk, entry.depth, is_exp, true, env);
                 cell = cell.child(btn);
             }
-            cell = apply_sticky_cell_chrome(cell, slot, row_bg, theme);
+            cell = apply_sticky_cell_chrome(cell, slot, row_bg, theme, true, env.bordered);
             return env.parts.apply_part(TablePart::Cell, cell, theme);
         }
         TableSlotKind::Selection => {
@@ -244,34 +240,36 @@ fn render_cell_content<T: 'static>(
             };
 
             cell = cell.center().child(ctrl);
-            cell = apply_sticky_cell_chrome(cell, slot, row_bg, theme);
+            cell = apply_sticky_cell_chrome(cell, slot, row_bg, theme, true, env.bordered);
             let c_part = env.parts.apply_part(TablePart::SelectionCell, cell, theme);
             return env.parts.apply_part(TablePart::Cell, c_part, theme);
         }
         TableSlotKind::Data(col_def) => {
             if col_def.drag_handle {
-                let handle = el()
+                let mut handle = el()
                     .key(format!("{}/drag-handle-{}", env.key, rk))
                     .size(24.0, 24.0)
                     .center()
                     .radius(theme.border_radius_sm)
-                    .cursor(Cursor::Grab)
                     .hover_fill(theme.color_fill_tertiary)
-                    .child(icon(&icons::MENU, 14.0).color(theme.color_text_tertiary))
-                    .on_drag_handler(make_row_drag_handler(
-                        env.store.clone(),
-                        env.scope.clone(),
-                        env.key.clone(),
-                        rk.clone(),
-                        env.visible_row_keys.clone(),
-                        env.on_row_reorder.clone(),
-                    ));
+                    .child(icon(&icons::MENU, 14.0).color(theme.color_text_tertiary));
+                if env.draggable_rows
+                    && let Some(ref sc) = env.row_sortable
+                {
+                    handle = sc
+                        .item(&rk)
+                        .drag_style(SortableDragStyle::Lift)
+                        .attach_handle(handle);
+                }
                 cell = cell.center().child(handle);
-                cell = apply_sticky_cell_chrome(cell, slot, row_bg, theme);
+                cell = apply_sticky_cell_chrome(cell, slot, row_bg, theme, true, env.bordered);
                 return env.parts.apply_part(TablePart::Cell, cell, theme);
             }
 
             let mut content = (col_def.render)(entry.item, row_idx, cx);
+            if env.draggable_rows && !env.has_drag_handle_col {
+                content = content.selectable(false);
+            }
             if let Some(tip_fn) = &col_def.ellipsis_tooltip {
                 let tip_el = tip_fn(entry.item, row_idx, cx);
                 content = Tooltip::new(
@@ -324,7 +322,19 @@ fn render_cell_content<T: 'static>(
                 cell = cell.fill(cell_bg);
             }
             let _ = table_loc;
-            cell = apply_sticky_cell_chrome(cell, slot, cell_bg, theme);
+            cell = apply_sticky_cell_chrome(cell, slot, cell_bg, theme, true, env.bordered);
+            if env.draggable_columns {
+                cell = apply_col_drag_cell_chrome(
+                    cell,
+                    &env.key,
+                    &col_def.key,
+                    false,
+                    cell_bg,
+                    env.col_sortable.as_ref(),
+                    &env.visible_col_keys,
+                    theme,
+                );
+            }
             return env.parts.apply_part(TablePart::Cell, cell, theme);
         }
     }
@@ -567,11 +577,11 @@ pub(crate) fn render_spanned_body<T: 'static>(
 
 /// Renders virtualized rows via `El::virtual_rows_erased` with optional `scroll_to`.
 pub(crate) fn render_virtual_body<T: 'static>(
-    _cx: &UiCtx,
     row_keys: Vec<String>,
     row_els: Vec<El>,
     scroll_height: f32,
     scroll_to_req: Option<(String, u64)>,
+    sb_handles: Option<&Rc<OverlayScrollBarHandles>>,
     env: &TableBodyEnv<T>,
 ) -> El {
     let keys_rc = Rc::new(row_keys);
@@ -604,12 +614,12 @@ pub(crate) fn render_virtual_body<T: 'static>(
         .virtual_rows_version(ver)
         .virtual_overscan(0.5, 0.25);
 
+    let vp_key = format!("{}/virtual-body", env.key);
     let mut scroller = col()
-        .key(format!("{}/virtual-body", env.key))
+        .key(vp_key)
         .w_full()
         .h(scroll_height)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(vlist);
+        .scroll(ScrollSpec { stick_bottom: false });
 
     if let Some((target, seq)) = scroll_to_req
         && !target.is_empty()
@@ -617,20 +627,38 @@ pub(crate) fn render_virtual_body<T: 'static>(
         let st_s = env.store.clone();
         let sc_s = env.scope.clone();
         let tk_s = env.key.clone();
-        scroller = scroller.on_layout_any(move |_, tx| {
-            let jump = update_table_state(&st_s, &sc_s, &tk_s, |st| {
-                let req = Some((target.clone(), seq));
-                if st.last_scroll_req != req {
-                    st.last_scroll_req = req;
-                    true
+        let sentinel = el()
+            .key(format!("{}/scroll-req-{seq}", env.key))
+            .size(0.0, 0.0)
+            .on_layout_any(move |_, tx| {
+                let jump = update_table_state(&st_s, &sc_s, &tk_s, |st| {
+                    let req = Some((target.clone(), seq));
+                    if st.last_scroll_req != req {
+                        st.last_scroll_req = req;
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if jump {
+                    tx.scroll_key_to(format!("{tk_s}/row-{target}"), 0.0);
                 } else {
-                    false
+                    tx.live_only();
                 }
             });
-            if jump {
-                tx.scroll_key_to(format!("{tk_s}/row-{target}"), 0.0);
-            }
-        });
+        scroller = scroller.child(sentinel);
+    }
+    scroller = scroller.child(vlist);
+
+    if let Some(h) = sb_handles {
+        let hs = Rc::clone(h);
+        let hl = Rc::clone(h);
+        scroller = scroller
+            .chain_scroll_offset(move |pos: ScrollPos| hs.sync_v(pos))
+            .on_layout_any(move |r, tx| {
+                hl.set_body_rect(r);
+                tx.live_only();
+            });
     }
 
     scroller
@@ -671,7 +699,3 @@ pub(crate) fn render_summary_rows<T: 'static>(
     }
     out
 }
-
-/// Unused-import guard for `DragHandler`.
-#[allow(dead_code)]
-fn _touch_drag_handler(_: DragHandler) {}

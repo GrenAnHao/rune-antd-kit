@@ -1,6 +1,5 @@
 //! Data models, pure tree algorithms, part contracts, and `WidgetStore` state for [`Tree`](super::Tree).
 
-use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -561,7 +560,6 @@ pub(crate) struct TreeDragUiState {
     pub valid: bool,
     pub backup_nodes: Vec<TreeNode>,
     pub backup_expanded: Vec<String>,
-    pub backup_ordered: Vec<String>,
 }
 
 /// Per-instance persistent UI state held inside `WidgetStore`.
@@ -581,7 +579,6 @@ pub(crate) struct TreeUiState {
     pub last_scroll_req: Option<(String, u64)>,
     pub last_prop_sig: u64,
     pub has_prop_sig: bool,
-    pub node_rects: HashMap<String, [f32; 4]>,
     pub drag: Option<TreeDragUiState>,
 }
 

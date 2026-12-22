@@ -12,6 +12,7 @@ pub mod notices;
 pub mod notification;
 pub mod overlays;
 pub mod popconfirm;
+pub mod popconfirm_styles;
 pub mod progress;
 pub mod result;
 pub mod skeleton;
@@ -28,10 +29,17 @@ pub use message::{
 pub use modal::{Modal, ModalConfirmKind, ModalMaskStyle, ModalPart, modal_with_typed_dismiss};
 pub use modal_queue::{ModalConfirmInstance, ModalConfirmQueue};
 pub use notification::{
-    NotificationEntry, NotificationPart, NotificationPlacement, NotificationSpec,
-    NotificationStackConfig, NotificationState,
+    DEFAULT_NOTIFICATION_DURATION_SECS, DesktopIcon, DesktopNotificationEvent,
+    DesktopNotificationEventKind, DesktopNotificationHost, DesktopNotificationItem,
+    DesktopOverlayConfig, DesktopOverlayEntry, DesktopOverlayState, DesktopThemeSnapshot,
+    NotificationAskSpec, NotificationBeforeCloseFn, NotificationContainer, NotificationEntry,
+    NotificationPart, NotificationPlacement, NotificationShowMode, NotificationSpec,
+    NotificationStackConfig, NotificationState, NotificationTarget, NotificationTransition,
+    NotificationVariant, format_local_timestamp, format_utc_offset_timestamp,
 };
-pub use popconfirm::{Popconfirm, PopconfirmPart};
+pub use popconfirm::{
+    Popconfirm, PopconfirmButtonProps, PopconfirmPart, PopconfirmStyleInfo, PopconfirmStyles,
+};
 pub use progress::{
     Progress, ProgressGapPlacement, ProgressLineCap, ProgressPart, ProgressPercentAlign,
     ProgressPercentType, ProgressStatus, ProgressType,

@@ -1,16 +1,35 @@
 //! Ant Design `Tooltip` (native `.help()` hover + explicit/colorful/group-shared/multi-trigger
-//! dark spotlight popup via `cx.push_popup(...)`, `PopupTriggerController`, `MotionPrimitives`,
-//! and `WidgetStore`).
+//! dark spotlight popup via `cx.push_popup(...)`, `PopupArrow`, `PopupTriggerController`,
+//! `MotionPrimitives`, and `WidgetStore`).
 
-use rune::{Align, Color, Cursor, El, Side, Tx, col, el, row, text};
-
+use rune::Anim;
+use rune::Color;
+use rune::Cursor;
+use rune::Curve;
+use rune::Easing;
+use rune::El;
+use rune::Transition;
+use rune::Tx;
+use rune::el;
 use crate::context::UiCtx;
-use crate::primitives::{
-    MotionPrimitives, OpenChangeFn, PartModifiers, PopupFrame, PopupTriggerController,
-    PopupTriggerMode, Slot,
-};
-use crate::theme::{AntTheme, AntThemeExt};
-use crate::types::{Placement, relative_luminance};
+use crate::primitives::MotionPrimitives;
+use crate::primitives::OpenChangeFn;
+use crate::primitives::PartModifiers;
+use crate::primitives::PopupFrame;
+use crate::primitives::PopupTriggerController;
+use crate::primitives::PopupTriggerMode;
+use crate::primitives::Slot;
+use crate::theme::AntTheme;
+use crate::types::Placement;
+use std::collections::HashMap;
+use rune::Align;
+use rune::Side;
+use rune::Vec2;
+use rune::text;
+use crate::primitives::EASE_OUT_QUINT;
+use crate::primitives::PopupSurface;
+use crate::primitives::resolve_popup_arrow_cross_offset;
+use crate::types::relative_luminance;
 
 /// Semantic sub-parts of [`Tooltip`] customizable via [`PartModifiers<TooltipPart>`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -41,12 +60,6 @@ impl From<TooltipTrigger> for PopupTriggerMode {
             TooltipTrigger::ContextMenu => Self::ContextMenu,
         }
     }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct TooltipGroupState {
-    active_item: Option<String>,
-    hovered_items: Vec<String>,
 }
 
 /// Convenience factory sharing a smooth-glide group key across sibling [`Tooltip`] triggers
@@ -83,81 +96,6 @@ impl TooltipGroup {
             .group(self.group_key.clone())
             .mouse_enter_delay(self.mouse_enter_delay)
             .mouse_leave_delay(self.mouse_leave_delay)
-    }
-}
-
-/// Official Ant Design 8×8 rotated 45° popup arrow aligned to all 12 placements.
-pub(crate) fn placed_popup_arrow(
-    side: Side,
-    align: Align,
-    fill: Color,
-    border: Option<Color>,
-) -> El {
-    let diag = std::f32::consts::FRAC_PI_4;
-    if fill.a < 0.99 && border.is_none() {
-        let diamond = |l, t, r, b| el().pin(l, t, r, b).w(8.0).h(8.0).radius(1.5).fill(fill).rotate(diag);
-        return match side {
-            Side::Top | Side::Bottom => {
-                let (top_p, bot_p, d) = if side == Side::Top {
-                    (None, Some(-6.0), diamond(Some(3.0), Some(-4.0), None, None))
-                } else {
-                    (Some(-6.0), None, diamond(Some(3.0), None, None, Some(-4.0)))
-                };
-                let clip = el().w(14.0).h(6.0).clip_rounded(0.0).child(d);
-                let wrap = row().pin(Some(0.0), top_p, Some(0.0), bot_p).h(6.0);
-                match align {
-                    Align::Start => wrap.pl(10.0).child(clip),
-                    Align::End => wrap.justify_end().pr(10.0).child(clip),
-                    _ => wrap.justify_center().child(clip),
-                }
-            }
-            Side::Left | Side::Right => {
-                let (left_p, right_p, d) = if side == Side::Left {
-                    (None, Some(-6.0), diamond(Some(-4.0), Some(3.0), None, None))
-                } else {
-                    (Some(-6.0), None, diamond(None, Some(3.0), Some(-4.0), None))
-                };
-                let clip = el().w(6.0).h(14.0).clip_rounded(0.0).child(d);
-                let wrap = col().pin(left_p, Some(0.0), right_p, Some(0.0)).w(6.0);
-                match align {
-                    Align::Start => wrap.pt(8.0).child(clip),
-                    Align::End => wrap.justify_end().pb(8.0).child(clip),
-                    _ => wrap.justify_center().child(clip),
-                }
-            }
-        };
-    }
-
-    let mut diamond = el().w(8.0).h(8.0).radius(1.5).fill(fill).rotate(diag);
-    if let Some(bc) = border {
-        let sides = match side {
-            Side::Top => [0.0, 1.0, 1.0, 0.0],
-            Side::Bottom => [1.0, 0.0, 0.0, 1.0],
-            Side::Left => [1.0, 1.0, 0.0, 0.0],
-            Side::Right => [0.0, 0.0, 1.0, 1.0],
-        };
-        diamond = diamond.border_sides(sides, bc);
-    }
-
-    match side {
-        Side::Top | Side::Bottom => {
-            let (top_p, bot_p) = if side == Side::Top { (None, Some(-4.0)) } else { (Some(-4.0), None) };
-            let wrap = row().pin(Some(0.0), top_p, Some(0.0), bot_p).h(8.0).center_y();
-            match align {
-                Align::Start => wrap.pl(14.0).child(diamond),
-                Align::End => wrap.justify_end().pr(14.0).child(diamond),
-                _ => wrap.justify_center().child(diamond),
-            }
-        }
-        Side::Left | Side::Right => {
-            let (left_p, right_p) = if side == Side::Left { (None, Some(-4.0)) } else { (Some(-4.0), None) };
-            let wrap = col().pin(left_p, Some(0.0), right_p, Some(0.0)).w(8.0).items_center();
-            match align {
-                Align::Start => wrap.pt(10.0).child(diamond),
-                Align::End => wrap.justify_end().pb(10.0).child(diamond),
-                _ => wrap.justify_center().child(diamond),
-            }
-        }
     }
 }
 
@@ -244,7 +182,7 @@ impl Tooltip {
         self
     }
 
-    /// Controls visibility of the 8×8 rotated pointer arrow (`tooltip/demo/arrow.tsx`).
+    /// Controls visibility of the S-curve pointer arrow (`tooltip/demo/arrow.tsx`).
     pub fn arrow(mut self, show: bool) -> Self {
         self.arrow = show;
         self
@@ -363,7 +301,16 @@ impl Tooltip {
             Slot::Custom { .. } => true,
         });
 
-        let mut base_trigger = el().key(trigger_key.clone()).w_fit().h_fit().child(self.trigger);
+        let has_focus_press = !self.disabled
+            && self.triggers.contains(&TooltipTrigger::Focus)
+            && !self.click_toggle
+            && !self.triggers.contains(&TooltipTrigger::Click);
+        let trigger_child = if has_focus_press {
+            self.trigger.focus_on_press()
+        } else {
+            self.trigger
+        };
+        let mut base_trigger = el().key(trigger_key.clone()).w_fit().h_fit().child(trigger_child);
         base_trigger = self.parts.apply_part(TooltipPart::Trigger, base_trigger, theme);
 
         let Some(title_slot) = title_slot.filter(|_| !self.disabled) else {
@@ -410,8 +357,32 @@ impl Tooltip {
                 group_state.active_item.as_deref() == Some(self.key.as_str())
             });
 
+            let (st_gl, sc_gl, gk_gl, ik_gl) = (
+                store.clone(),
+                scope.to_owned(),
+                group_key.clone(),
+                self.key.clone(),
+            );
+            base_trigger = base_trigger.on_layout_any(move |rect, tx| {
+                if rect[2].is_finite() && rect[3].is_finite() && rect[2] > 0.5 && rect[3] > 0.5 {
+                    let mut active_moved = false;
+                    st_gl.update(&sc_gl, &gk_gl, TooltipGroupState::default, |gs| {
+                        let prev = gs.trigger_rects.insert(ik_gl.clone(), rect);
+                        if rect_changed(prev, rect)
+                            && gs.active_item.as_deref() == Some(ik_gl.as_str())
+                        {
+                            gs.last_active_rect = Some(rect);
+                            active_moved = true;
+                        }
+                    });
+                    if active_moved {
+                        return;
+                    }
+                }
+                tx.live_only();
+            });
+
             if self.open.is_none() {
-                // Warm handoff: entering a sibling while group is active uses 0ms delay.
                 let eff_enter = if group_has_active {
                     std::time::Duration::ZERO
                 } else {
@@ -429,16 +400,28 @@ impl Tooltip {
                         move |s, inside, tx| {
                             let mut became = None;
                             st.update(&sc, &gk, TooltipGroupState::default, |gs| {
+                                let had_active = gs.active_item.is_some();
                                 gs.hovered_items.retain(|k| k != &ik);
                                 if inside {
                                     gs.hovered_items.push(ik.clone());
                                     if gs.active_item.as_deref() != Some(ik.as_str()) {
+                                        gs.can_glide = had_active && gs.last_active_rect.is_some();
                                         gs.active_item = Some(ik.clone());
+                                        if let Some(&r) = gs.trigger_rects.get(&ik) {
+                                            gs.last_active_rect = Some(r);
+                                        }
                                         became = Some(true);
                                     }
                                 } else if gs.active_item.as_deref() == Some(ik.as_str()) {
                                     gs.active_item = gs.hovered_items.last().cloned();
-                                    if gs.active_item.is_none() {
+                                    if let Some(ref next_k) = gs.active_item {
+                                        gs.can_glide = gs.last_active_rect.is_some();
+                                        if let Some(&r) = gs.trigger_rects.get(next_k) {
+                                            gs.last_active_rect = Some(r);
+                                        }
+                                    } else {
+                                        gs.can_glide = false;
+                                        gs.last_active_rect = None;
                                         became = Some(false);
                                     }
                                 }
@@ -455,11 +438,62 @@ impl Tooltip {
             }
 
             if is_active {
-                let mut bubble = build_tooltip_bubble(
+                let target_rect = group_state
+                    .trigger_rects
+                    .get(&self.key)
+                    .copied()
+                    .or(group_state.last_active_rect);
+                let anchor_target = if let Some([tx, ty, tw, th]) = target_rect {
+                    let proxy_key = format!("{group_key}/anchor");
+                    let mut proxy = el()
+                        .key(proxy_key.clone())
+                        .absolute(tx, ty)
+                        .w(tw)
+                        .h(th)
+                        .fill(Color::TRANSPARENT)
+                        .inert()
+                        .a11y_hidden()
+                        .transition(if theme.motion {
+                            Transition::opacity()
+                        } else {
+                            Transition::none()
+                        })
+                        .transition_motion(
+                            Anim::INSTANT,
+                            if theme.motion {
+                                Curve::tween(TOOLTIP_EXIT_DURATION, Easing::EASE_IN).into()
+                            } else {
+                                Anim::INSTANT
+                            },
+                        );
+                    if theme.motion && group_state.can_glide {
+                        proxy = proxy
+                            .animated_changes()
+                            .frame_motion(MotionPrimitives::slide_anim(theme));
+                    } else {
+                        proxy = proxy.instant_changes().frame_motion(Anim::INSTANT);
+                    }
+                    cx.push_popup(proxy);
+                    proxy_key
+                } else {
+                    trigger_key.clone()
+                };
+
+                let tip_key = format!("{group_key}/tip");
+                let resolved_placement = self
+                    .auto_adjust_overflow
+                    .then(|| rune::memo::anchor_placement(&tip_key))
+                    .flatten();
+                let geom_k = geom_store_key(group_key);
+                let geom = store
+                    .get::<TooltipGeomState>(scope, &geom_k)
+                    .unwrap_or_default();
+                let bubble = build_tooltip_bubble(
                     group_key,
-                    &trigger_key,
+                    &anchor_target,
                     title_slot,
                     self.placement,
+                    resolved_placement,
                     self.color,
                     self.arrow,
                     self.arrow_point_at_center,
@@ -467,15 +501,12 @@ impl Tooltip {
                     self.max_width,
                     self.boundary_key.as_deref(),
                     true,
+                    target_rect,
+                    geom.bubble_rect,
                     None,
                     cx,
                     &self.parts,
                 );
-                if theme.motion {
-                    bubble = bubble
-                        .animated_changes()
-                        .frame_motion(MotionPrimitives::slide_anim(theme));
-                }
                 cx.push_popup(bubble);
             }
 
@@ -502,7 +533,6 @@ impl Tooltip {
         let has_click = modes.contains(&PopupTriggerMode::Click);
 
         if has_click && !controlled {
-            // Preserve `{key}/hit` key for click-toggle tests while letting hover pass below.
             let st = store.clone();
             let sc = scope.to_owned();
             let k = self.key.clone();
@@ -549,19 +579,41 @@ impl Tooltip {
                 .modes(attach_modes)
                 .mouse_enter_delay(enter_secs)
                 .mouse_leave_delay(leave_secs)
-                .disabled(self.disabled);
+                .disabled(self.disabled)
+                .focus_on_press(!has_click);
             if let Some(oc) = self.on_open_change.clone() {
                 attach_ctrl = attach_ctrl.on_open_change_erased(oc);
             }
             base_trigger = attach_ctrl.attach_trigger(cx, base_trigger, is_open, controlled);
         }
 
-        let trigger = PopupFrame::attach_trigger_width_observer(
-            base_trigger,
-            cx,
-            &trigger_key,
-            is_open,
+        let geom_k = geom_store_key(&self.key);
+        let geom = store
+            .get::<TooltipGeomState>(scope, &geom_k)
+            .unwrap_or_default();
+        let (st_tr, sc_tr, gk_tr, tk_tr) = (
+            store.clone(),
+            scope.to_owned(),
+            geom_k,
+            trigger_key.clone(),
         );
+        let _ = store.trigger_width(scope, &trigger_key);
+        let trigger = base_trigger.on_layout_any(move |rect, tx| {
+            let mut changed = false;
+            if rect[2].is_finite() && rect[3].is_finite() && rect[2] > 0.0 && rect[3] > 0.0 {
+                let _ = st_tr.set_trigger_width(&sc_tr, &tk_tr, rect[2]);
+                st_tr.update(&sc_tr, &gk_tr, TooltipGeomState::default, |g| {
+                    if rect_changed(g.trigger_rect, rect) {
+                        g.trigger_rect = Some(rect);
+                        changed = true;
+                    }
+                });
+            }
+            if !(is_open && changed) {
+                tx.live_only();
+            }
+        });
+        let _ = PopupFrame::measured_trigger_width(cx, &trigger_key);
 
         if is_open {
             let close_h = if let Some(ch) = self.on_close.clone() {
@@ -576,16 +628,31 @@ impl Tooltip {
                 && (has_click || modes.contains(&PopupTriggerMode::ContextMenu))
                 && let Some(ch) = close_h.clone()
             {
-                cx.push_popup(rune_headless::scrim_handler(format!("{}/scrim", self.key), ch));
+                crate::primitives::PopupDismiss::new(format!("{}/scrim", self.key), ch)
+                    .protect_popup(format!("{}/tip", self.key))
+                    .protect_trigger_opt(has_click.then(|| trigger_key.clone()))
+                    .push(cx);
             }
 
+            let can_hover_drive = modes.contains(&PopupTriggerMode::Hover)
+                && (!controlled || self.on_open_change.is_some());
             let uses_hover_bridge =
-                modes.contains(&PopupTriggerMode::Hover) && (trig_state.opened_by_hover || !has_click);
+                can_hover_drive && (trig_state.opened_by_hover || !has_click);
+            let anchor_key = if uses_hover_bridge {
+                format!("{}/bridge", self.key)
+            } else {
+                format!("{}/tip", self.key)
+            };
+            let resolved_placement = self
+                .auto_adjust_overflow
+                .then(|| rune::memo::anchor_placement(&anchor_key))
+                .flatten();
             let bubble = build_tooltip_bubble(
                 &self.key,
                 &trigger_key,
                 title_slot,
                 self.placement,
+                resolved_placement,
                 self.color,
                 self.arrow,
                 self.arrow_point_at_center,
@@ -593,6 +660,8 @@ impl Tooltip {
                 self.max_width,
                 self.boundary_key.as_deref(),
                 !uses_hover_bridge,
+                geom.trigger_rect,
+                geom.bubble_rect,
                 close_h,
                 cx,
                 &self.parts,
@@ -602,7 +671,7 @@ impl Tooltip {
                 let mut bridged = ctrl.wrap_popup_hover_bridge(
                     cx,
                     format!("{}/bridge", self.key),
-                    trigger_key.clone(),
+                    trigger_key,
                     side,
                     align,
                     10.0,
@@ -623,12 +692,83 @@ impl Tooltip {
     }
 }
 
+// ─── Merged from `tooltip_bubble.rs (bubble layout & single-SDF arrow)` ────────────────────────────────────────────────
+
+/// Fast enter duration (`0.10s`) matching Ant Design `zoom-big-fast` (`app_root.rs` `HelpLook`).
+const TOOLTIP_ENTER_DURATION: f32 = 0.10;
+
+/// Crisp exit duration (`0.08s`) preventing dual-bubble collision when switching adjacent triggers.
+const TOOLTIP_EXIT_DURATION: f32 = 0.08;
+
+#[derive(Clone, Debug, Default)]
+struct TooltipGroupState {
+    active_item: Option<String>,
+    hovered_items: Vec<String>,
+    trigger_rects: HashMap<String, [f32; 4]>,
+    last_active_rect: Option<[f32; 4]>,
+    can_glide: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct TooltipGeomState {
+    trigger_rect: Option<[f32; 4]>,
+    bubble_rect: Option<[f32; 4]>,
+}
+
+fn geom_store_key(key: &str) -> String {
+    format!("{key}::geom")
+}
+
+#[inline]
+fn rect_changed(prev: Option<[f32; 4]>, next: [f32; 4]) -> bool {
+    prev.is_none_or(|p| {
+        (p[0] - next[0]).abs() > 0.5
+            || (p[1] - next[1]).abs() > 0.5
+            || (p[2] - next[2]).abs() > 0.5
+            || (p[3] - next[3]).abs() > 0.5
+    })
+}
+
+pub(crate) fn side_align_to_placement(side: Side, align: Align) -> Placement {
+    match (side, align) {
+        (Side::Top, Align::Start) => Placement::TopLeft,
+        (Side::Top, Align::End) => Placement::TopRight,
+        (Side::Top, _) => Placement::Top,
+        (Side::Bottom, Align::Start) => Placement::BottomLeft,
+        (Side::Bottom, Align::End) => Placement::BottomRight,
+        (Side::Bottom, _) => Placement::Bottom,
+        (Side::Left, Align::Start) => Placement::LeftTop,
+        (Side::Left, Align::End) => Placement::LeftBottom,
+        (Side::Left, _) => Placement::Left,
+        (Side::Right, Align::Start) => Placement::RightTop,
+        (Side::Right, Align::End) => Placement::RightBottom,
+        (Side::Right, _) => Placement::Right,
+    }
+}
+
+fn apply_tooltip_transition(el: El, placement: Placement, theme: &AntTheme) -> El {
+    if !theme.motion {
+        return el
+            .transition(Transition::none())
+            .transition_motion(Anim::INSTANT, Anim::INSTANT);
+    }
+    let ([ax, ay], [ox, oy]) = MotionPrimitives::popup_origin_and_offset(placement);
+    let tr = Transition::scale_anchor(0.92, Vec2::new(ax, ay))
+        .combined(Transition::offset(ox, oy))
+        .combined(Transition::opacity());
+    el.origin(ax, ay).transition(tr).transition_motion(
+        Curve::tween(TOOLTIP_ENTER_DURATION, EASE_OUT_QUINT),
+        Curve::tween(TOOLTIP_EXIT_DURATION, Easing::EASE_IN),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_tooltip_bubble(
     key: &str,
-    trigger_key: &str,
+    anchor_target_key: &str,
     title: Slot,
     placement: Placement,
+    resolved_placement: Option<(Side, Align)>,
     color: Option<Color>,
     arrow: bool,
     arrow_point_at_center: bool,
@@ -636,30 +776,60 @@ fn build_tooltip_bubble(
     max_width: f32,
     boundary_key: Option<&str>,
     use_anchor: bool,
+    trigger_rect: Option<[f32; 4]>,
+    bubble_rect: Option<[f32; 4]>,
     close_h: Option<rune::TxHandler>,
     cx: &UiCtx,
     parts: &PartModifiers<TooltipPart>,
 ) -> El {
     let theme = cx.theme();
     let (side, align) = placement.to_side_align();
+    let (resolved_side, resolved_align) = resolved_placement.unwrap_or((side, align));
+    let effective_placement = side_align_to_placement(resolved_side, resolved_align);
     let bg = color.unwrap_or(theme.color_bg_spotlight);
     let fg = if let Some(c) = color {
         if relative_luminance(c) > 0.62 {
-            theme.color_text
+            Color::BLACK.alpha(0.88)
         } else {
             theme.color_text_light_solid
         }
     } else {
         theme.color_text_light_solid
     };
-    let radius = match side {
+    let radius = match resolved_side {
         Side::Left | Side::Right => theme.border_radius.min(6.0),
         _ => theme.border_radius,
     };
 
+    let arrow_align = if arrow_point_at_center {
+        Align::Center
+    } else {
+        resolved_align
+    };
+    let cross_offset = resolve_popup_arrow_cross_offset(
+        resolved_side,
+        resolved_align,
+        arrow_point_at_center,
+        trigger_rect,
+        bubble_rect,
+    );
+    let surface = PopupSurface::new(resolved_side, bg)
+        .align(arrow_align)
+        .arrow(arrow)
+        .radius(radius)
+        .cross_offset_opt(cross_offset)
+        .shadow_alpha(if theme.dark { 0.30 } else { 0.16 })
+        .shadow_dy(3.5);
+
+    let (st_b, sc_b, gk_b) = (
+        cx.store().clone(),
+        cx.scope().to_owned(),
+        geom_store_key(key),
+    );
     let mut bubble = el()
         .key(format!("{key}/tip"))
         .role("tooltip")
+        .hit()
         .w_fit()
         .min_w(32.0)
         .max_w(max_width)
@@ -669,24 +839,38 @@ fn build_tooltip_bubble(
         .py(6.0)
         .center_y()
         .radius(radius)
-        .fill(bg)
-        .focus_return(trigger_key.to_owned());
+        .focus_return(anchor_target_key.to_owned())
+        .on_layout_any(move |rect, tx| {
+            let mut changed = false;
+            if rect[2].is_finite() && rect[3].is_finite() && rect[2] > 0.0 && rect[3] > 0.0 {
+                st_b.update(&sc_b, &gk_b, TooltipGeomState::default, |g| {
+                    if rect_changed(g.bubble_rect, rect) {
+                        g.bubble_rect = Some(rect);
+                        changed = true;
+                    }
+                });
+            }
+            if !changed {
+                tx.live_only();
+            }
+        });
+
     if use_anchor {
         bubble = if auto_adjust_overflow {
-            bubble.anchored_fit(trigger_key.to_owned(), side, align, 10.0)
+            bubble.anchored_fit(anchor_target_key.to_owned(), side, align, 10.0)
         } else {
-            bubble.anchored(trigger_key.to_owned(), side, align, 10.0)
+            bubble.anchored(anchor_target_key.to_owned(), side, align, 10.0)
         };
         if let Some(bk) = boundary_key {
             bubble = bubble.anchored_in(bk.to_owned());
         }
     }
-    if arrow {
-        let arrow_align = if arrow_point_at_center { Align::Center } else { align };
-        let arrow_el = placed_popup_arrow(side, arrow_align, bg, None);
-        bubble = bubble.child(parts.apply_part(TooltipPart::Arrow, arrow_el, theme));
-    }
-    let content_el = match title {
+
+    // 1. Unified single-SDF surface (rounded box + S-curve arrow + contour shadow in one pass).
+    bubble = bubble.child(surface.build_canvas().key(format!("{key}/surface")));
+
+    // 2. Stable keyed content node.
+    let content_raw = match title {
         Slot::Text(s) => text(s)
             .font(theme.font_base())
             .color(fg)
@@ -694,12 +878,20 @@ fn build_tooltip_bubble(
             .min_w(0.0)
             .wrap(),
         Slot::Custom { render, .. } => render(cx),
-    };
-    bubble = bubble.child(parts.apply_part(TooltipPart::Content, content_el, theme));
+    }
+    .key(format!("{key}/content"))
+    .frame_motion(Anim::INSTANT);
+    bubble = bubble.child(parts.apply_part(TooltipPart::Content, content_raw, theme));
+
+    // 3. Zero-pixel transparent probe strictly for `PartModifiers<TooltipPart::Arrow>` consumers.
+    if arrow {
+        let probe = surface.build_arrow_probe().key(format!("{key}/arrow"));
+        bubble = bubble.child(parts.apply_part(TooltipPart::Arrow, probe, theme));
+    }
+
     if let Some(ch) = close_h {
         bubble = bubble.on_escape_handler(ch);
     }
-    bubble = MotionPrimitives::popup_transition(bubble, placement, theme);
-    let bubble = theme.apply_shadow(bubble, &theme.box_shadow_secondary);
+    bubble = apply_tooltip_transition(bubble, effective_placement, theme);
     parts.apply_part(TooltipPart::Popup, bubble, theme)
 }

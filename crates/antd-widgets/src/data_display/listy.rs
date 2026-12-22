@@ -1,98 +1,155 @@
-//! Ant Design `Listy<S>` (v6.6+ virtualized list with `row_hoverable`, horizontal `scroll_width`,
-//! `group` headers + `sticky`, drag-sorting with Escape rollback, `on_load_more` infinite scroll,
-//! and `PartModifiers<ListyPart>`) (`Data Display`).
+//! Ant Design v6 `Listy` (`Data Display`) — 1:1 parity with `@rc-component/listy` &
+//! `.ref/ant-design/components/listy`: default non-virtual variable-height mode (`virtual_scroll = false`),
+//! opt-in O(1) GPU virtualization (`virtual_rows_erased`), native sticky-push group headers
+//! (`virtual_sticky_headers` / `sticky_top`), non-adjacent grouping, bidirectional `scroll_width`,
+//! imperative & declarative `scrollTo`, `on_scroll` / `on_scroll_near_bottom` / `on_scroll_end`,
+//! drag-sorting with Escape rollback, `Listy` component tokens, and `PartModifiers<ListyPart>`.
+
+#[path = "listy_parts.rs"]
+pub mod listy_parts;
+#[path = "listy_render.rs"]
+mod listy_render;
+use super::overlay_scrollbar::{self, OverlayScrollBarStyle, ScrollBarConfig};
+pub use super::overlay_scrollbar::ScrollBarVisibility;
+
+pub use listy_parts::{
+    ListyGroupSpec, ListyPart, ListyReorderHandler, ListyScrollAlign, ListyScrollHandler,
+    ListyScrollTo, array_move,
+};
 
 use std::borrow::Cow;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use rune::{El, GrowthSpec, ScrollPos, ScrollSpec, StateAccess, Tx, col, el, row, text};
+use rune::{El, ScrollPos, ScrollSpec, StateAccess, Tx, col, el};
 
-use crate::data_display::collapse_desc::Empty;
-use super::list_sortable::{
-    ListDragState, ListOrderState, ListReorderHandler, ListScrollState, ListyGroupSpec, ListyPart,
-    array_move, attach_drag_sort_gesture, build_drag_handle, render_drop_bar,
-};
+use listy_parts::{ListyOrderState, ListyScrollState, attach_viewport_scroll_to};
+use listy_render::{ItemRenderFn, ListyRenderCfg, RowKeyFn, build_listy_rows};
+
 use crate::context::UiCtx;
+use crate::data_display::collapse_desc::Empty;
 use crate::primitives::PartModifiers;
 use crate::theme::AntTheme;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct ListyStickyState {
-    key: String,
-    title: String,
-}
+type ScrollEndAttacher = Box<dyn FnOnce(El) -> El>;
 
-type ListyLoadMoreAttacher = Box<dyn FnOnce(El) -> El>;
-
-/// Ant Design v6 high-performance virtualized list (`Listy`) backed by `El::virtual_rows`.
-pub struct Listy<S: 'static> {
+/// Ant Design v6 `Listy` high-performance list with non-virtual default mode, opt-in
+/// virtualization (`virtual_scroll`), sticky group headers, horizontal `scroll_width`,
+/// imperative `scrollTo`, drag-sorting, infinite scroll, and `PartModifiers<ListyPart>`.
+pub struct Listy {
     key: String,
     count: usize,
-    row_height: f32,
-    viewport_height: f32,
+    virtual_scroll: bool,
+    height: Option<f32>,
+    item_height: Option<f32>,
     scroll_width: Option<f32>,
+    item_padding: Option<(f32, f32)>,
     bordered: bool,
     split: bool,
     row_hoverable: bool,
+    show_scroll_bar: ScrollBarVisibility,
     sticky: bool,
     draggable: bool,
     drag_handle: bool,
+    user_version: Option<u64>,
     header: Option<El>,
     footer: Option<El>,
-    group: Option<ListyGroupSpec<S>>,
-    on_reorder: Option<ListReorderHandler>,
-    on_load_more: Option<ListyLoadMoreAttacher>,
-    row_key: Box<dyn for<'a> Fn(&'a S, usize) -> Cow<'a, str>>,
-    render_row: Box<dyn Fn(&S, usize) -> El>,
+    empty_text: Option<String>,
+    group: Option<ListyGroupSpec>,
+    on_reorder: Option<ListyReorderHandler>,
+    on_scroll: Option<ListyScrollHandler>,
+    on_scroll_end: Option<ScrollEndAttacher>,
+    on_scroll_near_bottom: Option<ScrollEndAttacher>,
+    scroll_to: Option<(ListyScrollTo, u64)>,
+    row_key: RowKeyFn,
+    item_render: ItemRenderFn,
     parts: PartModifiers<ListyPart>,
 }
 
-impl<S: 'static> Listy<S> {
+impl Listy {
+    /// Creates a `Listy` backed by index callbacks `(row_key, item_render)`.
+    ///
+    /// Mirrors official Ant Design `Listy`: `virtual_scroll` defaults to `false` and `height`
+    /// defaults to `None` (auto-height without internal scroll container).
     pub fn new(
         key: impl Into<String>,
         count: usize,
-        row_height: f32,
-        viewport_height: f32,
-        row_key: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,
-        render_row: impl Fn(&S, usize) -> El + 'static,
+        row_key: impl Fn(usize) -> Cow<'static, str> + 'static,
+        item_render: impl Fn(usize, &UiCtx) -> El + 'static,
     ) -> Self {
         Self {
             key: key.into(),
             count,
-            row_height: row_height.max(16.0),
-            viewport_height: viewport_height.max(40.0),
+            virtual_scroll: false,
+            height: None,
+            item_height: None,
             scroll_width: None,
+            item_padding: None,
             bordered: false,
             split: true,
             row_hoverable: true,
+            show_scroll_bar: ScrollBarVisibility::Optional,
             sticky: false,
             draggable: false,
             drag_handle: false,
+            user_version: None,
             header: None,
             footer: None,
+            empty_text: None,
             group: None,
             on_reorder: None,
-            on_load_more: None,
-            row_key: Box::new(row_key),
-            render_row: Box::new(render_row),
+            on_scroll: None,
+            on_scroll_end: None,
+            on_scroll_near_bottom: None,
+            scroll_to: None,
+            row_key: Rc::new(row_key),
+            item_render: Rc::new(item_render),
             parts: PartModifiers::new(),
         }
     }
 
-    pub fn bordered(mut self, bordered: bool) -> Self {
-        self.bordered = bordered;
+    /// Creates a `Listy` directly from a shared slice `Rc<[T]>`.
+    pub fn from_items<T: 'static>(
+        key: impl Into<String>,
+        items: Rc<[T]>,
+        row_key: impl Fn(&T, usize) -> Cow<'static, str> + 'static,
+        item_render: impl Fn(&T, usize, &UiCtx) -> El + 'static,
+    ) -> Self {
+        let len = items.len();
+        let items_k = Rc::clone(&items);
+        let items_r = items;
+        Self::new(
+            key,
+            len,
+            move |idx| {
+                items_k
+                    .get(idx)
+                    .map_or_else(|| Cow::Owned(format!("item-{idx}")), |it| row_key(it, idx))
+            },
+            move |idx, cx| {
+                items_r
+                    .get(idx)
+                    .map_or_else(el, |it| item_render(it, idx, cx))
+            },
+        )
+    }
+
+    /// Enables virtualized row rendering when `height` is also configured (official default `false`).
+    pub fn virtual_scroll(mut self, enabled: bool) -> Self {
+        self.virtual_scroll = enabled;
         self
     }
 
-    /// Toggles 1px `colorSplit` bottom dividers between virtualized items (default `true`).
-    pub fn split(mut self, split: bool) -> Self {
-        self.split = split;
+    /// Sets the scroll container height (`height` prop; when `None`, renders full content without scrolling).
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height.max(40.0));
         self
     }
 
-    /// Enables row hover highlight (`colorFillTertiary`, official v6.7.0 `rowHoverable`, default `true`).
-    pub fn row_hoverable(mut self, hoverable: bool) -> Self {
-        self.row_hoverable = hoverable;
+    /// Overrides the estimated height per item used by virtual windowing (default derived from theme tokens: `47.0`).
+    pub fn item_height(mut self, height: f32) -> Self {
+        self.item_height = Some(height.max(16.0));
         self
     }
 
@@ -102,19 +159,61 @@ impl<S: 'static> Listy<S> {
         self
     }
 
-    /// Groups items by `key_fn` and renders divider headers using `title_fn`.
+    /// Overrides default `.ant-listy-item` padding `(block, inline)` (default `12.0, 16.0`).
+    pub fn item_padding(mut self, block: f32, inline: f32) -> Self {
+        self.item_padding = Some((block.max(0.0), inline.max(0.0)));
+        self
+    }
+
+    /// Toggles outer container border (default `false`).
+    pub fn bordered(mut self, bordered: bool) -> Self {
+        self.bordered = bordered;
+        self
+    }
+
+    /// Toggles 1px `colorSplit` bottom dividers between items (default `true`).
+    pub fn split(mut self, split: bool) -> Self {
+        self.split = split;
+        self
+    }
+
+    /// Enables row hover highlight (`colorFillTertiary` / `controlItemBgHover`, default `true`).
+    pub fn row_hoverable(mut self, hoverable: bool) -> Self {
+        self.row_hoverable = hoverable;
+        self
+    }
+
+    /// Configures custom overlay vertical/horizontal scrollbar visibility (`Optional` default
+    /// mirrors Ant Design `Listy` / `@rc-component/virtual-list`; accepts `bool` or
+    /// [`ScrollBarVisibility`]).
+    pub fn show_scroll_bar(mut self, show: impl Into<ScrollBarVisibility>) -> Self {
+        self.show_scroll_bar = show.into();
+        self
+    }
+
+    /// Sticks the active group header at the top of the scroll viewport (`listy/demo/group.tsx`).
+    pub fn sticky(mut self, sticky: bool) -> Self {
+        self.sticky = sticky;
+        self
+    }
+
+    /// Groups items by `key_fn` and renders headers via `title_fn(group_key, item_indices, cx)`.
     pub fn group(
         mut self,
-        key_fn: impl Fn(&S, usize) -> String + 'static,
-        title_fn: impl Fn(&str) -> String + 'static,
+        key_fn: impl Fn(usize) -> String + 'static,
+        title_fn: impl Fn(&str, &[usize], &UiCtx) -> El + 'static,
     ) -> Self {
         self.group = Some(ListyGroupSpec::new(key_fn, title_fn));
         self
     }
 
-    /// Sticks the active group header at the top of the viewport while scrolling (`listy/demo/group.tsx`).
-    pub fn sticky(mut self, sticky: bool) -> Self {
-        self.sticky = sticky;
+    /// Groups items by `key_fn` with default text header formatting via `title_text_fn(group_key)`.
+    pub fn group_text(
+        mut self,
+        key_fn: impl Fn(usize) -> String + 'static,
+        title_text_fn: impl Fn(&str) -> String + 'static,
+    ) -> Self {
+        self.group = Some(ListyGroupSpec::text(key_fn, title_text_fn));
         self
     }
 
@@ -133,16 +232,34 @@ impl<S: 'static> Listy<S> {
         self
     }
 
-    pub fn on_reorder(mut self, f: impl Fn(&mut S, usize, usize, &mut Tx) + 'static) -> Self {
+    /// Callback invoked on drag-sort commit `(state, from_idx, to_idx, tx)`.
+    pub fn on_reorder<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, usize, usize, &mut Tx) + 'static,
+    ) -> Self {
         self.on_reorder = Some(Rc::new(move |s: StateAccess<'_>, from, to, tx| {
             f(s.downcast::<S>(), from, to, tx);
         }));
         self
     }
 
-    /// Fires once each time scrolling reaches the bottom of the viewport (`listy/demo/infinite.tsx`).
-    pub fn on_scroll_end(mut self, f: impl Fn(&mut S) + 'static) -> Self {
-        self.on_load_more = Some(Box::new(move |el_in: El| {
+    /// Invalidates cached virtual rows whenever `version` changes (e.g., controlled row edits).
+    pub fn version(mut self, version: impl Hash) -> Self {
+        let mut h = DefaultHasher::new();
+        version.hash(&mut h);
+        self.user_version = Some(h.finish());
+        self
+    }
+
+    /// Attaches a scroll offset observer (`Listy.onScroll`).
+    pub fn on_scroll(mut self, f: impl Fn(ScrollPos) + 'static) -> Self {
+        self.on_scroll = Some(Rc::new(f));
+        self
+    }
+
+    /// Fires once each time scrolling reaches the bottom of the viewport.
+    pub fn on_scroll_end<S: 'static>(mut self, f: impl Fn(&mut S) + 'static) -> Self {
+        self.on_scroll_end = Some(Box::new(move |el_in: El| {
             el_in.on_at_bottom_if::<S>(move |s, at| {
                 if at {
                     f(s);
@@ -155,26 +272,108 @@ impl<S: 'static> Listy<S> {
         self
     }
 
+    /// Fires when remaining scroll tail gap drops to `<= margin` points (`listy/demo/infinite.tsx`).
+    pub fn on_scroll_near_bottom<S: 'static>(
+        mut self,
+        margin: f32,
+        f: impl Fn(&mut S) + 'static,
+    ) -> Self {
+        let m = margin.max(0.0);
+        self.on_scroll_near_bottom = Some(Box::new(move |el_in: El| {
+            el_in.on_scroll_tail_gap_if::<S>(m, move |s, far| {
+                if !far {
+                    f(s);
+                    true
+                } else {
+                    false
+                }
+            })
+        }));
+        self
+    }
+
+    /// Declaratively executes `target` once per monotonically increasing `seq` (`ListyRef.scrollTo`).
+    pub fn scroll_to(mut self, target: ListyScrollTo, seq: u64) -> Self {
+        self.scroll_to = Some((target, seq));
+        self
+    }
+
+    /// Imperatively scrolls `list_key` to vertical pixel offset `y` inside an event handler.
+    pub fn scroll_to_offset_tx(tx: &mut Tx, list_key: &str, y: f32) {
+        tx.scroll_to_y(list_key, y.max(0.0));
+    }
+
+    /// Imperatively scrolls `list_key` to item `item_key` inside an event handler.
+    ///
+    /// Note: pass the viewport element key when `Listy` uses a `header`/`footer` shell, or use
+    /// declarative `.scroll_to(...)` for exact `Bottom` offset alignment and shell viewports.
+    pub fn scroll_to_item_tx(
+        tx: &mut Tx,
+        list_key: &str,
+        item_key: &str,
+        align: ListyScrollAlign,
+        offset: f32,
+    ) {
+        let el_key = format!("{list_key}/item-{item_key}");
+        match align {
+            ListyScrollAlign::Top => tx.scroll_key_to(el_key, offset),
+            ListyScrollAlign::Auto | ListyScrollAlign::Bottom => {
+                tx.scroll_into_view_in(list_key, el_key);
+            }
+        }
+    }
+
+    /// Imperatively scrolls `list_key` to group header `group_key` inside an event handler.
+    ///
+    /// Note: pass the viewport element key when `Listy` uses a `header`/`footer` shell, or use
+    /// declarative `.scroll_to(...)` for exact `Bottom` offset alignment and shell viewports.
+    pub fn scroll_to_group_tx(
+        tx: &mut Tx,
+        list_key: &str,
+        group_key: &str,
+        align: ListyScrollAlign,
+        offset: f32,
+    ) {
+        let el_key = format!("{list_key}/grp-{group_key}");
+        match align {
+            ListyScrollAlign::Top => tx.scroll_key_to(el_key, offset),
+            ListyScrollAlign::Auto | ListyScrollAlign::Bottom => {
+                tx.scroll_into_view_in(list_key, el_key);
+            }
+        }
+    }
+
+    /// Optional header banner above the list viewport.
     pub fn header(mut self, hdr: El) -> Self {
         self.header = Some(hdr);
         self
     }
 
+    /// Optional footer banner below the list viewport.
     pub fn footer(mut self, ftr: El) -> Self {
         self.footer = Some(ftr);
         self
     }
 
+    /// Overrides the empty-state description shown when `count == 0`.
+    pub fn empty_text(mut self, text: impl Into<String>) -> Self {
+        self.empty_text = Some(text.into());
+        self
+    }
+
+    /// Merges semantic sub-part modifiers (`ListyPart`).
     pub fn parts(mut self, parts: PartModifiers<ListyPart>) -> Self {
         self.parts.extend_from(parts);
         self
     }
 
+    /// Modifies a specific [`ListyPart`] element.
     pub fn map_part(mut self, part: ListyPart, f: impl Fn(El, &AntTheme) -> El + 'static) -> Self {
         self.parts.push_part(part, f);
         self
     }
 
+    /// Modifies the root element of [`Listy`].
     pub fn map_root(mut self, f: impl Fn(El, &AntTheme) -> El + 'static) -> Self {
         self.parts.push_root(f);
         self
@@ -184,297 +383,248 @@ impl<S: 'static> Listy<S> {
         let theme = cx.theme();
         let store = cx.store();
         let scope = cx.scope();
-        let hover_bg = theme.color_fill_tertiary;
-        let row_hoverable = self.row_hoverable;
+
+        let (pad_y, pad_x) = self.item_padding.unwrap_or((
+            theme.components.listy_item_padding_block,
+            theme.components.listy_item_padding_inline,
+        ));
+        let group_pad_y = theme.padding_xs;
+        let group_hdr_h = theme.line_height_base + group_pad_y * 2.0;
+        let default_item_h =
+            theme.line_height_base + pad_y * 2.0 + if self.split { 1.0 } else { 0.0 };
+        let item_h = self.item_height.unwrap_or(default_item_h);
 
         let order_key = format!("{}/order", self.key);
-        let drag_key = format!("{}/drag", self.key);
-        let sticky_key = format!("{}/sticky", self.key);
         let scroll_key = format!("{}/scroll", self.key);
+        let scroll_req_key = format!("{}/scroll-req", self.key);
+        let has_shell = self.header.is_some() || self.footer.is_some();
+        let vp_key = if has_shell {
+            format!("{}/viewport", self.key)
+        } else {
+            self.key.clone()
+        };
 
         let controlled_reorder = self.on_reorder.is_some();
-        let effective_order: Vec<usize> = if !self.draggable || controlled_reorder {
-            (0..self.count).collect()
+        let custom_order: Option<Vec<usize>> = if self.draggable && !controlled_reorder {
+            Some(
+                store
+                    .get::<ListyOrderState>(scope, &order_key)
+                    .map_or_else(|| (0..self.count).collect(), |st| st.effective(self.count)),
+            )
         } else {
-            store
-                .get::<ListOrderState>(scope, &order_key)
-                .map_or_else(|| (0..self.count).collect(), |st| st.effective(self.count))
-        };
-        let drag_preview = if self.draggable {
-            store.get::<ListDragState>(scope, &drag_key).unwrap_or_default()
-        } else {
-            ListDragState::default()
+            None
         };
 
-        let mut vp = col()
-            .w_full()
-            .h(self.viewport_height)
-            .min_h(0.0)
-            .selection_group(true)
-            .fill(theme.color_bg_container);
-        if self.header.is_none() && self.footer.is_none() {
-            vp = vp.key(self.key.clone());
-        }
+        let is_virtual = self.virtual_scroll && self.height.is_some();
+        let allow_v = self.height.is_some();
+        let allow_h = self.scroll_width.is_some();
+        let scrollable = allow_v || allow_h;
+        let sb_vis = self.show_scroll_bar;
+        let with_bars = scrollable && sb_vis != ScrollBarVisibility::Never;
+        let height_on_root = !has_shell && with_bars && self.height.is_some();
 
-        if self.count == 0 {
-            vp = vp.center().child(Empty::new().simple(true).build(cx));
-        } else {
-            let rk = Rc::new(self.row_key);
-            let rr = Rc::new(self.render_row);
-            let order_rk = effective_order.clone();
-            let order_rr = effective_order.clone();
-            let order_h = effective_order.clone();
-            let order_vis = effective_order.clone();
-
-            let count = self.count;
-            let row_height = self.row_height;
-            let scroll_width = self.scroll_width;
-            let group_opt = self.group.clone();
-            let draggable = self.draggable;
-            let drag_handle = self.drag_handle;
-            let user_reorder = self.on_reorder.clone();
-            let init_order = effective_order.clone();
-            let (st_mv, sc_mv, ok_mv) = (store.clone(), scope.to_owned(), order_key.clone());
-            let emit_reorder: Rc<dyn Fn(StateAccess<'_>, usize, usize, &mut Tx)> =
-                Rc::new(move |s, from, to, tx| {
-                    if let Some(cb) = &user_reorder {
-                        cb(s, from, to, tx);
-                    } else {
-                        let _ = st_mv.update::<ListOrderState>(
-                            &sc_mv,
-                            &ok_mv,
-                            ListOrderState::default,
-                            |st| {
-                                if st.len != count || st.order.len() != count {
-                                    st.len = count;
-                                    st.order = init_order.clone();
-                                }
-                                array_move(&mut st.order, from, to);
-                            },
-                        );
-                    }
-                });
-
-            let group_fill = crate::types::alpha_over(theme.color_fill_alter, theme.color_bg_container);
-            let group_border = theme.color_split;
-            let group_text_color = theme.color_text_tertiary;
-            let group_font = theme.font_strong();
-            let split_rows = self.split;
-            let split_col = theme.color_split;
-            let primary_tint = theme.primary.bg;
-            let primary_color = theme.primary.base;
-            let theme_snap = theme.clone();
-            let cx_snap = cx.clone();
-            let st_drag = store.clone();
-            let sc_drag = scope.to_owned();
-            let dk_drag = drag_key.clone();
-            let lkey = self.key.clone();
-            let group_part_mods = self.parts.clone();
-            let row_part_mods = self.parts.clone();
-            let group_h = group_opt.clone();
-
-            let mut rows_col = col().key(format!("{}/rows", self.key)).w_full();
-            if let Some(sw) = scroll_width {
-                rows_col = rows_col.min_w(sw);
-            }
-            rows_col = rows_col.growth(GrowthSpec::default()).virtual_rows(
-                count,
-                row_height,
-                move |s: &S, i| {
-                    let eff = order_rk.get(i).copied().unwrap_or(i);
-                    rk(s, eff)
-                },
-                move |s: &S, i| {
-                    let eff = order_rr.get(i).copied().unwrap_or(i);
-                    let mut row_el = rr(s, eff);
-                    if let Some(sw) = scroll_width {
-                        row_el = row_el.min_w(sw);
-                    }
-                    if row_hoverable {
-                        row_el = row_el.hover_fill(hover_bg);
-                    }
-                    if split_rows {
-                        row_el = row_el.border_sides([0.0, 0.0, 1.0, 0.0], split_col);
-                    }
-                    if draggable {
-                        let is_dragging = drag_preview.dragging == Some(i);
-                        let is_target = drag_preview.target == Some(i) && !is_dragging;
-                        if drag_handle {
-                            let handle = build_drag_handle(
-                                &cx_snap,
-                                format!("{lkey}/drag-h-{eff}"),
-                                &theme_snap,
-                                &st_drag,
-                                &sc_drag,
-                                &dk_drag,
-                                i,
-                                count,
-                                1,
-                                200.0,
-                                row_height,
-                                emit_reorder.clone(),
-                            );
-                            row_el = row()
-                                .w_full()
-                                .center_y()
-                                .gap(6.0)
-                                .child(handle)
-                                .child(el().grow(1.0).min_w(0.0).child(row_el));
-                        } else {
-                            row_el = attach_drag_sort_gesture(
-                                row_el,
-                                &st_drag,
-                                &sc_drag,
-                                &dk_drag,
-                                i,
-                                count,
-                                1,
-                                200.0,
-                                row_height,
-                                emit_reorder.clone(),
-                            );
-                        }
-                        if is_dragging {
-                            row_el = row_el.fill(primary_tint);
-                        }
-                        if is_target {
-                            row_el = col()
-                                .w_full()
-                                .child(render_drop_bar(format!("{lkey}/drop-{i}"), &theme_snap))
-                                .child(row_el);
-                        }
-                    }
-                    row_el = row_part_mods.apply_part(ListyPart::Row, row_el, &theme_snap);
-
-                    if let Some(ref grp) = group_opt {
-                        let gkey = (grp.key_fn)(s, eff);
-                        let boundary = if i == 0 {
-                            true
-                        } else {
-                            let prev_eff = order_rr.get(i - 1).copied().unwrap_or(i - 1);
-                            (grp.key_fn)(s, prev_eff) != gkey
-                        };
-                        if boundary {
-                            let gtitle = (grp.title_fn)(&gkey);
-                            let mut gh = row()
-                                .key(format!("{lkey}/grp-{i}"))
-                                .w_full()
-                                .h(38.0)
-                                .px(16.0)
-                                .center_y()
-                                .fill(group_fill)
-                                .border_sides([0.0, 0.0, 1.0, 0.0], group_border)
-                                .child(text(gtitle).font(group_font).color(group_text_color));
-                            if let Some(sw) = scroll_width {
-                                gh = gh.min_w(sw);
-                            }
-                            gh = group_part_mods.apply_part(
-                                ListyPart::GroupHeader,
-                                gh,
-                                &theme_snap,
-                            );
-                            let _ = primary_color;
-                            return col().w_full().child(gh).child(row_el);
-                        }
-                    }
-                    row_el
-                },
-            );
-
-            if !controlled_reorder && self.draggable {
-                rows_col = rows_col.virtual_rows_version(effective_order);
-            }
-            if let Some(ref grp) = group_h {
-                let grp_c = grp.clone();
-                rows_col = rows_col.virtual_row_heights(move |s: &S, i| {
-                    let eff = order_h.get(i).copied().unwrap_or(i);
-                    let gkey = (grp_c.key_fn)(s, eff);
-                    let boundary = i == 0 || {
-                        let prev = order_h.get(i - 1).copied().unwrap_or(i - 1);
-                        (grp_c.key_fn)(s, prev) != gkey
-                    };
-                    if boundary { row_height + 38.0 } else { row_height }
-                });
-                if self.sticky {
-                    let grp_v = grp.clone();
-                    let st_v = store.clone();
-                    let sc_v = scope.to_owned();
-                    let sk_v = sticky_key.clone();
-                    rows_col = rows_col.on_visible_rows(move |s: &mut S, range: std::ops::Range<usize>| {
-                        let Some(eff) = order_vis.get(range.start).copied() else {
-                            return false;
-                        };
-                        let gk = (grp_v.key_fn)(s, eff);
-                        let prev = st_v.get::<ListyStickyState>(&sc_v, &sk_v);
-                        if prev.as_ref().is_some_and(|p| p.key == gk) {
-                            return false;
-                        }
-                        let title = (grp_v.title_fn)(&gk);
-                        st_v.set(&sc_v, &sk_v, ListyStickyState { key: gk, title });
-                        true
-                    });
-                }
-            }
-
-            vp = if scroll_width.is_some() {
+        let mut vp = col().key(vp_key.clone()).w_full().min_h(0.0);
+        if let Some(h) = self.height {
+            vp = if height_on_root {
+                if is_virtual { vp.grow(1.0) } else { vp.max_h(h).shrink() }
+            } else if is_virtual {
+                vp.h(h)
+            } else {
+                vp.max_h(h)
+            };
+            vp = if self.scroll_width.is_some() {
                 vp.scroll(ScrollSpec { stick_bottom: false }).scroll_xy()
             } else {
                 vp.scroll(ScrollSpec { stick_bottom: false })
             };
+        } else if self.scroll_width.is_some() {
+            vp = vp.scroll_x();
+        }
+        if !has_shell && !with_bars {
+            vp = vp.selection_group(true);
+        }
+
+        let nonvirt_bottom_req = if !is_virtual
+            && let Some((
+                ListyScrollTo::Key {
+                    key: ref tk,
+                    align: ListyScrollAlign::Bottom,
+                    offset,
+                },
+                seq,
+            )) = self.scroll_to
+            && let Some(vp_h) = self.height
+        {
+            Some((tk.clone(), offset, seq, vp_h))
+        } else {
+            None
+        };
+
+        let has_group = self.group.is_some();
+        let sticky_active = self.sticky && has_group;
+        let sb_handles = with_bars.then(|| {
+            let h = overlay_scrollbar::get_or_init_handles(store, scope, &format!("{}/sb", self.key));
+            h.configure(ScrollBarConfig {
+                visibility: sb_vis,
+                allow_v,
+                allow_h,
+                split_axes: false,
+                gutter_h: false,
+                insets: overlay_scrollbar::OverlayScrollBarInsets::ZERO,
+                style: OverlayScrollBarStyle::listy(theme),
+            });
+            h
+        });
+        if scrollable {
             let (st_sc, sc_sc, sk_sc) = (store.clone(), scope.to_owned(), scroll_key.clone());
+            let sb_sync = sb_handles.clone();
+            let user_scroll = self.on_scroll;
             vp = vp.chain_scroll_offset(move |pos: ScrollPos| {
                 st_sc.set(
                     &sc_sc,
                     &sk_sc,
-                    ListScrollState {
+                    ListyScrollState {
                         scroll_y: pos.offset[1],
                         max_y: pos.max[1],
-                        fired_at_max: None,
+                        viewport_h: pos.viewport[1],
                     },
                 );
+                if let Some(ref sb) = sb_sync {
+                    sb.sync(pos);
+                }
+                if let Some(ref cb) = user_scroll {
+                    cb(pos);
+                }
             });
-            if let Some(attacher) = self.on_load_more {
+            if let Some(attacher) = self.on_scroll_near_bottom {
                 vp = attacher(vp);
             }
-            vp = vp.child(rows_col);
-
-            if self.sticky
-                && self.group.is_some()
-                && let Some(sticky_st) = store.get::<ListyStickyState>(scope, &sticky_key)
-                && store
-                    .get::<ListScrollState>(scope, &scroll_key)
-                    .is_some_and(|ss| ss.scroll_y > 1.0)
+            if let Some(attacher) = self.on_scroll_end {
+                vp = attacher(vp);
+            }
+            // Insert sentinel before `rows_col` so `virtual_rows` growth stack remains last child of `vp`.
+            if nonvirt_bottom_req.is_none()
+                && let Some((target, seq)) = self.scroll_to
             {
-                let sticky_bg = crate::types::alpha_over(theme.color_fill_alter, theme.color_bg_container);
-                let pinned = self.parts.apply_part(
-                    ListyPart::GroupHeader,
-                    row()
-                        .key(format!("{}/sticky-hdr", self.key))
-                        .pin(Some(0.0), Some(0.0), None, Some(0.0))
-                        .h(38.0)
-                        .px(16.0)
-                        .center_y()
-                        .fill(sticky_bg)
-                        .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_split)
-                        .child(
-                            text(sticky_st.title)
-                                .font(theme.font_strong())
-                                .color(theme.color_text_tertiary),
-                        ),
-                    theme,
+                vp = attach_viewport_scroll_to(
+                    vp,
+                    target,
+                    seq,
+                    store,
+                    scope,
+                    &self.key,
+                    &vp_key,
+                    &scroll_key,
+                    &scroll_req_key,
+                    sticky_active,
+                    group_hdr_h,
+                    item_h,
+                    self.height.unwrap_or(0.0),
                 );
-                vp = vp.child(pinned);
             }
         }
 
+        if self.count == 0 {
+            let mut empty = Empty::for_component("Listy").simple(true);
+            if let Some(desc) = self.empty_text {
+                empty = empty.description(desc);
+            }
+            vp = vp.center().child(empty.build(cx));
+        } else {
+            let rows_col = build_listy_rows(
+                cx,
+                ListyRenderCfg {
+                    key: self.key.clone(),
+                    count: self.count,
+                    is_virtual,
+                    item_h,
+                    group_hdr_h,
+                    pad_x,
+                    pad_y,
+                    group_pad_y,
+                    scroll_width: self.scroll_width,
+                    row_hoverable: self.row_hoverable,
+                    split: self.split,
+                    sticky: self.sticky,
+                    draggable: self.draggable,
+                    drag_handle: self.drag_handle,
+                    user_version: self.user_version,
+                    group: self.group,
+                    on_reorder: self.on_reorder,
+                    row_key: self.row_key,
+                    item_render: self.item_render,
+                    parts: self.parts.clone(),
+                    nonvirt_bottom_req: nonvirt_bottom_req.clone(),
+                    custom_order,
+                    order_key,
+                    scroll_req_key: scroll_req_key.clone(),
+                },
+            );
+            vp = vp.child(rows_col);
+        }
+
         let vp = self.parts.apply_part(ListyPart::Body, vp, theme);
-        if self.header.is_none() && self.footer.is_none() {
-            let mut out = vp;
+        let body = if let Some(handles) = sb_handles {
+            let style = OverlayScrollBarStyle::listy(theme);
+            let h_hov = Rc::clone(&handles);
+            let mut area = col()
+                .key(format!("{}/scroll-area", self.key))
+                .w_full()
+                .min_h(0.0)
+                .on_hover_change_any(move |hovered: bool, tx: &mut rune::Tx| {
+                    tx.live_only();
+                    h_hov.set_area_hovered(hovered);
+                });
+            if height_on_root {
+                area = if is_virtual { area.grow(1.0) } else { area.shrink() };
+            }
+            area = area.child(vp);
+            if allow_v {
+                area = area.child(overlay_scrollbar::build_scrollbar_track(
+                    Rc::clone(&handles),
+                    1,
+                    &self.key,
+                    vp_key.clone(),
+                    sb_vis,
+                    style,
+                ));
+            }
+            if allow_h {
+                area = area.child(overlay_scrollbar::build_scrollbar_track(
+                    handles,
+                    0,
+                    &self.key,
+                    vp_key,
+                    sb_vis,
+                    style,
+                ));
+            }
+            area
+        } else {
+            vp
+        };
+
+        if !has_shell {
+            let mut out = if with_bars {
+                let mut root = col()
+                    .key(format!("{}/root", self.key))
+                    .w_full()
+                    .min_h(0.0)
+                    .selection_group(true);
+                if let Some(h) = self.height {
+                    root = if is_virtual { root.h(h) } else { root.max_h(h) };
+                }
+                root.child(body)
+            } else {
+                body
+            };
             if self.bordered {
                 out = out
+                    .fill(theme.color_bg_container)
                     .radius(theme.border_radius_lg)
                     .clip_rounded(theme.border_radius_lg)
-                    .border(1.0, theme.color_border_secondary);
+                    .border(1.0, theme.color_border_secondary)
+                    .border_layout();
             }
             let out = self.parts.apply_part(ListyPart::Root, out, theme);
             return self.parts.apply_root(out, theme);
@@ -483,18 +633,20 @@ impl<S: 'static> Listy<S> {
         let mut shell = col()
             .key(self.key)
             .w_full()
+            .selection_group(true)
             .fill(theme.color_bg_container);
         if self.bordered {
             shell = shell
                 .radius(theme.border_radius_lg)
                 .clip_rounded(theme.border_radius_lg)
-                .border(1.0, theme.color_border_secondary);
+                .border(1.0, theme.color_border_secondary)
+                .border_layout();
         }
         if let Some(hdr) = self.header {
             let hdr_el = self.parts.apply_part(
                 ListyPart::Header,
                 el().w_full()
-                    .px(16.0)
+                    .px(pad_x)
                     .py(10.0)
                     .fill(theme.color_fill_alter)
                     .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary)
@@ -503,12 +655,12 @@ impl<S: 'static> Listy<S> {
             );
             shell = shell.child(hdr_el);
         }
-        shell = shell.child(vp);
+        shell = shell.child(body);
         if let Some(ftr) = self.footer {
             let ftr_el = self.parts.apply_part(
                 ListyPart::Footer,
                 el().w_full()
-                    .px(16.0)
+                    .px(pad_x)
                     .py(8.0)
                     .fill(theme.color_fill_alter)
                     .border_sides([1.0, 0.0, 0.0, 0.0], theme.color_border_secondary)
