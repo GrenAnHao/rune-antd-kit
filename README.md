@@ -750,7 +750,7 @@ AntApp::new(body).build(&ui)
 
 ## 📦 Workspace Architecture
 
-`antd-rune` is structured as a strictly acyclic 6-crate Cargo workspace DAG (plus 2 desktop example applications) with workspace-enforced `#![forbid(unsafe_code)]`, `unused_must_use = "deny"`, and `< 800` lines per `.rs` file:
+`antd-rune` is structured as a strictly acyclic 6-crate Cargo workspace DAG (plus 2 desktop example applications) with workspace-enforced `#![forbid(unsafe_code)]`, `unused_must_use = "deny"`, and zero compiler warnings:
 
 ```text
 antd-tokens       (color math, 3-tier tokens, DensityProfile, CustomToken, AntLocale, CustomLocale)

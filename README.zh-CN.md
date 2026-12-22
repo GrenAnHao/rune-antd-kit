@@ -751,7 +751,7 @@ AntApp::new(body).build(&ui)
 
 ## 📦 工作区架构
 
-`antd-rune` 采用严格单向无环（DAG）的 **6 包分层 Cargo Workspace**（外加 2 个桌面示例应用），全工作区统一开启 `#![forbid(unsafe_code)]`、`unused_must_use = "deny"` 与单文件 `< 800` 行约束：
+`antd-rune` 采用严格单向无环（DAG）的 **6 包分层 Cargo Workspace**（外加 2 个桌面示例应用），全工作区统一开启 `#![forbid(unsafe_code)]`、`unused_must_use = "deny"` 与零编译警告约束：
 
 ```text
 antd-tokens       (线性 sRGB 色彩、三层 Token、DensityProfile、CustomToken、AntLocale、CustomLocale)

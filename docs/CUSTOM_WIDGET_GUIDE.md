@@ -468,7 +468,7 @@ When diagnosing sub-pixel edges, gradients, or rounded-corner clipping, upscale 
 
 - Zero imports from `antd_widgets`, `antd_desktop`, or `antd_rune` inside low-level extension crates.
 - Zero `unsafe` (`#![forbid(unsafe_code)]`), zero `thread_local!` caches, and zero compiler warnings under `cargo check --workspace --all-targets`.
-- Every `.rs` source and test file stays strictly under **800 lines**.
+- Keep `.rs` modules cohesive and Rust-idiomatic (~800–1200 lines is a soft readability guideline for core logic, not a hard limit; preserve module privacy and inline `#[cfg(test)] mod tests` instead of fragmenting into `*_extra`/`*_part` files).
 - Passes:
   - `cargo check -p antd-primitives --no-default-features`
   - `cargo test -p antd-primitives --no-default-features`

@@ -27,7 +27,7 @@ Inspect `reports/parity/<latest>/backlog.json`, `summary.md`, and `index.html` f
 3. If an official icon is missing from `crates/antd-rune/src/icons/`, sync it from `.ref/ant-design-icons` using `tools/sync_antd_assets.py` instead of hand-coding SVG paths.
 
 ## Step 2: Implement or Refactor in `crates/antd-rune`
-1. Place or modularize component code under `crates/antd-rune/src/<category>/`, keeping every `.rs` file strictly `< 800` lines.
+1. Place or modularize component code under the appropriate workspace crate (`crates/antd-widgets/src/<category>/`, `crates/antd-desktop/src/`, etc.), organizing by cohesive Rust module boundaries (~800–1200 lines as a soft guideline, never a hard line-count cap; keep private state, `impl` blocks, and inline `#[cfg(test)] mod tests` cohesive rather than inflating `pub(super)` visibility or creating `*_extra`/`*_part` fragments).
 2. Apply Rune interaction invariants:
    - Clickable triggers/items: `.keyboard_focus_only()` (never leave sticky focus on mouse click).
    - Overlays: `.w_fit()` trigger + `.anchored_fit(...)` + `rune_headless::scrim_handler` + `.on_escape_handler(...)` + `.focus_return(...)`.
@@ -39,7 +39,7 @@ Inspect `reports/parity/<latest>/backlog.json`, `summary.md`, and `index.html` f
    - Handlers & focus retention: use `*_any`/`from_erased` callbacks, keep `EditLens` for controlled clear/count, apply `.preserve_focus_on_press(true)` only on popup rows / clear / search buttons (never on standalone focus-clearing icon toggles), and inherit affix colors via wrapper elements.
 
 ## Step 3: Wire Interactive Gallery Demos & Scene Hook
-1. Implement dedicated `< 800`-line doc page module(s) under `examples/antd-gallery/src/docs/` mapping **every** official non-debug demo 1:1 in `tools/parity/mapping.toml` (avoid double-mapping combined demos), ensuring every instance is genuinely interactive and documented in API & Token tables.
+1. Implement cohesive component doc page module(s) under `examples/antd-gallery/src/docs/` (no artificial line cap — organize by component/feature rather than `*_extra`/`*_more`/`*_partN` overflow splits) mapping **every** official non-debug demo 1:1 in `tools/parity/mapping.toml` (avoid double-mapping combined demos), ensuring every instance is genuinely interactive and documented in API & Token tables.
 2. Add or reuse a `--scene <scene-name>` entry in `examples/antd-gallery/src/state.rs` (and support `-- --demo <component>/<demo-id>` or `-- --component <component> --dark`) for deterministic DX12 snapshots.
 
 ## Step 4: Write Headless `Runtime` Interaction Tests
@@ -73,7 +73,6 @@ if ($LASTEXITCODE -eq 0) {
 Run the full PowerShell 5.1 verification gate before reporting completion:
 
 ```powershell
-Get-ChildItem -Path "crates","examples" -Recurse -Filter "*.rs" | ForEach-Object { $c = (Get-Content $_.FullName).Count; if ($c -ge 800) { "{0}: {1}" -f $_.FullName, $c } }
 cargo check --workspace --all-targets; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 cargo test --workspace; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 cargo build -p antd-gallery --profile test-quick --features dev-knobs; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -84,7 +83,7 @@ uv run --project tools/parity parity check
 ```
 
 Confirm:
-- Zero `.rs` files `>= 800` lines.
+- Clean, cohesive Rust module structure (no `*_extra`/`*_more`/`*_partN` fragmentation or artificial `pub(super)` visibility leakage).
 - Zero compiler warnings or errors.
 - 100% workspace & parity unit tests passing.
 - `parity check` exits `0` (update `tools/parity/baselines/<component>.json` with `parity baseline --component <component>` once improvements pass).

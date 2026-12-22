@@ -20,9 +20,9 @@
 - **WHEN** 同时挂载了标准组件、桌面原生组件与高阶业务模板的应用将根上下文语言切换为 `zh-CN` 或 `en-US`
 - **THEN** 来自三个不同物理子包的所有组件在同一帧内同步切换为目标语种文案，不存在任何跨包硬编码漏翻
 
-### Requirement: Uniform workspace safety and file-size invariants across crates
-拆包后的所有物理子包 MUST 继承工作区统一的零 `unsafe` 代码约束、`unused_must_use = "deny"` 严格检查以及每个 `.rs` 源文件小于 800 行的代码体积红线。
+### Requirement: Uniform workspace safety and idiomatic modularity across crates
+拆包后的所有物理子包 MUST 继承工作区统一的零 `unsafe` 代码约束（`#![forbid(unsafe_code)]`）、`unused_must_use = "deny"` 严格检查与零编译警告红线；源文件组织以高内聚的 Rust 模块边界为先（核心逻辑文件将约 800–1200 行作为可读性软参考而非硬上限，保留模块级私有封装与内联 `#[cfg(test)] mod tests`，不因物理行数制造无语义碎片或抬升可见性）。
 
-#### Scenario: Running workspace lint and line-count verification
-- **WHEN** 在根目录对全工作区所有子包及测试目标执行静态检查与文件行数扫描
-- **THEN** 全部子包保持 0 编译警告、0 `unsafe` 块且任意 `.rs` 源文件均低于 800 行
+#### Scenario: Running workspace safety and lint verification
+- **WHEN** 在根目录对全工作区所有子包及测试目标执行静态检查与构建验证
+- **THEN** 全部子包保持 0 编译警告、0 `unsafe` 块，并严格维持 `unused_must_use = "deny"`
