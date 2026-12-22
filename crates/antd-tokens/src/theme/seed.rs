@@ -62,6 +62,8 @@ pub struct ComponentTokenOverrides {
     pub layout_sider_bg: Option<Color>,
     pub layout_header_bg: Option<Color>,
     pub layout_header_height: Option<f32>,
+    pub listy_item_padding_block: Option<f32>,
+    pub listy_item_padding_inline: Option<f32>,
 }
 
 /// Full theme configuration input consumed by `ConfigProvider` or `AntTheme::from_config`.
