@@ -23,18 +23,11 @@ antd-widgets = { path = "crates/antd-widgets" }
 antd-desktop = { path = "crates/antd-desktop" }
 antd-pro-kit = { path = "crates/antd-pro-kit" }
 antd-rune = { path = "crates/antd-rune" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-rune-headless = { git = "https://github.com/anomalyco/rune", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-rune-knobs = { git = "https://github.com/anomalyco/rune", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "2f12e32251a2828fcb62d2ac955e03d8eb1ee891" }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "2f12e32251a2828fcb62d2ac955e03d8eb1ee891" }
+rune-knobs = { git = "https://github.com/anomalyco/rune", rev = "2f12e32251a2828fcb62d2ac955e03d8eb1ee891" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-
-[patch.crates-io]
-wgpu = { git = "https://github.com/anomalyco/rune", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
 
 # Prevent multi-GB debug info link spikes on Windows debug/test builds.
 [profile.dev]
