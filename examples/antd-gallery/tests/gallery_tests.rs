@@ -15,9 +15,9 @@ fn catalog_has_exact_71_components_across_7_official_categories() {
         ("layout", 7),
         ("navigation", 7),
         ("data-entry", 18),
-        ("data-display", 21),
+        ("data-display", 20),
         ("feedback", 11),
-        ("other", 3),
+        ("other", 4),
     ];
     for ((cat_key, count), meta) in expected.into_iter().zip(CATEGORY_GROUPS) {
         assert_eq!(meta.key, cat_key);
@@ -48,9 +48,11 @@ fn all_gallery_scenes_render_without_duplicate_keys() {
 #[test]
 fn all_71_component_doc_pages_and_5_spec_pages_render_without_duplicate_keys() {
     // Tall headless viewport so every one of the 71 sidebar menu items is directly clickable without clipping.
-    let mut rt = build_app().headless_runtime((1280.0, 4200.0), Env::new(false, 1.0));
+    let mut rt = build_app().headless_runtime((1280.0, 4400.0), Env::new(false, 1.0));
     rt.frame(0.0);
     assert!(rt.duplicate_keys().is_empty());
+    assert!(rt.find("gal-menu/item-border-beam").is_some(), "sidebar must include border-beam");
+    assert!(rt.find("ov-card-border-beam").is_some(), "overview must include border-beam card");
 
     // Changelog page
     rt.click("gal-menu/item-changelog");
@@ -726,4 +728,45 @@ fn gallery_widget_store_gc_sweep_and_harness_matrix() {
         },
     );
     assert_eq!(report.variants.len(), 8);
+}
+
+#[test]
+fn border_beam_is_searchable_in_overview_and_preset_switcher_is_interactive() {
+    let mut rt = build_app().headless_runtime((1280.0, 2200.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(rt.find("ov-card-border-beam").is_some());
+
+    // Search "BorderBeam" in overview search input -> filters to ov-card-border-beam
+    rt.click("ov-search-input");
+    rt.frame(0.016);
+    for ch in "BorderBeam".chars() {
+        rt.key(KeyEvent::from(Key::Text(ch.to_string())));
+        rt.frame(0.016);
+    }
+    assert!(rt.find("ov-card-border-beam").is_some());
+    assert!(rt.find("ov-card-button").is_none());
+
+    // Click ov-card-border-beam -> opens BorderBeam doc page cleanly
+    rt.click("ov-card-border-beam");
+    rt.frame(0.016);
+    assert_eq!(rt.state.active_doc, "border-beam");
+    assert!(rt.duplicate_keys().is_empty());
+
+    // Switch gradient presets on BorderBeam customized-color demo ("Forest" = 3, "Nebula" = 5)
+    rt.click("bb-doc-col-seg/3");
+    rt.frame(0.016);
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some("Recommendation"))
+    );
+    rt.click("bb-doc-col-seg/5");
+    rt.frame(0.016);
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some("Labs"))
+    );
+    antd_rune::testing::assertions::assert_no_sticky_mouse_focus(&rt);
+    assert!(rt.duplicate_keys().is_empty());
 }

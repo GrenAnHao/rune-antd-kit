@@ -3,13 +3,13 @@
 #![forbid(unsafe_code)]
 
 pub mod catalog;
-pub mod catalog_more;
 pub mod code_box;
 pub mod desktop_docs;
 pub mod dev_knobs;
 pub mod docs;
 pub mod fps;
 pub mod miniatures;
+pub mod miniatures_desktop;
 pub mod miniatures_display;
 pub mod navbar;
 pub mod official_covers;
@@ -20,6 +20,10 @@ pub mod state;
 use std::rc::Rc;
 
 use antd_rune::prelude::*;
+use antd_rune::primitives::overlay_scrollbar::{
+    OverlayScrollBarInsets, OverlayScrollBarStyle, ScrollBarConfig, ScrollBarVisibility,
+    build_scrollbar_track, get_or_init_handles,
+};
 use rune::{AppSpec, Cx, El, ScrollSpec, col};
 
 use catalog::{ALL_COMPONENTS, CATEGORY_GROUPS, SPEC_PAGES};
@@ -33,7 +37,7 @@ pub const APP_VERSION_TAG: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 /// Collects `(slug, id, title)` for every `CodeBoxSpec` demo across all 71 component pages.
 pub fn collect_all_demos() -> Vec<(String, String, String)> {
     let s = base_state();
-    let theme = s.theme().with_viewport(1280.0);
+    let theme = s.theme().with_viewport_size(1280.0, 820.0);
     let cx = UiCtx::new(
         theme,
         s.locale.clone(),
@@ -45,8 +49,6 @@ pub fn collect_all_demos() -> Vec<(String, String, String)> {
         let doc_cx = cx.with_scope(&format!("doc/{}", comp.slug));
         let _ = docs::render_component_doc(comp.slug, &s, &doc_cx);
     }
-    let bb_cx = cx.with_scope("doc/border-beam");
-    let _ = docs::render_component_doc("border-beam", &s, &bb_cx);
     for suite in &DESKTOP_SUITES {
         let desk_cx = cx.with_scope(&format!("doc/{}", suite.slug));
         let _ = docs::render_component_doc(suite.slug, &s, &desk_cx);
@@ -55,8 +57,10 @@ pub fn collect_all_demos() -> Vec<(String, String, String)> {
 }
 
 pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
-    let page_w = (cx.window_size().0 - s.knobs.side_room()).max(320.0);
-    let theme = s.theme().with_viewport(page_w);
+    let win_sz = cx.window_size();
+    let page_w = (win_sz.0 - s.knobs.side_room()).max(320.0);
+    let page_h = win_sz.1.max(240.0);
+    let theme = s.theme().with_viewport_size(page_w, page_h);
     let scr = theme.screens();
     let is_mobile = scr.is_mobile();
     configure_cx(cx, &theme);
@@ -65,7 +69,8 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         s.locale.clone(),
         s.store.clone(),
         Rc::clone(&s.host),
-    );
+    )
+    .with_window_key_opt(cx.window_key());
     let ui = &ui_ctx;
     let theme = ui.theme();
     let shell_loc = ui.locale_ext::<GalleryShellLocale>();
@@ -76,13 +81,10 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         |st: &mut GalleryState, id| st.feedback.notification.dismiss(id),
         |st: &mut GalleryState, _| st.feedback.close_modal(),
     );
+    antd_rune::desktop::ConfettiCannon::mount_global(ui);
 
     if s.isolate_demo.is_some() {
-        let iso_slug = if s.top_mode == TopNavMode::Desktop {
-            s.active_desktop.as_str()
-        } else {
-            s.active_doc.as_str()
-        };
+        let iso_slug = s.active_doc.as_str();
         let doc_cx = ui.with_scope(&format!("doc/{iso_slug}"));
         let stage = docs::render_component_doc(iso_slug, s, &doc_cx);
         let root = AntApp::new(stage).build(ui);
@@ -105,7 +107,6 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
     let active_key = match s.top_mode {
         TopNavMode::Design => s.active_spec.as_str(),
         TopNavMode::Components => s.active_doc.as_str(),
-        TopNavMode::Desktop => s.active_desktop.as_str(),
     };
     let memo_key = (
         s.top_mode,
@@ -160,6 +161,20 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
                     items.push(MenuItem::group(cat.key, cat.zh, children));
                 }
 
+                let mut desktop_children = vec![
+                    MenuItem::new("desktop", loc.desktop_overview_title).tag("Desktop"),
+                ];
+                desktop_children.extend(
+                    DESKTOP_SUITES
+                        .iter()
+                        .map(|m| MenuItem::new(m.slug, m.en).sub_label(m.zh)),
+                );
+                items.push(MenuItem::group(
+                    "desktop",
+                    loc.desktop_category_title,
+                    desktop_children,
+                ));
+
                 Menu::new("gal-menu", items)
                     .menu_theme(MenuTheme::Light)
                     .inline_indent(menu_indent)
@@ -167,27 +182,6 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
                     .selected(s.active_doc.clone())
                     .on_select(|st: &mut GalleryState, k, tx| {
                         st.open_doc(k);
-                        tx.scroll_to_y("gal-scroll", 0.0);
-                    })
-                    .build(sub_cx)
-            }
-            TopNavMode::Desktop => {
-                let mut items = vec![
-                    MenuItem::new("desktop", loc.desktop_overview_title).tag("tier2-desktop"),
-                ];
-                let suite_items: Vec<MenuItem> = DESKTOP_SUITES
-                    .iter()
-                    .map(|m| MenuItem::new(m.slug, m.en).sub_label(m.zh))
-                    .collect();
-                items.push(MenuItem::group("desktop-suites", "Desktop Suite", suite_items));
-
-                Menu::new("gal-desktop-menu", items)
-                    .menu_theme(MenuTheme::Light)
-                    .inline_indent(menu_indent)
-                    .group_divider(true)
-                    .selected(s.active_desktop.clone())
-                    .on_select(|st: &mut GalleryState, k, tx| {
-                        st.open_desktop(k);
                         tx.scroll_to_y("gal-scroll", 0.0);
                     })
                     .build(sub_cx)
@@ -248,10 +242,6 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
                 docs::render_component_doc(slug, s, &doc_cx)
             }
         },
-        TopNavMode::Desktop => {
-            let doc_cx = ui.with_scope(&format!("doc/{}", s.active_desktop));
-            desktop_docs::render_desktop_doc(&s.active_desktop, s, &doc_cx)
-        }
     };
 
     let (body_pl, body_pr, body_pt, body_pb) = if scr.xl {
@@ -262,12 +252,28 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         (16.0, 16.0, 16.0, 32.0)
     };
     let anchor_slug = match s.top_mode {
-        TopNavMode::Components if s.active_doc != "overview" && s.active_doc != "changelog" => {
+        TopNavMode::Components
+            if s.active_doc != "overview"
+                && s.active_doc != "changelog"
+                && s.active_doc != "desktop" =>
+        {
             Some(s.active_doc.as_str())
         }
-        TopNavMode::Desktop if s.active_desktop != "desktop" => Some(s.active_desktop.as_str()),
         _ => None,
     };
+    let gal_sb = get_or_init_handles(ui.store(), ui.scope(), "gal-scroll/sb");
+    let gal_sb_style = OverlayScrollBarStyle::listy(theme);
+    let gal_sb_vis = ScrollBarVisibility::Always;
+    gal_sb.configure(ScrollBarConfig {
+        visibility: gal_sb_vis,
+        allow_v: true,
+        allow_h: false,
+        split_axes: false,
+        gutter_h: false,
+        insets: OverlayScrollBarInsets::default(),
+        style: gal_sb_style,
+    });
+    let gal_sb_sync = gal_sb.clone();
     let mut scroll_body = col()
         .key("gal-scroll")
         .w_full()
@@ -280,15 +286,38 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         .pt(body_pt)
         .pb(body_pb)
         .scroll(ScrollSpec { stick_bottom: false })
+        .chain_scroll_offset(move |pos| {
+            gal_sb_sync.sync(pos);
+        })
         .child(page_body);
     if let Some(slug) = anchor_slug {
         let doc_cx = ui.with_scope(&format!("doc/{slug}"));
         scroll_body = Anchor::bind_viewport(&doc_cx, format!("doc-anchor-{slug}"), scroll_body);
     }
 
-    let show_back_top = matches!(s.top_mode, TopNavMode::Components | TopNavMode::Desktop)
-        && !(s.top_mode == TopNavMode::Components && s.active_doc == "overview");
-    let mut content_wrap = Content::new().padding(0.0).child(scroll_body).build(ui);
+    let gal_sb_hover = gal_sb.clone();
+    let gal_scroll_area = col()
+        .key("gal-scroll-area")
+        .w_full()
+        .min_w(0.0)
+        .grow(1.0)
+        .min_h(0.0)
+        .on_hover_change_any(move |hovered: bool, tx: &mut rune::Tx| {
+            tx.live_only();
+            gal_sb_hover.set_area_hovered(hovered);
+        })
+        .child(scroll_body)
+        .child(build_scrollbar_track(
+            gal_sb,
+            1,
+            "gal-scroll",
+            "gal-scroll".to_owned(),
+            gal_sb_vis,
+            gal_sb_style,
+        ));
+
+    let show_back_top = s.top_mode == TopNavMode::Components && s.active_doc != "overview";
+    let mut content_wrap = Content::new().padding(0.0).child(gal_scroll_area).build(ui);
     if show_back_top {
         let bt_off = if is_mobile { 16.0 } else { 24.0 };
         content_wrap = content_wrap.child(
@@ -330,12 +359,78 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
 
 pub fn build_app() -> rune::App<GalleryState> {
     rune::text::set_language(Some("zh-CN"));
-    rune::App::new(AppSpec {
+    let app = rune::App::new(AppSpec {
         scenes: SCENES,
         families: default_font_families(),
         poll: Some(|st, now, tx| {
-            st.feedback.tick(now, tx)
+            let car_changed = if st.isolate_demo.is_none()
+                && st.top_mode == TopNavMode::Components
+                && st.active_doc == "carousel"
+            {
+                let base_cx = UiCtx::new(
+                    st.theme(),
+                    st.locale.clone(),
+                    st.store.clone(),
+                    Rc::clone(&st.host),
+                );
+                let doc_cx = base_cx.with_scope("doc/carousel");
+                let a1 = Carousel::tick(&doc_cx, "car-doc-auto", 4, 3000.0, now, tx).is_some();
+                let a2 = Carousel::tick(&doc_cx, "car-doc-duration", 4, 5000.0, now, tx).is_some();
+                a1 | a2
+            } else {
+                false
+            };
+            let fb_changed = st.feedback.tick(now, tx);
+            let desk_events = st.feedback.notification.drain_desktop_events();
+            let desk_ev_changed = !desk_events.is_empty();
+            for ev in desk_events {
+                let is_zh = antd_rune::locale::is_zh_cn_tag(st.locale.lang_tag());
+                st.desktop.push_growl_log(format!(
+                    "{:?} · id={} · {:?}",
+                    ev.kind, ev.id, ev.placement
+                ));
+                if matches!(
+                    ev.kind,
+                    DesktopNotificationEventKind::Confirmed
+                        | DesktopNotificationEventKind::Cancelled
+                ) {
+                    let (title, body) = match (ev.kind, is_zh) {
+                        (DesktopNotificationEventKind::Confirmed, true) => (
+                            "Desktop Ask 已确认",
+                            "来自 OS 桌面浮动卡片的 Confirm 回调已在主应用闭环处理。",
+                        ),
+                        (DesktopNotificationEventKind::Confirmed, false) => (
+                            "Desktop Ask Confirmed",
+                            "Confirmation decision received cleanly from OS Desktop Overlay.",
+                        ),
+                        (_, true) => (
+                            "Desktop Ask 已取消",
+                            "用户点击了 Cancel，Desktop 浮动通知队列保持一致。",
+                        ),
+                        (_, false) => (
+                            "Desktop Ask Cancelled",
+                            "Cancel decision received cleanly from OS Desktop Overlay.",
+                        ),
+                    };
+                    st.feedback.notification.open_desktop(
+                        NotificationSpec::info(title, body)
+                            .placement(ev.placement)
+                            .duration(3.0),
+                        tx,
+                    );
+                }
+            }
+            let on_finance_view = st.top_mode == TopNavMode::Components
+                && st.active_doc == "desktop-data-grid"
+                && st.isolate_demo.as_deref().is_none_or(|id| id == "ddg-finance-live");
+            let finance_changed = st.desktop.finance.tick_poll(on_finance_view, now, tx);
+            fb_changed
+                | desk_ev_changed
+                | finance_changed
                 | st.fps.tick(now, st.isolate_demo.is_some(), tx)
+                | car_changed
+                | antd_rune::desktop::FloatingBlock::tick(&st.store, now, tx)
+                | antd_rune::desktop::ConfettiCannon::tick(&st.store, now, tx)
         }),
         on_key: Some(|st, ev, tx| st.knobs.on_key(ev, tx)),
         setup: Some(|st, waker| st.host_handle.set_waker(waker)),
@@ -345,6 +440,14 @@ pub fn build_app() -> rune::App<GalleryState> {
             init_state,
             view,
         )
+    });
+    let app_handle = app.handle();
+    app.init(move || {
+        let mut s = init_state();
+        s.feedback
+            .notification
+            .attach_desktop_host(DesktopNotificationHost::from_app_handle(app_handle));
+        s
     })
     .ambient_fps(165.0)
     .font_smoothing(default_font_smoothing())

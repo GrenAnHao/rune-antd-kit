@@ -238,7 +238,7 @@ fn render_introduce(s: &GalleryState, cx: &UiCtx) -> El {
                         .child(Tag::new("派生标签").preset(s.preset).build(cx))
                         .child(Badge::status(BadgeStatus::Processing, "色彩算法在线").build(cx))
                         .child(
-                            Button::new("浏览全部 71 个组件 ->")
+                            Button::new(format!("浏览全部 {} 个组件 ->", crate::catalog::ALL_COMPONENTS.len()))
                                 .key("spec-jump-overview")
                                 .link_btn()
                                 .on_press(|st: &mut GalleryState| st.open_doc("overview"))

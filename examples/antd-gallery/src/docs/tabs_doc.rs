@@ -1,5 +1,8 @@
-//! Dedicated 1:1 Official Ant Design v6 docs for Navigation Part B (`tabs`).
+//! Dedicated 1:1 Official Ant Design v6 documentation for `Tabs`.
 
+use antd_rune::dnd::{
+    CollisionDetection, DndContext, DragModifier, SortableDragStyle, SortingStrategy, array_move,
+};
 use antd_rune::icons;
 use antd_rune::prelude::*;
 use rune::{Cursor, El, col, el, row, text};
@@ -41,7 +44,7 @@ impl Default for TabsLocal {
     }
 }
 
-pub fn doc_tabs(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
+pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let theme = cx.theme();
     let local: TabsLocal = read_doc(cx, "state");
     let demo_sz = local.demo_sz;
@@ -340,6 +343,24 @@ pub fn doc_tabs(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             )
         })
         .collect();
+    let tab_ids: Vec<String> = local.node_order.iter().map(|s| (*s).to_owned()).collect();
+    let dnd_tabs = DndContext::new("tabs-doc-cust-node-dnd")
+        .activation_distance(8.0)
+        .collision_detection(CollisionDetection::ClosestCenterX)
+        .modifier(DragModifier::RestrictToHorizontalAxis)
+        .on_drag_end(|gs: &mut GalleryState, ev, _| {
+            mutate_doc::<TabsLocal>(gs, "tabs", "state", |l| {
+                let ids: Vec<String> = l.node_order.iter().map(|s| (*s).to_owned()).collect();
+                if let Some((from, to)) = ev.sortable_indices(&ids) {
+                    array_move(&mut l.node_order, from, to);
+                }
+            });
+        })
+        .open(cx);
+    let sortable_tabs = dnd_tabs
+        .sortable(tab_ids)
+        .strategy(SortingStrategy::HorizontalList);
+
     let d_cust_node = col()
         .w_full()
         .gap(10.0)
@@ -361,14 +382,27 @@ pub fn doc_tabs(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         )
         .child(
             Tabs::new("tabs-doc-cust-node", "n1", node_panes)
-                .render_tab_node(|_key, node, cx| {
+                .render_tab_node(move |key, node, cx| {
                     let th = cx.theme();
-                    row()
+                    let item = sortable_tabs
+                        .item(key)
+                        .drag_style(SortableDragStyle::TranslateOnly)
+                        .cursor(Cursor::Grab, Cursor::Grabbing);
+                    let grip = item.attach_handle(
+                        AntIcon::new(&icons::MENU)
+                            .size(12.0)
+                            .color(th.color_text_quaternary)
+                            .build(cx),
+                    );
+                    let tab_btn = item.attach_listeners(node);
+                    let tab_row = row()
+                        .key(format!("tabs-doc-cust-node/wrap-{key}"))
                         .gap(4.0)
                         .center_y()
                         .cursor(Cursor::Grab)
-                        .child(AntIcon::new(&icons::MENU).size(12.0).color(th.color_text_quaternary).build(cx))
-                        .child(node)
+                        .child(grip)
+                        .child(item.wrap_content(tab_btn));
+                    item.attach_node(tab_row, th)
                 })
                 .build(cx),
         );

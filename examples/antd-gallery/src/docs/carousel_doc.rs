@@ -114,7 +114,7 @@ pub fn doc_carousel(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     // 5. Arrows + infinite=false (`demo/arrows.tsx`)
     let d_arrows = col()
         .w_full()
-        .gap(16.0)
+        .gap(21.0)
         .child(
             Carousel::new("car-doc-arrows-h", 0, make_slides())
                 .height(160.0)
@@ -149,17 +149,18 @@ pub fn doc_carousel(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         cx,
         true,
         vec![
-            CodeBoxSpec::new("car-basic", "基本轮播与切换箭头", "点击左右边缘箭头或底部 16px -> 24px 胶囊指示条切换面板。", "Carousel::new(\"car\", s.idx, slides).height(160.0).arrows(true).on_change(...).build(cx)", d_basic),
+            CodeBoxSpec::new("car-basic", "基本", "最简单的用法。", "Carousel::new(\"car\", s.idx, slides).height(160.0).arrows(false).on_change(...).build(cx)", d_basic),
             CodeBoxSpec::new("car-placement", "指示点位置 (Top / Bottom / Left / Right)", "切换上方分段控制器，实时演示四个方位的水平/垂直胶囊指示条（非受控点击切换）。", "Carousel::new(\"car-pos\", 0, slides).dot_position(DotPosition::Left).arrows(false).build(cx)", d_placement),
-            CodeBoxSpec::new("car-autoplay", "切换箭头、自动播放与渐显 (Autoplay & Fade)", "通过开关组合控制 arrows、autoplay 状态徽标与 fade 透明度过渡效果。", "Carousel::new(\"car-auto\", 0, slides).arrows(true).autoplay(true).fade(true).build(cx)", d_auto),
+            CodeBoxSpec::new("car-autoplay", "自动切换", "定时切换下一张。", "Carousel::new(\"car-auto\", 0, slides).height(160.0).arrows(false).autoplay(true).build(cx)", d_auto),
             CodeBoxSpec::new("car-fade", "渐显过渡 (Fade)", "对照官方 fade.tsx：开启 .fade(true) 采用纯透明度交叉淡入切换。", "Carousel::new(\"car-fade\", 0, slides).fade(true).build(cx)", d_fade),
             CodeBoxSpec::new("car-arrows", "导航箭头与非循环边界 (arrows & infinite = false)", "对照官方 arrows.tsx：关闭 infinite 时首/末页箭头自动进入禁用态，支持水平及垂直箭头。", "Carousel::new(\"car-arr\", 0, slides).arrows(true).infinite(false).build(cx)", d_arrows),
             CodeBoxSpec::new("car-dot-duration", "展示播放进度条与悬停暂停 (dotDuration)", "对照官方 dot-duration.tsx：激活指示条按 autoplay_speed(5000) 线性填充进度，悬停即暂停并收敛为 0-FPS 静止。", "Carousel::new(\"car-dur\", 0, slides).autoplay(true).dot_duration(true).autoplay_speed(5000.0).build(cx)", d_dot_duration),
         ],
         vec![
-            ApiRow::new("height", "走马灯视口像素高度", "f32", "160.0"),
+            ApiRow::new("height / speed", "走马灯视口像素高度与过渡动画时长（ms）", "f32", "160.0 / 500.0"),
             ApiRow::new("arrows / infinite", "是否显示前后箭头 / 是否循环首尾切换", "bool", "true / true"),
             ApiRow::new("dots / dot_position", "指示条开关与四个方位停靠", "bool / DotPosition", "true / Bottom"),
+            ApiRow::new("vertical / draggable", "垂直滚动轴覆盖与 1:1 鼠标拖拽切换", "bool", "auto / false"),
             ApiRow::new("autoplay / autoplay_speed", "自动轮播标识与单页停留时长（ms）", "bool / f32", "false / 3000.0"),
             ApiRow::new("dot_duration / pause_on_hover", "激活指示条线性进度与鼠标悬停暂停", "bool", "false / true"),
             ApiRow::new("fade", "渐显淡入过渡模式（Scrollx | Fade）", "bool", "false"),

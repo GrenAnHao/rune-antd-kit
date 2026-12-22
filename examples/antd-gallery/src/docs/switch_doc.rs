@@ -1,4 +1,4 @@
-//! Dedicated doc page for Data Entry Part B (`switch`).
+//! Dedicated 1:1 Official Ant Design v6 documentation for `Switch`.
 //! `radio`, `rate`, `select`, `slider`, `time-picker`, `transfer`, `tree-select`, and `upload`
 //! live in standalone `*_doc.rs` files.
 

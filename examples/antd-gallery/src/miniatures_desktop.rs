@@ -1,0 +1,401 @@
+//! Schematic `140px` miniatures for all Tier-2 Native Desktop Suites.
+
+use antd_rune::icons;
+use antd_rune::prelude::*;
+use rune::{Color, El, TextStyle, col, el, row, text};
+
+use crate::miniatures::bar;
+
+#[inline(never)]
+pub fn mini_desktop(slug: &str, cx: &UiCtx, theme: &AntTheme) -> El {
+    let (pri, pri_bg, pri_bdr) = (theme.primary.base, theme.primary.bg, theme.primary.border);
+    let (fill2, fill3, bdr, bdr2, surf) = (
+        theme.color_fill_secondary,
+        theme.color_fill_tertiary,
+        theme.color_border,
+        theme.color_border_secondary,
+        theme.color_bg_container,
+    );
+    match slug {
+        "desktop-window-chrome" => col()
+            .w(122.0)
+            .h(72.0)
+            .radius(6.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .clip_soft(0.0)
+            .child(
+                row()
+                    .w_full()
+                    .h(18.0)
+                    .px(6.0)
+                    .fill(fill3)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], bdr2)
+                    .center_y()
+                    .justify_between()
+                    .child(
+                        row()
+                            .gap(3.0)
+                            .center_y()
+                            .child(el().w(6.0).h(6.0).radius(3.0).fill(theme.error.base))
+                            .child(el().w(6.0).h(6.0).radius(3.0).fill(theme.warning.base))
+                            .child(el().w(6.0).h(6.0).radius(3.0).fill(theme.success.base)),
+                    )
+                    .child(bar(42.0, 3.5, theme.color_text_tertiary))
+                    .child(el().w(10.0).h(4.0).radius(2.0).fill(pri_bdr)),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .padding(8.0)
+                    .gap(6.0)
+                    .child(bar(64.0, 4.5, fill2))
+                    .child(bar(94.0, 4.0, fill3))
+                    .child(bar(76.0, 4.0, fill3)),
+            ),
+        "desktop-context-menu" => col()
+            .w(106.0)
+            .padding(5.0)
+            .gap(3.0)
+            .radius(6.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .child(
+                row()
+                    .w_full()
+                    .h(16.0)
+                    .px(6.0)
+                    .radius(3.0)
+                    .fill(pri_bg)
+                    .center_y()
+                    .justify_between()
+                    .child(bar(44.0, 3.5, pri))
+                    .child(text("⌘C").font(TextStyle::new(8.5, 500.0)).color(pri)),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .h(14.0)
+                    .px(6.0)
+                    .center_y()
+                    .justify_between()
+                    .child(bar(38.0, 3.5, fill2))
+                    .child(AntIcon::new(&icons::RIGHT).size(8.0).color(theme.color_text_tertiary).build(cx)),
+            )
+            .child(el().w_full().h(1.0).fill(bdr2))
+            .child(row().w_full().h(14.0).px(6.0).center_y().child(bar(52.0, 3.5, fill2))),
+        "desktop-command-palette" => col()
+            .w(122.0)
+            .radius(6.0)
+            .fill(surf)
+            .border(1.0, pri_bdr)
+            .clip_soft(0.0)
+            .child(
+                row()
+                    .w_full()
+                    .h(20.0)
+                    .px(6.0)
+                    .gap(5.0)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], bdr2)
+                    .center_y()
+                    .justify_between()
+                    .child(
+                        row()
+                            .gap(4.0)
+                            .center_y()
+                            .child(AntIcon::new(&icons::SEARCH).size(10.0).color(pri).build(cx))
+                            .child(bar(46.0, 3.5, fill2)),
+                    )
+                    .child(
+                        el().px(4.0)
+                            .h(12.0)
+                            .radius(2.5)
+                            .fill(fill3)
+                            .center()
+                            .child(text("⌘K").font(TextStyle::new(8.0, 600.0)).color(theme.color_text_secondary)),
+                    ),
+            )
+            .child(
+                col()
+                    .padding(5.0)
+                    .gap(4.0)
+                    .child(el().w_full().h(14.0).px(5.0).radius(3.0).fill(pri_bg).center_y().child(bar(58.0, 3.5, pri)))
+                    .child(el().w_full().h(12.0).px(5.0).center_y().child(bar(48.0, 3.5, fill2))),
+            ),
+        "desktop-file-picker" => col()
+            .w(118.0)
+            .h(70.0)
+            .padding(8.0)
+            .gap(6.0)
+            .radius(6.0)
+            .fill(fill3)
+            .border(1.0, bdr)
+            .center()
+            .child(AntIcon::new(&icons::FOLDER_OPEN).size(20.0).color(pri).build(cx))
+            .child(bar(66.0, 4.0, theme.color_text_tertiary))
+            .child(
+                row()
+                    .gap(4.0)
+                    .center_y()
+                    .child(el().w(44.0).h(12.0).radius(3.0).fill(surf).border(1.0, bdr2))
+                    .child(el().w(24.0).h(12.0).radius(3.0).fill(pri)),
+            ),
+        "desktop-data-grid" => col()
+            .w(124.0)
+            .h(72.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .clip_soft(0.0)
+            .child(
+                row()
+                    .w_full()
+                    .h(16.0)
+                    .fill(fill3)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], bdr2)
+                    .child(el().w(28.0).h_full().fill(pri_bg).border_sides([0.0, 1.0, 0.0, 0.0], pri_bdr).center().child(bar(14.0, 3.0, pri)))
+                    .child(el().grow(1.0).h_full().px(6.0).center_y().child(bar(36.0, 3.0, theme.color_text_tertiary)))
+                    .child(el().w(24.0).h_full().border_sides([0.0, 0.0, 0.0, 1.0], bdr2).center().child(bar(12.0, 3.0, theme.color_text_tertiary))),
+            )
+            .children((0..3).map(|i| {
+                let row_bg = if i == 1 { pri_bg } else { surf };
+                row()
+                    .w_full()
+                    .grow(1.0)
+                    .fill(row_bg)
+                    .border_sides([0.0, 0.0, if i < 2 { 1.0 } else { 0.0 }, 0.0], bdr2)
+                    .child(el().w(28.0).h_full().border_sides([0.0, 1.0, 0.0, 0.0], bdr2).center().child(bar(14.0, 3.0, if i == 1 { pri } else { fill2 })))
+                    .child(el().grow(1.0).h_full().px(6.0).center_y().child(bar(if i == 1 { 48.0 } else { 38.0 }, 3.0, if i == 1 { pri } else { fill2 })))
+                    .child(el().w(24.0).h_full().border_sides([0.0, 0.0, 0.0, 1.0], bdr2).center().child(bar(10.0, 3.0, fill2)))
+            })),
+        "desktop-dock-workspace" => row()
+            .w(122.0)
+            .h(72.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .clip_soft(0.0)
+            .child(
+                col()
+                    .w(32.0)
+                    .h_full()
+                    .fill(fill3)
+                    .padding(6.0)
+                    .gap(5.0)
+                    .child(bar(18.0, 3.5, fill2))
+                    .child(bar(14.0, 3.0, fill2))
+                    .child(bar(18.0, 3.0, fill2)),
+            )
+            .child(el().w(2.0).h_full().fill(pri))
+            .child(
+                col()
+                    .grow(1.0)
+                    .h_full()
+                    .child(
+                        row()
+                            .w_full()
+                            .h(14.0)
+                            .px(5.0)
+                            .gap(4.0)
+                            .fill(fill3)
+                            .border_sides([0.0, 0.0, 1.0, 0.0], bdr2)
+                            .center_y()
+                            .child(el().w(22.0).h(8.0).radius(2.0).fill(pri))
+                            .child(el().w(20.0).h(8.0).radius(2.0).fill(fill2)),
+                    )
+                    .child(el().w_full().grow(1.0).padding(6.0).child(bar(50.0, 4.0, pri_bdr)))
+                    .child(el().w_full().h(20.0).px(6.0).fill(fill3).border_sides([1.0, 0.0, 0.0, 0.0], bdr2).center_y().child(bar(44.0, 3.0, fill2))),
+            ),
+        "desktop-floating-block" => col()
+            .center()
+            .gap(6.0)
+            .child(
+                row()
+                    .gap(6.0)
+                    .center_y()
+                    .child(
+                        el().px(7.0)
+                            .h(18.0)
+                            .radius(9.0)
+                            .fill(pri_bg)
+                            .border(1.0, pri_bdr)
+                            .center()
+                            .child(text("+1").font(TextStyle::new(10.0, 600.0)).color(pri)),
+                    )
+                    .child(AntIcon::new(&icons::HEART).size(13.0).color(theme.error.base).build(cx)),
+            )
+            .child(
+                el().w(74.0)
+                    .h(24.0)
+                    .radius(5.0)
+                    .fill(pri)
+                    .center()
+                    .child(AntIcon::new(&icons::LIKE).size(13.0).color(Color::WHITE).build(cx)),
+            ),
+        "desktop-property-grid" => col()
+            .w(124.0)
+            .h(74.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .clip_soft(0.0)
+            .child(
+                row()
+                    .w_full()
+                    .h(15.0)
+                    .px(6.0)
+                    .gap(4.0)
+                    .fill(fill3)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], bdr2)
+                    .center_y()
+                    .child(AntIcon::new(&icons::SEARCH).size(9.0).color(theme.color_text_tertiary).build(cx))
+                    .child(bar(56.0, 3.0, fill2)),
+            )
+            .children((0..3).map(|i| {
+                row()
+                    .w_full()
+                    .grow(1.0)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], bdr2)
+                    .child(el().w(44.0).h_full().px(5.0).border_sides([0.0, 1.0, 0.0, 0.0], bdr2).center_y().child(bar(28.0, 3.0, if i == 1 { pri } else { fill2 })))
+                    .child(
+                        el().grow(1.0).h_full().px(5.0).center_y().child(if i == 0 {
+                            el().w(18.0).h(8.0).radius(4.0).fill(pri)
+                        } else if i == 1 {
+                            bar(38.0, 4.0, pri_bdr)
+                        } else {
+                            el().w(12.0).h(8.0).radius(2.0).fill(theme.warning.base)
+                        }),
+                    )
+            }))
+            .child(el().w_full().h(12.0).px(5.0).fill(fill3).center_y().child(bar(72.0, 2.5, theme.color_text_quaternary))),
+        "desktop-compare-preview-sliders" => col()
+            .center()
+            .gap(8.0)
+            .child(
+                el().w(122.0)
+                    .h(48.0)
+                    .radius(5.0)
+                    .fill(theme.color_bg_layout)
+                    .border(1.0, bdr2)
+                    .clip_x()
+                    .clip_y()
+                    .child(el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(61.0).fill(pri_bg))
+                    .child(el().pin(Some(60.0), Some(0.0), None, Some(0.0)).w(2.0).fill(pri))
+                    .child(
+                        el().pin(Some(54.0), Some(17.0), None, None)
+                            .child(ConcentricRing::new(14.0, 2.0, pri, surf).build()),
+                    ),
+            )
+            .child(
+                el().w(116.0)
+                    .h(12.0)
+                    .center_y()
+                    .child(el().w_full().h(4.0).radius(2.0).fill(fill2))
+                    .child(el().pin(Some(0.0), Some(4.0), None, None).w(48.0).h(4.0).radius(2.0).fill(pri))
+                    .child(el().pin(Some(42.0), Some(0.0), None, None).child(ConcentricRing::new(12.0, 2.0, pri, surf).build())),
+            ),
+        "desktop-time-bar" => col()
+            .w(124.0)
+            .h(62.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .clip_x()
+            .child(
+                row()
+                    .w_full()
+                    .h(18.0)
+                    .px(8.0)
+                    .gap(14.0)
+                    .fill(fill3)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], bdr2)
+                    .items_end()
+                    .children([10.0, 5.0, 10.0, 5.0, 10.0].into_iter().map(|h| el().w(1.5).h(h).fill(theme.color_text_tertiary))),
+            )
+            .child(
+                el().w_full()
+                    .grow(1.0)
+                    .child(el().pin(Some(10.0), Some(10.0), None, None).w(28.0).h(18.0).radius(3.0).fill(theme.error.base.alpha(0.35)))
+                    .child(el().pin(Some(50.0), Some(10.0), None, None).w(40.0).h(18.0).radius(3.0).fill(theme.warning.base.alpha(0.35)))
+                    .child(el().pin(Some(68.0), Some(0.0), None, Some(0.0)).w(2.0).fill(pri)),
+            ),
+        "desktop-magnifier-screenshot" => el()
+            .w(122.0)
+            .h(72.0)
+            .radius(5.0)
+            .fill(Color::BLACK.alpha(0.28))
+            .border(1.0, bdr)
+            .clip_x()
+            .clip_y()
+            .child(
+                el().pin(Some(14.0), Some(12.0), None, None)
+                    .size(72.0, 44.0)
+                    .fill(surf)
+                    .border(1.5, pri)
+                    .child(el().pin(Some(-3.0), Some(-3.0), None, None).size(6.0, 6.0).fill(pri))
+                    .child(el().pin(None, None, Some(-3.0), Some(-3.0)).size(6.0, 6.0).fill(pri)),
+            )
+            .child(
+                el().pin(Some(80.0), Some(30.0), None, None)
+                    .child(
+                        ConcentricRing::new(32.0, 2.5, pri, pri_bg)
+                            .child(el().w(12.0).h(1.0).fill(pri))
+                            .build(),
+                    ),
+            ),
+        "desktop-ribbon" => col()
+            .w(124.0)
+            .h(74.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .clip_soft(0.0)
+            .child(
+                row()
+                    .w_full()
+                    .h(18.0)
+                    .px(6.0)
+                    .gap(8.0)
+                    .fill(fill3)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], bdr2)
+                    .items_end()
+                    .child(col().gap(3.0).child(bar(22.0, 3.0, pri)).child(el().w(22.0).h(2.0).fill(pri)))
+                    .child(col().pb(4.0).child(bar(22.0, 3.0, fill2)))
+                    .child(col().pb(4.0).child(bar(18.0, 3.0, fill2))),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .grow(1.0)
+                    .px(6.0)
+                    .py(6.0)
+                    .gap(6.0)
+                    .center_y()
+                    .child(el().w(24.0).h(36.0).radius(3.0).fill(pri_bg).border(1.0, pri_bdr))
+                    .child(col().gap(4.0).child(bar(30.0, 6.0, fill2)).child(bar(26.0, 6.0, fill3)).child(bar(32.0, 6.0, fill3)))
+                    .child(el().w(1.0).h(38.0).fill(bdr2))
+                    .child(el().w(22.0).h(36.0).radius(3.0).fill(fill3)),
+            ),
+        _ => col()
+            .center()
+            .gap(6.0)
+            .child(
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .child(el().w(7.0).h(7.0).radius(3.5).fill(PresetColor::Orange.seed()))
+                    .child(el().w(8.0).h(5.0).radius(2.0).fill(PresetColor::Magenta.seed()))
+                    .child(el().w(6.0).h(6.0).radius(3.0).fill(PresetColor::Cyan.seed()))
+                    .child(el().w(8.0).h(5.0).radius(2.0).fill(PresetColor::Gold.seed())),
+            )
+            .child(
+                row()
+                    .gap(10.0)
+                    .center_y()
+                    .child(el().w(6.0).h(6.0).radius(1.5).fill(PresetColor::Green.seed()))
+                    .child(AntIcon::new(&icons::FIRE).size(22.0).color(pri).build(cx))
+                    .child(el().w(6.0).h(6.0).radius(3.0).fill(PresetColor::Purple.seed())),
+            ),
+    }
+}

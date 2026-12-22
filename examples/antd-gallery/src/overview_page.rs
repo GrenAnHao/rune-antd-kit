@@ -5,6 +5,7 @@ use antd_rune::prelude::*;
 use rune::{Cursor, El, TextStyle, col, el, row, text};
 
 use crate::catalog::{ALL_COMPONENTS, CATEGORY_GROUPS, ComponentMeta};
+use crate::desktop_docs::DESKTOP_SUITES;
 use crate::miniatures::render_miniature;
 use crate::official_covers::official_cover;
 use crate::state::{GalleryChromeTokens, GalleryShellLocale, GalleryState};
@@ -21,6 +22,9 @@ pub fn render_overview(s: &GalleryState, cx: &UiCtx) -> El {
 
     let sel_tint = theme.primary.base.alpha(0.22);
 
+    let std_count = ALL_COMPONENTS.len();
+    let desk_count = DESKTOP_SUITES.len();
+    let total_count = std_count + desk_count;
     let intro_el = if theme.screens().is_mobile() {
         row()
             .w_full()
@@ -28,7 +32,9 @@ pub fn render_overview(s: &GalleryState, cx: &UiCtx) -> El {
             .gap(6.0)
             .child(Text::new("antd-rune").code(true).build(cx))
             .child(
-                text("为应用提供了丰富的基础 UI 组件，我们还将持续探索企业级应用的最佳 UI 实践。除了官方组件，我们也提供了社区精选组件作为必要的补充，全部 71 个组件均基于 Rune WGPU 原生渲染。")
+                text(format!(
+                    "为应用提供了丰富的基础 UI 组件与桌面原生组件，全部 {std_count} 个 Ant Design 基础组件及 {desk_count} 个桌面原生组件均基于 Rune WGPU 原生渲染。"
+                ))
                     .grow(1.0)
                     .min_w(0.0)
                     .font(theme.font_base())
@@ -53,14 +59,16 @@ pub fn render_overview(s: &GalleryState, cx: &UiCtx) -> El {
                     .wrap(),
             )
             .child(
-                text("社区精选组件")
+                text("桌面原生组件")
                     .font(theme.font_base())
                     .color(theme.primary.base)
                     .selectable(true)
                     .selection_color(sel_tint),
             )
             .child(
-                text("作为必要的补充，全部 71 个组件均基于 Rune WGPU 原生渲染。")
+                text(format!(
+                    "（窗体标题栏、右键菜单、命令面板、虚拟数据网格、分栏工作区等），全部 {total_count} 个组件均基于 Rune WGPU 原生渲染。"
+                ))
                     .font(theme.font_base())
                     .color(theme.color_text)
                     .selectable(true)
@@ -122,7 +130,7 @@ pub fn render_overview(s: &GalleryState, cx: &UiCtx) -> El {
                 .build(cx),
         );
 
-    // 3. Category Sections (`通用 4`, `布局 7`, `导航 7`, `数据录入 18`, `数据展示 21`, `反馈 11`, `其他 3`)
+    // 3. Category Sections (`通用 4`, `布局 7`, `导航 7`, `数据录入 18`, `数据展示 20`, `反馈 11`, `其他 4`)
     let mut sections_col = col().w_full().gap(32.0);
     let mut total_matched = 0usize;
 
@@ -185,6 +193,70 @@ pub fn render_overview(s: &GalleryState, cx: &UiCtx) -> El {
         );
     }
 
+    // 8th Category: Desktop Native Components (8 suites unified inside Component Overview)
+    let desktop_comps: Vec<&'static ComponentMeta> = DESKTOP_SUITES
+        .iter()
+        .filter(|c| c.matches_query(&active_query))
+        .collect();
+    if !desktop_comps.is_empty() {
+        total_matched += desktop_comps.len();
+        let count_badge = el()
+            .px(7.0)
+            .h(20.0)
+            .radius(4.0)
+            .fill(theme.color_fill_tertiary)
+            .border(1.0, theme.color_border_secondary)
+            .center()
+            .child(
+                text(format!("{}", desktop_comps.len()))
+                    .font(TextStyle::new(12.0, 500.0).mono())
+                    .color(theme.color_text_secondary),
+            );
+        let workbench_btn = Button::new(shell_loc.desktop_overview_title)
+            .key("ov-desktop-workbench-btn")
+            .link_btn()
+            .size(ComponentSize::Small)
+            .on_press(|st: &mut GalleryState| st.open_doc("desktop"))
+            .build(cx);
+        let cat_header = row()
+            .w_full()
+            .justify_between()
+            .center_y()
+            .child(
+                row()
+                    .gap(10.0)
+                    .center_y()
+                    .child(
+                        text(shell_loc.desktop_category_title)
+                            .font(TextStyle::new(24.0, 500.0).lh(32.0))
+                            .color(theme.color_text)
+                            .selectable(true)
+                            .selection_color(sel_tint),
+                    )
+                    .child(count_badge),
+            )
+            .child(workbench_btn);
+        let g_xy = if theme.screens().is_mobile() { 14.0 } else { 24.0 };
+        let grid_rows = Row::new()
+            .gutter(g_xy, g_xy)
+            .cols(desktop_comps.into_iter().map(|comp| {
+                Col::new(6, render_preview_card(comp, cx))
+                    .xs(24)
+                    .sm(12)
+                    .lg(8)
+                    .xl(6)
+            }))
+            .build(cx);
+        sections_col = sections_col.child(
+            col()
+                .key("ov-cat-desktop")
+                .w_full()
+                .gap(20.0)
+                .child(cat_header)
+                .child(grid_rows),
+        );
+    }
+
     if total_matched == 0 {
         sections_col = sections_col.child(
             Empty::new()
@@ -230,10 +302,17 @@ fn render_preview_card(comp: &'static ComponentMeta, cx: &UiCtx) -> El {
         );
 
     if let Some(ver) = comp.version_tag {
-        hdr = hdr.child(Tag::new(ver).color(TagColor::Success).bordered(false).build(cx));
+        let tag_color = if ver == "Desktop" {
+            TagColor::Processing
+        } else {
+            TagColor::Success
+        };
+        hdr = hdr.child(Tag::new(ver).color(tag_color).bordered(false).build(cx));
     }
 
-    let preview_visual = if let Some(cover_svg) = official_cover(comp.slug, theme.dark) {
+    let preview_visual = if comp.slug == "border-beam" {
+        render_miniature(comp.slug, cx)
+    } else if let Some(cover_svg) = official_cover(comp.slug, theme.dark) {
         let icon_sz = cover_svg.view_box().map_or(144.0, |[_, _, vw, vh]| vw.max(vh));
         rune::icon(cover_svg, icon_sz)
     } else {

@@ -167,10 +167,13 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
             .take(6)
             .collect();
 
-        cx.push_popup(rune_headless::scrim_handler(
+        PopupDismiss::new(
             "nav-search-scrim",
             rune::TxHandler::new(|st: &mut GalleryState, _| st.search_popup_open = false),
-        ));
+        )
+        .protect_popup("nav-search-popup")
+        .protect_trigger(search_trigger_key)
+        .push(cx);
 
         let mut list = col().w(300.0).padding(6.0).gap(2.0);
         if matched_specs.is_empty() && matched_comps.is_empty() && matched_desktop.is_empty() {
@@ -264,7 +267,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         cx.push_popup(popup);
     }
 
-    // ── Right: Top Nav Links (`设计` | `组件` | `桌面`), Version, Swatches, Compact & Dark
+    // ── Right: Top Nav Links (`设计` | `组件`), Version, Swatches, Compact & Dark
     let tab_px = if compact_mobile {
         7.0
     } else if is_mobile || compact_xl {
@@ -313,21 +316,13 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         item
     };
 
-    let mut nav_links = row()
+    let nav_links = row()
         .key("gal-nav-links")
         .h(64.0)
         .gap(if is_mobile { 2.0 } else { 4.0 })
         .center_y()
         .child(nav_tab("nav-link-design", shell_loc.nav_design, s.top_mode == TopNavMode::Design, TopNavMode::Design))
         .child(nav_tab("nav-link-components", shell_loc.nav_components, s.top_mode == TopNavMode::Components, TopNavMode::Components));
-    if !compact_mobile {
-        nav_links = nav_links.child(nav_tab(
-            "nav-link-desktop",
-            shell_loc.nav_desktop,
-            s.top_mode == TopNavMode::Desktop,
-            TopNavMode::Desktop,
-        ));
-    }
 
     // Version dropdown (local crate version)
     let version_dd = Dropdown::new(
@@ -597,7 +592,6 @@ pub fn render_drawer_controls(s: &GalleryState, cx: &UiCtx) -> El {
     let mode_val = match s.top_mode {
         TopNavMode::Design => "design",
         TopNavMode::Components => "components",
-        TopNavMode::Desktop => "desktop",
     };
 
     col()
@@ -612,7 +606,6 @@ pub fn render_drawer_controls(s: &GalleryState, cx: &UiCtx) -> El {
                 vec![
                     SegmentedOption::new("design", shell_loc.nav_design),
                     SegmentedOption::new("components", shell_loc.nav_components),
-                    SegmentedOption::new("desktop", shell_loc.nav_desktop),
                 ],
                 mode_val,
             )
@@ -620,7 +613,6 @@ pub fn render_drawer_controls(s: &GalleryState, cx: &UiCtx) -> El {
             .on_change(|st: &mut GalleryState, val, _| {
                 st.top_mode = match val {
                     "design" => TopNavMode::Design,
-                    "desktop" => TopNavMode::Desktop,
                     _ => TopNavMode::Components,
                 };
             })

@@ -342,6 +342,21 @@ pub fn doc_upload(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .progress_config(prog_cfg)
         .build(cx);
 
+    // 19. up-drag-sorting (drag-sorting.tsx)
+    let d_drag_sorting = Upload::new(
+        "up-doc-drag-sort",
+        vec![
+            UploadFile { uid: "-1".into(), name: "image1.png".into(), status: UploadStatus::Done },
+            UploadFile { uid: "-2".into(), name: "image2.png".into(), status: UploadStatus::Done },
+            UploadFile { uid: "-3".into(), name: "image3.png".into(), status: UploadStatus::Done },
+            UploadFile { uid: "-4".into(), name: "image4.png".into(), status: UploadStatus::Done },
+            UploadFile { uid: "-5".into(), name: "image.png".into(), status: UploadStatus::Error },
+        ],
+    )
+    .button_text("Click to Upload")
+    .draggable_list(true)
+    .build(cx);
+
     render_doc_page(
         meta,
         s,
@@ -364,11 +379,13 @@ pub fn doc_upload(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             CodeBoxSpec::new("up-transform-file", "上传前文件名变换", "通过 transform_name 在入队前修改上传文件名。", "Upload::new(\"up\", files).transform_name(|n| ...).build(cx)", d_transform),
             CodeBoxSpec::new("up-upload-with-aliyun-oss", "阿里云 OSS 表单直传", "演示签名元数据配合自定义直传触发。", "Upload::new(\"up-oss\", files).build(cx)", d_oss),
             CodeBoxSpec::new("up-upload-custom-action-icon", "自定义交互图标与扩展信息", "通过 UploadShowListConfig 替换下载/删除图标并追加文件大小信息。", "Upload::new(\"up\", files).show_upload_list_config(cfg).build(cx)", d_custom_icons),
+            CodeBoxSpec::new("up-drag-sorting", "上传列表拖拽排序 (Drag Sorting)", "基于 antd_primitives::dnd 的文件列表 1:1 拖拽排序，支持邻居平滑让位与 Escape 取消回滚。", "Upload::new(\"up\", files).draggable_list(true).build(cx)", d_drag_sorting),
             CodeBoxSpec::new("up-crop-image", "上传前裁切图片 (Crop Modal)", "点击图片预览打开带 1:1 / 4:3 / 16:9 裁切比例与缩放旋转的编辑弹窗。", "Upload::new(\"up\", files).picture_card().crop_image(true).build(cx)", d_crop),
             CodeBoxSpec::new("up-customize-progress-bar", "自定义进度条样式", "渐变进度条与自定义百分比格式化器。", "Upload::new(\"up\", files).progress_config(cfg).build(cx)", d_progress),
         ],
         vec![
             ApiRow::new("directory / pastable / manual", "目录选择、粘贴上传与手动触发队列", "bool", "false"),
+            ApiRow::new("draggable_list / on_file_reorder", "开启文件列表拖拽重排与重排回调", "bool / Fn", "false / None"),
             ApiRow::new("accept / before_upload", "文件类型限制与上传前校验钩子", "Option / Fn", "None"),
             ApiRow::new("crop_image", "开启带比例裁切编辑的 Modal 预览窗", "bool", "false"),
             ApiRow::new("show_upload_list_config", "自定义图标与附加文本", "UploadShowListConfig", "默认显示预览/删除"),

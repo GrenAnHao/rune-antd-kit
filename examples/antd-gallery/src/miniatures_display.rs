@@ -12,12 +12,13 @@ pub fn render_more(slug: &str, cx: &UiCtx) -> El {
     let theme = cx.theme();
     match slug {
         "avatar" | "badge" | "card" | "carousel" | "collapse" | "descriptions" | "empty"
-        | "image" | "list" | "listy" => mini_display_a(slug, cx, theme),
+        | "image" | "listy" => mini_display_a(slug, cx, theme),
         "popover" | "qrcode" | "segmented" | "statistic" | "table" | "tag" | "timeline"
         | "tooltip" | "tour" | "tree" => mini_display_b(slug, cx, theme),
         "alert" | "drawer" | "message" | "modal" | "notification" | "popconfirm" | "progress" => {
             mini_feedback_a(slug, cx, theme)
         }
+        s if s.starts_with("desktop-") => crate::miniatures_desktop::mini_desktop(s, cx, theme),
         _ => mini_feedback_b(slug, cx, theme),
     }
 }
@@ -103,7 +104,7 @@ fn mini_display_a(slug: &str, cx: &UiCtx, theme: &AntTheme) -> El {
                     .gap(6.0)
                     .center_y()
                     .child(el().w(12.0).h(12.0).radius(6.0).fill(if i == 0 { pri } else { pri_bdr }))
-                    .child(bar(if slug == "listy" { 56.0 } else { 66.0 }, 4.0, fill2))
+                    .child(bar(56.0, 4.0, fill2))
             })),
     }
 }
@@ -316,10 +317,42 @@ fn mini_feedback_b(slug: &str, cx: &UiCtx, theme: &AntTheme) -> El {
             .child(el().w(56.0).h(18.0).radius(4.0).fill(pri).center().child(bar(32.0, 3.5, Color::WHITE)))
             .child(bar(84.0, 4.0, fill3))
             .child(bar(72.0, 4.0, fill3)),
-        "app" => BorderBeam::new(
-            col().w(104.0).padding(10.0).gap(5.0).center().child(text("AntApp").font(theme.font_strong()).color(pri)).child(bar(58.0, 4.0, fill2)),
-        )
-        .build(&static_cx),
+        "app" => col()
+            .w(104.0)
+            .padding(10.0)
+            .gap(5.0)
+            .radius(6.0)
+            .fill(theme.color_bg_container)
+            .border(1.0, bdr2)
+            .center()
+            .child(text("AntApp").font(theme.font_strong()).color(pri))
+            .child(bar(58.0, 4.0, fill2)),
+        "border-beam" => el().w(132.0).child(
+            BorderBeam::new(
+                col()
+                    .w_full()
+                    .h(78.0)
+                    .padding(12.0)
+                    .gap(8.0)
+                    .radius(8.0)
+                    .fill(theme.color_bg_container)
+                    .border(1.0, bdr2)
+                    .justify_center()
+                    .child(bar(64.0, 5.0, theme.primary.bg))
+                    .child(bar(104.0, 4.0, fill3))
+                    .child(bar(86.0, 4.0, fill3))
+                    .child(bar(56.0, 4.0, fill2)),
+            )
+            .radii([8.0; 4])
+            .line_width(2.0)
+            .size(96.0)
+            .color_stops([
+                (0.0, pri),
+                (52.0, theme.preset(PresetColor::Cyan).base),
+                (100.0, theme.success.hover),
+            ])
+            .build(&static_cx),
+        ),
         _ => col()
             .w(108.0)
             .padding(8.0)

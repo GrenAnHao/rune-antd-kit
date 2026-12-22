@@ -3,21 +3,47 @@
 //! column defaults, pagination placement, and loading/empty/size states.
 
 use std::collections::HashMap;
-
-use antd_rune::data_display::table::{
-    ColumnWidth, SortOrder, Table, TableColumn, TableColumnDefaults, TableFilterDropdownCtx,
-    TableFilterMode, TableFilterOption, TablePaginationConfig, TablePaginationPosition,
-    TableRowSelection, TableSelectionItem, TableSelectionType,
-    reset_table_filters_in_store,
-};
+use antd_rune::data_display::table::ColumnWidth;
+use antd_rune::data_display::table::SortOrder;
+use antd_rune::data_display::table::Table;
+use antd_rune::data_display::table::TableColumn;
+use antd_rune::data_display::table::TableColumnDefaults;
+use antd_rune::data_display::table::TableFilterDropdownCtx;
+use antd_rune::data_display::table::TableFilterMode;
+use antd_rune::data_display::table::TableFilterOption;
+use antd_rune::data_display::table::TablePaginationConfig;
+use antd_rune::data_display::table::TablePaginationPosition;
+use antd_rune::data_display::table::TableRowSelection;
+use antd_rune::data_display::table::TableSelectionItem;
+use antd_rune::data_display::table::TableSelectionType;
+use antd_rune::data_display::table::reset_table_filters_in_store;
 use antd_rune::icons;
 use antd_rune::prelude::*;
-use rune::{Align, El, Key, KeyHandler, TxHandler, col, el, row, text};
-
+use rune::Align;
+use rune::El;
+use rune::Key;
+use rune::KeyHandler;
+use rune::TxHandler;
+use rune::col;
+use rune::el;
+use rune::row;
+use rune::text;
 use crate::catalog::ComponentMeta;
-use crate::code_box::{ApiRow, CodeBoxSpec, TokenRow, render_doc_page};
-use crate::docs::{mutate_doc, read_doc};
+use crate::code_box::ApiRow;
+use crate::code_box::CodeBoxSpec;
+use crate::code_box::TokenRow;
+use crate::code_box::render_doc_page;
+use crate::docs::mutate_doc;
+use crate::docs::read_doc;
 use crate::state::GalleryState;
+use antd_rune::data_display::table::TableCellSpan;
+use antd_rune::data_display::table::TableExpandable;
+use antd_rune::data_display::table::TableFixed;
+use rune::Color;
+use antd_rune::data_display::table::TableSticky;
+use antd_rune::data_display::table::TableSummaryCell;
+use antd_rune::data_display::table::TableSummaryFixed;
+use antd_rune::data_display::table::TableSummaryRow;
 
 #[derive(Clone, Debug)]
 struct PersonRow {
@@ -597,8 +623,8 @@ pub fn doc_table(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         CodeBoxSpec::new("tbl-size-empty", "尺寸、边框、加载态与空状态 (size / custom-empty)", "动态切换 Small / Middle / Large、边框、loading 遮罩与自定义空文案。", "Table::new(...).size(sz).bordered(true).empty_text(...)", d_size_empty),
         CodeBoxSpec::new("tbl-column-defaults", "默认列配置与分页定位 (column-defaults / pagination)", "TableColumnDefaults 统一下发默认对齐/省略，配合 TablePaginationConfig 定位分页栏。", "Table::new(...).column_defaults(...).pagination_config(...)", d_col_defaults),
     ];
-    all_demos.extend(super::table_doc_extra::extra_code_boxes(s, cx));
-    all_demos.extend(super::table_doc_more::more_code_boxes(s, cx));
+    all_demos.extend(extra_code_boxes(s, cx));
+    all_demos.extend(more_code_boxes(s, cx));
 
     render_doc_page(
         meta,
@@ -613,6 +639,12 @@ pub fn doc_table(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             ApiRow::new("on_cell / header_col_span", "跨行/跨列单元格与表头合并", "Fn(&T, usize) -> TableCellSpan", "-"),
             ApiRow::new("draggable_rows / draggable_columns", "行与列 1:1 拖拽重排（支持 Escape 回滚）", "bool", "false"),
             ApiRow::new("virtual_scroll / scroll_to", "虚拟滚动视口高度与指定行跳转", "Option<f32>", "None"),
+            ApiRow::new(
+            "show_scroll_bar",
+            "自定义叠加滚动条显示策略（普通表格默认 Always，虚拟表格默认 Optional；支持 bool）",
+            "ScrollBarVisibility | bool",
+            "Always / Optional",
+        ),
         ],
         vec![
             TokenRow::new("headerBg / headerColor", "表头底色与文字颜色", "Color", "colorFillAlter / colorText"),
@@ -620,4 +652,694 @@ pub fn doc_table(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             TokenRow::new("borderColor", "表格边框与单元格分割线", "Color", "colorBorderSecondary"),
         ],
     )
+}
+
+#[derive(Clone, Debug)]
+struct ExtraRow {
+    key: String,
+    name: String,
+    age: u32,
+    tel: String,
+    phone: String,
+    address: String,
+    desc: String,
+    children: Vec<ExtraRow>,
+}
+
+fn sample_extra_rows() -> Vec<ExtraRow> {
+    vec![
+        ExtraRow {
+            key: "1".into(),
+            name: "John Brown".into(),
+            age: 32,
+            tel: "0571-22098909".into(),
+            phone: "18889898989".into(),
+            address: "New York No. 1 Lake Park".into(),
+            desc: "My name is John Brown, I am 32 years old, living in New York No. 1 Lake Park.".into(),
+            children: Vec::new(),
+        },
+        ExtraRow {
+            key: "2".into(),
+            name: "Jim Green".into(),
+            age: 42,
+            tel: "0571-22098333".into(),
+            phone: "18889898888".into(),
+            address: "London No. 1 Lake Park".into(),
+            desc: "My name is Jim Green, I am 42 years old, living in London No. 1 Lake Park.".into(),
+            children: Vec::new(),
+        },
+        ExtraRow {
+            key: "3".into(),
+            name: "Joe Black".into(),
+            age: 32,
+            tel: "0575-22098909".into(),
+            phone: "18900010002".into(),
+            address: "Sydney No. 1 Lake Park".into(),
+            desc: "Not expandable".into(),
+            children: Vec::new(),
+        },
+        ExtraRow {
+            key: "4".into(),
+            name: "Jim Red".into(),
+            age: 18,
+            tel: "0575-22098909".into(),
+            phone: "18900010002".into(),
+            address: "London No. 2 Lake Park".into(),
+            desc: "My name is Jim Red, I am 18 years old, living in London No. 2 Lake Park.".into(),
+            children: Vec::new(),
+        },
+        ExtraRow {
+            key: "5".into(),
+            name: "Jake White".into(),
+            age: 18,
+            tel: "0575-22098909".into(),
+            phone: "18900010002".into(),
+            address: "Dublin No. 2 Lake Park".into(),
+            desc: "My name is Jake White, I am 18 years old, living in Dublin No. 2 Lake Park.".into(),
+            children: Vec::new(),
+        },
+    ]
+}
+
+fn sample_tree_rows() -> Vec<ExtraRow> {
+    vec![
+        ExtraRow {
+            key: "1".into(),
+            name: "John Brown sr.".into(),
+            age: 60,
+            tel: "0571-1".into(),
+            phone: "188".into(),
+            address: "New York No. 1 Lake Park".into(),
+            desc: String::new(),
+            children: vec![
+                ExtraRow {
+                    key: "11".into(),
+                    name: "John Brown".into(),
+                    age: 42,
+                    tel: "0571-11".into(),
+                    phone: "188".into(),
+                    address: "New York No. 2 Lake Park".into(),
+                    desc: String::new(),
+                    children: Vec::new(),
+                },
+                ExtraRow {
+                    key: "12".into(),
+                    name: "John Brown jr.".into(),
+                    age: 30,
+                    tel: "0571-12".into(),
+                    phone: "188".into(),
+                    address: "New York No. 3 Lake Park".into(),
+                    desc: String::new(),
+                    children: vec![ExtraRow {
+                        key: "121".into(),
+                        name: "Jimmy Brown".into(),
+                        age: 16,
+                        tel: "0571-121".into(),
+                        phone: "188".into(),
+                        address: "New York No. 4 Lake Park".into(),
+                        desc: String::new(),
+                        children: Vec::new(),
+                    }],
+                },
+            ],
+        },
+        ExtraRow {
+            key: "2".into(),
+            name: "Joe Black".into(),
+            age: 32,
+            tel: "0571-2".into(),
+            phone: "189".into(),
+            address: "Sydney No. 1 Lake Park".into(),
+            desc: String::new(),
+            children: Vec::new(),
+        },
+    ]
+}
+
+#[derive(Clone)]
+struct TableExtraLocal {
+    tree_check_strictly: bool,
+    hide_age: bool,
+    hide_addr: bool,
+}
+
+impl Default for TableExtraLocal {
+    fn default() -> Self {
+        Self {
+            tree_check_strictly: false,
+            hide_age: false,
+            hide_addr: false,
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn extra_code_boxes(_s: &GalleryState, cx: &UiCtx) -> Vec<CodeBoxSpec> {
+    let theme = cx.theme();
+    let st: TableExtraLocal = read_doc(cx, "extra_state");
+    let rows = sample_extra_rows();
+    let tree_rows = sample_tree_rows();
+
+    // 1. expand + expand-all
+    let d_expand = Table::new(
+        "tbl-doc-expand",
+        vec![
+            TableColumn::text("name", "Name", ColumnWidth::Flex(1.0), |r: &ExtraRow| r.name.clone()),
+            TableColumn::text("age", "Age", ColumnWidth::Fixed(80.0), |r: &ExtraRow| r.age.to_string()),
+            TableColumn::text("address", "Address", ColumnWidth::Flex(1.4), |r: &ExtraRow| r.address.clone()),
+        ],
+        &rows,
+        |r| r.key.clone(),
+    )
+    .expandable(
+        TableExpandable::new()
+            .show_expand_all(true)
+            .row_expandable(|r: &ExtraRow| r.name != "Joe Black")
+            .expanded_row_render(|r: &ExtraRow, _, c| {
+                text(r.desc.clone())
+                    .font(c.theme().font_base())
+                    .color(c.theme().color_text_secondary)
+                    .wrap()
+            }),
+    )
+    .build(cx);
+
+    // 2. nested-table
+    #[derive(Clone)]
+    struct SubItem {
+        key: &'static str,
+        date: &'static str,
+        name: &'static str,
+        status: &'static str,
+    }
+    let d_nested = Table::new(
+        "tbl-doc-nested",
+        vec![
+            TableColumn::text("name", "Name", ColumnWidth::Flex(1.0), |r: &ExtraRow| r.name.clone()),
+            TableColumn::text("age", "Age", ColumnWidth::Fixed(80.0), |r: &ExtraRow| r.age.to_string()),
+        ],
+        &rows[..2],
+        |r| r.key.clone(),
+    )
+    .expandable(
+        TableExpandable::new()
+            .default_expanded_row_keys(vec!["1".into()])
+            .expanded_row_render(|r: &ExtraRow, _, sub_cx| {
+                let sub_rows = vec![
+                    SubItem { key: "s1", date: "2026-12-01", name: "Production Node A", status: "Finished" },
+                    SubItem { key: "s2", date: "2026-12-05", name: "Canary Check B", status: "Running" },
+                ];
+                Table::new(
+                    format!("tbl-sub-{}", r.key),
+                    vec![
+                        TableColumn::text("date", "Date", ColumnWidth::Fixed(120.0), |sr: &SubItem| sr.date.into()),
+                        TableColumn::text("name", "Name", ColumnWidth::Flex(1.0), |sr: &SubItem| sr.name.into()),
+                        TableColumn::custom("st", "Status", ColumnWidth::Fixed(100.0), |sr: &SubItem, _, c| {
+                            Badge::status(BadgeStatus::Success, sr.status).build(c)
+                        }),
+                    ],
+                    &sub_rows,
+                    |sr| sr.key.into(),
+                )
+                .size(ComponentSize::Small)
+                .build(sub_cx)
+            }),
+    )
+    .build(cx);
+
+    // 3. tree-data
+    let d_tree = col()
+        .gap(8.0)
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    Switch::new("tbl-doc-tree-strict", st.tree_check_strictly)
+                        .label("checkStrictly")
+                        .on_change(|g: &mut GalleryState| {
+                            mutate_doc::<TableExtraLocal>(g, "table", "extra_state", |d| {
+                                d.tree_check_strictly = !d.tree_check_strictly;
+                            });
+                        })
+                        .build(cx),
+                )
+                .child(
+                    text("checkStrictly")
+                        .font(theme.font_sm())
+                        .color(theme.color_text_secondary),
+                ),
+        )
+        .child(
+            Table::new(
+                "tbl-doc-tree",
+                vec![
+                    TableColumn::text("name", "Name", ColumnWidth::Flex(1.2), |r: &ExtraRow| r.name.clone()),
+                    TableColumn::text("age", "Age", ColumnWidth::Fixed(80.0), |r: &ExtraRow| r.age.to_string()),
+                    TableColumn::text("address", "Address", ColumnWidth::Flex(1.4), |r: &ExtraRow| r.address.clone()),
+                ],
+                &tree_rows,
+                |r| r.key.clone(),
+            )
+            .children_column(|r: &ExtraRow| r.children.as_slice())
+            .indent_size(16.0)
+            .row_selection_config(
+                TableRowSelection::new()
+                    .check_strictly(st.tree_check_strictly)
+                    .default_selected_row_keys(vec!["11".into()]),
+            )
+            .expandable(TableExpandable::new().default_expanded_row_keys(vec!["1".into()]))
+            .build(cx),
+        );
+
+    // 4. order-column + hidden-columns
+    let d_order_hidden = col()
+        .gap(8.0)
+        .child(
+            row()
+                .gap(12.0)
+                .center_y()
+                .child(
+                    Checkbox::new("tbl-hide-age", st.hide_age)
+                        .label("Hide Age")
+                        .on_change(|g: &mut GalleryState| {
+                            mutate_doc::<TableExtraLocal>(g, "table", "extra_state", |d| {
+                                d.hide_age = !d.hide_age;
+                            });
+                        })
+                        .build(cx),
+                )
+                .child(
+                    Checkbox::new("tbl-hide-addr", st.hide_addr)
+                        .label("Hide Address")
+                        .on_change(|g: &mut GalleryState| {
+                            mutate_doc::<TableExtraLocal>(g, "table", "extra_state", |d| {
+                                d.hide_addr = !d.hide_addr;
+                            });
+                        })
+                        .build(cx),
+                ),
+        )
+        .child(
+            Table::new(
+                "tbl-doc-order",
+                vec![
+                    TableColumn::text("name", "Name", ColumnWidth::Flex(1.0), |r: &ExtraRow| r.name.clone()),
+                    TableColumn::selection_column(),
+                    TableColumn::text("age", "Age", ColumnWidth::Fixed(80.0), |r: &ExtraRow| r.age.to_string())
+                        .hidden(st.hide_age),
+                    TableColumn::expand_column(),
+                    TableColumn::text("address", "Address", ColumnWidth::Flex(1.4), |r: &ExtraRow| r.address.clone())
+                        .hidden(st.hide_addr),
+                ],
+                &rows[..3],
+                |r| r.key.clone(),
+            )
+            .row_selection_config(TableRowSelection::new())
+            .expandable(TableExpandable::new().expanded_row_render(|r: &ExtraRow, _, c| {
+                text(r.desc.clone()).font(c.theme().font_sm()).color(c.theme().color_text)
+            }))
+            .build(cx),
+        );
+
+    // 5. colspan-rowspan
+    let d_spans = Table::new(
+        "tbl-doc-spans",
+        vec![
+            TableColumn::text("key", "Row", ColumnWidth::Fixed(64.0), |r: &ExtraRow| r.key.clone())
+                .on_cell(|_, idx| {
+                    if idx == 4 { TableCellSpan::hidden() } else { TableCellSpan::default() }
+                }),
+            TableColumn::text("name", "Name", ColumnWidth::Fixed(130.0), |r: &ExtraRow| r.name.clone())
+                .on_cell(|_, idx| {
+                    if idx == 4 { TableCellSpan::new(5, 1) } else { TableCellSpan::default() }
+                }),
+            TableColumn::text("age", "Age", ColumnWidth::Fixed(70.0), |r: &ExtraRow| r.age.to_string())
+                .on_cell(|_, idx| {
+                    if idx == 4 { TableCellSpan::hidden() } else { TableCellSpan::default() }
+                }),
+            TableColumn::text("tel", "Home phone", ColumnWidth::Fixed(130.0), |r: &ExtraRow| r.tel.clone())
+                .header_col_span(2)
+                .on_cell(|_, idx| match idx {
+                    2 => TableCellSpan::new(1, 2),
+                    3 | 4 => TableCellSpan::hidden(),
+                    _ => TableCellSpan::default(),
+                }),
+            TableColumn::text("phone", "Phone", ColumnWidth::Fixed(120.0), |r: &ExtraRow| r.phone.clone())
+                .header_col_span(0)
+                .on_cell(|_, idx| {
+                    if idx == 4 { TableCellSpan::hidden() } else { TableCellSpan::default() }
+                }),
+            TableColumn::text("address", "Address", ColumnWidth::Flex(1.0), |r: &ExtraRow| r.address.clone())
+                .on_cell(|_, idx| {
+                    if idx == 4 { TableCellSpan::hidden() } else { TableCellSpan::default() }
+                }),
+        ],
+        &rows,
+        |r| r.key.clone(),
+    )
+    .bordered(true)
+    .build(cx);
+
+    // 6. grouping-columns
+    let d_group = Table::new(
+        "tbl-doc-group",
+        vec![
+            TableColumn::text("name", "Name", ColumnWidth::Fixed(120.0), |r: &ExtraRow| r.name.clone()),
+            TableColumn::group(
+                "other",
+                "Other",
+                vec![
+                    TableColumn::text("age", "Age", ColumnWidth::Fixed(80.0), |r: &ExtraRow| r.age.to_string())
+                        .align(Align::Center),
+                    TableColumn::group(
+                        "addr_grp",
+                        "Address",
+                        vec![
+                            TableColumn::text("street", "Street", ColumnWidth::Fixed(150.0), |r: &ExtraRow| r.address.clone()),
+                            TableColumn::text("tel", "Tel", ColumnWidth::Fixed(130.0), |r: &ExtraRow| r.tel.clone()),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+        &rows[..3],
+        |r| r.key.clone(),
+    )
+    .bordered(true)
+    .size(ComponentSize::Small)
+    .build(cx);
+
+    // 7. ellipsis-custom-tooltip
+    let d_ellipsis = Table::new(
+        "tbl-doc-ellipsis",
+        vec![
+            TableColumn::text("name", "Name", ColumnWidth::Fixed(120.0), |r: &ExtraRow| r.name.clone()),
+            TableColumn::ellipsis_text("address", "Long Address", ColumnWidth::Flex(1.0), |r: &ExtraRow| r.desc.clone())
+                .ellipsis_tooltip(|r: &ExtraRow, _, c| {
+                    row()
+                        .gap(6.0)
+                        .center_y()
+                        .child(el().child(AntIcon::new(&icons::INFO_CIRCLE).size(12.0).color(Color::WHITE).build(c)))
+                        .child(text(r.desc.clone()).font(c.theme().font_sm()).color(Color::WHITE))
+                }),
+        ],
+        &rows[..3],
+        |r| r.key.clone(),
+    )
+    .build(cx);
+
+    // 8. fixed-header + fixed-columns + fixed-columns-header
+    let d_fixed_both = Table::new(
+        "tbl-doc-fixed",
+        vec![
+            TableColumn::text("name", "Full Name", ColumnWidth::Fixed(120.0), |r: &ExtraRow| r.name.clone())
+                .fixed(TableFixed::Left),
+            TableColumn::text("age", "Age", ColumnWidth::Fixed(80.0), |r: &ExtraRow| r.age.to_string())
+                .fixed(TableFixed::Left),
+            TableColumn::text("tel", "Telephone", ColumnWidth::Fixed(150.0), |r: &ExtraRow| r.tel.clone()),
+            TableColumn::text("phone", "Mobile", ColumnWidth::Fixed(150.0), |r: &ExtraRow| r.phone.clone()),
+            TableColumn::text("address", "Address", ColumnWidth::Fixed(240.0), |r: &ExtraRow| r.address.clone()),
+            TableColumn::custom("act", "Action", ColumnWidth::Fixed(100.0), |_, _, c| {
+                Button::new("action").link_btn().size(ComponentSize::Small).build(c)
+            })
+            .fixed(TableFixed::Right),
+        ],
+        &rows,
+        |r| r.key.clone(),
+    )
+    .scroll_x(760.0)
+    .scroll_y(180.0)
+    .build(cx);
+
+    vec![
+        CodeBoxSpec::new("tbl-expand", "可展开 (expand / expand-all)", "支持单行折叠、全局全部展开按钮及不可展开行拦截。", "Table::new(...).expandable(TableExpandable::new().show_expand_all(true)...)", d_expand),
+        CodeBoxSpec::new("tbl-nested-table", "嵌套子表格 (nested-table)", "展开详情内嵌独立子表格。", "expanded_row_render(|r, _, c| Table::new(...).build(c))", d_nested),
+        CodeBoxSpec::new("tbl-tree-data", "树形数据展示 (tree-data)", "通过 children_column 自动缩进层级节点并支持严格/级联勾选。", "Table::new(...).children_column(|r| r.children.as_slice()).indent_size(16.0)", d_tree),
+        CodeBoxSpec::new("tbl-order-hidden", "特殊列排序与隐藏列 (order-column / hidden-columns)", "使用 SELECTION_COLUMN / EXPAND_COLUMN 自定义放置位置，支持动态 hidden 列。", "TableColumn::selection_column() / TableColumn::expand_column()", d_order_hidden),
+        CodeBoxSpec::new("tbl-colspan-rowspan", "表格行/列合并 (colspan-rowspan)", "header_col_span 与 on_cell 返回 TableCellSpan 实现任意行列合并。", "TableColumn::text(...).on_cell(|r, i| TableCellSpan::new(c, r))", d_spans),
+        CodeBoxSpec::new("tbl-grouping-columns", "表头分组 (grouping-columns)", "TableColumn::group 嵌套构造多级合并表头。", "TableColumn::group(\"other\", \"Other\", vec![...])", d_group),
+        CodeBoxSpec::new("tbl-ellipsis", "自定义提示省略号 (ellipsis-custom-tooltip)", "超长文本省略并支持自定义悬浮提示内容。", "TableColumn::ellipsis_text(...).ellipsis_tooltip(...)", d_ellipsis),
+        CodeBoxSpec::new("tbl-fixed-columns-header", "固定表头与固定列 (fixed-header / fixed-columns)", "scroll_x + scroll_y 与 TableFixed::Left/Right 协同锁定表头与首尾列。", "Table::new(...).scroll_x(760.0).scroll_y(180.0)", d_fixed_both),
+    ]
+}
+
+#[derive(Clone, Debug)]
+struct AdvRow {
+    key: String,
+    name: String,
+    borrow: u32,
+    repayment: u32,
+    department: String,
+}
+
+fn adv_sample_rows(count: usize) -> Vec<AdvRow> {
+    (0..count)
+        .map(|i| AdvRow {
+            key: format!("row-{i}"),
+            name: format!("Member #{}", i + 1),
+            borrow: 10 + (i as u32 * 7) % 90,
+            repayment: 5 + (i as u32 * 5) % 60,
+            department: if i % 2 == 0 {
+                "Engineering".into()
+            } else {
+                "Design Systems".into()
+            },
+        })
+        .collect()
+}
+
+#[derive(Clone)]
+struct TableMoreLocal {
+    drag_rows: Vec<AdvRow>,
+    handle_rows: Vec<AdvRow>,
+    col_order: Vec<String>,
+    auto_dense_count: usize,
+    virtual_scroll_seq: (String, u64),
+    ajax_loading: bool,
+    ajax_page: usize,
+}
+
+impl Default for TableMoreLocal {
+    fn default() -> Self {
+        Self {
+            drag_rows: adv_sample_rows(4),
+            handle_rows: adv_sample_rows(4),
+            col_order: vec!["name".into(), "borrow".into(), "repayment".into(), "dept".into()],
+            auto_dense_count: 2,
+            virtual_scroll_seq: ("row-0".into(), 0),
+            ajax_loading: false,
+            ajax_page: 1,
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn more_code_boxes(_s: &GalleryState, cx: &UiCtx) -> Vec<CodeBoxSpec> {
+    let st: TableMoreLocal = read_doc(cx, "more_state");
+    let sticky_rows = adv_sample_rows(12);
+    let total_borrow: u32 = sticky_rows.iter().map(|r| r.borrow).sum();
+    let total_repay: u32 = sticky_rows.iter().map(|r| r.repayment).sum();
+
+    // 1. sticky + summary
+    let d_sticky_summary = Table::new(
+        "tbl-doc-sticky",
+        vec![
+            TableColumn::text("name", "Name", ColumnWidth::Fixed(140.0), |r: &AdvRow| r.name.clone())
+                .fixed(TableFixed::Left),
+            TableColumn::text("borrow", "Borrow", ColumnWidth::Fixed(110.0), |r: &AdvRow| r.borrow.to_string()),
+            TableColumn::text("repay", "Repayment", ColumnWidth::Fixed(120.0), |r: &AdvRow| r.repayment.to_string()),
+            TableColumn::text("dept", "Department", ColumnWidth::Flex(1.0), |r: &AdvRow| r.department.clone()),
+        ],
+        &sticky_rows,
+        |r| r.key.clone(),
+    )
+    .scroll_y(250.0)
+    .sticky_config(TableSticky::new().offset_header(0.0).offset_scroll(0.0))
+    .summary_rows(vec![TableSummaryRow::new(vec![
+        TableSummaryCell::new("Total"),
+        TableSummaryCell::new(total_borrow.to_string()).align(Align::Start),
+        TableSummaryCell::new(total_repay.to_string()).align(Align::Start),
+        TableSummaryCell::new("Settled Summary"),
+    ])
+    .fixed(TableSummaryFixed::Bottom)])
+    .build(cx);
+
+    // 2. drag-sorting (whole row)
+    let d_drag_rows = Table::new(
+        "tbl-doc-drag-rows",
+        vec![
+            TableColumn::text("name", "Name", ColumnWidth::Flex(1.0), |r: &AdvRow| r.name.clone()),
+            TableColumn::text("borrow", "Borrow", ColumnWidth::Fixed(100.0), |r: &AdvRow| r.borrow.to_string()),
+            TableColumn::text("dept", "Department", ColumnWidth::Flex(1.0), |r: &AdvRow| r.department.clone()),
+        ],
+        &st.drag_rows,
+        |r| r.key.clone(),
+    )
+    .draggable_rows(true)
+    .on_row_reorder(|g: &mut GalleryState, order, _| {
+        let ord = order.to_vec();
+        mutate_doc::<TableMoreLocal>(g, "table", "more_state", |d| {
+            d.drag_rows.sort_by_key(|r| ord.iter().position(|k| k == &r.key).unwrap_or(usize::MAX));
+        });
+    })
+    .build(cx);
+
+    // 3. drag-sorting-handler (grip handle column)
+    let d_drag_handle = Table::new(
+        "tbl-doc-drag-handle",
+        vec![
+            TableColumn::drag_handle_column("sort", "Drag"),
+            TableColumn::text("name", "Name", ColumnWidth::Flex(1.0), |r: &AdvRow| r.name.clone()),
+            TableColumn::text("dept", "Department", ColumnWidth::Flex(1.0), |r: &AdvRow| r.department.clone()),
+        ],
+        &st.handle_rows,
+        |r| r.key.clone(),
+    )
+    .draggable_rows(true)
+    .on_row_reorder(|g: &mut GalleryState, order, _| {
+        let ord = order.to_vec();
+        mutate_doc::<TableMoreLocal>(g, "table", "more_state", |d| {
+            d.handle_rows.sort_by_key(|r| ord.iter().position(|k| k == &r.key).unwrap_or(usize::MAX));
+        });
+    })
+    .build(cx);
+
+    // 4. drag-column-sorting
+    let mut drag_cols = vec![
+        TableColumn::text("name", "Name", ColumnWidth::Flex(1.0), |r: &AdvRow| r.name.clone()),
+        TableColumn::text("borrow", "Borrow", ColumnWidth::Fixed(100.0), |r: &AdvRow| r.borrow.to_string()),
+        TableColumn::text("repayment", "Repay", ColumnWidth::Fixed(100.0), |r: &AdvRow| r.repayment.to_string()),
+        TableColumn::text("dept", "Department", ColumnWidth::Flex(1.2), |r: &AdvRow| r.department.clone()),
+    ];
+    drag_cols.sort_by_key(|c| {
+        st.col_order
+            .iter()
+            .position(|k| k == &c.key)
+            .unwrap_or(usize::MAX)
+    });
+    let d_drag_cols = Table::new(
+        "tbl-doc-drag-cols",
+        drag_cols,
+        &sticky_rows[..4],
+        |r| r.key.clone(),
+    )
+    .draggable_columns(true)
+    .on_col_reorder(|g: &mut GalleryState, order, _| {
+        let ord = order.to_vec();
+        mutate_doc::<TableMoreLocal>(g, "table", "more_state", |d| {
+            d.col_order = ord;
+        });
+    })
+    .build(cx);
+
+    // 5. virtual-list + scroll_to
+    let big_rows = adv_sample_rows(300);
+    let d_virtual = col()
+        .gap(8.0)
+        .child(
+            row()
+                .gap(8.0)
+                .child(
+                    Button::new("Scroll to #150")
+                        .size(ComponentSize::Small)
+                        .on_press(|g: &mut GalleryState| {
+                            mutate_doc::<TableMoreLocal>(g, "table", "more_state", |d| {
+                                let seq = d.virtual_scroll_seq.1 + 1;
+                                d.virtual_scroll_seq = ("row-149".into(), seq);
+                            });
+                        })
+                        .build(cx),
+                )
+                .child(
+                    Button::new("Scroll Top")
+                        .size(ComponentSize::Small)
+                        .on_press(|g: &mut GalleryState| {
+                            mutate_doc::<TableMoreLocal>(g, "table", "more_state", |d| {
+                                let seq = d.virtual_scroll_seq.1 + 1;
+                                d.virtual_scroll_seq = ("row-0".into(), seq);
+                            });
+                        })
+                        .build(cx),
+                ),
+        )
+        .child(
+            Table::new(
+                "tbl-doc-virtual",
+                vec![
+                    TableColumn::text("name", "Member (300 rows)", ColumnWidth::Flex(1.0), |r: &AdvRow| r.name.clone()),
+                    TableColumn::text("borrow", "Borrow", ColumnWidth::Fixed(100.0), |r: &AdvRow| r.borrow.to_string()),
+                    TableColumn::text("dept", "Department", ColumnWidth::Flex(1.2), |r: &AdvRow| r.department.clone()),
+                ],
+                &big_rows,
+                |r| r.key.clone(),
+            )
+            .virtual_scroll(220.0)
+            .virtual_row_height(38.0)
+            .scroll_to(st.virtual_scroll_seq.0.clone(), st.virtual_scroll_seq.1)
+            .build(cx),
+        );
+
+    // 6. auto-height + ajax loading
+    let ah_rows = adv_sample_rows(st.auto_dense_count);
+    let d_auto_ajax = col()
+        .gap(8.0)
+        .child(
+            row()
+                .gap(8.0)
+                .child(
+                    Button::new("Toggle 2 / 10 Rows (autoHeight)")
+                        .size(ComponentSize::Small)
+                        .on_press(|g: &mut GalleryState| {
+                            mutate_doc::<TableMoreLocal>(g, "table", "more_state", |d| {
+                                d.auto_dense_count = if d.auto_dense_count == 2 { 10 } else { 2 };
+                            });
+                        })
+                        .build(cx),
+                )
+                .child(
+                    Button::new(if st.ajax_loading { "Finish Fetch" } else { "Simulate Ajax Fetch" })
+                        .size(ComponentSize::Small)
+                        .on_press(|g: &mut GalleryState| {
+                            mutate_doc::<TableMoreLocal>(g, "table", "more_state", |d| {
+                                d.ajax_loading = !d.ajax_loading;
+                                if !d.ajax_loading {
+                                    d.ajax_page = (d.ajax_page % 3) + 1;
+                                }
+                            });
+                        })
+                        .build(cx),
+                ),
+        )
+        .child(
+            Table::new(
+                "tbl-doc-auto-ajax",
+                vec![
+                    TableColumn::text("name", "Name", ColumnWidth::Flex(1.0), |r: &AdvRow| r.name.clone()),
+                    TableColumn::text("borrow", "Borrow", ColumnWidth::Fixed(100.0), |r: &AdvRow| r.borrow.to_string()),
+                    TableColumn::text("dept", "Department", ColumnWidth::Flex(1.0), |r: &AdvRow| r.department.clone()),
+                ],
+                &ah_rows,
+                |r| r.key.clone(),
+            )
+            .scroll_y(200.0)
+            .auto_height(true)
+            .loading(st.ajax_loading)
+            .pagination(st.ajax_page, 5, 15)
+            .on_page_change(|g: &mut GalleryState, p, _| {
+                mutate_doc::<TableMoreLocal>(g, "table", "more_state", |d| {
+                    d.ajax_page = p;
+                });
+            })
+            .build(cx),
+        );
+
+    vec![
+        CodeBoxSpec::new("tbl-sticky", "吸顶表头与固定汇总栏 (sticky / summary)", "滚动容器内吸顶表头与底部汇总行对齐显示。", "Table::new(...).sticky_config(...).summary_rows(...)", d_sticky_summary),
+        CodeBoxSpec::new("tbl-drag-sorting", "整行拖拽排序 (drag-sorting)", "拖拽任意行重新排序，按 Escape 取消回滚。", "Table::new(...).draggable_rows(true).on_row_reorder(...)", d_drag_rows),
+        CodeBoxSpec::new("tbl-drag-sorting-handler", "拖拽手柄排序 (drag-sorting-handler)", "使用 TableColumn::drag_handle_column 指定手柄列拖动重排。", "TableColumn::drag_handle_column(\"sort\", \"Drag\")", d_drag_handle),
+        CodeBoxSpec::new("tbl-drag-column-sorting", "列拖拽重排 (drag-column-sorting)", "横向拖拽表头列动态交换列顺序，按 Escape 取消回滚。", "Table::new(...).draggable_columns(true).on_col_reorder(...)", d_drag_cols),
+        CodeBoxSpec::new("tbl-virtual-list", "虚拟列表 (virtual-list)", "virtual_rows_erased 驱动大数据集有界节点挂载并支持 scroll_to。", "Table::new(...).virtual_scroll(220.0).scroll_to(...)", d_virtual),
+        CodeBoxSpec::new("tbl-auto-height-ajax", "自适应最大高度与异步分页 (auto-height / ajax)", "少量行自适应高度、超限垂直滚动，并支持 loading 遮罩切换。", "Table::new(...).scroll_y(200.0).auto_height(true).loading(...)", d_auto_ajax),
+    ]
 }

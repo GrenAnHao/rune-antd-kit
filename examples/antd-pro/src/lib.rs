@@ -71,6 +71,7 @@ pub struct ProState {
     pub grid_pins: HashMap<String, GridPin>,
     pub grid_filters: HashMap<String, Vec<String>>,
     pub grid_tier_overrides: HashMap<usize, String>,
+    pub grid_edit_cells: HashMap<String, String>,
     pub grid_last_tsv: String,
 
     // CRUD Table
@@ -178,6 +179,7 @@ pub fn init_state() -> ProState {
         grid_pins: pins,
         grid_filters: HashMap::new(),
         grid_tier_overrides: HashMap::new(),
+        grid_edit_cells: HashMap::new(),
         grid_last_tsv: String::new(),
 
         orders: vec![

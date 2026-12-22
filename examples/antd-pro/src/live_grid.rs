@@ -2,12 +2,14 @@
 //! for `antd-pro`.
 
 use antd_rune::desktop::{
-    ContextMenu, ContextMenuArea, ContextMenuItem, GridAlign, GridColumn, GridFilterOption,
-    GridPin, GridRows, StandardEditAction, VirtualDataGrid,
+    ContextMenu, ContextMenuArea, ContextMenuItem, GridAlign,
+    GridCellEditorKind, GridCellStyle, GridColumn, GridColumnGroup, GridFilterOption,
+    GridPin, GridPinnedRow, GridRows, GridVisualCell, StandardEditAction,
+    VirtualDataGrid,
 };
 use antd_rune::icons;
 use antd_rune::prelude::*;
-use rune::{El, col, text};
+use rune::{Color, El, col, row, text};
 
 use crate::locale::ProAppLocale;
 use crate::{ProRoute, ProState};
@@ -37,9 +39,32 @@ const TIERS: [&str; 3] = ["Standard", "Priority", "Critical"];
 const STATUSES: [&str; 3] = ["Healthy", "Degraded", "Alert"];
 
 impl TelemetryEventRow {
+    pub fn write_id(index: usize, out: &mut String) {
+        out.push_str("EVT-");
+        let n = index + 1;
+        if n <= 999_999 {
+            let digits = [
+                b'0' + ((n / 100_000) % 10) as u8,
+                b'0' + ((n / 10_000) % 10) as u8,
+                b'0' + ((n / 1_000) % 10) as u8,
+                b'0' + ((n / 100) % 10) as u8,
+                b'0' + ((n / 10) % 10) as u8,
+                b'0' + (n % 10) as u8,
+            ];
+            for b in digits {
+                out.push(b as char);
+            }
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "{n:06}");
+        }
+    }
+
     pub fn synth(index: usize) -> Self {
+        let mut id = String::with_capacity(10);
+        Self::write_id(index, &mut id);
         Self {
-            id: format!("EVT-{:06}", index + 1),
+            id,
             index,
             service: SERVICES[index % SERVICES.len()],
             region: REGIONS[(index / 3) % REGIONS.len()],
@@ -63,8 +88,11 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
     let theme = cx.theme();
     let loc = cx.locale_ext::<ProAppLocale>();
 
-    let rows = GridRows::lazy(s.grid_row_count, TelemetryEventRow::synth);
+    let rows =
+        GridRows::lazy(s.grid_row_count, TelemetryEventRow::synth).with_key_fn(TelemetryEventRow::write_id);
     let overrides = s.grid_tier_overrides.clone();
+    let cell_edits = s.grid_edit_cells.clone();
+    let latency_edit = cell_edits.clone();
     let cols = vec![
         GridColumn::text("id", loc.grid_col_id, |r: &TelemetryEventRow| r.id.clone())
             .width(118.0)
@@ -75,6 +103,10 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
             r.service.to_owned()
         })
         .width(152.0)
+        .min_width(110.0)
+        .flex(1.0)
+        .max_width(280.0)
+        .show_overflow_tooltip(true)
         .sorter(|a, b| a.service.cmp(b.service))
         .filters([
             GridFilterOption::new("api-gateway", "api-gateway"),
@@ -125,13 +157,31 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
                     .build(cell_cx)
                 }
             }),
-        GridColumn::text("latency", loc.grid_col_latency, |r: &TelemetryEventRow| {
-            format!("{} ms", r.latency_ms)
+        GridColumn::text("latency", loc.grid_col_latency, move |r: &TelemetryEventRow| {
+            latency_edit
+                .get(&format!("{}:latency", r.index))
+                .cloned()
+                .unwrap_or_else(|| r.latency_ms.to_string())
         })
-        .width(96.0)
+        .width(104.0)
         .numeric(true)
         .align(GridAlign::Right)
+        .editor(GridCellEditorKind::Number)
+        .validator(|txt| {
+            txt.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| *v > 0.0)
+                .map(|_| None)
+                .unwrap_or_else(|| Some("Latency must be > 0".to_owned()))
+        })
+        .visual(GridVisualCell::DataBar { max: 150.0, color: Color::srgb(0x1677FF) })
         .sorter(|a, b| a.latency_ms.cmp(&b.latency_ms)),
+        GridColumn::text("spark", "Trend", |r: &TelemetryEventRow| {
+            format!("{},{},{},{},{}", 8 + (r.index % 6), 18, 12 + (r.index % 4), 28, 22)
+        })
+        .width(118.0)
+        .visual(GridVisualCell::Sparkline { color: Color::srgb(0x722ED1) }),
         GridColumn::new("status", loc.grid_col_status)
             .width(114.0)
             .fixed(GridPin::Right)
@@ -144,11 +194,63 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
     let grid = VirtualDataGrid::new("pro-live-grid", cols, rows, |r| r.id.clone())
         .selection_mode(SelectionMode::Multiple)
         .selected_indices(s.grid_selected.iter().copied())
-        .sort_state(s.grid_sort.clone())
         .column_widths(s.grid_widths.clone())
+        .draggable_columns(true)
         .pinned_columns(s.grid_pins.clone())
         .filters(s.grid_filters.clone())
+        .column_groups(vec![
+            GridColumnGroup::new("identity", "Identity")
+                .columns(["id", "service", "region"]),
+            GridColumnGroup::new("telemetry", "Telemetry")
+                .columns(["latency", "spark"]),
+        ])
+        .floating_filters(true)
+        .show_checkbox_col(true)
+        .show_row_numbers(true)
+        .cell_selection(true)
+        .builtin_context_menu(false)
         .is_row_disabled(|r, _| r.disabled)
+        .row_style(|r: &TelemetryEventRow, _| {
+            r.status.eq("Alert").then_some(GridCellStyle::default().bold(true))
+        })
+        .cell_style(|r: &TelemetryEventRow, _, col| {
+            (col == "latency" && r.latency_ms > 120).then_some(GridCellStyle::fg(Color::srgb(0xCF1322)))
+        })
+        .pinned_bottom_rows([
+            GridPinnedRow::new()
+                .cell("id", "TOTAL")
+                .cell("service", format!("{} events", s.grid_row_count))
+                .cell("latency", if s.grid_row_count >= 20_000 { "avg 72 ms" } else { "avg 68 ms" }),
+        ])
+        .detail_height(120.0)
+        .detail_render(|r: &TelemetryEventRow, orig, cell_cx| {
+            let t = cell_cx.theme();
+            row()
+                .key(format!("pro-grid-detail-{orig}"))
+                .w_full()
+                .h_full()
+                .gap(10.0)
+                .px(16.0)
+                .py(10.0)
+                .fill(t.color_fill_tertiary)
+                .child(
+                    col()
+                        .gap(4.0)
+                        .child(
+                            text(format!("{} · {}", r.id, r.service))
+                                .font(t.font_strong())
+                                .color(t.color_text),
+                        )
+                        .child(
+                            text(format!(
+                                "{} · {} ms latency · region {}",
+                                r.status, r.latency_ms, r.region
+                            ))
+                            .font(t.font_tabular(t.font_size_sm))
+                            .color(t.color_text_secondary),
+                        ),
+                )
+        })
         .height(420.0)
         .row_height(38.0)
         .striped(true)
@@ -156,8 +258,8 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
         .on_selection_change::<ProState>(|st, sel, _| {
             st.grid_selected = sel.to_vec();
         })
-        .on_sort::<ProState>(|st, sort, _| {
-            st.grid_sort = sort.cloned();
+        .on_cell_change::<ProState>(|st, orig, col, val, _| {
+            st.grid_edit_cells.insert(format!("{orig}:{col}"), val.to_owned());
         })
         .on_column_resize::<ProState>(|st, col_id, w, _| {
             st.grid_widths.insert(col_id.to_owned(), w);

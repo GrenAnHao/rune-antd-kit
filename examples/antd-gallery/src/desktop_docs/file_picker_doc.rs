@@ -44,7 +44,7 @@ pub fn doc_file_picker(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El
         })
         .build(cx);
 
-    let path_input = PathInput::new("dfp-path-input")
+    let mut path_input_builder = PathInput::new("dfp-path-input")
         .mode(PathPickerMode::File)
         .value(ds.path_edit.text.clone())
         .edit_lens(EditLens::new(path_lens))
@@ -56,8 +56,11 @@ pub fn doc_file_picker(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El
         })
         .on_error::<GalleryState>(|st, msg, _| {
             st.desktop.path_error = Some(msg.to_owned());
-        })
-        .build(cx);
+        });
+    if ds.path_error.is_some() {
+        path_input_builder = path_input_builder.status(ValidateStatus::Error);
+    }
+    let path_input = path_input_builder.build(cx);
 
     let d_pickers = col()
         .w_full()
@@ -70,18 +73,19 @@ pub fn doc_file_picker(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El
             row()
                 .w_full()
                 .flex_wrap()
+                .items_center()
                 .gap(8.0)
                 .child(
-                    Button::new(if is_zh { "注入模拟选文(Noop跳过时测试用)" } else { "Simulate Invalid Path" })
+                    Button::new(if is_zh { "模拟非法扩展名 (.exe)" } else { "Simulate Invalid Path" })
                         .key("dfp-test-invalid-btn")
                         .size(ComponentSize::Small)
                         .icon(&icons::WARNING)
                         .on_press(|st: &mut GalleryState| {
                             st.desktop.path_edit = TextEdit::new("readme.exe");
                             st.desktop.path_error = Some(if is_zh_cn_tag(st.locale.lang_tag()) {
-                                "不允许的扩展名 `.exe`（支持: .json, .toml）".into()
+                                "不允许的扩展名 .exe（仅支持: .json, .toml）".into()
                             } else {
-                                "Unsupported extension `.exe` (allowed: .json, .toml)".into()
+                                "Unsupported extension .exe (allowed: .json, .toml)".into()
                             });
                         })
                         .build(cx),

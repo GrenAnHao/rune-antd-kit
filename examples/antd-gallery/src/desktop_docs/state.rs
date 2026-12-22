@@ -4,9 +4,60 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use antd_rune::desktop::{
-    CaptionStyle, DockTabState, GridPin, GridSortState, PlatformTarget, SplitAxis, WorkspaceNode,
+    CaptionStyle, CropRect, DockTabState, GridPin, GridSortState, MagnifierSample, MagnifierShape,
+    PlatformTarget, PropertyAlign, PropertyValue, SplitAxis, WorkspaceNode,
 };
-use rune::TextEdit;
+use antd_rune::{NotificationPlacement, NotificationShowMode, NotificationTransition};
+use rune::{Pixels, TextEdit};
+
+/// `Clone` + `Debug` wrapper around `rune::Pixels` for gallery state structs.
+#[derive(Clone)]
+pub struct DebugPixels(pub Pixels);
+
+impl std::fmt::Debug for DebugPixels {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DebugPixels").finish()
+    }
+}
+
+fn build_demo_chart_pixels() -> DebugPixels {
+    let (w, h) = (360u32, 220u32);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let checker = ((x / 18) + (y / 18)) % 2 == 0;
+            let mut r = if checker { 244 } else { 232 };
+            let mut g = if checker { 247 } else { 238 };
+            let mut b = if checker { 252 } else { 246 };
+            // Smooth horizon spectrum band
+            if (20..108).contains(&y) && (20..340).contains(&x) {
+                let u = (x - 20) as f32 / 320.0;
+                let v = (y - 20) as f32 / 88.0;
+                r = (22.0 + 210.0 * u * (1.0 - 0.35 * v)).round() as u8;
+                g = (119.0 + 110.0 * (1.0 - u) + 40.0 * v).min(255.0).round() as u8;
+                b = (255.0 - 150.0 * u).round() as u8;
+            }
+            // Crisp Ant Design swatch blocks (#1677FF, #52C41A, #FAAD14, #FF4D4F)
+            if (128..198).contains(&y) {
+                if (24..96).contains(&x) {
+                    (r, g, b) = (0x16, 0x77, 0xFF);
+                } else if (108..180).contains(&x) {
+                    (r, g, b) = (0x52, 0xC4, 0x1A);
+                } else if (192..264).contains(&x) {
+                    (r, g, b) = (0xFA, 0xAD, 0x14);
+                } else if (276..336).contains(&x) {
+                    (r, g, b) = (0xFF, 0x4D, 0x4F);
+                }
+            }
+            // 1px crosshair reticle around (180, 64)
+            if (x == 180 && (46..82).contains(&y)) || (y == 64 && (162..198).contains(&x)) {
+                (r, g, b) = (255, 255, 255);
+            }
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    DebugPixels(Pixels::from_rgba(w, h, rgba))
+}
 
 /// Telemetry row used by the `VirtualDataGrid` showcase (100k-row demo & interactive cell demo).
 #[derive(Clone, Debug)]
@@ -35,9 +86,32 @@ const TIERS: [&str; 3] = ["Standard", "Priority", "Dedicated"];
 const STATUSES: [&str; 3] = ["Healthy", "Degraded", "Maintenance"];
 
 impl GridServiceRow {
+    pub fn write_id(index: usize, out: &mut String) {
+        out.push_str("svc-");
+        let n = index + 1;
+        if n <= 999_999 {
+            let digits = [
+                b'0' + ((n / 100_000) % 10) as u8,
+                b'0' + ((n / 10_000) % 10) as u8,
+                b'0' + ((n / 1_000) % 10) as u8,
+                b'0' + ((n / 100) % 10) as u8,
+                b'0' + ((n / 10) % 10) as u8,
+                b'0' + (n % 10) as u8,
+            ];
+            for b in digits {
+                out.push(b as char);
+            }
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "{n:06}");
+        }
+    }
+
     pub fn synth(index: usize) -> Self {
+        let mut id = String::with_capacity(10);
+        Self::write_id(index, &mut id);
         Self {
-            id: format!("svc-{:06}", index + 1),
+            id,
             index,
             service: SERVICES[index % SERVICES.len()],
             region: REGIONS[(index / 3) % REGIONS.len()],
@@ -136,6 +210,11 @@ pub struct DesktopShowcaseState {
     pub grid_filters: HashMap<String, Vec<String>>,
     pub grid_last_tsv: String,
     pub grid_tier_overrides: HashMap<usize, String>,
+    pub grid_quick: TextEdit,
+    pub grid_edit_cells: HashMap<String, String>,
+    pub grid_full_row_edit: bool,
+    pub grid_loading: bool,
+    pub finance: crate::desktop_docs::data_grid_finance::FinanceLiveState,
     pub wb_grid_selected: Vec<usize>,
     pub wb_grid_sort: Option<GridSortState>,
 
@@ -147,6 +226,53 @@ pub struct DesktopShowcaseState {
     pub dock_panel_collapsed: bool,
     pub dock_last_event: String,
     pub wb_layout: WorkspaceNode,
+    // 7-8. FloatingBlock & ConfettiCannon
+    pub fb_like_count: usize,
+    pub fb_boost_count: usize,
+
+    // 9. PropertyGrid
+    pub pg_values: HashMap<String, PropertyValue>,
+    pub pg_active_key: String,
+    pub pg_label_width: f32,
+    pub pg_dense_mode: bool,
+
+    // 10. CompareSlider & PreviewSlider
+    pub cmp_ratio: f32,
+    pub cmp_vertical_ratio: f32,
+    pub preview_val: f64,
+    pub preview_hover: Option<f64>,
+
+    // 11. TimeBar
+    pub tb_window: (i64, i64),
+    pub tb_selected_ms: i64,
+    pub tb_last_hotspot: String,
+
+    // 12. Magnifier & ScreenshotOverlay
+    pub magnifier_pixels: DebugPixels,
+    pub mag_scale: f32,
+    pub mag_shape: MagnifierShape,
+    pub mag_sample: Option<MagnifierSample>,
+    pub ss_open: bool,
+    pub ss_rect: Option<CropRect>,
+    pub ss_status: String,
+
+    // 13. Ribbon
+    pub rb_active_tab: String,
+    pub rb_collapsed: bool,
+    pub rb_bold: bool,
+    pub rb_grid_snap: bool,
+    pub rb_last_command: String,
+
+    // 14. Desktop Growl & Targets
+    pub growl_transition: NotificationTransition,
+    pub growl_show_mode: NotificationShowMode,
+    pub growl_stack_enabled: bool,
+    pub growl_show_datetime: bool,
+    pub growl_close_on_hover: bool,
+    pub growl_desktop_placement: NotificationPlacement,
+    pub growl_secondary_open: bool,
+    pub growl_ask_veto_cancel: bool,
+    pub growl_event_log: Vec<String>,
 }
 
 impl Default for DesktopShowcaseState {
@@ -156,6 +282,16 @@ impl Default for DesktopShowcaseState {
         let mut pins = HashMap::new();
         pins.insert("id".to_owned(), GridPin::Left);
         pins.insert("status".to_owned(), GridPin::Right);
+
+        let mut pg_values = HashMap::new();
+        pg_values.insert("app.title".into(), PropertyValue::Text("Ant Design Rune Studio".into()));
+        pg_values.insert("app.snap_grid".into(), PropertyValue::Bool(true));
+        pg_values.insert("app.density".into(), PropertyValue::Enum("ide_dense".into()));
+        pg_values.insert("app.gap".into(), PropertyValue::Number(12.0));
+        pg_values.insert("theme.accent".into(), PropertyValue::Color(rune::Color::srgb(0x1677FF)));
+        pg_values.insert("layout.align".into(), PropertyValue::Align(PropertyAlign::Center));
+        pg_values.insert("export.target".into(), PropertyValue::Path(PathBuf::from("build/release/bundle.exe")));
+        pg_values.insert("schedule.window".into(), PropertyValue::DateTime("2026-12-17 10:30:00".into()));
 
         Self {
             caption_style: CaptionStyle::Auto,
@@ -193,6 +329,11 @@ impl Default for DesktopShowcaseState {
             grid_filters: HashMap::new(),
             grid_last_tsv: String::new(),
             grid_tier_overrides: HashMap::new(),
+            grid_quick: TextEdit::new(""),
+            grid_edit_cells: HashMap::new(),
+            grid_full_row_edit: false,
+            grid_loading: false,
+            finance: crate::desktop_docs::data_grid_finance::FinanceLiveState::new(),
             wb_grid_selected: vec![0],
             wb_grid_sort: None,
 
@@ -203,6 +344,46 @@ impl Default for DesktopShowcaseState {
             dock_panel_collapsed: false,
             dock_last_event: "ready".to_owned(),
             wb_layout: layout,
+            fb_like_count: 0,
+            fb_boost_count: 0,
+
+            pg_values,
+            pg_active_key: "theme.accent".into(),
+            pg_label_width: 142.0,
+            pg_dense_mode: false,
+
+            cmp_ratio: 0.5,
+            cmp_vertical_ratio: 0.42,
+            preview_val: 35.0,
+            preview_hover: None,
+
+            tb_window: (10 * 3_600_000, 4 * 3_600_000),
+            tb_selected_ms: 11 * 3_600_000 + 1_800_000,
+            tb_last_hotspot: "alert-cpu".into(),
+
+            magnifier_pixels: build_demo_chart_pixels(),
+            mag_scale: 4.0,
+            mag_shape: MagnifierShape::Circle,
+            mag_sample: None,
+            ss_open: false,
+            ss_rect: Some(CropRect::new(340.0, 126.0, 368.0, 224.0)),
+            ss_status: "Ready".into(),
+
+            rb_active_tab: "home".into(),
+            rb_collapsed: false,
+            rb_bold: true,
+            rb_grid_snap: true,
+            rb_last_command: "Ready".into(),
+
+            growl_transition: NotificationTransition::Auto,
+            growl_show_mode: NotificationShowMode::Prepend,
+            growl_stack_enabled: false,
+            growl_show_datetime: true,
+            growl_close_on_hover: false,
+            growl_desktop_placement: NotificationPlacement::TopRight,
+            growl_secondary_open: false,
+            growl_ask_veto_cancel: false,
+            growl_event_log: Vec::new(),
         }
     }
 }
@@ -218,5 +399,10 @@ impl DesktopShowcaseState {
         self.cm_last_action = s.clone();
         self.cm_action_log.insert(0, s);
         self.cm_action_log.truncate(6);
+    }
+
+    pub fn push_growl_log(&mut self, entry: impl Into<String>) {
+        self.growl_event_log.insert(0, entry.into());
+        self.growl_event_log.truncate(8);
     }
 }

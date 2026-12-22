@@ -244,6 +244,11 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
                         st.delete_confirm_id = None;
                         st.messages.success(format!("Deleted {row_id_del}"));
                     })
+                    .on_open_change(|st: &mut ProState, open, _| {
+                        if !open {
+                            st.delete_confirm_id = None;
+                        }
+                    })
                     .on_cancel(|st: &mut ProState, _| st.delete_confirm_id = None)
                     .build(cell_cx);
 

@@ -1,4 +1,4 @@
-//! Dedicated doc page for Data Entry Part A (`checkbox`).
+//! Dedicated 1:1 Official Ant Design v6 documentation for `Checkbox`.
 //! `auto-complete`, `cascader`, `color-picker`, `date-picker`, `form`, `input`, `input-number`,
 //! and `mentions` are implemented in standalone `*_doc.rs` modules.
 

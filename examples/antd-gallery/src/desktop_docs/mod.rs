@@ -4,11 +4,19 @@
 //! governed under `[tier2-desktop.<suite>]` in `tools/parity/mapping.toml`.
 
 pub mod command_palette_doc;
+pub mod compare_preview_sliders_doc;
+pub mod confetti_cannon_doc;
 pub mod context_menu_doc;
 pub mod data_grid_doc;
+pub mod data_grid_finance;
 pub mod dock_workspace_doc;
 pub mod file_picker_doc;
+pub mod floating_block_doc;
+pub mod magnifier_screenshot_doc;
+pub mod property_grid_doc;
+pub mod ribbon_doc;
 pub mod state;
+pub mod time_bar_doc;
 pub mod window_chrome_doc;
 
 use antd_rune::desktop::{
@@ -31,15 +39,22 @@ const WHEN_CMD: &[&str] = &["Mod+K 全局命令面板与作用域热键调度", 
 const WHEN_FILE: &[&str] = &["纯 Rust DesktopHost 本地文件/目录拾取与拖拽上传", "DesktopHost file/folder picking & typed drops"];
 const WHEN_GRID: &[&str] = &["10 万行级高密度数据网格、固定列与 TSV 复制", "100k-row virtual grid with pinned columns & TSV copy"];
 const WHEN_DOCK: &[&str] = &["IDE/工具型多面板分割拖拽、折叠与 JSON 快照", "Nested IDE split/dock layout with JSON snapshots"];
+const WHEN_FLOATING_BLOCK: &[&str] = &["点赞/反馈浮层、斜向漂移动画与任意区域点击特效", "Click-triggered floating badges, custom easing & areas"];
+const WHEN_CONFETTI_CANNON: &[&str] = &["礼炮撒花庆祝、持续烟花/飘雪演出与容器内裁剪粒子", "Celebration bursts, continuous emitters & scoped confetti containers"];
+const WHEN_PROPERTY_GRID: &[&str] = &["桌面属性检查器、搜索过滤、分类折叠与拖拽列宽", "Two-column desktop inspector with typed & Slot editors"];
+const WHEN_COMPARE_PREVIEW: &[&str] = &["不重排双层对比卷帘与无副作用悬停预览滑块", "Zero-reflow split comparison & hover preview scrubber"];
+const WHEN_TIME_BAR: &[&str] = &["指针锚点滚轮缩放时间轴、热区色带与游标寻址", "Pointer-anchored zoom timeline, hotspots & scrubbing"];
+const WHEN_MAGNIFIER_SS: &[&str] = &["跟随指针像素放大镜与 8 控制柄截图区域裁剪", "GPU pixel loupe & 8-handle modal region screenshot cropper"];
+const WHEN_RIBBON: &[&str] = &["多页签功能区、QAT、折叠浮层与 KeyTips 导航", "Office/IDE Ribbon command bar with popup collapse & KeyTips"];
 
-/// The 6 native Desktop Suite documentation routes (Tier-2 desktop showcase, never part of Tier-1 71).
-pub const DESKTOP_SUITES: [ComponentMeta; 6] = [
+/// The 13 native Desktop Suite documentation routes (Tier-2 desktop showcase, never part of Tier-1 71).
+pub const DESKTOP_SUITES: [ComponentMeta; 13] = [
     ComponentMeta {
         slug: "desktop-window-chrome",
         en: "TitleBar & WindowFrame",
         zh: "桌面标题栏与窗体",
         category: "desktop",
-        version_tag: Some("tier2-desktop"),
+        version_tag: None,
         summary: "Frameless TitleBar & WindowFrame with sibling drag spacer, Windows/macOS caption styles, focus dimming, and DesktopHost actions.",
         when_to_use: WHEN_WINDOW,
         keywords: "desktop window frame titlebar chrome caption macos drag maximize",
@@ -49,7 +64,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 6] = [
         en: "ContextMenu",
         zh: "指针上下文菜单",
         category: "desktop",
-        version_tag: Some("tier2-desktop"),
+        version_tag: None,
         summary: "Pointer-anchored ContextMenu & ContextMenuArea with standard edit items, check/radio groups, cascading submenus, and edge flip.",
         when_to_use: WHEN_CM,
         keywords: "desktop context menu right click submenu hover bridge edit",
@@ -59,7 +74,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 6] = [
         en: "CommandPalette & Shortcuts",
         zh: "命令面板与快捷键",
         category: "desktop",
-        version_tag: Some("tier2-desktop"),
+        version_tag: None,
         summary: "Global Mod+K CommandPalette with subsequence fuzzy matching, LRU recents, and hierarchical ShortcutRegistry conflict detection.",
         when_to_use: WHEN_CMD,
         keywords: "desktop command palette shortcut mod+k fuzzy lru hotkey conflict",
@@ -69,7 +84,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 6] = [
         en: "FilePicker & DropZone",
         zh: "文件挑选与拖拽区",
         category: "desktop",
-        version_tag: Some("tier2-desktop"),
+        version_tag: None,
         summary: "Pure-Rust DesktopHost FilePicker, DirectoryPicker, PathInput, and typed FileDropZone with extension/max-count validation.",
         when_to_use: WHEN_FILE,
         keywords: "desktop file picker directory path input dropzone drag drop host",
@@ -79,7 +94,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 6] = [
         en: "VirtualDataGrid",
         zh: "十万行虚拟数据网格",
         category: "desktop",
-        version_tag: Some("tier2-desktop"),
+        version_tag: None,
         summary: "O(viewport) 100k-row VirtualDataGrid with left/right pinned columns, sticky header, Escape-rollback resizing, nested cells, and TSV copy.",
         when_to_use: WHEN_GRID,
         keywords: "desktop virtual data grid 100k pinned resize sort filter tsv copy",
@@ -89,10 +104,80 @@ pub const DESKTOP_SUITES: [ComponentMeta; 6] = [
         en: "SplitWorkspace & DockPanel",
         zh: "分栏与停靠工作区",
         category: "desktop",
-        version_tag: Some("tier2-desktop"),
+        version_tag: None,
         summary: "Nested SplitWorkspace & tabbed DockPanel with zero-drift sash drags, snap collapse, maximize/restore, and JSON layout snapshots.",
         when_to_use: WHEN_DOCK,
         keywords: "desktop split workspace dock panel sash tabs maximize collapse json",
+    },
+    ComponentMeta {
+        slug: "desktop-floating-block",
+        en: "FloatingBlock",
+        zh: "悬浮反馈块",
+        category: "desktop",
+        version_tag: None,
+        summary: "HandyControls-parity FloatingBlock, FloatingBlockArea & FloatingBlockExt with pointer-origin spawns, offsets, PowerInOut easing, and inert zero-build overlays.",
+        when_to_use: WHEN_FLOATING_BLOCK,
+        keywords: "desktop floating block handycontrols like toast float animation easing",
+    },
+    ComponentMeta {
+        slug: "desktop-confetti-cannon",
+        en: "ConfettiCannon",
+        zh: "礼炮粒子",
+        category: "desktop",
+        version_tag: None,
+        summary: "HandyControls-parity ConfettiCannon & clipped ConfettiCannonContainer with 2D ballistic drag, 3D flutter, Square/Circle/Star meshes, fireworks/snow/school-pride shows, and 0-FPS idle settle.",
+        when_to_use: WHEN_CONFETTI_CANNON,
+        keywords: "desktop confetti cannon container fireworks snow stars particles handycontrols",
+    },
+    ComponentMeta {
+        slug: "desktop-property-grid",
+        en: "PropertyGrid",
+        zh: "属性检查器",
+        category: "desktop",
+        version_tag: None,
+        summary: "Two-column PropertyGrid inspector with live search filter, collapsible categories, Escape-rollback column resize, typed/Slot editors, and bottom description bar.",
+        when_to_use: WHEN_PROPERTY_GRID,
+        keywords: "desktop property grid inspector search splitter ide dense slot",
+    },
+    ComponentMeta {
+        slug: "desktop-compare-preview-sliders",
+        en: "Compare & Preview Sliders",
+        zh: "对比卷帘与预览滑块",
+        category: "desktop",
+        version_tag: None,
+        summary: "Zero-reflow horizontal/vertical CompareSlider curtain and hover-isolated PreviewSlider with anchored live preview popup.",
+        when_to_use: WHEN_COMPARE_PREVIEW,
+        keywords: "desktop compare slider before after preview slider hover popup",
+    },
+    ComponentMeta {
+        slug: "desktop-time-bar",
+        en: "TimeBar",
+        zh: "时间轴刻度条",
+        category: "desktop",
+        version_tag: None,
+        summary: "Zoomable and pannable TimeBar timeline ruler with pointer-anchored wheel zoom, clipped semantic hotspots, tabular numerals, and 0-FPS idle.",
+        when_to_use: WHEN_TIME_BAR,
+        keywords: "desktop time bar ruler timeline zoom pan hotspot tabular",
+    },
+    ComponentMeta {
+        slug: "desktop-magnifier-screenshot",
+        en: "Magnifier & Screenshot",
+        zh: "放大镜与区域截图",
+        category: "desktop",
+        version_tag: None,
+        summary: "Pointer-following GPU Magnifier loupe with coordinate/HEX HUD and 8-handle modal ScreenshotOverlay region cropper with DesktopHost copy.",
+        when_to_use: WHEN_MAGNIFIER_SS,
+        keywords: "desktop magnifier loupe screenshot overlay crop handles hud clipboard",
+    },
+    ComponentMeta {
+        slug: "desktop-ribbon",
+        en: "Ribbon Command Bar",
+        zh: "功能区命令栏",
+        category: "desktop",
+        version_tag: None,
+        summary: "Multi-tab Ribbon command bar with QAT, large/compact/split/Slot commands, zero-overshoot ink bar, double-click popup collapse, and Alt/F10 KeyTips.",
+        when_to_use: WHEN_RIBBON,
+        keywords: "desktop ribbon command bar qat collapse keytips popup tabs",
     },
 ];
 
@@ -115,6 +200,17 @@ pub fn render_desktop_doc(slug: &str, s: &GalleryState, cx: &UiCtx) -> El {
         "desktop-command-palette" => command_palette_doc::doc_command_palette(meta, s, cx),
         "desktop-file-picker" => file_picker_doc::doc_file_picker(meta, s, cx),
         "desktop-data-grid" => data_grid_doc::doc_data_grid(meta, s, cx),
+        "desktop-floating-block" => floating_block_doc::doc_floating_block(meta, s, cx),
+        "desktop-confetti-cannon" => confetti_cannon_doc::doc_confetti_cannon(meta, s, cx),
+        "desktop-property-grid" => property_grid_doc::doc_property_grid(meta, s, cx),
+        "desktop-compare-preview-sliders" => {
+            compare_preview_sliders_doc::doc_compare_preview_sliders(meta, s, cx)
+        }
+        "desktop-time-bar" => time_bar_doc::doc_time_bar(meta, s, cx),
+        "desktop-magnifier-screenshot" => {
+            magnifier_screenshot_doc::doc_magnifier_screenshot(meta, s, cx)
+        }
+        "desktop-ribbon" => ribbon_doc::doc_ribbon(meta, s, cx),
         _ => dock_workspace_doc::doc_dock_workspace(meta, s, cx),
     }
 }
@@ -126,11 +222,18 @@ fn suite_icon(slug: &str) -> &'static rune::Icon {
         "desktop-command-palette" => &icons::KEY,
         "desktop-file-picker" => &icons::FOLDER_OPEN,
         "desktop-data-grid" => &icons::TABLE_ICON,
+        "desktop-floating-block" => &icons::LIKE,
+        "desktop-confetti-cannon" => &icons::FIRE,
+        "desktop-property-grid" => &icons::FILTER,
+        "desktop-compare-preview-sliders" => &icons::COMPRESS,
+        "desktop-time-bar" => &icons::CLOCK_CIRCLE,
+        "desktop-magnifier-screenshot" => &icons::SCISSOR,
+        "desktop-ribbon" => &icons::EDIT,
         _ => &icons::APPSTORE,
     }
 }
 
-/// Renders the Desktop Suite overview featuring a live integrated workbench and 6 navigation cards.
+/// Renders the Desktop Suite overview featuring a live integrated workbench and 8 navigation cards.
 pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
     let theme = cx.theme();
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
@@ -153,7 +256,8 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
     let grid_h = if compact { 168.0 } else { 196.0 };
 
     let render_wb_grid = move |scx: &UiCtx| {
-        let mini_rows = GridRows::lazy(10_000, GridServiceRow::synth);
+        let mini_rows =
+            GridRows::lazy(10_000, GridServiceRow::synth).with_key_fn(GridServiceRow::write_id);
         let mini_cols = if compact {
             vec![
                 GridColumn::text("id", "ID", |r: &GridServiceRow| r.id.clone()).width(96.0),
@@ -226,7 +330,7 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
                     let th = scx.theme();
                     col().padding(10.0).gap(4.0)
                         .child(text("Desktop Explorer").font(th.font_strong()).color(th.color_text))
-                        .child(text("6 Native Suites\n100% Pure Rust\nZero unsafe").font(th.font_sm()).color(th.color_text_secondary))
+                        .child(text("13 Native Suites\n100% Pure Rust\nZero unsafe").font(th.font_sm()).color(th.color_text_secondary))
                 }),
             )
             .tab_content("main-rs", Slot::render(render_wb_grid))
@@ -368,13 +472,13 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
                                 .font(TextStyle::new(if compact { 22.0 } else { 28.0 }, 600.0).lh(36.0))
                                 .color(theme.color_text),
                         )
-                        .child(Tag::new("tier2-desktop").color(TagColor::Processing).build(cx)),
+                        .child(Tag::new("Desktop").color(TagColor::Processing).build(cx)),
                 )
                 .child(
                     text(if is_zh {
-                        "独立于 Ant Design 标准 71 组件（Tier-1）的原生桌面生产力套件：包含窗体标题栏、右键上下文菜单、Mod+K 命令面板、本地文件拾取拖拽、10 万行虚拟数据网格及多面板分栏工作区。"
+                        "独立于 Ant Design 标准 71 组件（Tier-1）的原生桌面生产力与反馈套件：涵盖窗体标题栏、右键菜单、命令面板、文件拾取、十万行数据网格、分栏工作区、悬浮反馈块、礼炮粒子、属性检查器、对比与预览滑块、时间轴条、放大镜与截图及功能区命令栏。"
                     } else {
-                        "Tier-2 native desktop productivity suite built on pure-Rust antd-rune foundations (WindowFrame, ContextMenu, CommandPalette, FilePicker/DropZone, 100k-row VirtualDataGrid, and SplitWorkspace)."
+                        "Tier-2 native desktop productivity & effect suite (WindowFrame, ContextMenu, CommandPalette, FilePicker, 100k VirtualDataGrid, SplitWorkspace, FloatingBlock, ConfettiCannon, PropertyGrid, Compare/PreviewSliders, TimeBar, Magnifier/ScreenshotOverlay, and Ribbon)."
                     })
                     .font(theme.font_base())
                     .color(theme.color_text_secondary)

@@ -1,244 +1,162 @@
-//! Standalone Ant Design v6.7.3 documentation page for `Listy`
-//! (existing demos + all 6 official mapped demos: basic, virtual, horizontal, rich, drag-sorting, infinite).
+//! Dedicated official Ant Design v6 `Listy` documentation page (`Data Display`).
 
-use antd_rune::data_display::list_listy::{Listy, array_move};
 use antd_rune::prelude::*;
-use rune::{El, col, el, row, text};
+use rune::{El, TextStyle, col, el, row, text};
 
 use crate::catalog::ComponentMeta;
 use crate::code_box::{ApiRow, CodeBoxSpec, TokenRow, render_doc_page};
-use crate::docs::{mutate_doc, read_doc};
 use crate::state::GalleryState;
 
 #[derive(Clone)]
-struct ListyDocLocal {
-    row_hoverable: bool,
-    drag_items: Vec<(usize, String)>,
+struct ListyDocState {
     infinite_count: usize,
+    scroll_align: String,
+    scroll_item_key: f64,
+    scroll_group_key: String,
+    scroll_target: Option<ListyScrollTo>,
+    scroll_seq: u64,
+    scroll_top: f32,
 }
 
-impl Default for ListyDocLocal {
+impl Default for ListyDocState {
     fn default() -> Self {
         Self {
-            row_hoverable: true,
-            drag_items: (0..12).map(|i| (i, format!("Draggable Row #{i}"))).collect(),
-            infinite_count: 30,
+            infinite_count: 50,
+            scroll_align: "top".to_owned(),
+            scroll_item_key: 40.0,
+            scroll_group_key: "Group 3".to_owned(),
+            scroll_target: None,
+            scroll_seq: 0,
+            scroll_top: 0.0,
         }
     }
 }
 
-pub fn doc_listy(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
-    let theme = cx.theme();
-    let loc = read_doc::<ListyDocLocal>(cx, "listy");
+fn parse_align(val: &str) -> ListyScrollAlign {
+    match val {
+        "bottom" => ListyScrollAlign::Bottom,
+        "auto" => ListyScrollAlign::Auto,
+        _ => ListyScrollAlign::Top,
+    }
+}
 
-    let avatar_palette = [
-        hex(0xF56A00),
-        hex(0x7265E6),
-        hex(0xFFBF00),
-        hex(0x00A2AE),
-    ];
-
-    // 1. Existing 10k virtual + rowHoverable demo
-    let d_virtual_10k = col()
-        .w_full()
-        .gap(10.0)
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    Switch::new("listy-hover-sw", loc.row_hoverable)
-                        .on_change(|st: &mut GalleryState| {
-                            mutate_doc::<ListyDocLocal>(st, "listy", "listy", |l| {
-                                l.row_hoverable = !l.row_hoverable;
-                            });
-                        })
-                        .build(cx),
-                )
-                .child(
-                    text("rowHoverable")
-                        .font(theme.font_sm())
-                        .color(theme.color_text_secondary),
-                ),
-        )
-        .child(
-            Listy::<GalleryState>::new(
-                "listy-doc-10k",
-                10_000,
-                36.0,
-                216.0,
-                |_, i| format!("vr-{i}").into(),
-                |_, i| {
-                    let t = AntTheme::light();
-                    row()
-                        .w_full()
-                        .h(36.0)
-                        .px(16.0)
-                        .center_y()
-                        .justify_between()
-                        .child(text(format!("Event #{i:05} — GPU pipeline tick")).font(t.font_base()).color(t.color_text))
-                        .child(
-                            text(format!("{} ms", (i % 14) + 1))
-                                .font(t.font_tabular(t.font_size_sm))
-                                .color(t.color_text_tertiary),
-                        )
-                },
-            )
-            .bordered(true)
-            .row_hoverable(loc.row_hoverable)
-            .header(text("10,000 Virtual Rows").font(theme.font_strong()).color(theme.color_text))
-            .build(cx),
-        );
-
-    // 2. listy-basic
-    let d_basic = Listy::<GalleryState>::new(
+fn demo_basic(cx: &UiCtx) -> El {
+    Listy::new(
         "listy-doc-basic",
         20,
-        46.0,
-        360.0,
-        |_, i| format!("lb-{i}").into(),
-        |_, i| {
-            row()
-                .w_full()
-                .h(46.0)
-                .px(16.0)
-                .center_y()
-                .child(text(format!("Item {i}")))
+        |i| format!("{i}").into(),
+        |i, rcx| {
+            let th = rcx.theme();
+            text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
         },
     )
-    .build(cx);
+    .height(400.0)
+    .build(cx)
+}
 
-    // 3. listy-virtual (10k clean)
-    let d_virtual = Listy::<GalleryState>::new(
-        "listy-doc-virt",
+fn demo_row_hoverable(cx: &UiCtx) -> El {
+    let theme = cx.theme();
+    let make_side = |key: &'static str, title: &'static str, hoverable: bool| -> El {
+        let heading = text(title)
+            .font(TextStyle::new(16.0, 600.0).lh(24.0))
+            .color(theme.color_text);
+        let list = Listy::new(
+            key,
+            4,
+            |i| format!("{i}").into(),
+            |i, rcx| {
+                let th = rcx.theme();
+                text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
+            },
+        )
+        .row_hoverable(hoverable)
+        .build(cx);
+        col().w_full().gap(8.0).child(heading).child(list)
+    };
+    Row::new()
+        .gutter(16.0, 16.0)
+        .col(Col::new(12, make_side("listy-doc-hover-on", "Default", true)).xs(24).md(12))
+        .col(
+            Col::new(12, make_side("listy-doc-hover-off", "rowHoverable=false", false))
+                .xs(24)
+                .md(12),
+        )
+        .build(cx)
+}
+
+fn demo_virtual(cx: &UiCtx) -> El {
+    Listy::new(
+        "listy-doc-virtual",
         10_000,
-        46.0,
-        360.0,
-        |_, i| format!("lv-{i}").into(),
-        |_, i| {
-            row()
-                .w_full()
-                .h(46.0)
-                .px(16.0)
-                .center_y()
-                .child(text(format!("Item {i}")))
+        |i| format!("{i}").into(),
+        |i, rcx| {
+            let th = rcx.theme();
+            text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
         },
     )
-    .build(cx);
+    .virtual_scroll(true)
+    .height(400.0)
+    .build(cx)
+}
 
-    // 4. listy-horizontal + sticky groups (`listy/demo/horizontal.tsx`)
-    let d_horizontal = Listy::<GalleryState>::new(
-        "listy-doc-horiz",
-        200,
-        46.0,
-        360.0,
-        |_, i| format!("lh-{i}").into(),
-        |_, i| {
-            let status_txt = if i % 2 == 1 { "Active" } else { "Inactive" };
-            let status_bg = if i % 2 == 1 {
-                rgba(82, 196, 26, 0.14)
-            } else {
-                rgba(0, 0, 0, 0.05)
-            };
-            let status_fg = if i % 2 == 1 {
-                hex(0x389E0D)
-            } else {
-                hex(0x595959)
-            };
-            row()
-                .h(46.0)
-                .px(16.0)
-                .gap(16.0)
-                .center_y()
-                .child(el().w(96.0).child(text(format!("User {i}"))))
-                .child(el().w(200.0).child(text(format!("user.{i}@ant.design"))))
-                .child(
-                    el().w(440.0).child(text(format!(
-                        "No. {i} Zhongshan Road, Xihu District, Hangzhou, Zhejiang"
-                    ))),
-                )
-                .child(
-                    el().px(8.0)
-                        .py(2.0)
-                        .radius(4.0)
-                        .fill(status_bg)
-                        .child(text(status_txt).color(status_fg)),
-                )
-        },
-    )
-    .scroll_width(920.0)
-    .sticky(true)
-    .group(
-        |_, i| format!("{}", i / 50),
-        |gk| {
-            let g: usize = gk.parse().unwrap_or(0);
-            format!("User {} - {}", g * 50, g * 50 + 49)
-        },
-    )
-    .build(cx);
-
-    // 5. listy-rich (`listy/demo/rich.tsx`)
-    let users = ["Olivia", "Liam", "Emma", "Noah", "Ava", "Ethan"];
-    let msgs = [
-        "commented on your merge request",
-        "invited you to the quarterly planning review",
-        "mentioned you in the design review thread",
-        "assigned you a task due next Monday",
-        "starred the report you shared yesterday",
-        "requested changes on the cache layer",
-    ];
-    let rich_strong = theme.font_strong();
-    let rich_base = theme.font_base();
-    let rich_text = theme.color_text;
-    let rich_muted = theme.color_text_tertiary;
-    let d_rich = Listy::<GalleryState>::new(
-        "listy-doc-rich",
-        12,
-        72.0,
-        360.0,
-        |_, i| format!("lrich-{i}").into(),
-        move |_, i| {
-            let u = users[i % users.len()];
-            let m = msgs[i % msgs.len()];
-            let c = avatar_palette[i % avatar_palette.len()];
-            row()
-                .w_full()
-                .h(72.0)
-                .px(16.0)
-                .gap(12.0)
-                .center_y()
-                .child(
-                    el().w(32.0)
-                        .h(32.0)
-                        .radius(16.0)
-                        .fill(c)
-                        .center()
-                        .child(text(&u[..1]).font(rich_base).color(rune::Color::WHITE)),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(4.0)
+fn demo_horizontal(cx: &UiCtx) -> El {
+    el().w_full()
+        .max_w(600.0)
+        .child(
+            Listy::new(
+                "listy-doc-horizontal",
+                1000,
+                |i| format!("{i}").into(),
+                |i, rcx| {
+                    let th = rcx.theme();
+                    let active = i % 2 == 1;
+                    let status = if active { "Active" } else { "Inactive" };
+                    let tag = Tag::new(status)
+                        .color(if active { TagColor::Success } else { TagColor::Default })
+                        .build(rcx);
+                    row()
+                        .gap(16.0)
+                        .center_y()
                         .child(
-                            row()
-                                .w_full()
-                                .justify_between()
-                                .child(text(u).font(rich_strong).color(rich_text))
-                                .child(
-                                    text(format!("{:02}:{:02}", (8 + i) % 24, (i * 17) % 60))
-                                        .font(rich_base)
-                                        .color(rich_muted),
-                                ),
+                            el().w(100.0)
+                                .shrink_by(0.0)
+                                .child(text(format!("User {i}")).font(th.font_base()).color(th.color_text)),
                         )
-                        .child(text(m).font(rich_base).color(rich_muted).truncate()),
-                )
-        },
-    )
-    .build(cx);
+                        .child(
+                            el().w(220.0).shrink_by(0.0).child(
+                                text(format!("user.{i}@ant.design"))
+                                    .font(th.font_base())
+                                    .color(th.color_text),
+                            ),
+                        )
+                        .child(
+                            el().w(480.0).shrink_by(0.0).child(
+                                text(format!("No. {i} Zhongshan Road, Xihu District, Hangzhou, Zhejiang"))
+                                    .font(th.font_base())
+                                    .color(th.color_text),
+                            ),
+                        )
+                        .child(tag)
+                        .into()
+                },
+            )
+            .virtual_scroll(true)
+            .height(400.0)
+            .scroll_width(1000.0)
+            .sticky(true)
+            .group_text(
+                |i| (i / 50).to_string(),
+                |gk| {
+                    let g: usize = gk.parse().unwrap_or(0);
+                    format!("User {} - {}", g * 50, g * 50 + 49)
+                },
+            )
+            .build(cx),
+        )
+}
 
-    // 6. listy-group (existing + sticky upgrade)
-    let names = [
+fn demo_group(cx: &UiCtx) -> El {
+    const NAMES: [&str; 20] = [
         "Aaron Baker",
         "Alice Adams",
         "Bella Carter",
@@ -247,152 +165,463 @@ pub fn doc_listy(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         "Colin Foster",
         "Daisy Garcia",
         "David Hayes",
+        "Elena Ingram",
+        "Eric Jensen",
+        "Fiona Kim",
+        "Frank Lopez",
+        "Grace Miller",
+        "Gavin Nguyen",
+        "Hannah Ortiz",
+        "Henry Parker",
+        "Iris Quincy",
+        "Ivan Reed",
+        "Jack Smith",
+        "Julia Turner",
     ];
-    let d_group = Listy::<GalleryState>::new(
-        "listy-doc-grp",
-        names.len(),
-        46.0,
-        360.0,
-        |_, i| format!("lg-{i}").into(),
-        move |_, i| {
-            let nm = names[i];
-            let grp_idx = (nm.as_bytes()[0].saturating_sub(b'A')) as usize;
+    const COLORS: [u32; 5] = [0xF56A00, 0x7265E6, 0xFFBF00, 0x00A2AE, 0x87D068];
+    Listy::new(
+        "listy-doc-group",
+        NAMES.len(),
+        |i| format!("{i}").into(),
+        |i, rcx| {
+            let th = rcx.theme();
+            let name = NAMES[i];
+            let ch = name.as_bytes().first().copied().unwrap_or(b'A');
+            let letter = (ch as char).to_string();
+            let bg = hex(COLORS[(ch.saturating_sub(b'A') as usize) % COLORS.len()]);
             row()
-                .w_full()
-                .h(46.0)
-                .px(16.0)
-                .gap(12.0)
+                .gap(8.0)
                 .center_y()
-                .child(
-                    el().w(24.0)
-                        .h(24.0)
-                        .radius(12.0)
-                        .fill(avatar_palette[grp_idx % avatar_palette.len()])
-                        .center()
-                        .child(text(&nm[..1]).color(rune::Color::WHITE)),
-                )
-                .child(text(nm))
+                .child(Avatar::text(&letter).size(AvatarSize::Small).bg(bg).build(rcx))
+                .child(text(name).font(th.font_base()).color(th.color_text))
+                .into()
         },
     )
+    .height(400.0)
+    .sticky(true)
+    .group_text(
+        |i| NAMES[i].chars().next().unwrap_or('A').to_string(),
+        |gk| gk.to_owned(),
+    )
+    .build(cx)
+}
+
+fn demo_rich(cx: &UiCtx) -> El {
+    const USERS: [&str; 8] = ["Olivia", "Liam", "Emma", "Noah", "Ava", "Ethan", "Sophia", "Lucas"];
+    const MESSAGES: [&str; 6] = [
+        "commented on your merge request",
+        "invited you to the quarterly planning review. Please confirm your availability before Friday so the agenda can be finalized in time.",
+        "mentioned you in the design review thread",
+        "assigned you a task that is due next Monday. It covers the remaining accessibility issues found in the latest audit.",
+        "starred the report you shared yesterday",
+        "requested changes on your pull request. Most of the comments are about naming and the test coverage of the new cache layer.",
+    ];
+    const COLORS: [u32; 4] = [0xF56A00, 0x7265E6, 0xFFBF00, 0x00A2AE];
+    Listy::new(
+        "listy-doc-rich",
+        12,
+        |i| format!("{i}").into(),
+        |i, rcx| {
+            let th = rcx.theme();
+            let u_idx = i % USERS.len();
+            let user = USERS[u_idx];
+            let msg = MESSAGES[i % MESSAGES.len()];
+            let time = format!("{:02}:{:02}", (8 + i) % 24, (i * 17) % 60);
+            let bg = hex(COLORS[u_idx % COLORS.len()]);
+            let initial: String = user.chars().take(1).collect();
+            row()
+                .w_full()
+                .gap(16.0)
+                .items_start()
+                .child(el().shrink_by(0.0).child(Avatar::text(initial).bg(bg).build(rcx)))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(
+                            row()
+                                .w_full()
+                                .justify_between()
+                                .gap(8.0)
+                                .center_y()
+                                .child(text(user).font(th.font_strong()).color(th.color_text))
+                                .child(text(time).font(th.font_base()).color(th.color_text_secondary)),
+                        )
+                        .child(
+                            text(msg)
+                                .font(th.font_base())
+                                .color(th.color_text_secondary)
+                                .wrap(),
+                        ),
+                )
+                .into()
+        },
+    )
+    .height(400.0)
+    .build(cx)
+}
+
+fn demo_drag_sorting(cx: &UiCtx) -> El {
+    Listy::new(
+        "listy-doc-drag",
+        20,
+        |i| format!("{i}").into(),
+        |i, rcx| {
+            let th = rcx.theme();
+            text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
+        },
+    )
+    .height(400.0)
+    .drag_handle(true)
+    .build(cx)
+}
+
+fn demo_infinite(cx: &UiCtx, doc_st: &ListyDocState) -> El {
+    let theme = cx.theme();
+    let count = doc_st.infinite_count.max(50);
+    let st_more = cx.store().clone();
+    let sc_more = cx.scope().to_owned();
+    let list_el = Listy::new(
+        "listy-doc-infinite",
+        count,
+        |i| format!("{i}").into(),
+        |i, rcx| {
+            let th = rcx.theme();
+            text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
+        },
+    )
+    .virtual_scroll(true)
+    .height(400.0)
+    .on_scroll_near_bottom(200.0, move |_: &mut GalleryState| {
+        st_more.update::<ListyDocState>(&sc_more, "listy-doc-state", ListyDocState::default, |d| {
+            if d.infinite_count < 1000 {
+                d.infinite_count += 50;
+            }
+        });
+    })
+    .build(cx);
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(list_el)
+        .child(
+            row()
+                .w_full()
+                .h(24.0)
+                .center()
+                .child(
+                    text(format!("{count} items loaded"))
+                        .font(theme.font_base())
+                        .color(theme.color_text_secondary),
+                ),
+        )
+}
+
+fn demo_style_class(cx: &UiCtx) -> El {
+    const USERS: [(usize, &str, &str); 8] = [
+        (0, "Olivia", "Design"),
+        (1, "Liam", "Design"),
+        (2, "Emma", "Design"),
+        (3, "Noah", "Engineering"),
+        (4, "Ava", "Engineering"),
+        (5, "Ethan", "Engineering"),
+        (6, "Sophia", "Marketing"),
+        (7, "Lucas", "Marketing"),
+    ];
+    Listy::new(
+        "listy-doc-style-class",
+        USERS.len(),
+        |i| format!("{}", USERS[i].0).into(),
+        |i, rcx| {
+            let th = rcx.theme();
+            text(USERS[i].1)
+                .font(th.font_base().italic())
+                .color(th.color_text)
+                .into()
+        },
+    )
+    .height(260.0)
     .sticky(true)
     .group(
-        move |_, i| names[i][..1].to_owned(),
-        |letter| letter.to_owned(),
+        |i| USERS[i].2.to_owned(),
+        |team, _, rcx| {
+            let th = rcx.theme();
+            text(team)
+                .font(th.font_strong())
+                .color(th.primary.base)
+                .into()
+        },
     )
-    .build(cx);
+    .map_part(ListyPart::Root, |el_in, theme| {
+        let bdr = if theme.dark { theme.primary.border } else { hex(0x91CAFF) };
+        el_in
+            .border(1.0, bdr)
+            .border_layout()
+            .radius(8.0)
+            .clip_rounded(8.0)
+    })
+    .map_part(ListyPart::GroupHeader, |el_in, theme| {
+        let bg = if theme.dark { theme.primary.bg } else { hex(0xE6F4FF) };
+        el_in.fill(bg)
+    })
+    .build(cx)
+}
 
-    // 7. listy-drag-sorting (`listy/demo/drag-sorting.tsx`)
-    let drag_items = loc.drag_items.clone();
-    let d_drag = Listy::<GalleryState>::new(
-        "listy-doc-drag",
-        drag_items.len(),
-        36.0,
-        220.0,
-        |st, i| {
-            let loc_s = st
-                .store
-                .get::<ListyDocLocal>("doc/listy", "listy")
-                .unwrap_or_default();
-            format!("ldr-{}", loc_s.drag_items[i].0).into()
-        },
-        |st, i| {
-            let loc_s = st
-                .store
-                .get::<ListyDocLocal>("doc/listy", "listy")
-                .unwrap_or_default();
-            row()
-                .w_full()
-                .h(36.0)
-                .px(10.0)
-                .center_y()
-                .child(text(loc_s.drag_items[i].1.clone()))
-        },
+fn demo_scroll_to(cx: &UiCtx, doc_st: &ListyDocState) -> El {
+    let theme = cx.theme();
+    let store = cx.store();
+    let scope = cx.scope();
+
+    let (st1, sc1) = (store.clone(), scope.to_owned());
+    let align_seg = Segmented::new(
+        "listy-doc-align",
+        vec![
+            SegmentedOption::new("top", "top"),
+            SegmentedOption::new("bottom", "bottom"),
+            SegmentedOption::new("auto", "auto"),
+        ],
+        &doc_st.scroll_align,
     )
-    .drag_handle(true)
-    .on_reorder(|st: &mut GalleryState, from, to, _| {
-        mutate_doc::<ListyDocLocal>(st, "listy", "listy", |l| {
-            array_move(&mut l.drag_items, from, to);
+    .on_change(move |_: &mut GalleryState, val, _| {
+        st1.update::<ListyDocState>(&sc1, "listy-doc-state", ListyDocState::default, |d| {
+            d.scroll_align = val.to_owned();
         });
     })
     .build(cx);
 
-    // 8. listy-infinite (`listy/demo/infinite.tsx`)
-    let inf_n = loc.infinite_count;
-    let d_infinite = col()
+    let (st2, sc2) = (store.clone(), scope.to_owned());
+    let key_input = InputNumber::new("listy-doc-key-num", doc_st.scroll_item_key)
+        .label("Target item key")
+        .min(0.0)
+        .max(59.0)
+        .width(70.0)
+        .on_change(move |_: &mut GalleryState, val, _| {
+            st2.update::<ListyDocState>(&sc2, "listy-doc-state", ListyDocState::default, |d| {
+                d.scroll_item_key = val;
+            });
+        })
+        .build(cx);
+
+    let (st3, sc3) = (store.clone(), scope.to_owned());
+    let btn_item = Button::new("Scroll to item")
+        .key("listy-doc-btn-item")
+        .on_press(move |_: &mut GalleryState| {
+            st3.update::<ListyDocState>(&sc3, "listy-doc-state", ListyDocState::default, |d| {
+                let key = (d.scroll_item_key.round() as i64).clamp(0, 59);
+                d.scroll_seq += 1;
+                d.scroll_target = Some(ListyScrollTo::key(
+                    key.to_string(),
+                    parse_align(&d.scroll_align),
+                    0.0,
+                ));
+            });
+        })
+        .build(cx);
+
+    let (st4, sc4) = (store.clone(), scope.to_owned());
+    let group_opts: Vec<SelectOption> = (0..6)
+        .map(|g| {
+            let lbl = format!("Group {g}");
+            SelectOption::new(lbl.clone(), lbl)
+        })
+        .collect();
+    let grp_sel = Select::new("listy-doc-grp-sel", group_opts)
+        .value(Some(&doc_st.scroll_group_key))
+        .width(110.0)
+        .on_choose(move |_: &mut GalleryState, val, _| {
+            st4.update::<ListyDocState>(&sc4, "listy-doc-state", ListyDocState::default, |d| {
+                d.scroll_group_key = val.to_owned();
+            });
+        })
+        .build(cx);
+
+    let (st5, sc5) = (store.clone(), scope.to_owned());
+    let btn_group = Button::new("Scroll to group")
+        .key("listy-doc-btn-group")
+        .on_press(move |_: &mut GalleryState| {
+            st5.update::<ListyDocState>(&sc5, "listy-doc-state", ListyDocState::default, |d| {
+                d.scroll_seq += 1;
+                d.scroll_target = Some(ListyScrollTo::group_key(
+                    d.scroll_group_key.clone(),
+                    parse_align(&d.scroll_align),
+                    0.0,
+                ));
+            });
+        })
+        .build(cx);
+
+    let (st6, sc6) = (store.clone(), scope.to_owned());
+    let btn_top = Button::new("Back to top")
+        .key("listy-doc-btn-top")
+        .on_press(move |_: &mut GalleryState| {
+            st6.update::<ListyDocState>(&sc6, "listy-doc-state", ListyDocState::default, |d| {
+                d.scroll_seq += 1;
+                d.scroll_target = Some(ListyScrollTo::offset(0.0));
+            });
+        })
+        .build(cx);
+
+    let (st_sc, sc_sc) = (store.clone(), scope.to_owned());
+    let mut listy = Listy::new(
+        "listy-doc-scroll-to",
+        60,
+        |i| format!("{i}").into(),
+        |i, rcx| {
+            let th = rcx.theme();
+            text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
+        },
+    )
+    .height(400.0)
+    .sticky(true)
+    .group_text(|i| format!("Group {}", i / 10), |gk| gk.to_owned())
+    .on_scroll(move |pos| {
+        let rounded = pos.offset[1].round();
+        st_sc.update::<ListyDocState>(&sc_sc, "listy-doc-state", ListyDocState::default, |d| {
+            d.scroll_top = rounded;
+        });
+    });
+    if let Some(ref target) = doc_st.scroll_target
+        && doc_st.scroll_seq > 0
+    {
+        listy = listy.scroll_to(target.clone(), doc_st.scroll_seq);
+    }
+
+    col()
         .w_full()
-        .gap(8.0)
-        .child(
-            Listy::<GalleryState>::new(
-                "listy-doc-inf",
-                inf_n,
-                34.0,
-                210.0,
-                |_, i| format!("linf-{i}").into(),
-                |_, i| {
-                    row()
-                        .w_full()
-                        .h(34.0)
-                        .px(16.0)
-                        .center_y()
-                        .child(text(format!("Streamed Item {i}")))
-                },
-            )
-            .on_scroll_end(|st: &mut GalleryState| {
-                mutate_doc::<ListyDocLocal>(st, "listy", "listy", |l| {
-                    if l.infinite_count < 120 {
-                        l.infinite_count += 20;
-                    }
-                });
-            })
-            .build(cx),
-        )
+        .gap(16.0)
         .child(
             row()
                 .w_full()
-                .justify_between()
+                .flex_wrap()
+                .gap(8.0)
                 .center_y()
-                .child(
-                    text(format!("{inf_n} items loaded"))
-                        .font(theme.font_sm())
-                        .color(theme.color_text_tertiary),
-                )
-                .child(
-                    Button::new("Load +20")
-                        .size(ComponentSize::Small)
-                        .on_press(|st: &mut GalleryState| {
-                            mutate_doc::<ListyDocLocal>(st, "listy", "listy", |l| {
-                                l.infinite_count = (l.infinite_count + 20).min(120);
-                            });
-                        })
-                        .build(cx),
-                ),
-        );
+                .child(align_seg)
+                .child(row().center_y().gap(4.0).child(key_input).child(btn_item))
+                .child(row().center_y().gap(4.0).child(grp_sel).child(btn_group))
+                .child(btn_top),
+        )
+        .child(listy.build(cx))
+        .child(
+            text(format!("scrollTop: {}px", doc_st.scroll_top.round() as i32))
+                .font(theme.font_base())
+                .color(theme.color_text_secondary),
+        )
+}
 
+pub fn doc_listy(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
+    let doc_st = cx
+        .store()
+        .get::<ListyDocState>(cx.scope(), "listy-doc-state")
+        .unwrap_or_default();
     render_doc_page(
         meta,
         s,
         cx,
         false,
         vec![
-            CodeBoxSpec::new("listy-10k", "10,000 行 GPU 虚拟滚动与行悬浮开关", "支持 rowHoverable 动态开关与海量列表 O(1) 可视区挂载。", "Listy::<S>::new(\"listy\", 10_000, 36.0, 216.0, rk, rr).row_hoverable(true).build(cx)", d_virtual_10k).ribbon("6.7.0"),
-            CodeBoxSpec::new("listy-basic", "基本用法", "基础虚拟列表容器与边框展示。", "Listy::<S>::new(\"listy-basic\", 24, 36.0, 200.0, rk, rr).build(cx)", d_basic),
-            CodeBoxSpec::new("listy-virtual", "大数据虚拟滚动 (Virtual)", "仅渲染可视视口及其 overscan 缓冲行。", "Listy::<S>::new(\"listy-virt\", 10_000, 34.0, 220.0, rk, rr).build(cx)", d_virtual),
-            CodeBoxSpec::new("listy-horizontal", "横向滚动与粘性分组 (Horizontal + Sticky)", "配置 scroll_width(920.0) 开启双向滚动并配合 group + sticky 吸顶分组头。", "Listy::<S>::new(...).scroll_width(920.0).sticky(true).group(...).build(cx)", d_horizontal),
-            CodeBoxSpec::new("listy-rich", "富内容列表项 (Rich)", "支持头像、多行文本与时间戳排版。", "Listy::<S>::new(\"listy-rich\", 12, 64.0, 240.0, rk, rr).build(cx)", d_rich),
-            CodeBoxSpec::new("listy-group", "分组吸顶列表 (Group + Sticky)", "按首字母自动分组，滚动跨组时吸顶标题实时切换。", "Listy::<S>::new(...).sticky(true).group(key_fn, title_fn).build(cx)", d_group),
-            CodeBoxSpec::new("listy-drag-sorting", "虚拟列表拖拽排序", "集成 HolderOutlined 拖拽手柄与 Escape 回滚重排。", "Listy::<S>::new(...).drag_handle(true).on_reorder(...).build(cx)", d_drag),
-            CodeBoxSpec::new("listy-infinite", "无限滚动追加 (Infinite)", "滚动到底部触发 on_scroll_end 增量加载。", "Listy::<S>::new(...).on_scroll_end(...).build(cx)", d_infinite),
+            CodeBoxSpec::new(
+                "listy-basic",
+                "基础用法 (Basic)",
+                "基础列表展示（默认不开启虚拟滚动），设置 height 后支持容器滚动。",
+                "Listy::new(\"basic\", 20, |i| format!(\"{i}\").into(), |i, cx| text(format!(\"Item {i}\")).into()).height(400.0).build(cx)",
+                demo_basic(cx),
+            ),
+            CodeBoxSpec::new(
+                "listy-row-hoverable",
+                "关闭行悬浮效果 (Row Hoverable)",
+                "通过 row_hoverable(false) 控制列表行 hover 背景交互，与默认行为对照展示。",
+                "Listy::new(\"list\", 4, row_key, item_render).row_hoverable(false).build(cx)",
+                demo_row_hoverable(cx),
+            )
+            .ribbon("6.7.0"),
+            CodeBoxSpec::new(
+                "listy-virtual",
+                "虚拟滚动 (Virtual)",
+                "面对 10,000 条大数据开启 virtual_scroll(true) 与 height，仅挂载可视区域行节点。",
+                "Listy::new(\"virt\", 10_000, row_key, item_render).virtual_scroll(true).height(400.0).build(cx)",
+                demo_virtual(cx),
+            ),
+            CodeBoxSpec::new(
+                "listy-horizontal",
+                "横向滚动 (Horizontal)",
+                "通过 scroll_width(1000.0) 启用横纵双向滚动，并配合分组标题吸顶。",
+                "Listy::new(\"horiz\", 1000, row_key, item_render).virtual_scroll(true).height(400.0).scroll_width(1000.0).sticky(true).build(cx)",
+                demo_horizontal(cx),
+            )
+            .ribbon("6.7.0"),
+            CodeBoxSpec::new(
+                "listy-group",
+                "分组与吸顶 (Group & Sticky)",
+                "按组键自动归组（支持非相邻合并）并在滚动时吸顶当前分组标题。",
+                "Listy::new(\"grp\", items.len(), row_key, item_render).height(400.0).sticky(true).group_text(key_fn, title_fn).build(cx)",
+                demo_group(cx),
+            ),
+            CodeBoxSpec::new(
+                "listy-rich",
+                "复杂内容 (Rich Content)",
+                "非虚拟变高行支持 Avatar、标题时间行与自动换行消息文本。",
+                "Listy::new(\"rich\", 12, row_key, rich_item_render).height(400.0).build(cx)",
+                demo_rich(cx),
+            ),
+            CodeBoxSpec::new(
+                "listy-drag-sorting",
+                "拖拽排序 (Drag Sorting)",
+                "内置 HolderOutlined 手柄拖拽排序，支持 Drop 指示线与 Escape 回滚。",
+                "Listy::new(\"drag\", 20, row_key, item_render).height(400.0).drag_handle(true).build(cx)",
+                demo_drag_sorting(cx),
+            ),
+            CodeBoxSpec::new(
+                "listy-infinite",
+                "无限加载 (Infinite Scroll)",
+                "监听 on_scroll_near_bottom 在接近底部时自动追加下一批数据。",
+                "Listy::new(\"inf\", count, row_key, item_render).virtual_scroll(true).height(400.0).on_scroll_near_bottom(200.0, load_more).build(cx)",
+                demo_infinite(cx, &doc_st),
+            ),
+            CodeBoxSpec::new(
+                "listy-style-class",
+                "自定义语义结构 (Semantic Styles)",
+                "使用 PartModifiers<ListyPart>（Root / GroupHeader / Item）定制视觉样式与颜色继承。",
+                "Listy::new(...).map_part(ListyPart::Root, ...).map_part(ListyPart::GroupHeader, ...).build(cx)",
+                demo_style_class(cx),
+            ),
+            CodeBoxSpec::new(
+                "listy-scroll-to",
+                "滚动控制 (Scroll To)",
+                "通过 scroll_to / scroll_to_*_tx 滚动到像素偏移、指定行（top/bottom/auto）或分组标题。",
+                "Listy::new(...).scroll_to(ListyScrollTo::key(\"40\", ListyScrollAlign::Top, 0.0), seq).build(cx)",
+                demo_scroll_to(cx, &doc_st),
+            ),
         ],
         vec![
-            ApiRow::new("scroll_width", "开启双向滚动的内部最小宽度", "Option<f32>", "None"),
-            ApiRow::new("group / sticky", "分组键与标题渲染以及吸顶头部开关", "ListyGroupSpec / bool", "None / false"),
-            ApiRow::new("drag_handle / on_reorder", "手柄拖拽排序与重排回调", "bool / Fn", "false"),
-            ApiRow::new("on_scroll_end", "滚动触底追加加载触发器", "Fn(&mut S)", "None"),
-            ApiRow::new("parts", "子部件扩展插槽 (ListyPart)", "PartModifiers<ListyPart>", "默认空"),
+            ApiRow::new("count / from_items", "列表条目数量或数据源切片与 rowKey / itemRender 回调", "usize / Rc<[T]>", "-"),
+            ApiRow::new("height", "滚动容器高度；未设置时按内容自适应高度", "Option<f32>", "None"),
+            ApiRow::new("virtual_scroll", "是否开启虚拟滚动（需配合 height 使用）", "bool", "false"),
+            ApiRow::new("item_height", "虚拟滚动预估单行高度（默认由主题 Token 推导）", "Option<f32>", "47.0"),
+            ApiRow::new("scroll_width", "横向滚动内容最小宽度，支持横纵双向滚动", "Option<f32>", "None"),
+            ApiRow::new("row_hoverable", "列表行是否开启 hover 高亮背景", "bool", "true"),
+            ApiRow::new(
+            "show_scroll_bar",
+            "自定义叠加滚动条显示策略（Optional 悬停/滚动显隐，Always 常驻，Never 隐藏；支持 bool）",
+            "ScrollBarVisibility | bool",
+            "ScrollBarVisibility::Optional",
+        ),
+            ApiRow::new("split", "是否显示 1px 底部分隔线", "bool", "true"),
+            ApiRow::new("bordered", "是否展示外层容器边框", "bool", "false"),
+            ApiRow::new("sticky", "分组标题是否在滚动视口顶部吸顶", "bool", "false"),
+            ApiRow::new("group / group_text", "分组配置（key 计算分组键与标题渲染）", "Option<ListyGroupSpec>", "None"),
+            ApiRow::new("draggable / drag_handle", "开启整行拖拽或 HolderOutlined 手柄拖拽排序", "bool", "false"),
+            ApiRow::new("on_reorder", "拖拽重排提交回调 (state, from, to, tx)", "Option<ListyReorderHandler>", "None"),
+            ApiRow::new("scroll_to", "命令式/声明式滚动目标（Offset / Position / Key / GroupKey）", "Option<(ListyScrollTo, u64)>", "None"),
+            ApiRow::new("on_scroll / on_scroll_near_bottom", "原生滚动位置回调与触底阈值加载回调", "ScrollPos / (f32, Fn)", "None"),
+            ApiRow::new("parts / map_part / map_root", "语义结构样式覆写（Root / Item / GroupHeader / Header / Body / Footer）", "PartModifiers<ListyPart>", "Default"),
         ],
         vec![
-            TokenRow::new("colorFillTertiary", "rowHoverable 悬停背景色", "Color", "rgba(0,0,0,0.04)"),
-            TokenRow::new("colorFillAlter", "头尾与分组标题背景色", "Color", "rgba(0,0,0,0.02)"),
+            TokenRow::new("listy_item_padding_block", "列表项上下内边距（itemPaddingBlock）", "f32", "12 (paddingSM)"),
+            TokenRow::new("listy_item_padding_inline", "列表项左右内边距（itemPaddingInline）", "f32", "16 (padding)"),
+            TokenRow::new("colorFillAlter", "分组标题吸顶背景色", "Color", "colorFillAlter over bgContainer"),
+            TokenRow::new("colorTextTertiary", "分组标题默认文字颜色", "Color", "rgba(0,0,0,0.45)"),
+            TokenRow::new("colorFillTertiary", "列表行悬浮高亮背景色（controlItemBgHover）", "Color", "rgba(0,0,0,0.04)"),
+            TokenRow::new("colorSplit", "列表项底部分隔线颜色", "Color", "rgba(5,5,5,0.06)"),
         ],
     )
 }

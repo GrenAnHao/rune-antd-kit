@@ -428,17 +428,21 @@ pub fn doc_tour(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         ],
         vec![
             ApiRow::new("Tour::bind_target", "绑定目标布局矩形以启用聚光灯平滑滑移挖孔", "fn(&UiCtx, target_key, El) -> El", "-"),
-            ApiRow::new("gap / TourStep::gap", "聚光灯挖孔边界留白 (offset_x/y) 与圆角 (radius)", "TourGap", "6.0 / 2.0"),
-            ApiRow::new("mask / mask_color", "是否开启暗色挖孔遮罩（false 即非模态）及自定义遮罩色", "bool / Option<Color>", "true / colorBgMask"),
+            ApiRow::new("gap", "聚光灯挖孔边界留白 (offset_x/y) 与圆角 (radius)", "TourGap", "6.0 / 2.0"),
+            ApiRow::new("mask", "是否开启暗色挖孔遮罩（false 即非模态）", "bool", "true"),
+            ApiRow::new("mask_color", "自定义半透明遮罩色彩", "Option<Color>", "colorBgMask"),
             ApiRow::new("tour_type", "卡片风格（Default 中性 | Primary 主色）", "TourType", "Default"),
-            ApiRow::new("actions_render / indicators_render", "自定义底部操作区与步骤指示器渲染", "Fn(..., &UiCtx) -> El", "None"),
+            ApiRow::new("actions_render", "自定义底部动作按钮区域渲染", "Fn(El, &ActionsRenderInfo, &UiCtx) -> El", "-"),
+            ApiRow::new("indicators_render", "自定义步骤指示器节点渲染", "Fn(usize, usize, &UiCtx) -> El", "-"),
             ApiRow::new("parts", "语义化结构样式覆盖", "PartModifiers<TourPart>", "Default"),
-            ApiRow::new("focus_return / on_step / on_close", "关闭归还焦点、切换步骤与完成/Escape 回调", "String / Fn", "-"),
+            ApiRow::new("focus_return", "关闭引导时归还焦点的元素 key", "String", "-"),
+            ApiRow::new("on_step", "步骤切换回调", "Fn(&mut S, usize, &mut Tx)", "-"),
+            ApiRow::new("on_close", "完成或按 Escape 关闭引导回调", "Fn(&mut S, &mut Tx)", "-"),
         ],
         vec![
             TokenRow::new("border_radius_lg", "引导卡片圆角（定宽 320px）", "f32", "8.0"),
             TokenRow::new("closeBtnSize", "关闭按钮槽位尺寸", "f32", "22.0"),
-            TokenRow::new("box_shadow_secondary", "引导卡片抬升阴影", "[Shadow; 3]", "0 6px 16px rgba(0,0,0,0.08)"),
+            TokenRow::new("box_shadow_secondary", "引导卡片与尖角一体化外轮廓阴影", "[Shadow; 3]", "0 6px 16px"),
         ],
     )
 }

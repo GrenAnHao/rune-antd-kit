@@ -1,4 +1,4 @@
-//! Canonical Ant Design v6.7.0 71-Component Catalog & Design Specification metadata.
+//! Canonical Ant Design v6.7.3 71-Component Catalog & Design Specification metadata.
 
 /// Category grouping metadata (`通用`, `布局`, `导航`, `数据录入`, `数据展示`, `反馈`, `其他`).
 #[derive(Clone, Copy, Debug)]
@@ -14,9 +14,9 @@ pub const CATEGORY_GROUPS: [CategoryMeta; 7] = [
     CategoryMeta { key: "layout", zh: "布局", en: "Layout", count: 7 },
     CategoryMeta { key: "navigation", zh: "导航", en: "Navigation", count: 7 },
     CategoryMeta { key: "data-entry", zh: "数据录入", en: "Data Entry", count: 18 },
-    CategoryMeta { key: "data-display", zh: "数据展示", en: "Data Display", count: 21 },
+    CategoryMeta { key: "data-display", zh: "数据展示", en: "Data Display", count: 20 },
     CategoryMeta { key: "feedback", zh: "反馈", en: "Feedback", count: 11 },
-    CategoryMeta { key: "other", zh: "其他", en: "Other", count: 3 },
+    CategoryMeta { key: "other", zh: "其他", en: "Other", count: 4 },
 ];
 
 /// Design specification sidebar pages (`设计` mode).
@@ -59,16 +59,14 @@ impl ComponentMeta {
 }
 
 pub fn find_component(slug: &str) -> Option<&'static ComponentMeta> {
-    if slug == "border-beam" {
-        Some(&crate::catalog_more::BORDER_BEAM_META)
-    } else {
-        let canon = if slug == "qr-code" { "qrcode" } else { slug };
-        ALL_COMPONENTS.iter().find(|c| c.slug == canon)
-    }
+    let canon = if slug == "qr-code" { "qrcode" } else { slug };
+    ALL_COMPONENTS.iter().find(|c| c.slug == canon)
 }
 
 /// Compile-time verified Part A (`36` components: General 4 + Layout 7 + Navigation 7 + Data Entry 18).
-const PART_A: [ComponentMeta; 36] = [
+
+/// Compile-time verified 71 Ant Design v6.7.3 components (`4 + 7 + 7 + 18 + 20 + 11 + 4 = 71`).
+pub const ALL_COMPONENTS: [ComponentMeta; 71] = [
     // ── 通用 General (4) ───────────────────────────────────────────────────────
     ComponentMeta {
         slug: "button",
@@ -545,22 +543,417 @@ const PART_A: [ComponentMeta; 36] = [
         ],
         keywords: "upload dragger file attachment",
     },
+    // ── 数据展示 Data Display (20) ─────────────────────────────────────────────
+    ComponentMeta {
+        slug: "avatar",
+        en: "Avatar",
+        zh: "头像",
+        category: "data-display",
+        version_tag: None,
+        summary: "用来代表用户或事物，支持字符、图标及 AvatarGroup 叠放组合。",
+        when_to_use: &["在导航栏、评论列表、工单负责人或团队成员组中展示人物或服务标识。"],
+        keywords: "avatar avatargroup user circle square",
+    },
+    ComponentMeta {
+        slug: "badge",
+        en: "Badge",
+        zh: "徽标数",
+        category: "data-display",
+        version_tag: None,
+        summary: "图标右上角的圆形徽标数字、状态点或卡片缎带（Badge.Ribbon）。",
+        when_to_use: &[
+            "一般出现在通知图标或头像的右上角，用于显示需要处理的消息条数。",
+            "独立状态点（Success / Processing / Warning / Error）常用于表格运行状态列。",
+        ],
+        keywords: "badge ribbon count dot status",
+    },
+    ComponentMeta {
+        slug: "calendar",
+        en: "Calendar",
+        zh: "日历",
+        category: "data-display",
+        version_tag: None,
+        summary: "按照日历形式展示数据的容器。",
+        when_to_use: &[
+            "当数据是日期或按照日期划分时，例如日程、课表、排班与维护窗口日历。",
+            "支持全屏卡片模式与紧凑嵌入式卡片模式（fullscreen=false）。",
+        ],
+        keywords: "calendar month schedule date grid",
+    },
+    ComponentMeta {
+        slug: "card",
+        en: "Card",
+        zh: "卡片",
+        category: "data-display",
+        version_tag: None,
+        summary: "通用卡片容器，支持标题栏、操作区、骨架加载与 CardMeta。",
+        when_to_use: &["最基础的卡片容器，可承载文字、列表、图片、段落，常用于后台概览页面。"],
+        keywords: "card cardmeta container hoverable actions",
+    },
+    ComponentMeta {
+        slug: "carousel",
+        en: "Carousel",
+        zh: "走马灯",
+        category: "data-display",
+        version_tag: None,
+        summary: "旋转木马，一组轮播的区域。",
+        when_to_use: &["当有一组平级的内容且内容空间不足时，可以用走马灯的形式进行收纳轮播展现。"],
+        keywords: "carousel slides banner dots",
+    },
+    ComponentMeta {
+        slug: "collapse",
+        en: "Collapse",
+        zh: "折叠面板",
+        category: "data-display",
+        version_tag: None,
+        summary: "可以折叠/展开的内容区域。",
+        when_to_use: &[
+            "对复杂区域进行分组和隐藏，保持页面整洁。",
+            "支持多面板同时展开以及无边框幽灵模式（ghost）。",
+        ],
+        keywords: "collapse accordion panel expand ghost",
+    },
+    ComponentMeta {
+        slug: "descriptions",
+        en: "Descriptions",
+        zh: "描述列表",
+        category: "data-display",
+        version_tag: None,
+        summary: "成组展示多个只读字段。",
+        when_to_use: &["常见于详情页的信息展示，支持多列响应式排布与带边框表格形态（bordered）。"],
+        keywords: "descriptions metadata detail bordered kv",
+    },
+    ComponentMeta {
+        slug: "empty",
+        en: "Empty",
+        zh: "空状态",
+        category: "data-display",
+        version_tag: None,
+        summary: "空状态时的展示占位图。",
+        when_to_use: &[
+            "当目前没有数据时，用于显式的用户提示。",
+            "初始化场景时的引导创建流程（配合底部行动按钮）。",
+        ],
+        keywords: "empty placeholder nodata",
+    },
+    ComponentMeta {
+        slug: "image",
+        en: "Image",
+        zh: "图片",
+        category: "data-display",
+        version_tag: None,
+        summary: "可预览与缩放的图片展示组件（AntImage）。",
+        when_to_use: &["需要展示图片，并支持点击打开全屏遮罩灯箱进行放大/缩小预览时。"],
+        keywords: "image antimage preview lightbox zoom",
+    },
+    ComponentMeta {
+        slug: "listy",
+        en: "Listy",
+        zh: "虚拟列表",
+        category: "data-display",
+        version_tag: Some("6.6.0"),
+        summary: "高性能列表，支持非虚拟/虚拟滚动、分组吸顶、横向滚动、拖拽排序与命令式 scrollTo。",
+        when_to_use: &[
+            "需要展示通用结构化列表或承载数千上万行高性能 GPU 虚拟滚动长列表时。",
+            "需要分组且分组标题吸顶、横向滚动或以 scrollTo 精确滚动到某项/某分组时。",
+        ],
+        keywords: "listy list virtual scroll group sticky drag scrollto",
+    },
+    ComponentMeta {
+        slug: "popover",
+        en: "Popover",
+        zh: "气泡卡片",
+        category: "data-display",
+        version_tag: None,
+        summary: "点击或触发元素，弹出气泡式的卡片浮层。",
+        when_to_use: &[
+            "当目标元素有进一步的描述和相关操作时，可以收纳到卡片中，根据用户的操作行为进行展现。",
+            "和 Tooltip 的区别是，用户可以对浮层上的元素进行操作，因此它可以承载更复杂的内容。",
+        ],
+        keywords: "popover card popup overlay",
+    },
+    ComponentMeta {
+        slug: "qrcode",
+        en: "QRCode",
+        zh: "二维码",
+        category: "data-display",
+        version_tag: None,
+        summary: "纯 Rust ISO/IEC 18004 编码并由矢量画布渲染的二维码组件。",
+        when_to_use: &["当需要将文本或链接转换成为二维码，并支持过期刷新、加载中与已扫描遮罩状态时使用。"],
+        keywords: "qrcode qr matrix expired scanned",
+    },
+    ComponentMeta {
+        slug: "segmented",
+        en: "Segmented",
+        zh: "分段控制器",
+        category: "data-display",
+        version_tag: None,
+        summary: "分段控制器，用于展示多个选项并允许用户选择其中单个选项。",
+        when_to_use: &["用于展示多个视图模式或时间维度（如 日 / 周 / 月）并即时切换内容。"],
+        keywords: "segmented switch pill view switcher",
+    },
+    ComponentMeta {
+        slug: "statistic",
+        en: "Statistic",
+        zh: "统计数值",
+        category: "data-display",
+        version_tag: None,
+        summary: "展示统计数值与倒计时（Countdown）。",
+        when_to_use: &["当需要突出某个或某组核心业务 KPI 数字、增减前缀图标或 SLA 倒计时窗口时。"],
+        keywords: "statistic countdown kpi metric number",
+    },
+    ComponentMeta {
+        slug: "table",
+        en: "Table",
+        zh: "表格",
+        category: "data-display",
+        version_tag: None,
+        summary: "展示行列数据，支持列排序、全选/单选复选框、自定义单元格渲染与分页。",
+        when_to_use: &[
+            "当有大量结构化的数据需要展现时。",
+            "当需要对数据进行排序、批量勾选、分页浏览及行级自定义操作时。",
+        ],
+        keywords: "table datagrid sort selection pagination column",
+    },
+    ComponentMeta {
+        slug: "tag",
+        en: "Tag",
+        zh: "标签",
+        category: "data-display",
+        version_tag: None,
+        summary: "进行标记和分类的小标签（含 13 种预设色彩、状态标签与 CheckableTag）。",
+        when_to_use: &[
+            "用于标记事物的属性和维度。",
+            "进行分类筛选（CheckableTag）或动态增删标签。",
+        ],
+        keywords: "tag checkabletag preset status badge",
+    },
+    ComponentMeta {
+        slug: "timeline",
+        en: "Timeline",
+        zh: "时间轴",
+        category: "data-display",
+        version_tag: None,
+        summary: "垂直展示的时间流信息。",
+        when_to_use: &[
+            "当有一系列信息需按时间排列时，可正序和倒序。",
+            "需要有一条时间轴进行视觉上的串联时，如发布审计日志与工单轨迹。",
+        ],
+        keywords: "timeline history audit log steps",
+    },
+    ComponentMeta {
+        slug: "tooltip",
+        en: "Tooltip",
+        zh: "文字提示",
+        category: "data-display",
+        version_tag: None,
+        summary: "简单的文字提示气泡框。",
+        when_to_use: &["触发时显示轻量解释文本，气泡浮层不承载复杂交互操作。"],
+        keywords: "tooltip hint bubble placement",
+    },
+    ComponentMeta {
+        slug: "tour",
+        en: "Tour",
+        zh: "漫游式引导",
+        category: "data-display",
+        version_tag: None,
+        summary: "用于分步引导用户了解产品功能的气泡组件。",
+        when_to_use: &["常用于新功能上线或复杂控制台的首次漫游式上手指引。"],
+        keywords: "tour onboarding guide step spotlight",
+    },
+    ComponentMeta {
+        slug: "tree",
+        en: "Tree",
+        zh: "树形控件",
+        category: "data-display",
+        version_tag: None,
+        summary: "多层次的结构列表，支持展开/收起与父子三态级联勾选。",
+        when_to_use: &[
+            "文件夹、组织架构、国家地区等大多数结构都是树形结构。",
+            "使用树控件可以完整展现其中的层级关系，并具有展开收起选择等交互功能。",
+        ],
+        keywords: "tree hierarchy folder checkable cascade",
+    },
+
+    // ── 反馈 Feedback (11) ─────────────────────────────────────────────────────
+    ComponentMeta {
+        slug: "alert",
+        en: "Alert",
+        zh: "警告提示",
+        category: "feedback",
+        version_tag: None,
+        summary: "警告提示，展现需要关注的信息。",
+        when_to_use: &[
+            "当某个页面需要向用户显示警告或状态信息（Success / Info / Warning / Error）时。",
+            "非浮层的静态展现形式，始终展现，不会自动消失，用户可以点击关闭。",
+        ],
+        keywords: "alert banner success info warning error",
+    },
+    ComponentMeta {
+        slug: "drawer",
+        en: "Drawer",
+        zh: "抽屉",
+        category: "feedback",
+        version_tag: None,
+        summary: "屏幕边缘滑出的浮层面板。",
+        when_to_use: &[
+            "抽屉从父窗体边缘滑入，覆盖住部分父窗体内容，用户在抽屉内操作时不必离开当前任务。",
+            "支持右/左/上/下四个方向停靠、遮罩点击关闭与 Escape 键关闭。",
+        ],
+        keywords: "drawer slide panel sheet inspect",
+    },
+    ComponentMeta {
+        slug: "message",
+        en: "Message",
+        zh: "全局提示",
+        category: "feedback",
+        version_tag: None,
+        summary: "全局展示操作反馈信息（顶部居中轻量气泡）。",
+        when_to_use: &[
+            "可提供成功、警告、消息和错误类的反馈信息。",
+            "顶部居中显示，是一种不打断用户操作的轻量级提示方式。",
+        ],
+        keywords: "message toast feedback notice",
+    },
+    ComponentMeta {
+        slug: "modal",
+        en: "Modal",
+        zh: "对话框",
+        category: "feedback",
+        version_tag: None,
+        summary: "模态对话框，挂载于 OverlayLayer::modals 并支持焦点陷阱与焦点归还。",
+        when_to_use: &[
+            "需要用户处理事务，又不希望跳转页面以致打断工作流程时，可以使用 Modal 在当前页面正中打开一个浮层。",
+            "支持 Escape 关闭、遮罩点击关闭以及关闭后自动将焦点归还触发按钮（focus_return）。",
+        ],
+        keywords: "modal dialog confirm overlay mask",
+    },
+    ComponentMeta {
+        slug: "notification",
+        en: "Notification",
+        zh: "通知提醒框",
+        category: "feedback",
+        version_tag: None,
+        summary: "全局展示通知提醒信息，并支持桌面 OS 级置顶浮窗、指定 Canvas 容器裁剪与独立 Window 路由（Fatal / Ask / 时间戳 / 栈序）。",
+        when_to_use: &[
+            "在系统四个角显示通知提醒信息。经常用于主动推送和较为复杂的系统级事件通知。",
+            "需要在桌面 WorkArea 独立悬浮提示、将通知约束在局部 Canvas 面板内，或精准推送至独立多窗口时。",
+        ],
+        keywords: "notification toast alert card growl desktop overlay canvas container window routing fatal ask",
+    },
+    ComponentMeta {
+        slug: "popconfirm",
+        en: "Popconfirm",
+        zh: "气泡确认框",
+        category: "feedback",
+        version_tag: None,
+        summary: "点击元素，弹出气泡式的确认框。",
+        when_to_use: &[
+            "目标元素的操作需要用户进一步的确认时，在目标元素附近弹出浮层提示，询问用户。",
+            "和 Modal 相比，形式更轻量，常用于行级删除与归档二次确认。",
+        ],
+        keywords: "popconfirm confirm delete yes no",
+    },
+    ComponentMeta {
+        slug: "progress",
+        en: "Progress",
+        zh: "进度条",
+        category: "feedback",
+        version_tag: None,
+        summary: "展示操作的当前进度（Line / Circle / Dashboard / Steps）。",
+        when_to_use: &[
+            "在操作需要较长时间才能完成时，为用户显示该操作的当前进度和状态。",
+            "100% 完成时自动渲染绿色对勾图标，异常时渲染红色关闭图标。",
+        ],
+        keywords: "progress bar circle dashboard gauge steps",
+    },
+    ComponentMeta {
+        slug: "result",
+        en: "Result",
+        zh: "结果",
+        category: "feedback",
+        version_tag: None,
+        summary: "用于反馈一系列操作任务的处理结果（Success / Info / Warning / Error / 403 / 404 / 500）。",
+        when_to_use: &["当有重要操作需告知用户处理结果，且反馈内容较为复杂时使用。"],
+        keywords: "result success error 403 404 500 receipt",
+    },
+    ComponentMeta {
+        slug: "skeleton",
+        en: "Skeleton",
+        zh: "骨架屏",
+        category: "feedback",
+        version_tag: None,
+        summary: "在需要等待加载内容的位置提供一个占位图形组合。",
+        when_to_use: &["网络较慢，需要长时间等待加载处理的情况下，提供良好的视觉过渡体验。"],
+        keywords: "skeleton placeholder loading avatar shimmer",
+    },
+    ComponentMeta {
+        slug: "spin",
+        en: "Spin",
+        zh: "加载中",
+        category: "feedback",
+        version_tag: None,
+        summary: "用于页面和区块的加载中状态（经典四瓣圆点指示器）。",
+        when_to_use: &["页面局部处于等待异步数据或正在渲染过程时，合适的加载动效会有效缓解用户的焦虑。"],
+        keywords: "spin spinner loading veil",
+    },
+    ComponentMeta {
+        slug: "watermark",
+        en: "Watermark",
+        zh: "水印",
+        category: "feedback",
+        version_tag: None,
+        summary: "给页面的某个区域加上平铺防截屏水印。",
+        when_to_use: &["页面需要添加水印标识版权、机密等级或当前登录操作员信息，防止信息泄密时使用。"],
+        keywords: "watermark security stamp overlay",
+    },
+
+    // ── 其他 Other (4) ─────────────────────────────────────────────────────────
+    ComponentMeta {
+        slug: "affix",
+        en: "Affix",
+        zh: "固钉",
+        category: "other",
+        version_tag: None,
+        summary: "将页面元素钉在可视范围。",
+        when_to_use: &["当内容区域比较长，需要滚动页面时，这部分内容对应的操作或者导航需要在滚动范围内始终展现。"],
+        keywords: "affix sticky pin toolbar",
+    },
+    ComponentMeta {
+        slug: "app",
+        en: "App",
+        zh: "包裹组件",
+        category: "other",
+        version_tag: None,
+        summary: "提供应用级根表面背景色与四层 OverlayLayer 浮层合成容器（AntApp + AppFeedback）。",
+        when_to_use: &[
+            "作为整个 Rune 应用的最外层根组件，统一挂载 Popups、Modals、Notifications 与 Messages。",
+            "配合 AppFeedback 可全局调度消息、通知与确认框上下文。",
+        ],
+        keywords: "app antapp overlaylayer appfeedback root",
+    },
+    ComponentMeta {
+        slug: "border-beam",
+        en: "BorderBeam",
+        zh: "边框流光",
+        category: "other",
+        version_tag: Some("6.4.0"),
+        summary: "为容器边框提供持续流动的装饰性高亮效果。",
+        when_to_use: &[
+            "需要强化某个容器的视觉关注度，但又不希望引入业务状态语义时。",
+            "适合登录面板、推荐卡片、AI 模块、重点 CTA 区域等场景。",
+            "它是装饰性效果，不应替代焦点态、校验态或业务状态边框。",
+        ],
+        keywords: "border-beam borderbeam 边框流光 highlight shader glow animation",
+    },
+    ComponentMeta {
+        slug: "config-provider",
+        en: "ConfigProvider",
+        zh: "全局化配置",
+        category: "other",
+        version_tag: None,
+        summary: "为组件提供统一的全局化设计与三层 Design Token 派生配置。",
+        when_to_use: &["需要在全局或局部子树定制品牌主色（SeedToken）、深色/紧凑算法组合（ThemeAlgorithm）、组件尺寸或组件级覆盖 Token 时使用。"],
+        keywords: "configprovider theme seedtoken algorithm dark compact",
+    },
 ];
-
-const fn concat_catalog() -> [ComponentMeta; 71] {
-    let mut out = [PART_A[0]; 71];
-    let mut i = 0;
-    while i < 36 {
-        out[i] = PART_A[i];
-        i += 1;
-    }
-    let mut j = 0;
-    while j < 35 {
-        out[36 + j] = crate::catalog_more::PART_B[j];
-        j += 1;
-    }
-    out
-}
-
-/// Compile-time verified 71 Ant Design v6.7.0 components (`4 + 7 + 7 + 18 + 21 + 11 + 3 = 71`).
-pub const ALL_COMPONENTS: [ComponentMeta; 71] = concat_catalog();

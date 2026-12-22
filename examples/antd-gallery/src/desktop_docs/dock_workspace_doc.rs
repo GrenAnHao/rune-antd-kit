@@ -84,6 +84,7 @@ pub fn doc_dock_workspace(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) ->
         );
 
     let ws = SplitWorkspace::controlled("ddw-workspace", ds.dock_layout.clone())
+        .draggable_tabs(true)
         .tab_content(
             "files",
             Slot::render(|scx| {

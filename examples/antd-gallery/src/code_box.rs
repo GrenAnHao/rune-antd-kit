@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 use antd_rune::icons;
 use antd_rune::prelude::*;
-use rune::{Cursor, El, TextStyle, col, el, row, text};
+use rune::{Color, Cursor, El, TextStyle, col, el, row, text};
 
 use crate::catalog::ComponentMeta;
 use crate::state::{GalleryShellLocale, GalleryState};
@@ -31,6 +31,7 @@ pub struct CodeBoxSpec {
     pub title: &'static str,
     pub description: &'static str,
     pub ribbon: Option<&'static str>,
+    pub full_width: bool,
     pub code: &'static str,
     pub demo: El,
 }
@@ -48,6 +49,7 @@ impl CodeBoxSpec {
             title,
             description,
             ribbon: None,
+            full_width: false,
             code,
             demo,
         }
@@ -55,6 +57,11 @@ impl CodeBoxSpec {
 
     pub fn ribbon(mut self, version: &'static str) -> Self {
         self.ribbon = Some(version);
+        self
+    }
+
+    pub fn full_width(mut self, full: bool) -> Self {
+        self.full_width = full;
         self
     }
 }
@@ -447,10 +454,10 @@ pub fn render_doc_page(
                 .build(cx),
         );
 
-    let demos_grid = if use_two_col {
+    let build_two_col_row = |items: Vec<CodeBoxSpec>| {
         let mut left_col = col().key(format!("demos-left-{}", meta.slug)).w_full().min_w(0.0).gap(16.0);
         let mut right_col = col().key(format!("demos-right-{}", meta.slug)).w_full().min_w(0.0).gap(16.0);
-        for (idx, spec) in demos.into_iter().enumerate() {
+        for (idx, spec) in items.into_iter().enumerate() {
             let box_el = render_code_box_bound(spec, s, cx, Some(&anchor_id));
             if idx % 2 == 0 {
                 left_col = left_col.child(box_el);
@@ -464,6 +471,22 @@ pub fn render_doc_page(
             .col(Col::new(12, left_col))
             .col(Col::new(12, right_col))
             .build(cx)
+    };
+    let demos_grid = if use_two_col {
+        if !demos.iter().any(|d| d.full_width) {
+            build_two_col_row(demos)
+        } else {
+            let (full_demos, two_col_demos): (Vec<_>, Vec<_>) =
+                demos.into_iter().partition(|d| d.full_width);
+            let mut mix = col().key(format!("demos-grid-mix-{}", meta.slug)).w_full().min_w(0.0).gap(16.0);
+            if !two_col_demos.is_empty() {
+                mix = mix.child(build_two_col_row(two_col_demos));
+            }
+            for spec in full_demos {
+                mix = mix.child(render_code_box_bound(spec, s, cx, Some(&anchor_id)));
+            }
+            mix
+        }
     } else {
         col()
             .key(format!("demos-grid-1c-{}", meta.slug))
@@ -499,62 +522,117 @@ pub fn render_doc_page(
         |st: &mut GalleryState, k, _| st.active_anchor = k.to_owned(),
     );
 
-    // "API" Table (fully selectable & copyable across cells/rows per `.component-api-table`)
-    let type_fg = if theme.dark { hex(0xF759AB) } else { hex(0xC41D7F) };
-    let (api_w_prop, api_w_desc, api_w_ty, api_w_def) = if compact_tbl {
-        (ColumnWidth::Flex(1.2), ColumnWidth::Flex(2.0), ColumnWidth::Flex(1.3), ColumnWidth::Flex(0.9))
-    } else {
-        (ColumnWidth::Fixed(196.0), ColumnWidth::Flex(2.0), ColumnWidth::Flex(1.3), ColumnWidth::Fixed(128.0))
-    };
-    let api_table = Table::new(
-        format!("api-tbl-{}", meta.slug),
-        vec![
-            TableColumn::custom("prop", "属性", api_w_prop, move |r: &ApiRow, _, cell_cx| {
-                text(r.prop)
-                    .font(TextStyle::new(13.0, 600.0).mono())
-                    .color(cell_cx.theme().color_text)
-                    .selectable(true)
-                    .selection_color(sel_tint)
-                    .trailing_space_on_double_click(false)
-                    .wrap()
-            }),
-            TableColumn::custom("desc", "说明", api_w_desc, move |r: &ApiRow, _, cell_cx| {
-                let th = cell_cx.theme();
-                text(r.desc)
-                    .font(th.font_base())
-                    .color(th.color_text)
-                    .selectable(true)
-                    .selection_color(sel_tint)
-                    .wrap()
-            }),
-            TableColumn::custom("ty", "类型", api_w_ty, move |r: &ApiRow, _, _| {
-                text(r.ty)
-                    .font(TextStyle::new(12.5, 500.0).mono())
-                    .color(type_fg)
-                    .selectable(true)
-                    .selection_color(sel_tint)
-                    .trailing_space_on_double_click(false)
-                    .wrap()
-            }),
-            TableColumn::custom("def", "默认值", api_w_def, move |r: &ApiRow, _, cell_cx| {
-                let th = cell_cx.theme();
-                if compact_tbl {
-                    text(r.default)
-                        .font(TextStyle::new(12.0, 400.0).mono())
-                        .color(th.color_text_secondary)
+    let render_code_badge = move |val: &str, weight: f32, fg: Color, th: &AntTheme| -> El {
+        if compact_tbl || val == "-" || val == "—" {
+            text(val)
+                .w_full()
+                .min_w(0.0)
+                .shrink_by(1.0)
+                .font(TextStyle::new(12.0, weight).mono())
+                .color(fg)
+                .selectable(true)
+                .selection_color(sel_tint)
+                .trailing_space_on_double_click(false)
+                .wrap_anywhere()
+        } else {
+            row()
+                .w_fit()
+                .max_w_full()
+                .min_w(0.0)
+                .shrink_by(1.0)
+                .px(6.0)
+                .py(1.0)
+                .radius(4.0)
+                .fill(th.color_fill_tertiary)
+                .border(1.0, th.color_border_secondary)
+                .child(
+                    text(val)
+                        .min_w(0.0)
+                        .shrink_by(1.0)
+                        .font(TextStyle::new(12.0, weight).mono().lh(18.0))
+                        .color(fg)
                         .selectable(true)
                         .selection_color(sel_tint)
-                        .wrap()
-                } else {
-                    Text::new(r.default).code(true).build(cell_cx)
-                }
-            }),
-        ],
-        &api_rows,
-        |r| r.prop.into(),
-    )
-    .size(if compact_tbl { ComponentSize::Small } else { ComponentSize::Middle })
-    .build(cx);
+                        .trailing_space_on_double_click(false)
+                        .wrap_anywhere(),
+                )
+        }
+    };
+
+    // "API" Table (fully selectable & copyable across cells/rows per `.component-api-table`)
+    let table_memo_base = (
+        s.dark,
+        s.compact,
+        s.density,
+        s.preset,
+        s.border_radius.to_bits(),
+        s.size,
+        cx.locale().lang_tag().to_owned(),
+        compact_tbl,
+    );
+    let type_fg = if theme.dark { hex(0xF759AB) } else { hex(0xC41D7F) };
+    let api_table = cx.memo(
+        format!("doc-api-{}", meta.slug),
+        (table_memo_base.clone(), api_rows.len()),
+        |mcx| {
+            let (api_w_prop, api_w_desc, api_w_ty, api_w_def) = if compact_tbl {
+                (ColumnWidth::Flex(1.2), ColumnWidth::Flex(2.0), ColumnWidth::Flex(1.3), ColumnWidth::Flex(0.95))
+            } else {
+                (ColumnWidth::Flex(1.35), ColumnWidth::Flex(2.15), ColumnWidth::Flex(1.55), ColumnWidth::Flex(1.15))
+            };
+            let tbl = Table::new(
+                format!("api-tbl-{}", meta.slug),
+                vec![
+                    TableColumn::custom("prop", "属性", api_w_prop, move |r: &ApiRow, _, cell_cx| {
+                        text(r.prop)
+                            .w_full()
+                            .min_w(0.0)
+                            .shrink_by(1.0)
+                            .font(TextStyle::new(13.0, 600.0).mono())
+                            .color(cell_cx.theme().color_text)
+                            .selectable(true)
+                            .selection_color(sel_tint)
+                            .trailing_space_on_double_click(false)
+                            .wrap_anywhere()
+                    }),
+                    TableColumn::custom("desc", "说明", api_w_desc, move |r: &ApiRow, _, cell_cx| {
+                        let th = cell_cx.theme();
+                        text(r.desc)
+                            .w_full()
+                            .min_w(0.0)
+                            .shrink_by(1.0)
+                            .font(th.font_base())
+                            .color(th.color_text)
+                            .selectable(true)
+                            .selection_color(sel_tint)
+                            .wrap_anywhere()
+                    }),
+                    TableColumn::custom("ty", "类型", api_w_ty, move |r: &ApiRow, _, _| {
+                        text(r.ty)
+                            .w_full()
+                            .min_w(0.0)
+                            .shrink_by(1.0)
+                            .font(TextStyle::new(12.5, 500.0).mono())
+                            .color(type_fg)
+                            .selectable(true)
+                            .selection_color(sel_tint)
+                            .trailing_space_on_double_click(false)
+                            .wrap_anywhere()
+                    }),
+                    TableColumn::custom("def", "默认值", api_w_def, move |r: &ApiRow, _, cell_cx| {
+                        let th = cell_cx.theme();
+                        let fg = if compact_tbl { th.color_text_secondary } else { th.color_text };
+                        render_code_badge(r.default, 400.0, fg, th)
+                    }),
+                ],
+                &api_rows,
+                |r| r.prop.into(),
+            )
+            .size(if compact_tbl { ComponentSize::Small } else { ComponentSize::Middle })
+            .build(mcx);
+            col().w_full().min_w(0.0).child(tbl)
+        },
+    );
 
     let api_sec = Anchor::bind_target_tx(
         cx,
@@ -585,61 +663,68 @@ pub fn render_doc_page(
     );
 
     // "主题变量 (Design Token)" Table (fully selectable & copyable)
-    let (tok_w_name, tok_w_desc, tok_w_ty, tok_w_def) = if compact_tbl {
-        (ColumnWidth::Flex(1.3), ColumnWidth::Flex(1.8), ColumnWidth::Flex(0.9), ColumnWidth::Flex(1.0))
-    } else {
-        (ColumnWidth::Fixed(204.0), ColumnWidth::Flex(1.8), ColumnWidth::Fixed(136.0), ColumnWidth::Fixed(164.0))
-    };
-    let token_table = Table::new(
-        format!("tok-tbl-{}", meta.slug),
-        vec![
-            TableColumn::custom("name", "Token 名称", tok_w_name, move |r: &TokenRow, _, cell_cx| {
-                let th = cell_cx.theme();
-                if compact_tbl {
-                    text(r.name)
-                        .font(TextStyle::new(12.0, 500.0).mono())
-                        .color(th.color_text)
-                        .selectable(true)
-                        .selection_color(sel_tint)
-                        .wrap()
-                } else {
-                    Text::new(r.name).code(true).build(cell_cx)
-                }
-            }),
-            TableColumn::custom("desc", "描述", tok_w_desc, move |r: &TokenRow, _, cell_cx| {
-                let th = cell_cx.theme();
-                text(r.desc)
-                    .font(th.font_base())
-                    .color(th.color_text)
-                    .selectable(true)
-                    .selection_color(sel_tint)
-                    .wrap()
-            }),
-            TableColumn::custom("ty", "类型", tok_w_ty, move |r: &TokenRow, _, _| {
-                text(r.ty)
-                    .font(TextStyle::new(12.5, 500.0).mono())
-                    .color(type_fg)
-                    .selectable(true)
-                    .selection_color(sel_tint)
-                    .trailing_space_on_double_click(false)
-                    .wrap()
-            }),
-            TableColumn::custom("def", "默认值", tok_w_def, move |r: &TokenRow, _, cell_cx| {
-                let th = cell_cx.theme();
-                text(r.default)
-                    .font(TextStyle::new(12.5, 400.0).mono())
-                    .color(th.color_text_secondary)
-                    .selectable(true)
-                    .selection_color(sel_tint)
-                    .trailing_space_on_double_click(false)
-                    .wrap()
-            }),
-        ],
-        &token_rows,
-        |r| r.name.into(),
-    )
-    .size(if compact_tbl { ComponentSize::Small } else { ComponentSize::Middle })
-    .build(cx);
+    let token_table = cx.memo(
+        format!("doc-tok-{}", meta.slug),
+        (table_memo_base, token_rows.len()),
+        |mcx| {
+            let (tok_w_name, tok_w_desc, tok_w_ty, tok_w_def) = if compact_tbl {
+                (ColumnWidth::Flex(1.3), ColumnWidth::Flex(1.8), ColumnWidth::Flex(0.95), ColumnWidth::Flex(1.05))
+            } else {
+                (ColumnWidth::Flex(1.45), ColumnWidth::Flex(1.95), ColumnWidth::Flex(1.1), ColumnWidth::Flex(1.25))
+            };
+            let tbl = Table::new(
+                format!("tok-tbl-{}", meta.slug),
+                vec![
+                    TableColumn::custom("name", "Token 名称", tok_w_name, move |r: &TokenRow, _, cell_cx| {
+                        let th = cell_cx.theme();
+                        render_code_badge(r.name, 500.0, th.color_text, th)
+                    }),
+                    TableColumn::custom("desc", "描述", tok_w_desc, move |r: &TokenRow, _, cell_cx| {
+                        let th = cell_cx.theme();
+                        text(r.desc)
+                            .w_full()
+                            .min_w(0.0)
+                            .shrink_by(1.0)
+                            .font(th.font_base())
+                            .color(th.color_text)
+                            .selectable(true)
+                            .selection_color(sel_tint)
+                            .wrap_anywhere()
+                    }),
+                    TableColumn::custom("ty", "类型", tok_w_ty, move |r: &TokenRow, _, _| {
+                        text(r.ty)
+                            .w_full()
+                            .min_w(0.0)
+                            .shrink_by(1.0)
+                            .font(TextStyle::new(12.5, 500.0).mono())
+                            .color(type_fg)
+                            .selectable(true)
+                            .selection_color(sel_tint)
+                            .trailing_space_on_double_click(false)
+                            .wrap_anywhere()
+                    }),
+                    TableColumn::custom("def", "默认值", tok_w_def, move |r: &TokenRow, _, cell_cx| {
+                        let th = cell_cx.theme();
+                        text(r.default)
+                            .w_full()
+                            .min_w(0.0)
+                            .shrink_by(1.0)
+                            .font(TextStyle::new(12.5, 400.0).mono())
+                            .color(th.color_text_secondary)
+                            .selectable(true)
+                            .selection_color(sel_tint)
+                            .trailing_space_on_double_click(false)
+                            .wrap_anywhere()
+                    }),
+                ],
+                &token_rows,
+                |r| r.name.into(),
+            )
+            .size(if compact_tbl { ComponentSize::Small } else { ComponentSize::Middle })
+            .build(mcx);
+            col().w_full().min_w(0.0).child(tbl)
+        },
+    );
 
     let token_sec = Anchor::bind_target_tx(
         cx,

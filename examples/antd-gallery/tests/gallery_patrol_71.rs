@@ -9,13 +9,12 @@ use antd_rune::testing::RuneTestHarness;
 use rune::Runtime;
 
 fn all_patrol_slugs() -> Vec<&'static str> {
-    let mut slugs = Vec::with_capacity(ALL_COMPONENTS.len() + 3);
+    let mut slugs = Vec::with_capacity(ALL_COMPONENTS.len() + 2);
     slugs.push("overview");
     slugs.push("changelog");
     for comp in &ALL_COMPONENTS {
         slugs.push(comp.slug);
     }
-    slugs.push("border-beam");
     slugs
 }
 
@@ -156,7 +155,7 @@ fn assert_idle_zero_fps(rt: &mut Runtime<GalleryState>, label: &str) {
 #[test]
 fn patrol_all_71_components_responsive_480_720_1280_and_zero_duplicate_keys() {
     let slugs = all_patrol_slugs();
-    assert_eq!(slugs.len(), 74, "overview + changelog + 71 + border-beam = 74");
+    assert_eq!(slugs.len(), 73, "overview + changelog + 71 = 73");
 
     let mut h = gallery_harness((1280.0, 900.0));
 
@@ -250,7 +249,7 @@ fn patrol_live_locale_switch_completeness_across_pages() {
     h.assert_no_sticky_mouse_focus();
     h.assert_no_duplicate_keys();
 
-    // Patrol all 74 pages in en-US verifying translated doc chrome + widget copy
+    // Patrol all 73 pages in en-US verifying translated doc chrome + widget copy
     for &slug in &slugs {
         h.state_mut().open_doc(slug);
         h.pump_rendered_frames(1, 1.0 / 60.0);
@@ -309,7 +308,7 @@ fn patrol_live_locale_switch_completeness_across_pages() {
 }
 
 #[test]
-fn patrol_widget_store_epoch_gc_zero_leak_across_all_74_pages() {
+fn patrol_widget_store_epoch_gc_zero_leak_across_all_73_pages() {
     let mut h = gallery_harness((1280.0, 900.0));
     h.state_mut().open_doc("overview");
     h.pump_grace_epochs(1.0 / 60.0);
@@ -324,7 +323,7 @@ fn patrol_widget_store_epoch_gc_zero_leak_across_all_74_pages() {
     }
     assert!(
         peak > baseline,
-        "expected transient WidgetStore entries across 74 pages: peak={peak} baseline={baseline}"
+        "expected transient WidgetStore entries across 73 pages: peak={peak} baseline={baseline}"
     );
 
     h.state_mut().open_doc("overview");
@@ -401,9 +400,9 @@ fn patrol_transitions_and_static_pages_settle_to_zero_fps_idle() {
 
     // 3. Pages with intentional continuous shader/loop demos vs static-idle pages
     // (`alert` loop banner, `app` border-beam, `badge` processing wave, `border-beam` shader,
-    // `carousel` autoplay, `icon` LoadingOutlined spin, `progress` active stripe, `qrcode`
-    // loading Spin, `select` loading Spin, `skeleton` active sweep, `spin` indicator,
-    // `steps` icon spin, `typography` shimmer, `upload` active transfer progress).
+    // `carousel` autoplay, `icon` LoadingOutlined spin, `image` watercolor progress shader,
+    // `progress` active stripe, `qrcode` loading Spin, `select` loading Spin, `skeleton` active
+    // sweep, `spin` indicator, `steps` icon spin, `typography` shimmer, `upload` active transfer progress).
     let continuous_demo_pages = [
         "alert",
         "app",
@@ -411,6 +410,7 @@ fn patrol_transitions_and_static_pages_settle_to_zero_fps_idle() {
         "border-beam",
         "carousel",
         "icon",
+        "image",
         "progress",
         "qrcode",
         "select",

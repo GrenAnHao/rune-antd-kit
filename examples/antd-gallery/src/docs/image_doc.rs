@@ -7,6 +7,10 @@ use antd_rune::icons;
 use antd_rune::prelude::*;
 use rune::{Color, Cursor, El, TxHandler, col, el, row, text};
 
+use super::image_assets::{
+    ANT_LOGO_SVG, BASIC_PNG, METHOD_DRAW_SVG, OFFICIAL_FALLBACK_DATA_URI, PHOTO_1_WEBP,
+    PHOTO_2_WEBP, PHOTO_3_WEBP,
+};
 use crate::catalog::ComponentMeta;
 use crate::code_box::{ApiRow, CodeBoxSpec, TokenRow, render_doc_page};
 use crate::docs::{mutate_doc, read_doc};
@@ -16,6 +20,7 @@ use crate::state::GalleryState;
 struct ImageDocState {
     controlled_open: bool,
     scale_step: f32,
+    reload_blur: bool,
     generating_pct: f32,
     generating: bool,
     nested_modal: bool,
@@ -27,7 +32,8 @@ impl Default for ImageDocState {
         Self {
             controlled_open: false,
             scale_step: 0.5,
-            generating_pct: 64.0,
+            reload_blur: false,
+            generating_pct: 0.0,
             generating: false,
             nested_modal: false,
             group_current: 0,
@@ -44,57 +50,72 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let st: ImageDocState = read_doc(cx, "state");
 
     // 1. Basic (`demo/basic.tsx`)
-    let d_basic = AntImage::new("img-doc-basic", "Ant Design Banner")
-        .size(200.0, 200.0)
-        .src("https://zos.alipayobjects.com/rmsportal/jkjgkEfvpUPVyRjUImniVslZfWPnJuuZ.png")
+    let d_basic = AntImage::new("img-doc-basic", "basic")
+        .alt("basic")
+        .width(200.0)
+        .bytes(BASIC_PNG)
         .build(cx);
 
-    // 2. PreviewGroup (`preview-group`, `preview-group-visible`, `preview-group-top-progress`)
-    let group_items = vec![
-        PreviewImageItem::new("Photo 1")
-            .size(150.0, 120.0)
-            .gradient(theme.primary.base, theme.preset(PresetColor::Cyan).base),
-        PreviewImageItem::new("Photo 2")
-            .size(150.0, 120.0)
-            .gradient(theme.preset(PresetColor::Purple).base, theme.preset(PresetColor::Magenta).base),
-        PreviewImageItem::new("Photo 3")
-            .size(150.0, 120.0)
-            .gradient(theme.success.base, theme.preset(PresetColor::Gold).base),
-    ];
-    let d_group = col()
-        .gap(12.0)
-        .child(
-            ImagePreviewGroup::new("img-doc-grp")
-                .items(group_items.clone())
-                .count_render(|cur, total| format!("Current {cur} / Total {total}"))
-                .on_change(|gs: &mut GalleryState, cur, _prev, _| {
-                    mutate_doc::<ImageDocState>(gs, "image", "state", |d| d.group_current = cur);
-                })
-                .build(cx),
-        )
-        .child(
-            row()
-                .gap(12.0)
-                .center_y()
-                .child(
-                    ImagePreviewGroup::new("img-doc-grp-single")
-                        .items(group_items)
-                        .visible_count(1)
-                        .build(cx),
-                )
-                .child(
-                    text(format!("Active group index: {} (click thumbnail to switch/zoom/pan)", st.group_current + 1))
-                        .font(theme.font_sm())
-                        .color(theme.color_text_secondary),
-                ),
-        );
+    // 2. Fallback (`demo/fallback.tsx`)
+    let d_fallback = AntImage::new("img-doc-fb-solo", "basic image")
+        .alt("basic image")
+        .size(200.0, 200.0)
+        .src("error")
+        .fallback_src(OFFICIAL_FALLBACK_DATA_URI)
+        .build(cx);
 
-    // 3. Controlled Preview (`demo/controlled-preview.tsx`)
+    // 3. PreviewSrc (`demo/previewSrc.tsx`)
+    let d_preview_src = AntImage::new("img-doc-prv-solo", "basic image")
+        .alt("basic image")
+        .width(200.0)
+        .bytes(BASIC_PNG)
+        .blur_thumb(true)
+        .preview_bytes(BASIC_PNG)
+        .build(cx);
+
+    // 4. PreviewGroup (`demo/preview-group.tsx`)
+    let d_group = ImagePreviewGroup::new("img-doc-grp")
+        .items([
+            PreviewImageItem::new("svg image 1")
+                .alt("svg image")
+                .size(200.0, 200.0)
+                .bytes(ANT_LOGO_SVG),
+            PreviewImageItem::new("svg image 2")
+                .alt("svg image")
+                .size(200.0, 200.0)
+                .bytes(METHOD_DRAW_SVG),
+        ])
+        .on_change(|gs: &mut GalleryState, cur, _prev, _| {
+            mutate_doc::<ImageDocState>(gs, "image", "state", |d| d.group_current = cur);
+        })
+        .build(cx);
+
+    // 5. PreviewGroup Visible (`demo/preview-group-visible.tsx`)
+    let d_group_visible = ImagePreviewGroup::new("img-doc-grp-visible")
+        .items([
+            PreviewImageItem::new("webp 1")
+                .alt("webp image")
+                .size(200.0, 200.0)
+                .bytes(PHOTO_1_WEBP),
+            PreviewImageItem::new("webp 2")
+                .alt("webp image")
+                .size(200.0, 200.0)
+                .bytes(PHOTO_2_WEBP),
+            PreviewImageItem::new("webp 3")
+                .alt("webp image")
+                .size(200.0, 200.0)
+                .bytes(PHOTO_3_WEBP),
+        ])
+        .visible_count(1)
+        .build(cx);
+
+    // 6. Controlled Preview (`demo/controlled-preview.tsx`)
     let d_controlled = col()
-        .gap(12.0)
+        .gap(16.0)
+        .items_start()
         .child(
             row()
-                .gap(8.0)
+                .gap(6.0)
                 .center_y()
                 .child(text("scaleStep:").font(theme.font_base()).color(theme.color_text))
                 .child(
@@ -103,29 +124,36 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                         .max(5.0)
                         .step(0.1)
                         .precision(1)
-                        .width(100.0)
+                        .width(90.0)
                         .on_change(|gs: &mut GalleryState, val, _| {
                             mutate_doc::<ImageDocState>(gs, "image", "state", |d| {
                                 d.scale_step = val as f32;
                             });
                         })
                         .build(cx),
-                )
-                .child(
-                    Button::new("show image preview")
-                        .key("img-doc-ctrl-btn")
-                        .primary()
-                        .on_press(|gs: &mut GalleryState| {
-                            mutate_doc::<ImageDocState>(gs, "image", "state", |d| {
-                                d.controlled_open = true;
-                            });
-                        })
-                        .build(cx),
                 ),
         )
         .child(
-            AntImage::new("img-doc-controlled", "Controlled Preview")
-                .size(180.0, 120.0)
+            row().child(
+                Button::new("show image preview")
+                    .key("img-doc-ctrl-btn")
+                    .primary()
+                    .on_press(|gs: &mut GalleryState| {
+                        mutate_doc::<ImageDocState>(gs, "image", "state", |d| {
+                            d.controlled_open = true;
+                        });
+                    })
+                    .build(cx),
+            ),
+        )
+        .child(
+            AntImage::new("img-doc-controlled", "basic image")
+                .alt("basic image")
+                .width(200.0)
+                .hidden_trigger(true)
+                .bytes(BASIC_PNG)
+                .blur_thumb(true)
+                .preview_bytes(BASIC_PNG)
                 .scale_step(st.scale_step)
                 .open(st.controlled_open)
                 .on_open_change(|gs: &mut GalleryState, next, _| {
@@ -136,170 +164,319 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 .build(cx),
         );
 
-    // 4. Placeholder (`demo/placeholder.tsx`)
+    // 7. Placeholder (`demo/placeholder.tsx`)
+    let reload_blur_overlay = AntImage::new("img-doc-ph-reload", "basic image")
+        .alt("basic image")
+        .size(200.0, 200.0)
+        .radius(theme.border_radius_lg)
+        .bytes(BASIC_PNG)
+        .loading(st.reload_blur)
+        .placeholder(ImagePlaceholder::Custom(Slot::render(|cx| {
+            let t = cx.theme();
+            el().w_full()
+                .h_full()
+                .radius(t.border_radius_lg)
+                .fill(rgba(255, 255, 255, 0.30))
+                .backdrop_blur(10.0)
+        })))
+        .build(cx);
+
+    let gen_img = if st.generating_pct >= 100.0 && !st.generating {
+        AntImage::new("img-doc-ph-gen", "basic image")
+            .alt("basic image")
+            .size(200.0, 200.0)
+            .radius(theme.border_radius_lg)
+            .bytes(BASIC_PNG)
+            .build(cx)
+    } else {
+        AntImage::new("img-doc-ph-gen", "")
+            .size(200.0, 200.0)
+            .radius(theme.border_radius_lg)
+            .loading(true)
+            .placeholder(ImagePlaceholder::Progress {
+                percent: Some(st.generating_pct),
+                label: Some(format!("Generating {:.0}%", st.generating_pct)),
+            })
+            .build(cx)
+    };
+
     let d_placeholder = col()
-        .gap(12.0)
+        .gap(16.0)
         .child(
             row()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    Button::new(if st.generating { "Reset Ready" } else { "Advance +25%" })
-                        .key("img-doc-gen-btn")
-                        .primary()
-                        .on_press(|gs: &mut GalleryState| {
-                            mutate_doc::<ImageDocState>(gs, "image", "state", |d| {
-                                if d.generating_pct >= 100.0 {
-                                    d.generating_pct = 25.0;
-                                    d.generating = true;
-                                } else {
-                                    d.generating_pct = (d.generating_pct + 25.0).min(100.0);
-                                    d.generating = d.generating_pct < 100.0;
-                                }
-                            });
-                        })
-                        .build(cx),
-                ),
-        )
-        .child(
-            row()
-                .gap(12.0)
+                .gap(16.0)
                 .flex_wrap()
                 .child(
-                    AntImage::new("img-doc-ph-0", "0%")
-                        .size(130.0, 130.0)
+                    AntImage::new("img-doc-ph-0", "")
+                        .size(200.0, 200.0)
+                        .radius(theme.border_radius_lg)
                         .loading(true)
                         .placeholder(ImagePlaceholder::Progress {
-                            percent: Some(0.0),
+                            percent: None,
                             label: None,
                         })
                         .build(cx),
                 )
                 .child(
-                    AntImage::new("img-doc-ph-custom", "custom")
-                        .size(130.0, 130.0)
+                    AntImage::new("img-doc-ph-custom", "")
+                        .size(200.0, 200.0)
+                        .radius(theme.border_radius_lg)
                         .loading(true)
-                        .placeholder(ImagePlaceholder::Custom(Slot::text("loading...")))
+                        .placeholder(ImagePlaceholder::Progress {
+                            percent: None,
+                            label: Some("loading...".into()),
+                        })
                         .build(cx),
                 )
                 .child(
-                    AntImage::new("img-doc-ph-gen", "generating")
-                        .size(130.0, 130.0)
-                        .loading(st.generating || st.generating_pct < 100.0)
+                    AntImage::new("img-doc-ph-50", "")
+                        .size(200.0, 200.0)
+                        .radius(theme.border_radius_lg)
+                        .loading(true)
                         .placeholder(ImagePlaceholder::Progress {
-                            percent: Some(st.generating_pct),
-                            label: Some(format!("Generating {:.0}%", st.generating_pct)),
+                            percent: Some(50.0),
+                            label: None,
+                        })
+                        .build(cx),
+                )
+                .child(
+                    AntImage::new("img-doc-ph-75", "")
+                        .size(200.0, 200.0)
+                        .radius(theme.border_radius_lg)
+                        .loading(true)
+                        .placeholder(ImagePlaceholder::Progress {
+                            percent: Some(75.0),
+                            label: Some("Generating 75%".into()),
                         })
                         .build(cx),
                 ),
+        )
+        .child(
+            row()
+                .gap(16.0)
+                .flex_wrap()
+                .child(
+                    col()
+                        .gap(8.0)
+                        .items_start()
+                        .child(
+                            Button::new("Reload Image")
+                                .key("img-doc-reload-btn")
+                                .primary()
+                                .on_press(|gs: &mut GalleryState| {
+                                    mutate_doc::<ImageDocState>(gs, "image", "state", |d| {
+                                        d.reload_blur = !d.reload_blur;
+                                    });
+                                })
+                                .build(cx),
+                        )
+                        .child(reload_blur_overlay),
+                )
+                .child(
+                    col()
+                        .gap(8.0)
+                        .items_start()
+                        .child(
+                            Button::new("Generate")
+                                .key("img-doc-gen-btn")
+                                .primary()
+                                .on_press(|gs: &mut GalleryState| {
+                                    mutate_doc::<ImageDocState>(gs, "image", "state", |d| {
+                                        if d.generating_pct >= 100.0 {
+                                            d.generating_pct = 0.0;
+                                            d.generating = false;
+                                        } else {
+                                            d.generating_pct = (d.generating_pct + 25.0).min(100.0);
+                                            d.generating = d.generating_pct < 100.0;
+                                        }
+                                    });
+                                })
+                                .build(cx),
+                        )
+                        .child(gen_img),
+                ),
         );
 
-    // 5. Mask & CoverPlacement (`demo/mask.tsx`, `demo/coverPlacement.tsx`, `demo/preview-mask.tsx`)
+    // 8. Mask (`demo/mask.tsx`)
     let d_mask = row()
-        .gap(12.0)
+        .gap(8.0)
         .flex_wrap()
         .child(
-            AntImage::new("img-doc-mask-blur", "Blur")
-                .size(110.0, 110.0)
+            AntImage::new("img-doc-mask-blur", "blur preview")
+                .alt("blur preview")
+                .width(100.0)
+                .bytes(BASIC_PNG)
                 .mask_blur(true)
                 .cover("blur")
                 .build(cx),
         )
         .child(
-            AntImage::new("img-doc-mask-top", "Top Cover")
-                .size(110.0, 110.0)
-                .cover_placement(ImageCoverPlacement::Top)
-                .cover("Top")
+            AntImage::new("img-doc-mask-dimmed", "Dimmed mask preview")
+                .alt("Dimmed mask preview")
+                .size(100.0, 100.0)
+                .bytes(ANT_LOGO_SVG)
+                .cover("Dimmed mask")
                 .build(cx),
         )
         .child(
-            AntImage::new("img-doc-mask-bottom", "Bottom Cover")
-                .size(110.0, 110.0)
-                .cover_placement(ImageCoverPlacement::Bottom)
-                .cover("Bottom")
-                .build(cx),
-        )
-        .child(
-            AntImage::new("img-doc-mask-none", "No Mask")
-                .size(110.0, 110.0)
+            AntImage::new("img-doc-mask-none", "No mask preview")
+                .alt("No mask preview")
+                .size(100.0, 100.0)
+                .bytes(METHOD_DRAW_SVG)
                 .mask_enabled(false)
                 .cover("No mask")
                 .build(cx),
         );
 
-    // 6. Custom Renderers (`demo/imageRender.tsx`, `demo/toolbarRender.tsx`, `demo/preview-imgInfo.tsx`)
-    let d_custom = row()
+    // 9. CoverPlacement (`demo/coverPlacement.tsx`)
+    let cover_pill = |lbl: &'static str| {
+        Slot::render(move |cx| {
+            let t = cx.theme();
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(AntIcon::new(&icons::ZOOM_IN).size(14.0).color(Color::WHITE).build(cx))
+                .child(text(lbl).font(t.font_base()).color(Color::WHITE))
+        })
+    };
+    let d_cover_placement = row()
         .gap(16.0)
         .flex_wrap()
         .child(
-            AntImage::new("img-doc-custom-media", "Video / Info Card")
-                .size(180.0, 120.0)
-                .src("media-clip.mp4")
-                .alt("custom preview")
-                .no_actions()
-                .image_render(|info, cx| {
-                    let t = cx.theme();
-                    col()
-                        .w(360.0)
-                        .h(220.0)
-                        .radius(t.border_radius_lg)
-                        .fill(hex(0x141924))
-                        .center()
-                        .gap(8.0)
-                        .child(
-                            AntIcon::new(&icons::PLAY_CIRCLE)
-                                .size(44.0)
-                                .color(t.primary.base)
-                                .build(cx),
-                        )
-                        .child(
-                            text(format!("{} | {:.0}x{:.0} @ {:.0}%", info.src, info.width, info.height, info.transform.scale * 100.0))
-                                .font(t.font_sm())
-                                .color(Color::WHITE),
-                        )
-                })
+            AntImage::new("img-doc-cp-center", "basic image")
+                .alt("basic image")
+                .width(96.0)
+                .bytes(BASIC_PNG)
+                .cover_placement(ImageCoverPlacement::Center)
+                .cover(cover_pill("center"))
                 .build(cx),
         )
         .child(
-            ImagePreviewGroup::new("img-doc-toolbar")
-                .item(PreviewImageItem::new("Logo 1").gradient(theme.primary.base, theme.info.base))
-                .item(PreviewImageItem::new("Logo 2").gradient(theme.preset(PresetColor::Gold).base, theme.warning.base))
-                .scale_range(1.0, 50.0)
-                .toolbar_render(|info, cx| {
-                    let t = cx.theme();
-                    let pill = |k: &str, lbl: &str, h: TxHandler| {
-                        el().key(k.to_owned())
-                            .px(10.0)
-                            .py(6.0)
-                            .radius(14.0)
-                            .fill(Color::WHITE.alpha(0.12))
-                            .cursor(Cursor::Pointer)
-                            .on_press(h)
-                            .child(text(lbl.to_owned()).font(t.font_sm()).color(Color::WHITE))
-                    };
-                    row()
-                        .gap(8.0)
-                        .px(16.0)
-                        .py(6.0)
-                        .radius(100.0)
-                        .fill(Color::BLACK.alpha(0.55))
-                        .child(pill("tb-flipx", "FlipX", info.on_flip_x.clone()))
-                        .child(pill("tb-rot", "Rot+90", info.on_rotate_right.clone()))
-                        .child(pill("tb-zin", "Zoom+", info.on_zoom_in.clone()))
-                        .child(pill("tb-reset", "Reset", info.on_reset.clone()))
-                })
+            AntImage::new("img-doc-cp-top", "image")
+                .alt("image")
+                .width(96.0)
+                .bytes(BASIC_PNG)
+                .cover_placement(ImageCoverPlacement::Top)
+                .cover(cover_pill("top"))
+                .build(cx),
+        )
+        .child(
+            AntImage::new("img-doc-cp-bottom", "image")
+                .alt("image")
+                .width(96.0)
+                .bytes(BASIC_PNG)
+                .cover_placement(ImageCoverPlacement::Bottom)
+                .cover(cover_pill("bottom"))
                 .build(cx),
         );
 
-    // 7. Nested in Modal (`demo/nested.tsx`)
+    // 10. Custom ImageRender (`demo/imageRender.tsx`)
+    let d_custom = AntImage::new("img-doc-custom-media", "basic image")
+        .alt("basic image")
+        .width(200.0)
+        .bytes(BASIC_PNG)
+        .no_actions()
+        .image_render(|info, cx| {
+            let t = cx.theme();
+            col()
+                .w(420.0)
+                .h(240.0)
+                .radius(t.border_radius_lg)
+                .fill(hex(0x141924))
+                .center()
+                .gap(8.0)
+                .child(
+                    AntIcon::new(&icons::PLAY_CIRCLE)
+                        .size(44.0)
+                        .color(t.primary.base)
+                        .build(cx),
+                )
+                .child(
+                    text(format!(
+                        "{} | {:.0}x{:.0} @ {:.0}%",
+                        info.alt,
+                        info.width,
+                        info.height,
+                        info.transform.scale * 100.0
+                    ))
+                    .font(t.font_sm())
+                    .color(Color::WHITE),
+                )
+        })
+        .build(cx);
+
+    // 11. Custom ToolbarRender (`demo/toolbarRender.tsx`)
+    let d_toolbar = ImagePreviewGroup::new("img-doc-toolbar")
+        .items([
+            PreviewImageItem::new("image-0")
+                .alt("image-0")
+                .size(200.0, 200.0)
+                .bytes(ANT_LOGO_SVG),
+            PreviewImageItem::new("image-1")
+                .alt("image-1")
+                .size(200.0, 200.0)
+                .bytes(METHOD_DRAW_SVG),
+        ])
+        .scale_range(1.0, 50.0)
+        .toolbar_render(|info, cx| {
+            let t = cx.theme();
+            let pill = |k: &str, lbl: &str, disabled: bool, h: Option<TxHandler>| {
+                let mut btn = el()
+                    .key(k.to_owned())
+                    .role("button")
+                    .label(lbl.to_owned())
+                    .px(10.0)
+                    .py(6.0)
+                    .radius(14.0)
+                    .fill(Color::WHITE.alpha(if disabled { 0.04 } else { 0.12 }))
+                    .child(
+                        text(lbl.to_owned())
+                            .font(t.font_sm())
+                            .color(Color::WHITE.alpha(if disabled { 0.3 } else { 1.0 })),
+                    );
+                if !disabled {
+                    btn = btn.cursor(Cursor::Pointer);
+                    if let Some(cb) = h {
+                        btn = btn.on_press(cb);
+                    }
+                }
+                btn
+            };
+            row()
+                .gap(8.0)
+                .px(16.0)
+                .py(6.0)
+                .radius(100.0)
+                .fill(Color::BLACK.alpha(0.35))
+                .child(pill("tb-prev", "Prev", !info.can_prev, info.on_prev.clone()))
+                .child(pill("tb-next", "Next", !info.can_next, info.on_next.clone()))
+                .child(pill("tb-flipy", "FlipY", false, Some(info.on_flip_y.clone())))
+                .child(pill("tb-flipx", "FlipX", false, Some(info.on_flip_x.clone())))
+                .child(pill("tb-rotl", "RotL", false, Some(info.on_rotate_left.clone())))
+                .child(pill("tb-rotr", "RotR", false, Some(info.on_rotate_right.clone())))
+                .child(pill("tb-zout", "Zoom-", info.transform.scale <= info.min_scale + 1e-3, Some(info.on_zoom_out.clone())))
+                .child(pill("tb-zin", "Zoom+", info.transform.scale >= info.max_scale - 1e-3, Some(info.on_zoom_in.clone())))
+                .child(pill("tb-reset", "Reset", false, Some(info.on_reset.clone())))
+        })
+        .build(cx);
+
+    // 12. Nested in Modal (`demo/nested.tsx`)
     if st.nested_modal {
-        let modal = Modal::new(
+        let _ = Modal::new(
             "img-doc-modal",
             true,
-            "Modal Preview",
+            "Nested Preview",
             ImagePreviewGroup::new("img-doc-nested-grp")
-                .item(PreviewImageItem::new("Nested A"))
-                .item(PreviewImageItem::new("Nested B").gradient(theme.preset(PresetColor::Purple).base, theme.primary.base))
+                .items([
+                    PreviewImageItem::new("svg image")
+                        .alt("svg image")
+                        .size(200.0, 200.0)
+                        .bytes(ANT_LOGO_SVG),
+                    PreviewImageItem::new("method draw")
+                        .alt("method draw")
+                        .size(200.0, 200.0)
+                        .bytes(METHOD_DRAW_SVG),
+                ])
                 .build(cx),
         )
         .on_cancel(|gs: &mut GalleryState, _| {
@@ -309,52 +486,50 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             mutate_doc::<ImageDocState>(gs, "image", "state", |d| d.nested_modal = false);
         })
         .build(cx);
-        cx.push_modal(modal);
     }
-    let d_nested = Button::new("showModal")
-        .key("img-doc-nested-btn")
-        .on_press(|gs: &mut GalleryState| {
-            mutate_doc::<ImageDocState>(gs, "image", "state", |d| d.nested_modal = true);
-        })
-        .build(cx);
+    let d_nested = row().child(
+        Button::new("showModal")
+            .key("img-doc-nested-btn")
+            .on_press(|gs: &mut GalleryState| {
+                mutate_doc::<ImageDocState>(gs, "image", "state", |d| d.nested_modal = true);
+            })
+            .build(cx),
+    );
 
-    let d_fallback = AntImage::new("img-doc-fb-solo", "Fallback Broken")
-        .size(200.0, 140.0)
-        .fallback(true)
-        .build(cx);
-
-    let d_preview_src = AntImage::new("img-doc-prv-solo", "High Resolution")
-        .size(200.0, 140.0)
-        .preview_src("HD 2048px")
-        .build(cx);
-
+    let _ = st.group_current;
     render_doc_page(
         meta,
         s,
         cx,
         true,
         vec![
-            CodeBoxSpec::new("img-basic", "基本用法 (basic)", "点击缩略图开启全屏 Lightbox 预览，支持滚轮缩放、拖拽平移、旋转、镜像翻转与重置。", "AntImage::new(\"img\", \"Hero\").size(200.0, 140.0).build(cx)", d_basic),
-            CodeBoxSpec::new("img-fallback", "容错处理 (fallback)", "加载失败显示占位符与损毁图像容错态。", "AntImage::new(\"img\", \"Broken\").fallback(true).build(cx)", d_fallback),
-            CodeBoxSpec::new("img-preview", "自定义高清预览图 (previewSrc / preview)", "缩略图与弹层放大图可使用不同的高清资源地址。", "AntImage::new(\"img\", \"HD\").preview_src(\"HD\").build(cx)", d_preview_src),
-            CodeBoxSpec::new("img-preview-group", "多图预览相册 (PreviewGroup)", "支持多张图片组预览、左右切换箭头、键盘方向键与自定义 countRender 顶部计数器。", "ImagePreviewGroup::new(\"grp\").items(items).count_render(|c, t| ...).build(cx)", d_group),
-            CodeBoxSpec::new("img-controlled", "受控预览与缩放步长 (scaleStep)", "通过外部状态 open / on_open_change 与 InputNumber 控制缩放增量。", "AntImage::new(\"img\", \"Ctrl\").open(open).scale_step(step).on_open_change(...).build(cx)", d_controlled),
-            CodeBoxSpec::new("img-placeholder", "渐进加载与进度占位 (placeholder)", "对照 placeholder.tsx：支持环形进度指示器、动态百分比更新及自定义加载占位。", "AntImage::new(\"img\", \"Gen\").loading(true).placeholder(ImagePlaceholder::Progress { .. }).build(cx)", d_placeholder),
-            CodeBoxSpec::new("img-mask", "遮罩风格与封面位置 (mask & coverPlacement)", "支持高斯模糊 backdrop_blur、顶部/底部/居中封面与禁用遮罩层。", "AntImage::new(\"img\", \"Blur\").mask_blur(true).cover_placement(ImageCoverPlacement::Top).build(cx)", d_mask),
-            CodeBoxSpec::new("img-custom-render", "自定义预览节点与工具栏 (imageRender / toolbarRender)", "在 Lightbox 弹窗中注入自定义媒体内容节点或完全接管操作工具栏。", "AntImage::new(...).image_render(|info, cx| ...).toolbar_render(|info, cx| ...).build(cx)", d_custom),
-            CodeBoxSpec::new("img-nested", "Modal 内嵌套相册预览 (nested)", "在打开的 Modal 中再触发 ImagePreviewGroup，弹窗 z-order 与 Escape 退栈互不干扰。", "Modal::new(...).content(ImagePreviewGroup::new(...).build(cx)).build(cx)", d_nested),
+            CodeBoxSpec::new("img-basic", "基本用法 (basic)", "点击可以放大图片（内置 PNG / JPEG / WebP / SVG 原生解码）。", "AntImage::new(\"img\", \"basic\").alt(\"basic\").width(200.0).bytes(BASIC_PNG).build(cx)", d_basic),
+            CodeBoxSpec::new("img-placeholder", "渐进加载 (placeholder)", "大图使用水彩流光磨砂玻璃占位与进度条展示加载过程，减小视觉跳变。", "AntImage::new(\"img\", \"\").size(200.0, 200.0).loading(true).placeholder(ImagePlaceholder::Progress { .. }).build(cx)", d_placeholder),
+            CodeBoxSpec::new("img-fallback", "容错处理 (fallback)", "加载失败显示 fallback_src 提供的图像或灰色破损容错占位。", "AntImage::new(\"img\", \"basic image\").size(200.0, 200.0).src(\"error\").fallback_src(DATA_URI).build(cx)", d_fallback),
+            CodeBoxSpec::new("img-preview-group", "多图预览 (preview-group)", "点击左右切换或按键浏览多张图片。", "ImagePreviewGroup::new(\"grp\").items(items).build(cx)", d_group),
+            CodeBoxSpec::new("img-preview-group-visible", "单张入口多图预览 (preview-group-visible)", "可见仅展示首图，在预览弹窗中可浏览完整图组。", "ImagePreviewGroup::new(\"grp\").items(items).visible_count(1).build(cx)", d_group_visible),
+            CodeBoxSpec::new("img-preview", "自定义预览图片 (previewSrc)", "可以为缩略图与弹层大图指定不同清晰度的资源。", "AntImage::new(\"img\", \"basic image\").width(200.0).bytes(THUMB).preview_bytes(FULL).build(cx)", d_preview_src),
+            CodeBoxSpec::new("img-controlled", "受控预览 (controlled-preview)", "通过外部状态 open / on_open_change 与 InputNumber 控制缩放倍率。", "AntImage::new(\"img\", \"ctrl\").hidden_trigger(true).open(open).scale_step(step).build(cx)", d_controlled),
+            CodeBoxSpec::new("img-toolbar-render", "自定义工具栏 (toolbarRender)", "通过 toolbar_render 自定义预览弹窗底部的操作条内容。", "ImagePreviewGroup::new(\"grp\").toolbar_render(|info, cx| ...).build(cx)", d_toolbar),
+            CodeBoxSpec::new("img-custom-render", "自定义预览节点 (imageRender)", "自定义弹窗内的媒体视图，可嵌入视频或增强信息面板。", "AntImage::new(...).no_actions().image_render(|info, cx| ...).build(cx)", d_custom),
+            CodeBoxSpec::new("img-mask", "遮罩模糊与禁用 (mask)", "preview.mask 控制灯箱遮罩层的高斯模糊或关闭遮罩。", "AntImage::new(\"img\", \"blur\").mask_blur(true).cover(\"blur\").build(cx)", d_mask),
+            CodeBoxSpec::new("img-cover-placement", "封面停靠方位 (coverPlacement)", "支持 center / top / bottom 停靠的缩略图悬停封面。", "AntImage::new(\"img\", \"top\").cover_placement(ImageCoverPlacement::Top).cover(\"top\").build(cx)", d_cover_placement),
+            CodeBoxSpec::new("img-nested", "Modal 内嵌套预览 (nested)", "在打开的 Modal 中再弹出全屏灯箱，灯箱置于最上层并独立响应 Escape。", "Modal::new(..., ImagePreviewGroup::new(...).build(cx)).build(cx)", d_nested),
         ],
         vec![
-            ApiRow::new("preview_src / fallback", "高清预览地址 / 加载失败容错占位", "String / bool", "None / false"),
-            ApiRow::new("scale_step / scale_range", "缩放步进与最小/最大缩放倍率范围", "f32 / (f32, f32)", "0.25 / (0.5, 3.0)"),
-            ApiRow::new("mask_blur / cover_placement", "预览遮罩磨砂与封面停靠方位", "bool / ImageCoverPlacement", "false / Center"),
-            ApiRow::new("image_render / toolbar_render", "自定义预览画布与底部工具栏渲染器", "Fn(&ImagePreviewCtx, &UiCtx) -> El", "None"),
-            ApiRow::new("ImagePreviewGroup", "多图相册容器（前后切换、计数、键盘导航与拖拽）", "ImagePreviewGroup", "-"),
+            ApiRow::new("bytes / pixels / src", "原生解码静态字节、Pixels 句柄、本地路径或 data URI", "ImageSource / &str", "-"),
+            ApiRow::new("preview_src / preview_bytes", "高清预览资源", "String / ImageSource", "None"),
+            ApiRow::new("scale_step / scale_range", "缩放步进倍率与缩放范围", "f32 / (f32, f32)", "0.5 / (1.0, 50.0)"),
+            ApiRow::new("mask_enabled / mask_blur", "预览弹窗全屏遮罩显隐与高斯模糊", "bool / bool", "true / false"),
+            ApiRow::new("cover / cover_placement", "缩略图悬停封面内容与停靠位置", "Slot / ImageCoverPlacement", "Eye + 预览 / Center"),
+            ApiRow::new("image_render / toolbar_render", "自定义预览媒体节点与底部工具栏", "Fn(&ImagePreviewCtx, &UiCtx) -> El", "None"),
+            ApiRow::new("ImagePreviewGroup", "多图相册容器（前后切换、页脚计数器、键盘导航与拖拽）", "ImagePreviewGroup", "-"),
             ApiRow::new("parts", "语义化结构样式覆盖", "PartModifiers<ImagePart>", "Default"),
         ],
         vec![
-            TokenRow::new("previewOperationSize", "工具栏按钮尺寸", "f32", "36.0"),
-            TokenRow::new("maskBg", "预览遮罩默认透明度背景", "Color", "rgba(0,0,0,0.50)"),
+            TokenRow::new("previewOperationSize", "工具栏按钮图标尺寸", "f32", "18.0"),
+            TokenRow::new("coverBg", "缩略图悬停封面蒙层背景", "Color", "rgba(0,0,0,0.30)"),
+            TokenRow::new("colorBgMask", "预览灯箱背景遮罩", "Color", "rgba(0,0,0,0.45)"),
         ],
     )
 }

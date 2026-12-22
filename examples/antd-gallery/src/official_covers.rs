@@ -94,8 +94,6 @@ static LIGHT_EMPTY: Icon = Icon::svg("cover-light-empty", include_str!("../asset
 static DARK_EMPTY: Icon = Icon::svg("cover-dark-empty", include_str!("../assets/covers/dark/empty.svg"));
 static LIGHT_IMAGE: Icon = Icon::svg("cover-light-image", include_str!("../assets/covers/light/image.svg"));
 static DARK_IMAGE: Icon = Icon::svg("cover-dark-image", include_str!("../assets/covers/dark/image.svg"));
-static LIGHT_LIST: Icon = Icon::svg("cover-light-list", include_str!("../assets/covers/light/list.svg"));
-static DARK_LIST: Icon = Icon::svg("cover-dark-list", include_str!("../assets/covers/dark/list.svg"));
 static LIGHT_LISTY: Icon = Icon::svg("cover-light-listy", include_str!("../assets/covers/light/listy.svg"));
 static DARK_LISTY: Icon = Icon::svg("cover-dark-listy", include_str!("../assets/covers/dark/listy.svg"));
 static LIGHT_POPOVER: Icon = Icon::svg("cover-light-popover", include_str!("../assets/covers/light/popover.svg"));
@@ -144,6 +142,8 @@ static LIGHT_AFFIX: Icon = Icon::svg("cover-light-affix", include_str!("../asset
 static DARK_AFFIX: Icon = Icon::svg("cover-dark-affix", include_str!("../assets/covers/dark/affix.svg"));
 static LIGHT_APP: Icon = Icon::svg("cover-light-app", include_str!("../assets/covers/light/app.svg"));
 static DARK_APP: Icon = Icon::svg("cover-dark-app", include_str!("../assets/covers/dark/app.svg"));
+static LIGHT_BORDER_BEAM: Icon = Icon::svg("cover-light-border-beam", include_str!("../assets/covers/light/border-beam.svg"));
+static DARK_BORDER_BEAM: Icon = Icon::svg("cover-dark-border-beam", include_str!("../assets/covers/dark/border-beam.svg"));
 static LIGHT_CONFIG_PROVIDER: Icon = Icon::svg("cover-light-config-provider", include_str!("../assets/covers/light/config-provider.svg"));
 static DARK_CONFIG_PROVIDER: Icon = Icon::svg("cover-dark-config-provider", include_str!("../assets/covers/dark/config-provider.svg"));
 
@@ -195,7 +195,6 @@ pub fn official_cover(slug: &str, dark: bool) -> Option<&'static Icon> {
         "descriptions" => Some(if dark { &DARK_DESCRIPTIONS } else { &LIGHT_DESCRIPTIONS }),
         "empty" => Some(if dark { &DARK_EMPTY } else { &LIGHT_EMPTY }),
         "image" => Some(if dark { &DARK_IMAGE } else { &LIGHT_IMAGE }),
-        "list" => Some(if dark { &DARK_LIST } else { &LIGHT_LIST }),
         "listy" => Some(if dark { &DARK_LISTY } else { &LIGHT_LISTY }),
         "popover" => Some(if dark { &DARK_POPOVER } else { &LIGHT_POPOVER }),
         "qrcode" => Some(if dark { &DARK_QRCODE } else { &LIGHT_QRCODE }),
@@ -220,6 +219,7 @@ pub fn official_cover(slug: &str, dark: bool) -> Option<&'static Icon> {
         "watermark" => Some(if dark { &DARK_WATERMARK } else { &LIGHT_WATERMARK }),
         "affix" => Some(if dark { &DARK_AFFIX } else { &LIGHT_AFFIX }),
         "app" => Some(if dark { &DARK_APP } else { &LIGHT_APP }),
+        "border-beam" => Some(if dark { &DARK_BORDER_BEAM } else { &LIGHT_BORDER_BEAM }),
         "config-provider" => Some(if dark { &DARK_CONFIG_PROVIDER } else { &LIGHT_CONFIG_PROVIDER }),
         _ => None,
     }

@@ -41,7 +41,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .child(
             Tooltip::new(
                 "tt-doc-main",
-                "prompt text · 深色高对比气泡提示，超出 250px 自动换行并精确对齐 8×8 箭头",
+                "prompt text · 深色高对比气泡提示，超出 250px 自动换行并无缝衔接流线圆角箭头",
                 Button::new(if st.open_main { "隐藏 Tooltip" } else { "点击显示 Tooltip" })
                     .key("tt-doc-btn")
                     .primary()
@@ -95,6 +95,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     };
 
     let d_basic = col()
+        .pt(48.0)
         .gap(14.0)
         .child(top_bar)
         .child(
@@ -142,7 +143,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .mouse_enter_delay(0.08)
         .mouse_leave_delay(0.16);
     let d_smooth = col()
-        .gap(10.0)
+        .gap(12.0)
         .items_center()
         .child(
             text("在同行或跨行按钮间连续悬停，共用同一个 Tooltip 气泡平滑滑行切换。")
@@ -151,16 +152,23 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 .wrap(),
         )
         .child(
-            row()
+            col()
+                .pt(36.0)
+                .pb(36.0)
                 .gap(8.0)
-                .child(grp.tooltip("tt-grp-t1", "Hello, Ant Design! (Top 1)", Button::new("Top Left").key("tt-g-1").primary().build(cx)).placement(Placement::Top).build(cx))
-                .child(grp.tooltip("tt-grp-t2", "Hello, Ant Design! (Top 2)", Button::new("Top Right").key("tt-g-2").primary().build(cx)).placement(Placement::Top).build(cx)),
-        )
-        .child(
-            row()
-                .gap(8.0)
-                .child(grp.tooltip("tt-grp-b1", "Bottom Shared Tooltip A", Button::new("Bottom Left").key("tt-g-3").primary().build(cx)).placement(Placement::Bottom).build(cx))
-                .child(grp.tooltip("tt-grp-b2", "Bottom Shared Tooltip B", Button::new("Bottom Right").key("tt-g-4").primary().build(cx)).placement(Placement::Bottom).build(cx)),
+                .items_center()
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(grp.tooltip("tt-grp-t1", "Hello, Ant Design! (Top 1)", Button::new("Top Left").key("tt-g-1").primary().build(cx)).placement(Placement::Top).build(cx))
+                        .child(grp.tooltip("tt-grp-t2", "Hello, Ant Design! (Top 2)", Button::new("Top Right").key("tt-g-2").primary().build(cx)).placement(Placement::Top).build(cx)),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(grp.tooltip("tt-grp-b1", "Bottom Shared Tooltip A", Button::new("Bottom Left").key("tt-g-3").primary().build(cx)).placement(Placement::Bottom).build(cx))
+                        .child(grp.tooltip("tt-grp-b2", "Bottom Shared Tooltip B", Button::new("Bottom Right").key("tt-g-4").primary().build(cx)).placement(Placement::Bottom).build(cx)),
+                ),
         );
 
     // shift + force-align
@@ -171,7 +179,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             col()
                 .key("tt-shift-pane")
                 .w(280.0)
-                .h(140.0)
+                .h(220.0)
                 .padding(12.0)
                 .radius(theme.border_radius_lg)
                 .border(1.0, theme.color_border_secondary)
@@ -191,7 +199,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                                 })
                                 .build(cx),
                         )
-                        .placement(Placement::TopLeft)
+                        .placement(Placement::Top)
                         .boundary_key("tt-shift-pane")
                         .open(st.shift_open)
                         .on_close(|g: &mut GalleryState, _| {
@@ -201,7 +209,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                     ),
                 )
                 .child(
-                    text("boundary_key + anchored_fit 防止提示溢出边缘。")
+                    text("boundary_key + anchored_fit 防止提示溢出边缘并保持箭头对准按钮中心。")
                         .font(theme.font_sm())
                         .color(theme.color_text_secondary)
                         .wrap(),
@@ -209,18 +217,17 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         )
         .child(
             col()
-                .w(260.0)
-                .min_h(140.0)
+                .w(280.0)
+                .min_h(220.0)
                 .padding(12.0)
                 .gap(8.0)
                 .radius(theme.border_radius_lg)
                 .border(1.0, theme.color_border_secondary)
                 .child(
                     row()
-                        .flex_wrap()
                         .gap(8.0)
                         .child(
-                            Button::new(if st.force_loaded { "Reset Layout" } else { "Load Content (+48px)" })
+                            Button::new(if st.force_loaded { "Reset (+48px)" } else { "Load (+48px)" })
                                 .key("tt-force-toggle")
                                 .size(ComponentSize::Small)
                                 .on_press(|g: &mut GalleryState| {
@@ -229,7 +236,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                                 .build(cx),
                         )
                         .child(
-                            Button::new(if st.force_open { "Hide" } else { "Show Aligned" })
+                            Button::new(if st.force_open { "Hide Tip" } else { "Show Tip" })
                                 .key("tt-force-open-btn")
                                 .size(ComponentSize::Small)
                                 .on_press(|g: &mut GalleryState| {
@@ -262,7 +269,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                         "Tooltip stays aligned with moved trigger",
                         Button::new("Trigger").key("tt-force-trig").build(cx),
                     )
-                    .placement(Placement::Top)
+                    .placement(Placement::Bottom)
                     .open(st.force_open)
                     .on_close(|g: &mut GalleryState, _| {
                         mutate_doc::<TooltipDocState>(g, "tooltip", "tt-state", |d| d.force_open = false);
@@ -366,13 +373,18 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         ],
         vec![
             ApiRow::new("title", "提示内容插槽（空或 None 时自动抑制弹出）", "impl Into<Slot>", "-"),
-            ApiRow::new("placement / boundary_key", "12 个弹出方位与碰撞约束容器键", "Placement / Option<String>", "Top / None"),
+            ApiRow::new("placement", "12 个弹出方位（Top / Bottom / Left / Right 及对齐变体）", "Placement", "Top"),
+            ApiRow::new("boundary_key", "碰撞翻转与边界裁剪容器键", "Option<String>", "None"),
             ApiRow::new("TooltipGroup / group", "共享平滑过渡分组器", "TooltipGroup", "None"),
-            ApiRow::new("color / arrow / arrow_point_at_center", "背景色 / 箭头显隐 / 箭头指向触发器中心", "Option<Color> / bool / bool", "spotlight / true / false"),
-            ApiRow::new("disabled / click_toggle / parts", "禁用提示 / 非受控点击切换 / TooltipPart 定制", "bool / bool / PartModifiers", "false"),
+            ApiRow::new("color", "自定义气泡背景色（按相对亮度自动适配前景文字）", "Option<Color>", "spotlight"),
+            ApiRow::new("arrow", "是否显示指向触发器的气泡箭头", "bool", "true"),
+            ApiRow::new("arrow_point_at_center", "箭头是否始终指向触发器几何中心", "bool", "false"),
+            ApiRow::new("disabled", "是否禁用 Tooltip 弹出交互", "bool", "false"),
+            ApiRow::new("click_toggle", "是否允许点击切换非受控显隐状态", "bool", "false"),
+            ApiRow::new("parts", "根容器 / 触发器 / 气泡 / 箭头 / 内容语义部件定制", "PartModifiers<TooltipPart>", "default"),
         ],
         vec![
-            TokenRow::new("color_bg_spotlight", "Tooltip 深色气泡底色", "Color", "rgba(0,0,0,0.85) / #424242"),
+            TokenRow::new("color_bg_spotlight", "Tooltip 深色气泡底色", "Color", "#000000D9 / #424242"),
             TokenRow::new("maxWidth", "文字提示最大宽度", "f32", "250.0"),
             TokenRow::new("border_radius", "气泡圆角与 6px 8px 内边距", "f32", "6.0"),
         ],

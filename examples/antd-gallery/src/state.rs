@@ -45,7 +45,7 @@ pub use crate::fps::FpsMeter;
 pub struct GalleryShellLocale {
     pub nav_design: &'static str,
     pub nav_components: &'static str,
-    pub nav_desktop: &'static str,
+    pub desktop_category_title: &'static str,
     pub desktop_overview_title: &'static str,
     pub brand_home_label: &'static str,
     pub search_placeholder: &'static str,
@@ -67,7 +67,7 @@ impl CustomLocale for GalleryShellLocale {
             Self {
                 nav_design: "设计",
                 nav_components: "组件",
-                nav_desktop: "桌面",
+                desktop_category_title: "桌面原生",
                 desktop_overview_title: "桌面套件工作台",
                 brand_home_label: "Ant Design Rune 首页",
                 search_placeholder: "输入关键字搜索...",
@@ -86,7 +86,7 @@ impl CustomLocale for GalleryShellLocale {
             Self {
                 nav_design: "Design",
                 nav_components: "Components",
-                nav_desktop: "Desktop",
+                desktop_category_title: "Desktop Native",
                 desktop_overview_title: "Desktop Workbench",
                 brand_home_label: "Ant Design Rune Home",
                 search_placeholder: "Search components...",
@@ -105,13 +105,12 @@ impl CustomLocale for GalleryShellLocale {
     }
 }
 
-/// Top-level site section (`设计` vs `组件` vs `桌面`).
+/// Top-level site section (`设计` vs `组件`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TopNavMode {
     Design,
     #[default]
     Components,
-    Desktop,
 }
 
 /// Full reactive state owned by the Ant Design v6 Documentation & Component Overview site.
@@ -130,11 +129,10 @@ pub struct GalleryState {
     pub version: String,
     pub version_open: bool,
 
-    // Site navigation (`设计` / `组件` / `桌面`, active spec slug, component slug, desktop suite slug)
+    // Site navigation (`设计` / `组件`, active spec slug, unified component/desktop doc slug)
     pub top_mode: TopNavMode,
     pub active_spec: String,
     pub active_doc: String,
-    pub active_desktop: String,
     pub desktop: crate::desktop_docs::state::DesktopShowcaseState,
     pub search: TextEdit,
     pub search_popup_open: bool,
@@ -321,12 +319,13 @@ impl GalleryState {
     }
 
     pub fn open_doc(&mut self, slug: &str) {
-        if crate::desktop_docs::is_desktop_slug(slug) {
-            self.open_desktop(slug);
-            return;
+        let canon = if slug == "qr-code" { "qrcode" } else { slug };
+        if self.active_doc != canon || self.top_mode != TopNavMode::Components {
+            antd_rune::desktop::ConfettiCannon::stop_emitters(&self.store);
+            self.desktop.finance.pause();
         }
         self.top_mode = TopNavMode::Components;
-        self.active_doc = if slug == "qr-code" { "qrcode" } else { slug }.to_owned();
+        self.active_doc = canon.to_owned();
         self.active_anchor = "when-to-use".into();
         self.search_popup_open = false;
         self.mobile_nav_open = false;
@@ -334,12 +333,7 @@ impl GalleryState {
     }
 
     pub fn open_desktop(&mut self, slug: &str) {
-        self.top_mode = TopNavMode::Desktop;
-        self.active_desktop = slug.to_owned();
-        self.active_anchor = "when-to-use".into();
-        self.search_popup_open = false;
-        self.mobile_nav_open = false;
-        self.fps.reset_idle_readout_for(&self.locale);
+        self.open_doc(slug);
     }
 
     pub fn open_page(&mut self, page: &str) {
@@ -353,6 +347,8 @@ impl GalleryState {
     }
 
     pub fn open_spec(&mut self, slug: &str) {
+        antd_rune::desktop::ConfettiCannon::stop_emitters(&self.store);
+        self.desktop.finance.pause();
         self.top_mode = TopNavMode::Design;
         self.active_spec = slug.to_owned();
         self.search_popup_open = false;
@@ -388,7 +384,6 @@ pub fn base_state() -> GalleryState {
         top_mode: TopNavMode::Components,
         active_spec: "introduce".into(),
         active_doc: "overview".into(),
-        active_desktop: "desktop".into(),
         desktop: crate::desktop_docs::state::DesktopShowcaseState::default(),
         search: TextEdit::default(),
         search_popup_open: false,
@@ -685,6 +680,7 @@ pub static SCENES: &[(&str, fn(&mut GalleryState))] = &[
         s.result_status = ResultStatus::NotFound404;
     }),
     ("spin", |s| s.open_doc("spin")),
+    ("border-beam", |s| s.open_doc("border-beam")),
     ("color-picker-open", |s| {
         s.open_doc("color-picker");
         s.color_open = true;
@@ -704,6 +700,20 @@ pub static SCENES: &[(&str, fn(&mut GalleryState))] = &[
     ("desktop-command-palette", |s| s.open_desktop("desktop-command-palette")),
     ("desktop-file-picker", |s| s.open_desktop("desktop-file-picker")),
     ("desktop-data-grid", |s| s.open_desktop("desktop-data-grid")),
+    ("desktop-data-grid-finance", |s| {
+        s.dark = true;
+        s.open_desktop("desktop-data-grid");
+        s.isolate_demo = Some("ddg-finance-live".into());
+    }),
     ("desktop-dock-workspace", |s| s.open_desktop("desktop-dock-workspace")),
+    ("desktop-floating-block", |s| s.open_desktop("desktop-floating-block")),
+    ("desktop-confetti-cannon", |s| s.open_desktop("desktop-confetti-cannon")),
+    ("desktop-property-grid", |s| s.open_desktop("desktop-property-grid")),
+    ("desktop-compare-preview-sliders", |s| s.open_desktop("desktop-compare-preview-sliders")),
+    ("desktop-time-bar", |s| s.open_desktop("desktop-time-bar")),
+    ("desktop-magnifier-screenshot", |s| s.open_desktop("desktop-magnifier-screenshot")),
+    ("desktop-ribbon", |s| s.open_desktop("desktop-ribbon")),
+    ("notification-desktop", |s| s.open_doc("notification")),
+    ("notification-desktop-open", |s| crate::docs::notification_desktop_demos::seed_notification_desktop_open_scene(s)),
     ("isolate", |_| {}),
 ];
