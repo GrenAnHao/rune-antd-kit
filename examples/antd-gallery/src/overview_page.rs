@@ -6,6 +6,7 @@ use rune::{Cursor, El, TextStyle, col, el, row, text};
 
 use crate::catalog::{ALL_COMPONENTS, CATEGORY_GROUPS, ComponentMeta};
 use crate::desktop_docs::DESKTOP_SUITES;
+use crate::signal_docs::SIGNAL_SUITES;
 use crate::miniatures::render_miniature;
 use crate::official_covers::official_cover;
 use crate::state::{GalleryChromeTokens, GalleryShellLocale, GalleryState};
@@ -24,7 +25,8 @@ pub fn render_overview(s: &GalleryState, cx: &UiCtx) -> El {
 
     let std_count = ALL_COMPONENTS.len();
     let desk_count = DESKTOP_SUITES.len();
-    let total_count = std_count + desk_count;
+    let sig_count = SIGNAL_SUITES.len();
+    let total_count = std_count + desk_count + sig_count;
     let intro_el = if theme.screens().is_mobile() {
         row()
             .w_full()
@@ -33,7 +35,7 @@ pub fn render_overview(s: &GalleryState, cx: &UiCtx) -> El {
             .child(Text::new("antd-rune").code(true).build(cx))
             .child(
                 text(format!(
-                    "为应用提供了丰富的基础 UI 组件与桌面原生组件，全部 {std_count} 个 Ant Design 基础组件及 {desk_count} 个桌面原生组件均基于 Rune WGPU 原生渲染。"
+                    "为应用提供了丰富的基础 UI 组件、扩展组件与信号绘图组件，全部 {std_count} 个 Ant Design 基础组件、{desk_count} 个扩展组件及 {sig_count} 个信号与绘图组件均基于 Rune WGPU 原生渲染。"
                 ))
                     .grow(1.0)
                     .min_w(0.0)
@@ -59,7 +61,7 @@ pub fn render_overview(s: &GalleryState, cx: &UiCtx) -> El {
                     .wrap(),
             )
             .child(
-                text("桌面原生组件")
+                text("扩展组件与信号绘图")
                     .font(theme.font_base())
                     .color(theme.primary.base)
                     .selectable(true)
@@ -67,7 +69,7 @@ pub fn render_overview(s: &GalleryState, cx: &UiCtx) -> El {
             )
             .child(
                 text(format!(
-                    "（窗体标题栏、右键菜单、命令面板、虚拟数据网格、分栏工作区等），全部 {total_count} 个组件均基于 Rune WGPU 原生渲染。"
+                    "（窗体标题栏、右键菜单、命令面板、虚拟数据网格、PlotCanvas 绘图底座、音频波形图与示波器等），全部 {total_count} 个组件均基于 Rune WGPU 原生渲染。"
                 ))
                     .font(theme.font_base())
                     .color(theme.color_text)
@@ -257,6 +259,57 @@ pub fn render_overview(s: &GalleryState, cx: &UiCtx) -> El {
         );
     }
 
+    // 9th Category: Signal & Plot (PlotCanvas, AudioWaveform, Oscilloscope)
+    let signal_comps: Vec<&'static ComponentMeta> = SIGNAL_SUITES
+        .iter()
+        .filter(|c| c.matches_query(&active_query))
+        .collect();
+    if !signal_comps.is_empty() {
+        total_matched += signal_comps.len();
+        let count_badge = el()
+            .px(7.0)
+            .h(20.0)
+            .radius(4.0)
+            .fill(theme.color_fill_tertiary)
+            .border(1.0, theme.color_border_secondary)
+            .center()
+            .child(
+                text(format!("{}", signal_comps.len()))
+                    .font(TextStyle::new(12.0, 500.0).mono())
+                    .color(theme.color_text_secondary),
+            );
+        let cat_header = row()
+            .gap(10.0)
+            .center_y()
+            .child(
+                text(shell_loc.signal_category_title)
+                    .font(TextStyle::new(24.0, 500.0).lh(32.0))
+                    .color(theme.color_text)
+                    .selectable(true)
+                    .selection_color(sel_tint),
+            )
+            .child(count_badge);
+        let g_xy = if theme.screens().is_mobile() { 14.0 } else { 24.0 };
+        let grid_rows = Row::new()
+            .gutter(g_xy, g_xy)
+            .cols(signal_comps.into_iter().map(|comp| {
+                Col::new(6, render_preview_card(comp, cx))
+                    .xs(24)
+                    .sm(12)
+                    .lg(8)
+                    .xl(6)
+            }))
+            .build(cx);
+        sections_col = sections_col.child(
+            col()
+                .key("ov-cat-signal")
+                .w_full()
+                .gap(20.0)
+                .child(cat_header)
+                .child(grid_rows),
+        );
+    }
+
     if total_matched == 0 {
         sections_col = sections_col.child(
             Empty::new()
@@ -302,7 +355,7 @@ fn render_preview_card(comp: &'static ComponentMeta, cx: &UiCtx) -> El {
         );
 
     if let Some(ver) = comp.version_tag {
-        let tag_color = if ver == "Desktop" {
+        let tag_color = if ver == "Desktop" || ver == "Base" {
             TagColor::Processing
         } else {
             TagColor::Success

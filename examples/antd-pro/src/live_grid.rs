@@ -193,7 +193,11 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
 
     let grid = VirtualDataGrid::new("pro-live-grid", cols, rows, |r| r.id.clone())
         .selection_mode(SelectionMode::Multiple)
-        .selected_indices(s.grid_selected.iter().copied())
+        .selected_row_ids(s.grid_selected.iter().map(|i| {
+            let mut id = String::with_capacity(12);
+            TelemetryEventRow::write_id(*i, &mut id);
+            id
+        }))
         .column_widths(s.grid_widths.clone())
         .draggable_columns(true)
         .pinned_columns(s.grid_pins.clone())
@@ -256,7 +260,7 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
         .striped(true)
         .copy_enabled(true)
         .on_selection_change::<ProState>(|st, sel, _| {
-            st.grid_selected = sel.to_vec();
+            st.grid_selected = sel.selected_indices.clone();
         })
         .on_cell_change::<ProState>(|st, orig, col, val, _| {
             st.grid_edit_cells.insert(format!("{orig}:{col}"), val.to_owned());

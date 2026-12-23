@@ -1,7 +1,27 @@
 //! Real-time display-paced FPS & frame-time meter for `antd-gallery`.
 
-use antd_rune::AntLocale;
+use antd_rune::{AntLocale, AntTheme};
 use antd_rune::locale::is_zh_cn_tag;
+
+fn tier_palette(tier: u8, theme: &AntTheme) -> (rune::Color, rune::Color, rune::Color, rune::Color) {
+    match tier {
+        0 => (
+            theme.color_text_tertiary,
+            theme.color_text_secondary,
+            theme.color_fill_quaternary,
+            theme.color_border_secondary,
+        ),
+        1 => (
+            theme.info.base,
+            theme.color_text_secondary,
+            theme.color_fill_quaternary,
+            theme.color_border_secondary,
+        ),
+        2 => (theme.success.base, theme.success.base, theme.success.bg, theme.success.border),
+        3 => (theme.warning.base, theme.warning.base, theme.warning.bg, theme.warning.border),
+        _ => (theme.error.base, theme.error.base, theme.error.bg, theme.error.border),
+    }
+}
 
 /// Real-time display-paced FPS & frame-time meter for the gallery navbar.
 #[derive(Clone, Debug)]
@@ -12,6 +32,10 @@ pub struct FpsMeter {
     pub has_sample: bool,
     pub live_text: rune::LiveText,
     pub live_text_short: rune::LiveText,
+    pub live_dot: rune::Live<rune::Color>,
+    pub live_fg: rune::Live<rune::Color>,
+    pub live_bg: rune::Live<rune::Color>,
+    pub live_bd: rune::Live<rune::Color>,
     last_t: Option<f64>,
     win_start: Option<f64>,
     win_frames: u32,
@@ -25,6 +49,7 @@ impl Default for FpsMeter {
 
 impl FpsMeter {
     pub fn new() -> Self {
+        let c = rune::Color::TRANSPARENT;
         Self {
             continuous: false,
             fps: 0.0,
@@ -32,6 +57,10 @@ impl FpsMeter {
             has_sample: false,
             live_text: rune::LiveText::new("0 FPS · 按需"),
             live_text_short: rune::LiveText::new("0 FPS"),
+            live_dot: rune::Live::new(c),
+            live_fg: rune::Live::new(c),
+            live_bg: rune::Live::new(c),
+            live_bd: rune::Live::new(c),
             last_t: None,
             win_start: None,
             win_frames: 0,
@@ -50,6 +79,18 @@ impl FpsMeter {
         } else {
             4
         }
+    }
+
+    pub fn palette(&self, theme: &AntTheme) -> (rune::Color, rune::Color, rune::Color, rune::Color) {
+        tier_palette(self.color_tier(), theme)
+    }
+
+    pub fn sync_theme(&self, theme: &AntTheme) {
+        let (dot, fg, bg, bd) = self.palette(theme);
+        self.live_dot.snap(dot);
+        self.live_fg.snap(fg);
+        self.live_bg.snap(bg);
+        self.live_bd.snap(bd);
     }
 
     pub fn set_readout(&self, full: &str, short: &str) {
@@ -89,9 +130,14 @@ impl FpsMeter {
     }
 
     /// Samples frame cadence across 0.25s windows only in explicit continuous benchmark mode.
-    /// Returns `true` only when the navbar pill's color tier changed so continuous frames never
-    /// force periodic full-tree `view()` rebuilds.
-    pub fn tick(&mut self, now: f64, is_isolate: bool, tx: &mut rune::Tx) -> bool {
+    /// Updates `LiveText` and `Live<Color>` directly so continuous frames never trigger `view()` rebuilds.
+    pub fn tick(
+        &mut self,
+        now: f64,
+        is_isolate: bool,
+        theme_fn: impl FnOnce() -> AntTheme,
+        tx: &mut rune::Tx,
+    ) -> bool {
         if is_isolate || !self.continuous {
             return false;
         }
@@ -103,12 +149,12 @@ impl FpsMeter {
                 self.last_t = Some(now);
                 self.win_start = Some(now);
                 self.win_frames = 0;
-                tx.wake_after(std::time::Duration::ZERO);
+                tx.wake_after(std::time::Duration::from_millis(1));
                 return false;
             }
         }
         self.last_t = Some(now);
-        tx.wake_after(std::time::Duration::ZERO);
+        tx.wake_after(std::time::Duration::from_millis(1));
         let Some(start) = self.win_start else {
             self.win_start = Some(now);
             self.win_frames = 0;
@@ -127,7 +173,9 @@ impl FpsMeter {
             let full = format!("{:.0} FPS · {:.1}ms", self.fps, self.frame_ms);
             let short = format!("{:.0} FPS", self.fps);
             self.set_readout(&full, &short);
-            return self.color_tier() != prev_tier;
+            if self.color_tier() != prev_tier {
+                self.sync_theme(&theme_fn());
+            }
         }
         false
     }

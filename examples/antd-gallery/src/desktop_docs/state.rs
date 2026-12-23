@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use antd_rune::desktop::{
     CaptionStyle, CropRect, DockTabState, GridPin, GridSortState, MagnifierSample, MagnifierShape,
-    PlatformTarget, PropertyAlign, PropertyValue, SplitAxis, WorkspaceNode,
+    MermaidHover, MermaidTheme, MermaidVariant, PlatformTarget, PropertyAlign, PropertyValue,
+    SplitAxis, WorkspaceNode,
 };
 use antd_rune::{NotificationPlacement, NotificationShowMode, NotificationTransition};
 use rune::{Pixels, TextEdit};
@@ -215,6 +216,8 @@ pub struct DesktopShowcaseState {
     pub grid_full_row_edit: bool,
     pub grid_loading: bool,
     pub finance: crate::desktop_docs::data_grid_finance::FinanceLiveState,
+    pub hr: crate::desktop_docs::data_grid_hr::HrOrgState,
+    pub inventory: crate::desktop_docs::data_grid_inventory::InventoryState,
     pub wb_grid_selected: Vec<usize>,
     pub wb_grid_sort: Option<GridSortState>,
 
@@ -273,6 +276,19 @@ pub struct DesktopShowcaseState {
     pub growl_secondary_open: bool,
     pub growl_ask_veto_cancel: bool,
     pub growl_event_log: Vec<String>,
+
+    // 15. Mermaid
+    pub mermaid_diagram: String,
+    pub mermaid_theme: MermaidTheme,
+    pub mermaid_variant: MermaidVariant,
+    pub mermaid_shadow: bool,
+    pub mermaid_hover: MermaidHover,
+    pub mermaid_expanded: bool,
+    pub mermaid_last_action: String,
+    pub mermaid_svg_bytes: usize,
+    pub mermaid_stream_active: bool,
+    pub mermaid_stream_len: usize,
+    pub mermaid_stream_last_tick: f64,
 }
 
 impl Default for DesktopShowcaseState {
@@ -334,6 +350,8 @@ impl Default for DesktopShowcaseState {
             grid_full_row_edit: false,
             grid_loading: false,
             finance: crate::desktop_docs::data_grid_finance::FinanceLiveState::new(),
+            hr: crate::desktop_docs::data_grid_hr::HrOrgState::new(),
+            inventory: crate::desktop_docs::data_grid_inventory::InventoryState::new(),
             wb_grid_selected: vec![0],
             wb_grid_sort: None,
 
@@ -384,6 +402,18 @@ impl Default for DesktopShowcaseState {
             growl_secondary_open: false,
             growl_ask_veto_cancel: false,
             growl_event_log: Vec::new(),
+
+            mermaid_diagram: "flowchart".into(),
+            mermaid_theme: MermaidTheme::LobeTheme,
+            mermaid_variant: MermaidVariant::Filled,
+            mermaid_shadow: false,
+            mermaid_hover: MermaidHover::Edges,
+            mermaid_expanded: true,
+            mermaid_last_action: "Ready".into(),
+            mermaid_svg_bytes: 0,
+            mermaid_stream_active: false,
+            mermaid_stream_len: crate::desktop_docs::mermaid_doc::MERMAID_STREAM_FLOW.len(),
+            mermaid_stream_last_tick: 0.0,
         }
     }
 }
@@ -404,5 +434,51 @@ impl DesktopShowcaseState {
     pub fn push_growl_log(&mut self, entry: impl Into<String>) {
         self.growl_event_log.insert(0, entry.into());
         self.growl_event_log.truncate(8);
+    }
+
+    pub fn start_mermaid_stream(&mut self) {
+        self.mermaid_stream_active = true;
+        self.mermaid_stream_len = 0;
+        self.mermaid_stream_last_tick = 0.0;
+    }
+
+    pub fn pause_mermaid_stream(&mut self) {
+        self.mermaid_stream_active = false;
+    }
+
+    pub fn finish_mermaid_stream(&mut self) {
+        self.mermaid_stream_active = false;
+        self.mermaid_stream_len = crate::desktop_docs::mermaid_doc::MERMAID_STREAM_FLOW.len();
+    }
+
+    pub fn tick_mermaid_stream(&mut self, active_on_page: bool, now: f64, tx: &mut rune::Tx) -> bool {
+        if !self.mermaid_stream_active {
+            return false;
+        }
+        if !active_on_page {
+            self.mermaid_stream_active = false;
+            return false;
+        }
+        let total = crate::desktop_docs::mermaid_doc::MERMAID_STREAM_FLOW.len();
+        if self.mermaid_stream_len >= total {
+            self.mermaid_stream_active = false;
+            return false;
+        }
+        if self.mermaid_stream_last_tick == 0.0 || now - self.mermaid_stream_last_tick >= 0.04 {
+            let src = crate::desktop_docs::mermaid_doc::MERMAID_STREAM_FLOW;
+            let mut next = (self.mermaid_stream_len + 3).min(total);
+            while next < total && !src.is_char_boundary(next) {
+                next += 1;
+            }
+            self.mermaid_stream_len = next;
+            self.mermaid_stream_last_tick = now;
+            if self.mermaid_stream_len >= total {
+                self.mermaid_stream_active = false;
+            }
+            tx.animated();
+            return true;
+        }
+        tx.wake_at(self.mermaid_stream_last_tick + 0.04);
+        false
     }
 }

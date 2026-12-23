@@ -47,6 +47,7 @@ pub struct GalleryShellLocale {
     pub nav_components: &'static str,
     pub desktop_category_title: &'static str,
     pub desktop_overview_title: &'static str,
+    pub signal_category_title: &'static str,
     pub brand_home_label: &'static str,
     pub search_placeholder: &'static str,
     pub drawer_search_placeholder: &'static str,
@@ -67,8 +68,9 @@ impl CustomLocale for GalleryShellLocale {
             Self {
                 nav_design: "设计",
                 nav_components: "组件",
-                desktop_category_title: "桌面原生",
-                desktop_overview_title: "桌面套件工作台",
+                desktop_category_title: "扩展组件",
+                desktop_overview_title: "扩展组件工作台",
+                signal_category_title: "信号与绘图",
                 brand_home_label: "Ant Design Rune 首页",
                 search_placeholder: "输入关键字搜索...",
                 drawer_search_placeholder: "搜索组件并回车跳转...",
@@ -86,8 +88,9 @@ impl CustomLocale for GalleryShellLocale {
             Self {
                 nav_design: "Design",
                 nav_components: "Components",
-                desktop_category_title: "Desktop Native",
-                desktop_overview_title: "Desktop Workbench",
+                desktop_category_title: "Extensions",
+                desktop_overview_title: "Extension Workbench",
+                signal_category_title: "Signal & Plot",
                 brand_home_label: "Ant Design Rune Home",
                 search_placeholder: "Search components...",
                 drawer_search_placeholder: "Search & press Enter...",
@@ -134,6 +137,7 @@ pub struct GalleryState {
     pub active_spec: String,
     pub active_doc: String,
     pub desktop: crate::desktop_docs::state::DesktopShowcaseState,
+    pub signal: crate::signal_docs::state::SignalShowcaseState,
     pub search: TextEdit,
     pub search_popup_open: bool,
     pub overview_search: TextEdit,
@@ -323,6 +327,8 @@ impl GalleryState {
         if self.active_doc != canon || self.top_mode != TopNavMode::Components {
             antd_rune::desktop::ConfettiCannon::stop_emitters(&self.store);
             self.desktop.finance.pause();
+            self.desktop.pause_mermaid_stream();
+            self.signal.pause_all();
         }
         self.top_mode = TopNavMode::Components;
         self.active_doc = canon.to_owned();
@@ -349,6 +355,8 @@ impl GalleryState {
     pub fn open_spec(&mut self, slug: &str) {
         antd_rune::desktop::ConfettiCannon::stop_emitters(&self.store);
         self.desktop.finance.pause();
+        self.desktop.pause_mermaid_stream();
+        self.signal.pause_all();
         self.top_mode = TopNavMode::Design;
         self.active_spec = slug.to_owned();
         self.search_popup_open = false;
@@ -385,6 +393,7 @@ pub fn base_state() -> GalleryState {
         active_spec: "introduce".into(),
         active_doc: "overview".into(),
         desktop: crate::desktop_docs::state::DesktopShowcaseState::default(),
+        signal: crate::signal_docs::state::SignalShowcaseState::default(),
         search: TextEdit::default(),
         search_popup_open: false,
         overview_search: TextEdit::default(),
@@ -713,6 +722,18 @@ pub static SCENES: &[(&str, fn(&mut GalleryState))] = &[
     ("desktop-time-bar", |s| s.open_desktop("desktop-time-bar")),
     ("desktop-magnifier-screenshot", |s| s.open_desktop("desktop-magnifier-screenshot")),
     ("desktop-ribbon", |s| s.open_desktop("desktop-ribbon")),
+    ("desktop-mermaid", |s| s.open_desktop("desktop-mermaid")),
+    ("desktop-mermaid-dark", |s| {
+        s.dark = true;
+        s.open_desktop("desktop-mermaid");
+    }),
+    ("signal-plot-canvas", |s| s.open_doc("signal-plot-canvas")),
+    ("signal-audio-waveform", |s| s.open_doc("signal-audio-waveform")),
+    ("signal-oscilloscope", |s| s.open_doc("signal-oscilloscope")),
+    ("signal-oscilloscope-dark", |s| {
+        s.dark = true;
+        s.open_doc("signal-oscilloscope");
+    }),
     ("notification-desktop", |s| s.open_doc("notification")),
     ("notification-desktop-open", |s| crate::docs::notification_desktop_demos::seed_notification_desktop_open_scene(s)),
     ("isolate", |_| {}),

@@ -3,17 +3,18 @@
 //! Strictly preserves 0-FPS idle on initial load, when paused, and after navigating away from
 //! `desktop-data-grid`. Ticks are scheduled explicitly via `AppSpec::poll` + `tx.wake_after`.
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use antd_rune::desktop::{
     GridAggFunc, GridAggregation, GridAlign, GridCellEditorKind, GridColumn, GridFilterOption,
     GridGroupConfig, GridGroupDisplayType, GridRowGroupPanelShow, GridRows, GridTotalRowPosition,
-    VirtualDataGrid,
+    VirtualDataGrid, data_grid_has_active_projection,
 };
 use antd_rune::icons;
 use antd_rune::prelude::*;
-use rune::{Align, Beat, Color, Easing, El, Sequence, col, el, row, text};
+use rune::{Align, Anim, Color, Curve, Easing, El, Live, LiveRev, LiveText, col, el, row, text};
 
 use crate::state::GalleryState;
 
@@ -67,11 +68,162 @@ pub struct FinanceRow {
     pub last_tick_seq: u64,
 }
 
+/// Per-cell `Live` handles for zero-rebuild numeric/delta/flash updates.
+#[derive(Clone, Debug)]
+pub struct FinanceChangeLive {
+    pub val: LiveText,
+    pub delta: LiveText,
+    pub delta_fg: Live<Color>,
+    pub pill_bg: Live<Color>,
+    pub val_fg: Live<Color>,
+    pub flash_bg: Live<Color>,
+    pub flash_op: Live<f32>,
+    pub visible: Rc<Cell<bool>>,
+}
+
+/// Holds bright for ~200 ms via slow-start cubic-bezier then fades cleanly to 0 over 0.76 s
+/// without entering `Mode::Waiting`, keeping Rune's `try_skip_quiet_loop_build` active on
+/// 100% of inter-tick frames.
+const FLASH_FADE_CURVE: Curve = Curve::tween(0.76, Easing::cubic(0.55, 0.0, 0.25, 1.0));
+
+/// Per-row `Live` handles paired 1:1 with `FinanceLiveState::rows`.
+#[derive(Clone, Debug)]
+pub struct FinanceRowLive {
+    pub timeline: Rc<RefCell<[f32; 24]>>,
+    pub spark_rev: LiveRev,
+    pub pnl: FinanceChangeLive,
+    pub total: FinanceChangeLive,
+    pub qty: LiveText,
+}
+
+fn change_palette(up: bool, dark: bool) -> (Color, Color, Color, Color) {
+    match (up, dark) {
+        (true, true) => (
+            Color::srgb(0x22C55E),
+            Color::srgb(0xF0FDF4),
+            Color::srgb(0x16A34A).alpha(0.38),
+            Color::srgb(0x16A34A).alpha(0.55),
+        ),
+        (true, false) => (
+            Color::srgb(0x16A34A),
+            Color::srgb(0x14532D),
+            Color::srgb(0x22C55E).alpha(0.20),
+            Color::srgb(0x22C55E).alpha(0.42),
+        ),
+        (false, true) => (
+            Color::srgb(0xF87171),
+            Color::srgb(0xFEF2F2),
+            Color::srgb(0xDC2626).alpha(0.34),
+            Color::srgb(0xDC2626).alpha(0.52),
+        ),
+        (false, false) => (
+            Color::srgb(0xDC2626),
+            Color::srgb(0x7F1D1D),
+            Color::srgb(0xEF4444).alpha(0.18),
+            Color::srgb(0xEF4444).alpha(0.40),
+        ),
+    }
+}
+
+fn default_plain_colors(dark: bool) -> (Color, Color) {
+    if dark {
+        (Color::WHITE.alpha(0.85), Color::srgb(0xDC4446))
+    } else {
+        (Color::BLACK.alpha(0.88), Color::srgb(0xFF4D4F))
+    }
+}
+
+fn init_change_live(
+    col_id: &str,
+    value: f64,
+    delta: Option<f64>,
+    dark: bool,
+    plain_text_fg: Color,
+    plain_error_fg: Color,
+) -> FinanceChangeLive {
+    let val = LiveText::new(format_grouped_decimal(value));
+    if let Some(d) = delta.filter(|x| x.abs() >= 0.005) {
+        let up = d > 0.0;
+        let arrow = if up { "↑" } else { "↓" };
+        let (delta_fg, pill_fg, pill_soft, pill_peak) = change_palette(up, dark);
+        FinanceChangeLive {
+            val,
+            delta: LiveText::new(format!("{arrow}{}", format_grouped_decimal(d.abs()))),
+            delta_fg: Live::new(delta_fg),
+            pill_bg: Live::new(pill_soft),
+            val_fg: Live::new(pill_fg),
+            flash_bg: Live::new(pill_peak),
+            flash_op: Live::new(0.0),
+            visible: Rc::new(Cell::new(false)),
+        }
+    } else {
+        let fg = if col_id == "pnl" && value < -1e-6 { plain_error_fg } else { plain_text_fg };
+        FinanceChangeLive {
+            val,
+            delta: LiveText::new(""),
+            delta_fg: Live::new(plain_text_fg),
+            pill_bg: Live::new(Color::TRANSPARENT),
+            val_fg: Live::new(fg),
+            flash_bg: Live::new(Color::TRANSPARENT),
+            flash_op: Live::new(0.0),
+            visible: Rc::new(Cell::new(false)),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_change_live(
+    lv: &FinanceChangeLive,
+    col_id: &str,
+    value: f64,
+    delta: Option<f64>,
+    dark: bool,
+    plain_text_fg: Color,
+    plain_error_fg: Color,
+    pulse_flash: bool,
+) {
+    lv.val.set_instant(format_grouped_decimal(value));
+    if let Some(d) = delta.filter(|x| x.abs() >= 0.005) {
+        let up = d > 0.0;
+        let arrow = if up { "↑" } else { "↓" };
+        lv.delta.set_instant(format!("{arrow}{}", format_grouped_decimal(d.abs())));
+        let (delta_fg, pill_fg, pill_soft, pill_peak) = change_palette(up, dark);
+        lv.delta_fg.snap(delta_fg);
+        lv.pill_bg.snap(pill_soft);
+        lv.val_fg.snap(pill_fg);
+        lv.flash_bg.snap(pill_peak);
+        if pulse_flash && lv.visible.get() {
+            lv.flash_op.pulse(0.99, 0.0, Duration::ZERO);
+        }
+    } else {
+        lv.delta.set_instant("");
+        lv.pill_bg.snap(Color::TRANSPARENT);
+        lv.val_fg.snap(if col_id == "pnl" && value < -1e-6 { plain_error_fg } else { plain_text_fg });
+        lv.flash_op.snap(0.0);
+    }
+}
+
+fn build_row_lives(rows: &[FinanceRow], dark: bool) -> Vec<FinanceRowLive> {
+    let (plain_text_fg, plain_error_fg) = default_plain_colors(dark);
+    rows.iter()
+        .map(|r| FinanceRowLive {
+            timeline: Rc::new(RefCell::new(r.timeline)),
+            spark_rev: LiveRev::new(),
+            pnl: init_change_live("pnl", r.pnl, r.pnl_delta, dark, plain_text_fg, plain_error_fg),
+            total: init_change_live("total_value", r.total_value, r.total_val_delta, dark, plain_text_fg, plain_error_fg),
+            qty: LiveText::new(format_grouped_int(r.quantity.round().max(0.0) as u64)),
+        })
+        .collect()
+}
+
 /// Instance-isolated state for the live Finance Dashboard demo.
 #[derive(Clone, Debug)]
 pub struct FinanceLiveState {
     pub rows: Rc<Vec<FinanceRow>>,
+    pub live: Rc<Vec<FinanceRowLive>>,
+    pub status_live: LiveText,
     pub version: u64,
+    pub structure_version: u64,
     pub running: bool,
     pub interval_ms: u64,
     pub batch_size: usize,
@@ -79,6 +231,11 @@ pub struct FinanceLiveState {
     pub total_updates: u64,
     rng_state: u64,
     next_tick_at: Option<f64>,
+    last_dark: Cell<bool>,
+    last_is_zh: Cell<bool>,
+    synced: Cell<bool>,
+    plain_text_fg: Cell<Color>,
+    plain_error_fg: Cell<Color>,
 }
 
 impl Default for FinanceLiveState {
@@ -89,9 +246,16 @@ impl Default for FinanceLiveState {
 
 impl FinanceLiveState {
     pub fn new() -> Self {
+        let rows = build_portfolio_rows();
+        let live = build_row_lives(&rows, false);
+        let (plain_text_fg, plain_error_fg) = default_plain_colors(false);
+        let status_live = LiveText::new(format!("已暂停 · 0 FPS · {} 行", rows.len()));
         Self {
-            rows: Rc::new(build_portfolio_rows()),
+            rows: Rc::new(rows),
+            live: Rc::new(live),
+            status_live,
             version: 0,
+            structure_version: 0,
             running: false,
             interval_ms: 150,
             batch_size: 15,
@@ -99,22 +263,75 @@ impl FinanceLiveState {
             total_updates: 0,
             rng_state: 0x9E37_79B9_7F4A_7C15,
             next_tick_at: None,
+            last_dark: Cell::new(false),
+            last_is_zh: Cell::new(true),
+            synced: Cell::new(false),
+            plain_text_fg: Cell::new(plain_text_fg),
+            plain_error_fg: Cell::new(plain_error_fg),
         }
+    }
+
+    pub fn format_status(&self, is_zh: bool) -> String {
+        if self.running {
+            if is_zh {
+                format!(
+                    "LIVE · {}ms · {} 轮 · {} 次更新",
+                    self.interval_ms, self.tick_count, self.total_updates
+                )
+            } else {
+                format!(
+                    "LIVE · {}ms · {} ticks · {} updates",
+                    self.interval_ms, self.tick_count, self.total_updates
+                )
+            }
+        } else if is_zh {
+            format!("已暂停 · 0 FPS · {} 行", self.rows.len())
+        } else {
+            format!("Paused · 0 FPS · {} rows", self.rows.len())
+        }
+    }
+
+    pub fn sync_visuals_for(&self, theme: &AntTheme, is_zh: bool) {
+        let dark = theme.dark;
+        let theme_changed = !self.synced.get()
+            || self.last_dark.get() != dark
+            || self.plain_text_fg.get() != theme.color_text
+            || self.plain_error_fg.get() != theme.error.base;
+        self.last_dark.set(dark);
+        self.last_is_zh.set(is_zh);
+        self.plain_text_fg.set(theme.color_text);
+        self.plain_error_fg.set(theme.error.base);
+        self.synced.set(true);
+        if theme_changed {
+            for (r, lv) in self.rows.iter().zip(self.live.iter()) {
+                update_change_live(&lv.pnl, "pnl", r.pnl, r.pnl_delta, dark, theme.color_text, theme.error.base, false);
+                update_change_live(&lv.total, "total_value", r.total_value, r.total_val_delta, dark, theme.color_text, theme.error.base, false);
+            }
+        }
+        self.status_live.set_instant(self.format_status(is_zh));
     }
 
     pub fn reset(&mut self) {
         self.running = false;
         self.next_tick_at = None;
-        self.rows = Rc::new(build_portfolio_rows());
+        let rows = build_portfolio_rows();
+        let dark = self.last_dark.get();
+        let live = build_row_lives(&rows, dark);
+        self.rows = Rc::new(rows);
+        self.live = Rc::new(live);
         self.tick_count = 0;
         self.total_updates = 0;
         self.rng_state = 0x9E37_79B9_7F4A_7C15;
         self.version = self.version.wrapping_add(1);
+        self.structure_version = self.structure_version.wrapping_add(1);
+        self.synced.set(false);
+        self.status_live.set_instant(self.format_status(self.last_is_zh.get()));
     }
 
     pub fn pause(&mut self) {
         self.running = false;
         self.next_tick_at = None;
+        self.status_live.set_instant(self.format_status(self.last_is_zh.get()));
     }
 
     pub fn toggle_running(&mut self) {
@@ -123,26 +340,36 @@ impl FinanceLiveState {
         } else {
             self.running = true;
             self.next_tick_at = None;
-            self.step_tick();
+            self.step_tick_with(self.last_dark.get(), self.last_is_zh.get(), false);
+            self.structure_version = self.structure_version.wrapping_add(1);
         }
     }
 
     pub fn set_interval_ms(&mut self, ms: u64) {
         self.interval_ms = ms.max(16);
         self.next_tick_at = None;
+        self.structure_version = self.structure_version.wrapping_add(1);
+        self.status_live.set_instant(self.format_status(self.last_is_zh.get()));
     }
 
     pub fn set_batch_size(&mut self, n: usize) {
         self.batch_size = n.max(1);
+        self.structure_version = self.structure_version.wrapping_add(1);
     }
 
-    /// Advances the live feed by one deterministic batch tick.
+    /// Advances the live feed by one deterministic batch tick (always forcing projection refresh).
     pub fn step_tick(&mut self) {
+        let _ = self.step_tick_with(self.last_dark.get(), self.last_is_zh.get(), true);
+    }
+
+    /// Advances the live feed by one batch tick, pushing changes through `Live` handles directly.
+    /// Returns `true` only when active sorting/grouping/filtering requires a view/projection rebuild.
+    pub fn step_tick_with(&mut self, dark: bool, is_zh: bool, needs_projection: bool) -> bool {
         self.tick_count = self.tick_count.wrapping_add(1);
         let tick_seq = self.tick_count;
         let len = self.rows.len();
         if len == 0 {
-            return;
+            return false;
         }
         let target = self.batch_size.min(len);
         let mut chosen = Vec::with_capacity(target);
@@ -162,11 +389,23 @@ impl FinanceLiveState {
             }
         }
 
+        let (plain_text_fg, plain_error_fg) = if self.synced.get() && self.last_dark.get() == dark {
+            (self.plain_text_fg.get(), self.plain_error_fg.get())
+        } else {
+            default_plain_colors(dark)
+        };
+        let live = Rc::clone(&self.live);
         let rows = Rc::make_mut(&mut self.rows);
-        for row in rows.iter_mut() {
-            if row.last_tick_seq > 0 && row.last_tick_seq.saturating_add(6) < tick_seq {
+        for (idx, row) in rows.iter_mut().enumerate() {
+            if row.last_tick_seq > 0 && row.last_tick_seq.saturating_add(6) < tick_seq
+                && (row.pnl_delta.is_some() || row.total_val_delta.is_some())
+            {
                 row.pnl_delta = None;
                 row.total_val_delta = None;
+                if let Some(lv) = live.get(idx) {
+                    update_change_live(&lv.pnl, "pnl", row.pnl, None, dark, plain_text_fg, plain_error_fg, false);
+                    update_change_live(&lv.total, "total_value", row.total_value, None, dark, plain_text_fg, plain_error_fg, false);
+                }
             }
         }
 
@@ -197,10 +436,21 @@ impl FinanceLiveState {
             r.total_val_delta = (d_total.abs() >= 0.005).then_some(d_total);
             r.flash_nonce = r.flash_nonce.wrapping_add(1).max(1);
             r.last_tick_seq = tick_seq;
+            if let Some(lv) = live.get(idx) {
+                *lv.timeline.borrow_mut() = r.timeline;
+                lv.spark_rev.bump();
+                update_change_live(&lv.pnl, "pnl", r.pnl, r.pnl_delta, dark, plain_text_fg, plain_error_fg, true);
+                update_change_live(&lv.total, "total_value", r.total_value, r.total_val_delta, dark, plain_text_fg, plain_error_fg, true);
+            }
             updated += 1;
         }
         self.total_updates = self.total_updates.saturating_add(updated);
         self.version = self.version.wrapping_add(1);
+        self.status_live.set_instant(self.format_status(is_zh));
+        if needs_projection {
+            self.structure_version = self.structure_version.wrapping_add(1);
+        }
+        needs_projection
     }
 
     /// Recomputes `total_value` and `pnl` when the user edits a row's `Quantity` cell.
@@ -218,6 +468,13 @@ impl FinanceLiveState {
         }
         self.tick_count = self.tick_count.wrapping_add(1);
         let tick_seq = self.tick_count;
+        let dark = self.last_dark.get();
+        let (plain_text_fg, plain_error_fg) = if self.synced.get() {
+            (self.plain_text_fg.get(), self.plain_error_fg.get())
+        } else {
+            default_plain_colors(dark)
+        };
+        let live = Rc::clone(&self.live);
         let rows = Rc::make_mut(&mut self.rows);
         let r = &mut rows[orig_idx];
         let old_total = r.total_value;
@@ -231,12 +488,28 @@ impl FinanceLiveState {
         r.total_val_delta = (d_total.abs() >= 0.005).then_some(d_total);
         r.flash_nonce = r.flash_nonce.wrapping_add(1).max(1);
         r.last_tick_seq = tick_seq;
+        if let Some(lv) = live.get(orig_idx) {
+            lv.qty.set_instant(format_grouped_int(r.quantity.round().max(0.0) as u64));
+            update_change_live(&lv.pnl, "pnl", r.pnl, r.pnl_delta, dark, plain_text_fg, plain_error_fg, true);
+            update_change_live(&lv.total, "total_value", r.total_value, r.total_val_delta, dark, plain_text_fg, plain_error_fg, true);
+        }
         self.total_updates = self.total_updates.saturating_add(1);
         self.version = self.version.wrapping_add(1);
+        self.structure_version = self.structure_version.wrapping_add(1);
+        self.status_live.set_instant(self.format_status(self.last_is_zh.get()));
     }
 
     /// Cooperative `AppSpec::poll` timer hook; never schedules wakes when paused or off-page.
-    pub fn tick_poll(&mut self, active_on_page: bool, now: f64, tx: &mut rune::Tx) -> bool {
+    /// Returns `true` only when active projection requires a full `view()` rebuild.
+    pub fn tick_poll(
+        &mut self,
+        active_on_page: bool,
+        dark: bool,
+        is_zh: bool,
+        needs_projection: bool,
+        now: f64,
+        tx: &mut rune::Tx,
+    ) -> bool {
         if !self.running || !active_on_page {
             self.next_tick_at = None;
             return false;
@@ -249,10 +522,10 @@ impl FinanceLiveState {
                 false
             }
             Some(target) if now + 1e-4 >= target => {
-                self.step_tick();
+                let rebuild = self.step_tick_with(dark, is_zh, needs_projection);
                 self.next_tick_at = Some(now + interval_s);
                 tx.wake_after(Duration::from_secs_f64(interval_s));
-                true
+                rebuild
             }
             Some(target) => {
                 tx.wake_after(Duration::from_secs_f64((target - now).max(0.001)));
@@ -657,14 +930,26 @@ fn render_ticker_cell(r: &FinanceRow, cell_cx: &UiCtx) -> El {
         )
 }
 
-fn render_timeline_sparkline(r: &FinanceRow, cell_cx: &UiCtx) -> El {
+fn render_timeline_sparkline(r: &FinanceRow, live: Option<&FinanceRowLive>, cell_cx: &UiCtx) -> El {
     let theme = cell_cx.theme();
     let bar_color = if theme.dark {
         Color::srgb(0x4B8BF5)
     } else {
         Color::srgb(0x2F7BF6)
     };
-    antd_rune::desktop::build_sparkline_bars_shader(&r.timeline, bar_color, 26.0, 2.0, 3.0, 1.0)
+    if let Some(lv) = live {
+        antd_rune::desktop::build_sparkline_bars_live(
+            Rc::clone(&lv.timeline),
+            &lv.spark_rev,
+            bar_color,
+            26.0,
+            2.0,
+            3.0,
+            1.0,
+        )
+    } else {
+        antd_rune::desktop::build_sparkline_bars_shader(&r.timeline, bar_color, 26.0, 2.0, 3.0, 1.0)
+    }
 }
 
 fn render_change_cell(
@@ -673,101 +958,82 @@ fn render_change_cell(
     col_id: &str,
     value: f64,
     delta: Option<f64>,
-    flash_nonce: u64,
+    live: Option<&FinanceChangeLive>,
 ) -> El {
-    static FINANCE_FLASH_BEATS: &[Beat] = &[
-        Beat::new(0.0).opacity(1.0),
-        Beat::new(0.25).opacity(0.95),
-        Beat::new(0.85).opacity(0.0).easing(Easing::EASE_OUT),
-    ];
-
     let theme = cell_cx.theme();
+    let pill_w = if col_id == "pnl" { 80.0 } else { 94.0 };
     let val_str = format_grouped_decimal(value);
-    let Some(d) = delta.filter(|x| x.abs() >= 0.005) else {
-        let fg = if col_id == "pnl" && value < -1e-6 {
-            theme.error.base
-        } else {
-            theme.color_text
-        };
-        return row()
-            .w_full()
-            .justify_end()
-            .center_y()
-            .pr(7.0)
-            .child(
-                text(val_str)
-                    .font(theme.font_tabular(theme.font_size))
-                    .color(fg)
-                    .align(Align::End),
-            );
+    let has_delta = delta.filter(|x| x.abs() >= 0.005);
+    let (delta_str, delta_fg, pill_fg, pill_soft, pill_peak) = if let Some(d) = has_delta {
+        let up = d > 0.0;
+        let arrow = if up { "↑" } else { "↓" };
+        let (dfg, pfg, psoft, ppeak) = change_palette(up, theme.dark);
+        (format!("{arrow}{}", format_grouped_decimal(d.abs())), dfg, pfg, psoft, ppeak)
+    } else {
+        let fg = if col_id == "pnl" && value < -1e-6 { theme.error.base } else { theme.color_text };
+        (String::new(), theme.color_text, fg, Color::TRANSPARENT, Color::TRANSPARENT)
     };
 
-    let up = d > 0.0;
-    let arrow = if up { "↑" } else { "↓" };
-    let delta_str = format!("{arrow}{}", format_grouped_decimal(d.abs()));
-    let (delta_fg, pill_fg, pill_soft, pill_peak) = match (up, theme.dark) {
-        (true, true) => (
-            Color::srgb(0x22C55E),
-            Color::srgb(0xF0FDF4),
-            Color::srgb(0x16A34A).alpha(0.38),
-            Color::srgb(0x16A34A).alpha(0.55),
-        ),
-        (true, false) => (
-            Color::srgb(0x16A34A),
-            Color::srgb(0x14532D),
-            Color::srgb(0x22C55E).alpha(0.20),
-            Color::srgb(0x22C55E).alpha(0.42),
-        ),
-        (false, true) => (
-            Color::srgb(0xF87171),
-            Color::srgb(0xFEF2F2),
-            Color::srgb(0xDC2626).alpha(0.34),
-            Color::srgb(0xDC2626).alpha(0.52),
-        ),
-        (false, false) => (
-            Color::srgb(0xDC2626),
-            Color::srgb(0x7F1D1D),
-            Color::srgb(0xEF4444).alpha(0.18),
-            Color::srgb(0xEF4444).alpha(0.40),
-        ),
-    };
-
-    let mut pill = row()
-        .px(7.0)
-        .py(2.0)
+    let mut delta_txt = text(delta_str)
+        .font(theme.font_tabular(theme.font_size_sm))
+        .color(delta_fg)
+        .align(Align::End)
+        .truncate()
+        .grow(1.0)
+        .min_w(0.0);
+    let mut flash_el = el()
+        .key(format!("fin-fl-{col_id}-{row_id}"))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .radius(4.0)
+        .fill(pill_peak)
+        .inert();
+    let mut pill = row()
+        .w(pill_w)
+        .h(24.0)
+        .px(7.0)
+        .radius(4.0)
+        .justify_end()
         .center_y()
         .shrink_by(0.0)
         .fill(pill_soft);
-    if flash_nonce > 0 {
-        pill = pill.child(
-            el().key(format!("fin-fl-{col_id}-{row_id}-{flash_nonce}"))
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .radius(4.0)
-                .fill(pill_peak)
-                .inert()
-                .sequence(Sequence::new(FINANCE_FLASH_BEATS)),
-        );
-    }
-    pill = pill.child(
-        text(val_str)
-            .font(theme.font_tabular(theme.font_size))
-            .color(pill_fg)
-            .align(Align::End),
-    );
+    let mut val_txt = text(val_str)
+        .w_full()
+        .font(theme.font_tabular(theme.font_size))
+        .color(pill_fg)
+        .align(Align::End)
+        .truncate();
 
+    if let Some(c) = live {
+        delta_txt = delta_txt.live_text(&c.delta).live_text_color(&c.delta_fg);
+        let vis_flag = Rc::clone(&c.visible);
+        let fl_op = c.flash_op.clone();
+        pill = pill.live_fill(&c.pill_bg).on_visible_any(move |vis: bool, tx: &mut rune::Tx| {
+            vis_flag.set(vis);
+            if !vis {
+                fl_op.snap(0.0);
+            }
+            tx.live_only();
+        });
+        flash_el = flash_el
+            .live_fill(&c.flash_bg)
+            .live_opacity(
+                c.flash_op
+                    .smooth_with(Anim::INSTANT)
+                    .rest_with(FLASH_FADE_CURVE),
+            );
+        val_txt = val_txt.live_text(&c.val).live_text_color(&c.val_fg);
+    } else {
+        flash_el = flash_el.opacity(0.0);
+    }
+
+    pill = pill.child(flash_el).child(val_txt);
     row()
         .w_full()
         .min_w(0.0)
         .justify_end()
         .center_y()
         .gap(6.0)
-        .child(
-            text(delta_str)
-                .font(theme.font_tabular(theme.font_size_sm))
-                .color(delta_fg)
-                .shrink_by(0.0),
-        )
+        .child(delta_txt)
         .child(pill)
 }
 
@@ -775,6 +1041,11 @@ fn render_change_cell(
 pub fn build_finance_live_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
     let theme = cx.theme();
     let fin = &s.desktop.finance;
+    fin.sync_visuals_for(theme, is_zh);
+    let live_tl = Rc::clone(&fin.live);
+    let live_pnl = Rc::clone(&fin.live);
+    let live_tot = Rc::clone(&fin.live);
+    let live_qty = Rc::clone(&fin.live);
 
     let columns = vec![
         GridColumn::new("ticker", if is_zh { "标的" } else { "Ticker" })
@@ -792,7 +1063,9 @@ pub fn build_finance_live_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El 
             .flex(1.1)
             .enable_cell_change_flash(false)
             .cell_text(|r: &FinanceRow, _| format!("{:.2}", r.price))
-            .render(move |r: &FinanceRow, _, cell_cx| render_timeline_sparkline(r, cell_cx)),
+            .render(move |r: &FinanceRow, orig_idx, cell_cx| {
+                render_timeline_sparkline(r, live_tl.get(orig_idx), cell_cx)
+            }),
         GridColumn::text(
             "instrument",
             if is_zh { "类别" } else { "Instrument" },
@@ -822,8 +1095,8 @@ pub fn build_finance_live_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El 
             .cell_text(|r: &FinanceRow, _| format_grouped_decimal(r.pnl))
             .numeric_value(|r: &FinanceRow, _| Some(r.pnl))
             .sorter(|a: &FinanceRow, b: &FinanceRow| a.pnl.total_cmp(&b.pnl))
-            .render(move |r: &FinanceRow, _, cell_cx| {
-                render_change_cell(cell_cx, &r.id, "pnl", r.pnl, r.pnl_delta, r.flash_nonce)
+            .render(move |r: &FinanceRow, orig_idx, cell_cx| {
+                render_change_cell(cell_cx, &r.id, "pnl", r.pnl, r.pnl_delta, live_pnl.get(orig_idx).map(|lv| &lv.pnl))
             }),
         GridColumn::new("total_value", if is_zh { "总市值" } else { "Total Value" })
             .width(186.0)
@@ -836,14 +1109,14 @@ pub fn build_finance_live_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El 
             .cell_text(|r: &FinanceRow, _| format_grouped_decimal(r.total_value))
             .numeric_value(|r: &FinanceRow, _| Some(r.total_value))
             .sorter(|a: &FinanceRow, b: &FinanceRow| a.total_value.total_cmp(&b.total_value))
-            .render(move |r: &FinanceRow, _, cell_cx| {
+            .render(move |r: &FinanceRow, orig_idx, cell_cx| {
                 render_change_cell(
                     cell_cx,
                     &r.id,
                     "total_value",
                     r.total_value,
                     r.total_val_delta,
-                    r.flash_nonce,
+                    live_tot.get(orig_idx).map(|lv| &lv.total),
                 )
             }),
         GridColumn::new("quantity", if is_zh { "持仓量" } else { "Quantity" })
@@ -859,18 +1132,16 @@ pub fn build_finance_live_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El 
             .cell_text(|r: &FinanceRow, _| format!("{}", r.quantity.round() as u64))
             .numeric_value(|r: &FinanceRow, _| Some(r.quantity))
             .sorter(|a: &FinanceRow, b: &FinanceRow| a.quantity.total_cmp(&b.quantity))
-            .render(move |r: &FinanceRow, _, cell_cx| {
+            .render(move |r: &FinanceRow, orig_idx, cell_cx| {
                 let t = cell_cx.theme();
-                row()
-                    .w_full()
-                    .justify_end()
-                    .center_y()
-                    .child(
-                        text(format_grouped_int(r.quantity.round().max(0.0) as u64))
-                            .font(t.font_tabular(t.font_size))
-                            .color(t.color_text)
-                            .align(Align::End),
-                    )
+                let mut qty_txt = text(format_grouped_int(r.quantity.round().max(0.0) as u64))
+                    .font(t.font_tabular(t.font_size))
+                    .color(t.color_text)
+                    .align(Align::End);
+                if let Some(lv) = live_qty.get(orig_idx) {
+                    qty_txt = qty_txt.live_text(&lv.qty);
+                }
+                row().w_full().justify_end().center_y().child(qty_txt)
             }),
     ];
 
@@ -894,7 +1165,7 @@ pub fn build_finance_live_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El 
         "ddg-finance-grid",
         is_zh,
     )
-    .rows_version(fin.version)
+    .rows_version(fin.structure_version)
     .row_group_panel(GridRowGroupPanelShow::Always)
     .group_by(group_cfg)
     .draggable_columns(true)
@@ -912,23 +1183,28 @@ pub fn build_finance_live_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El 
     })
     .build(cx);
 
-    let status_label = if fin.running {
-        if is_zh {
-            format!(
-                "LIVE · {}ms · {} 轮 · {} 次更新",
-                fin.interval_ms, fin.tick_count, fin.total_updates
-            )
-        } else {
-            format!(
-                "LIVE · {}ms · {} ticks · {} updates",
-                fin.interval_ms, fin.tick_count, fin.total_updates
-            )
-        }
-    } else if is_zh {
-        format!("已暂停 · 0 FPS · {} 行", fin.rows.len())
+    let status_label = fin.format_status(is_zh);
+    let (status_fg, status_bg, status_bd) = if fin.running {
+        (theme.success.base, theme.success.bg, theme.success.border)
     } else {
-        format!("Paused · 0 FPS · {} rows", fin.rows.len())
+        (theme.color_text, theme.color_fill_quaternary, theme.color_border_secondary)
     };
+    let status_pill = row()
+        .key("ddg-fin-status-tag")
+        .h(22.0)
+        .px(8.0)
+        .radius(theme.border_radius_xs)
+        .fill(status_bg)
+        .border(1.0, status_bd)
+        .center_y()
+        .child(
+            text(status_label)
+                .w(212.0)
+                .font(theme.font_sm())
+                .color(status_fg)
+                .truncate()
+                .live_text(&fin.status_live),
+        );
 
     let rate_val = match fin.interval_ms {
         0..=80 => "60",
@@ -947,32 +1223,50 @@ pub fn build_finance_live_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El 
         .gap(8.0)
         .center_y()
         .child(
-            Button::new(if fin.running {
-                if is_zh { "暂停行情" } else { "Pause Feed" }
-            } else if is_zh {
-                "开启高频推送"
-            } else {
-                "Start Live Feed"
-            })
-            .key("ddg-fin-toggle-btn")
-            .size(ComponentSize::Small)
-            .button_type(if fin.running {
-                ButtonType::Default
-            } else {
-                ButtonType::Primary
-            })
-            .danger(fin.running)
-            .on_press(|st: &mut GalleryState| {
-                st.desktop.finance.toggle_running();
-            })
-            .build(cx),
+            row()
+                .w(if is_zh { 108.0 } else { 126.0 })
+                .shrink_by(0.0)
+                .child(
+                    Button::new(if fin.running {
+                        if is_zh { "暂停高频推送" } else { "Pause Live Feed" }
+                    } else if is_zh {
+                        "开启高频推送"
+                    } else {
+                        "Start Live Feed"
+                    })
+                    .key("ddg-fin-toggle-btn")
+                    // Avoid lingering ShadowSequence wave node blocking quiet-loop skips during live streaming.
+                    .wave(false)
+                    .size(ComponentSize::Small)
+                    .block(true)
+                    .button_type(if fin.running {
+                        ButtonType::Default
+                    } else {
+                        ButtonType::Primary
+                    })
+                    .danger(fin.running)
+                    .on_press(|st: &mut GalleryState| {
+                        st.desktop.finance.toggle_running();
+                    })
+                    .build(cx),
+                ),
         )
         .child(
             Button::new(if is_zh { "单次脉冲" } else { "Step Tick" })
                 .key("ddg-fin-tick-btn")
+                // Avoid lingering ShadowSequence wave node blocking quiet-loop skips during live streaming.
+                .wave(false)
                 .size(ComponentSize::Small)
-                .on_press(|st: &mut GalleryState| {
-                    st.desktop.finance.step_tick();
+                .on_press_tx(|st: &mut GalleryState, tx: &mut rune::Tx| {
+                    let is_zh = antd_rune::locale::is_zh_cn_tag(st.locale.lang_tag());
+                    let projected = data_grid_has_active_projection(
+                        &st.store,
+                        "doc/desktop-data-grid/demo/ddg-finance-live",
+                        "ddg-finance-grid",
+                    );
+                    if !st.desktop.finance.step_tick_with(st.dark, is_zh, projected) {
+                        tx.live_only();
+                    }
                 })
                 .build(cx),
         )
@@ -1028,16 +1322,7 @@ pub fn build_finance_live_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El 
                 })
                 .build(cx),
         )
-        .child(
-            Tag::new(status_label)
-                .key("ddg-fin-status-tag")
-                .color(if fin.running {
-                    TagColor::Success
-                } else {
-                    TagColor::Default
-                })
-                .build(cx),
-        );
+        .child(status_pill);
 
     col()
         .w_full()

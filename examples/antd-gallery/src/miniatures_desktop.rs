@@ -377,6 +377,142 @@ pub fn mini_desktop(slug: &str, cx: &UiCtx, theme: &AntTheme) -> El {
                     .child(el().w(1.0).h(38.0).fill(bdr2))
                     .child(el().w(22.0).h(36.0).radius(3.0).fill(fill3)),
             ),
+        "desktop-mermaid" => el()
+            .w(124.0)
+            .h(72.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .clip_x()
+            .clip_y()
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .inert()
+                    .shape(
+                        rune::Shape::with_capacity(4)
+                            .view_box(124.0, 72.0)
+                            .stroke(vec![[42.0, 36.0], [58.0, 20.0], [74.0, 20.0]], 1.5, pri_bdr)
+                            .stroke(vec![[42.0, 36.0], [58.0, 52.0], [74.0, 52.0]], 1.5, bdr),
+                    ),
+            )
+            .child(
+                el().pin(Some(10.0), Some(25.0), None, None)
+                    .w(34.0)
+                    .h(22.0)
+                    .radius(4.0)
+                    .fill(pri_bg)
+                    .border(1.0, pri)
+                    .center()
+                    .child(bar(18.0, 3.5, pri)),
+            )
+            .child(
+                el().pin(Some(72.0), Some(9.0), None, None)
+                    .w(40.0)
+                    .h(22.0)
+                    .radius(4.0)
+                    .fill(theme.success.bg)
+                    .border(1.0, theme.success.border)
+                    .center()
+                    .child(bar(22.0, 3.5, theme.success.base)),
+            )
+            .child(
+                el().pin(Some(72.0), Some(41.0), None, None)
+                    .w(40.0)
+                    .h(22.0)
+                    .radius(4.0)
+                    .fill(fill3)
+                    .border(1.0, bdr)
+                    .center()
+                    .child(bar(20.0, 3.5, fill2)),
+            ),
+        "signal-plot-canvas" => el()
+            .w(124.0)
+            .h(62.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .clip_x()
+            .clip_y()
+            .child(el().pin(Some(31.0), Some(0.0), None, Some(0.0)).w(1.0).fill(bdr2))
+            .child(el().pin(Some(62.0), Some(0.0), None, Some(0.0)).w(1.0).fill(bdr2))
+            .child(el().pin(Some(93.0), Some(0.0), None, Some(0.0)).w(1.0).fill(bdr2))
+            .child(el().pin(Some(0.0), Some(31.0), Some(0.0), None).h(1.0).fill(bdr2))
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .inert()
+                    .shape(
+                        rune::Shape::with_capacity(2)
+                            .view_box(124.0, 62.0)
+                            .stroke(
+                                vec![
+                                    [4.0, 44.0], [22.0, 20.0], [38.0, 38.0], [56.0, 14.0],
+                                    [74.0, 42.0], [92.0, 18.0], [110.0, 34.0], [120.0, 24.0],
+                                ],
+                                2.0,
+                                pri,
+                            ),
+                    ),
+            )
+            .child(el().pin(Some(74.0), Some(0.0), None, Some(0.0)).w(1.0).fill(theme.warning.base)),
+        "signal-audio-waveform" => el()
+            .w(124.0)
+            .h(62.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .px(8.0)
+            .center_y()
+            .child(
+                row()
+                    .w_full()
+                    .gap(3.0)
+                    .center_y()
+                    .justify_center()
+                    .children(
+                        [10.0, 22.0, 34.0, 18.0, 40.0, 28.0, 44.0, 24.0, 32.0, 16.0, 36.0, 20.0, 12.0, 26.0, 14.0]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, h)| {
+                                let c = if i < 7 { pri } else { pri_bdr };
+                                el().w(3.5).h(h).radius(1.75).fill(c)
+                            }),
+                    ),
+            )
+            .child(el().pin(Some(58.0), Some(0.0), None, Some(0.0)).w(2.0).fill(pri)),
+        "signal-oscilloscope" => el()
+            .w(124.0)
+            .h(62.0)
+            .radius(5.0)
+            .fill(Color::srgb(0x0B1016))
+            .border(1.0, Color::srgb(0x243445))
+            .clip_x()
+            .clip_y()
+            .child(el().pin(Some(0.0), Some(31.0), Some(0.0), None).h(1.0).fill(Color::srgb(0x3A4F63).alpha(0.5)))
+            .child(el().pin(Some(62.0), Some(0.0), None, Some(0.0)).w(1.0).fill(Color::srgb(0x3A4F63).alpha(0.5)))
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .inert()
+                    .shape(
+                        rune::Shape::with_capacity(2)
+                            .view_box(124.0, 62.0)
+                            .stroke(
+                                vec![
+                                    [4.0, 32.0], [18.0, 12.0], [34.0, 12.0], [48.0, 50.0],
+                                    [64.0, 50.0], [78.0, 12.0], [94.0, 12.0], [108.0, 50.0], [120.0, 32.0],
+                                ],
+                                1.8,
+                                Color::srgb(0xFADB14),
+                            )
+                            .stroke(
+                                vec![
+                                    [4.0, 42.0], [22.0, 22.0], [34.0, 42.0], [56.0, 34.0],
+                                    [68.0, 22.0], [82.0, 42.0], [104.0, 32.0], [120.0, 38.0],
+                                ],
+                                1.6,
+                                Color::srgb(0x36CFC9),
+                            ),
+                    ),
+            ),
         _ => col()
             .center()
             .gap(6.0)

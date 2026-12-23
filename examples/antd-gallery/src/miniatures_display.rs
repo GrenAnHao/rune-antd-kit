@@ -18,7 +18,9 @@ pub fn render_more(slug: &str, cx: &UiCtx) -> El {
         "alert" | "drawer" | "message" | "modal" | "notification" | "popconfirm" | "progress" => {
             mini_feedback_a(slug, cx, theme)
         }
-        s if s.starts_with("desktop-") => crate::miniatures_desktop::mini_desktop(s, cx, theme),
+        s if s.starts_with("desktop-") || s.starts_with("signal-") => {
+            crate::miniatures_desktop::mini_desktop(s, cx, theme)
+        }
         _ => mini_feedback_b(slug, cx, theme),
     }
 }

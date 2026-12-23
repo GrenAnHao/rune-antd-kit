@@ -14,6 +14,7 @@ pub mod miniatures_display;
 pub mod navbar;
 pub mod official_covers;
 pub mod overview_page;
+pub mod signal_docs;
 pub mod spec_pages;
 pub mod state;
 
@@ -28,6 +29,7 @@ use rune::{AppSpec, Cx, El, ScrollSpec, col};
 
 use catalog::{ALL_COMPONENTS, CATEGORY_GROUPS, SPEC_PAGES};
 use desktop_docs::DESKTOP_SUITES;
+use signal_docs::SIGNAL_SUITES;
 use state::{GalleryShellLocale, GalleryState, TopNavMode, SCENES, base_state, init_state};
 
 pub const APP_BRAND: &str = "Ant Design Rune";
@@ -52,6 +54,10 @@ pub fn collect_all_demos() -> Vec<(String, String, String)> {
     for suite in &DESKTOP_SUITES {
         let desk_cx = cx.with_scope(&format!("doc/{}", suite.slug));
         let _ = docs::render_component_doc(suite.slug, &s, &desk_cx);
+    }
+    for suite in &SIGNAL_SUITES {
+        let sig_cx = cx.with_scope(&format!("doc/{}", suite.slug));
+        let _ = docs::render_component_doc(suite.slug, &s, &sig_cx);
     }
     code_box::take_demo_capture()
 }
@@ -99,8 +105,31 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         return root;
     }
 
-    // 1. Top 64px Official Ant Design Navbar
-    let top_navbar = navbar::render_navbar(s, ui);
+    // 1. Top 64px Official Ant Design Navbar (memoized against active_anchor & live data ticks)
+    let nav_memo_key = (
+        (
+            s.top_mode,
+            s.active_doc == "overview",
+            s.version_open,
+            &s.version,
+            (&s.search.text, s.search.anchor, s.search.focus, s.search.focused),
+            s.search_popup_open,
+            s.preset,
+            s.compact,
+        ),
+        (
+            s.density,
+            s.dark,
+            s.fps.continuous,
+            ui.locale().lang_tag().to_owned(),
+            (scr.width / 16.0) as i32,
+            scr.xl,
+            scr.lg,
+            scr.md,
+            is_mobile,
+        ),
+    );
+    let top_navbar = ui.memo("gal-theme-bar", nav_memo_key, |mcx| navbar::render_navbar(s, mcx));
 
     let menu_indent: f32 = if scr.xl { 32.0 } else { 20.0 };
     // 2. Left Responsive Sidebar (`>= 768px` inline Sider; `< 768px` off-canvas Mobile Drawer per `.dumi/theme/slots/Sidebar`)
@@ -162,7 +191,7 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
                 }
 
                 let mut desktop_children = vec![
-                    MenuItem::new("desktop", loc.desktop_overview_title).tag("Desktop"),
+                    MenuItem::new("desktop", loc.desktop_overview_title).tag("Ext"),
                 ];
                 desktop_children.extend(
                     DESKTOP_SUITES
@@ -173,6 +202,22 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
                     "desktop",
                     loc.desktop_category_title,
                     desktop_children,
+                ));
+
+                let signal_children: Vec<MenuItem> = SIGNAL_SUITES
+                    .iter()
+                    .map(|m| {
+                        let mut item = MenuItem::new(m.slug, m.en).sub_label(m.zh);
+                        if let Some(ver) = m.version_tag {
+                            item = item.tag(ver);
+                        }
+                        item
+                    })
+                    .collect();
+                items.push(MenuItem::group(
+                    "signal",
+                    loc.signal_category_title,
+                    signal_children,
                 ));
 
                 Menu::new("gal-menu", items)
@@ -423,11 +468,59 @@ pub fn build_app() -> rune::App<GalleryState> {
             let on_finance_view = st.top_mode == TopNavMode::Components
                 && st.active_doc == "desktop-data-grid"
                 && st.isolate_demo.as_deref().is_none_or(|id| id == "ddg-finance-live");
-            let finance_changed = st.desktop.finance.tick_poll(on_finance_view, now, tx);
+            let finance_projected = on_finance_view
+                && antd_rune::desktop::data_grid_has_active_projection(
+                    &st.store,
+                    "doc/desktop-data-grid/demo/ddg-finance-live",
+                    "ddg-finance-grid",
+                );
+            let is_zh = antd_rune::locale::is_zh_cn_tag(st.locale.lang_tag());
+            let finance_changed = st
+                .desktop
+                .finance
+                .tick_poll(on_finance_view, st.dark, is_zh, finance_projected, now, tx);
+            let (dark, compact, density, preset, border_radius, size) =
+                (st.dark, st.compact, st.density, st.preset, st.border_radius, st.size);
+            let knobs = &st.knobs;
+            let fps_changed = st.fps.tick(
+                now,
+                st.isolate_demo.is_some(),
+                || {
+                    let eff_density = if compact && !density.is_compact() {
+                        DensityProfile::Compact
+                    } else {
+                        density
+                    };
+                    let cp = ConfigProvider::new()
+                        .primary(preset.seed())
+                        .dark(dark)
+                        .density(eff_density)
+                        .border_radius(border_radius)
+                        .component_size(size);
+                    knobs.apply_theme(cp).resolve()
+                },
+                tx,
+            );
+            let signal_changed = if st.top_mode == TopNavMode::Components {
+                st.signal.tick_poll(
+                    st.active_doc.as_str(),
+                    st.isolate_demo.as_deref(),
+                    now,
+                    tx,
+                )
+            } else {
+                st.signal.tick_poll("", None, now, tx)
+            };
+            let on_mermaid_view = st.top_mode == TopNavMode::Components
+                && st.active_doc == "desktop-mermaid"
+                && st.isolate_demo.as_deref().is_none_or(|id| id == "dmm-streaming");
+            let mermaid_changed = st.desktop.tick_mermaid_stream(on_mermaid_view, now, tx);
             fb_changed
                 | desk_ev_changed
                 | finance_changed
-                | st.fps.tick(now, st.isolate_demo.is_some(), tx)
+                | signal_changed
+                | mermaid_changed
+                | fps_changed
                 | car_changed
                 | antd_rune::desktop::FloatingBlock::tick(&st.store, now, tx)
                 | antd_rune::desktop::ConfettiCannon::tick(&st.store, now, tx)

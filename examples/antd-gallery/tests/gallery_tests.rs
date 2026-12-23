@@ -303,17 +303,28 @@ fn gallery_doc_anchor_two_way_and_sticky_toc() {
         "right-side TOC must remain sticky near viewport top while scrolled: toc={toc_rect:?} vp={vp:?}"
     );
 
-    // 2. BackTop smoothly glides back to y=0 -> scroll-spy automatically syncs active_anchor back to "when-to-use"
+    let btn_anchor_cx = |rt: &rune::Runtime<antd_gallery::state::GalleryState>| {
+        antd_rune::UiCtx::new(
+            rt.state.theme(),
+            rt.state.locale.clone(),
+            rt.state.store.clone(),
+            std::rc::Rc::clone(&rt.state.host),
+        )
+        .with_scope("doc/button")
+    };
+
+    // 2. BackTop smoothly glides back to y=0 -> live scroll-spy syncs active anchor back to "when-to-use"
     rt.click("gal-back-top");
     for _ in 0..30 {
         rt.frame(0.05);
     }
     assert_eq!(
-        rt.state.active_anchor, "when-to-use",
-        "BackTop must auto-sync active_anchor back to when-to-use"
+        antd_rune::Anchor::active_key(&btn_anchor_cx(&rt), "doc-anchor-button").as_deref(),
+        Some("when-to-use"),
+        "BackTop must auto-sync live Anchor active key back to when-to-use"
     );
 
-    // 3. Wheel-scroll down through Button doc page -> active_anchor advances automatically
+    // 3. Wheel-scroll down through Button doc page -> live Anchor advances automatically with zero rebuilds
     let mid_x = vp[0] + vp[2] * 0.4;
     let mid_y = vp[1] + vp[3] * 0.5;
     for _ in 0..8 {
@@ -323,7 +334,8 @@ fn gallery_doc_anchor_two_way_and_sticky_toc() {
         }
     }
     assert_ne!(
-        rt.state.active_anchor, "when-to-use",
+        antd_rune::Anchor::active_key(&btn_anchor_cx(&rt), "doc-anchor-button").as_deref(),
+        Some("when-to-use"),
         "wheel-scrolling down long doc page must automatically sync right-side TOC active anchor"
     );
 

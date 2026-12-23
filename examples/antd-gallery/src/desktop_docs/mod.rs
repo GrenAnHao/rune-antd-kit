@@ -9,10 +9,13 @@ pub mod confetti_cannon_doc;
 pub mod context_menu_doc;
 pub mod data_grid_doc;
 pub mod data_grid_finance;
+pub mod data_grid_hr;
+pub mod data_grid_inventory;
 pub mod dock_workspace_doc;
 pub mod file_picker_doc;
 pub mod floating_block_doc;
 pub mod magnifier_screenshot_doc;
+pub mod mermaid_doc;
 pub mod property_grid_doc;
 pub mod ribbon_doc;
 pub mod state;
@@ -46,9 +49,10 @@ const WHEN_COMPARE_PREVIEW: &[&str] = &["不重排双层对比卷帘与无副作
 const WHEN_TIME_BAR: &[&str] = &["指针锚点滚轮缩放时间轴、热区色带与游标寻址", "Pointer-anchored zoom timeline, hotspots & scrubbing"];
 const WHEN_MAGNIFIER_SS: &[&str] = &["跟随指针像素放大镜与 8 控制柄截图区域裁剪", "GPU pixel loupe & 8-handle modal region screenshot cropper"];
 const WHEN_RIBBON: &[&str] = &["多页签功能区、QAT、折叠浮层与 KeyTips 导航", "Office/IDE Ribbon command bar with popup collapse & KeyTips"];
+const WHEN_MERMAID: &[&str] = &["AIGC 对话流程图、时序图、架构关系图与流式增量渲染", "Native 17-type Mermaid diagrams, Lobe UI themes, streaming & lightbox"];
 
-/// The 13 native Desktop Suite documentation routes (Tier-2 desktop showcase, never part of Tier-1 71).
-pub const DESKTOP_SUITES: [ComponentMeta; 13] = [
+/// The 14 extension component documentation routes (Tier-2 showcase, never part of Tier-1 71).
+pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
     ComponentMeta {
         slug: "desktop-window-chrome",
         en: "TitleBar & WindowFrame",
@@ -179,6 +183,16 @@ pub const DESKTOP_SUITES: [ComponentMeta; 13] = [
         when_to_use: WHEN_RIBBON,
         keywords: "desktop ribbon command bar qat collapse keytips popup tabs",
     },
+    ComponentMeta {
+        slug: "desktop-mermaid",
+        en: "Mermaid Diagrams",
+        zh: "原生图表",
+        category: "desktop",
+        version_tag: None,
+        summary: "Lobe UI-parity native Rust Mermaid component (17 diagram types, 16 themes, full-featured collapsible chrome, source toggle, streaming fences, SVG export & zoom/pan lightbox).",
+        when_to_use: WHEN_MERMAID,
+        keywords: "desktop mermaid flowchart sequence diagram lobe ui streaming svg lightbox",
+    },
 ];
 
 pub fn is_desktop_slug(slug: &str) -> bool {
@@ -211,6 +225,7 @@ pub fn render_desktop_doc(slug: &str, s: &GalleryState, cx: &UiCtx) -> El {
             magnifier_screenshot_doc::doc_magnifier_screenshot(meta, s, cx)
         }
         "desktop-ribbon" => ribbon_doc::doc_ribbon(meta, s, cx),
+        "desktop-mermaid" => mermaid_doc::doc_mermaid(meta, s, cx),
         _ => dock_workspace_doc::doc_dock_workspace(meta, s, cx),
     }
 }
@@ -229,6 +244,7 @@ fn suite_icon(slug: &str) -> &'static rune::Icon {
         "desktop-time-bar" => &icons::CLOCK_CIRCLE,
         "desktop-magnifier-screenshot" => &icons::SCISSOR,
         "desktop-ribbon" => &icons::EDIT,
+        "desktop-mermaid" => &icons::BRANCHES,
         _ => &icons::APPSTORE,
     }
 }
@@ -291,15 +307,19 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
         };
         let mini_grid = VirtualDataGrid::new("wb-mini-grid", mini_cols, mini_rows, |r| r.id.clone())
             .selection_mode(SelectionMode::Multiple)
-            .selected_indices(wb_sel.iter().copied())
+            .selected_row_ids(wb_sel.iter().map(|i| {
+                let mut id = String::with_capacity(10);
+                GridServiceRow::write_id(*i, &mut id);
+                id
+            }))
             .sort_state(wb_sort.clone())
             .height(grid_h)
             .show_footer(!compact)
             .on_selection_change::<GalleryState>(|st, sel, _| {
-                st.desktop.wb_grid_selected = sel.to_vec();
+                st.desktop.wb_grid_selected = sel.selected_indices.clone();
             })
             .on_sort::<GalleryState>(|st, sort, _| {
-                st.desktop.wb_grid_sort = sort.cloned();
+                st.desktop.wb_grid_sort = sort.first().cloned();
             })
             .build(scx);
 
@@ -330,7 +350,7 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
                     let th = scx.theme();
                     col().padding(10.0).gap(4.0)
                         .child(text("Desktop Explorer").font(th.font_strong()).color(th.color_text))
-                        .child(text("13 Native Suites\n100% Pure Rust\nZero unsafe").font(th.font_sm()).color(th.color_text_secondary))
+                        .child(text("13 Extension Suites\n100% Pure Rust\nZero unsafe").font(th.font_sm()).color(th.color_text_secondary))
                 }),
             )
             .tab_content("main-rs", Slot::render(render_wb_grid))
@@ -468,17 +488,17 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
                         .gap(10.0)
                         .center_y()
                         .child(
-                            text(if is_zh { "桌面原生组件套件 Desktop Suite" } else { "Native Desktop Widget Suite" })
+                            text(if is_zh { "扩展组件套件 Extension Suite" } else { "Extension Component Suite" })
                                 .font(TextStyle::new(if compact { 22.0 } else { 28.0 }, 600.0).lh(36.0))
                                 .color(theme.color_text),
                         )
-                        .child(Tag::new("Desktop").color(TagColor::Processing).build(cx)),
+                        .child(Tag::new("Extension").color(TagColor::Processing).build(cx)),
                 )
                 .child(
                     text(if is_zh {
-                        "独立于 Ant Design 标准 71 组件（Tier-1）的原生桌面生产力与反馈套件：涵盖窗体标题栏、右键菜单、命令面板、文件拾取、十万行数据网格、分栏工作区、悬浮反馈块、礼炮粒子、属性检查器、对比与预览滑块、时间轴条、放大镜与截图及功能区命令栏。"
+                        "独立于 Ant Design 标准 71 组件（Tier-1）的扩展组件套件：涵盖窗体标题栏、右键菜单、命令面板、文件拾取、十万行数据网格、分栏工作区、悬浮反馈块、礼炮粒子、属性检查器、对比与预览滑块、时间轴条、放大镜与截图、功能区命令栏及 Mermaid 图表。"
                     } else {
-                        "Tier-2 native desktop productivity & effect suite (WindowFrame, ContextMenu, CommandPalette, FilePicker, 100k VirtualDataGrid, SplitWorkspace, FloatingBlock, ConfettiCannon, PropertyGrid, Compare/PreviewSliders, TimeBar, Magnifier/ScreenshotOverlay, and Ribbon)."
+                        "Tier-2 extension component suite (WindowFrame, ContextMenu, CommandPalette, FilePicker, 100k VirtualDataGrid, SplitWorkspace, FloatingBlock, ConfettiCannon, PropertyGrid, Compare/PreviewSliders, TimeBar, Magnifier/ScreenshotOverlay, Ribbon, and Mermaid)."
                     })
                     .font(theme.font_base())
                     .color(theme.color_text_secondary)

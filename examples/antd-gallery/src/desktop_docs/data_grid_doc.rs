@@ -112,18 +112,48 @@ pub fn doc_data_grid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let fin = &ds.finance;
     let f_deps = (
         base,
-        fin.version,
+        fin.structure_version,
         fin.running,
         fin.interval_ms,
         fin.batch_size,
-        fin.tick_count,
-        fin.total_updates,
         f_rev,
     );
     let d_finance = f_cx.memo("card", f_deps, |mcx| {
         super::data_grid_finance::build_finance_live_demo(s, mcx, is_zh)
     });
     store.touch_scope(f_cx.scope());
+
+    let hr_cx = cx.with_scope("demo/ddg-hr-org");
+    let hr_rev = store.scope_revision(hr_cx.scope());
+    let hr = &ds.hr;
+    let hr_deps = (
+        base,
+        hr.version,
+        hr.dept_filter.as_str(),
+        (&hr.search.text, hr.search.anchor, hr.search.focus, hr.search.focused),
+        hr.last_contact.as_str(),
+        hr_rev,
+    );
+    let d_hr = hr_cx.memo("card", hr_deps, |mcx| {
+        super::data_grid_hr::build_hr_org_demo(s, mcx, is_zh)
+    });
+    store.touch_scope(hr_cx.scope());
+
+    let inv_cx = cx.with_scope("demo/ddg-inventory");
+    let inv_rev = store.scope_revision(inv_cx.scope());
+    let inv = &ds.inventory;
+    let inv_deps = (
+        base,
+        inv.version,
+        inv.status_tab.as_str(),
+        (&inv.search.text, inv.search.anchor, inv.search.focus, inv.search.focused),
+        inv.last_event.as_str(),
+        inv_rev,
+    );
+    let d_inv = inv_cx.memo("card", inv_deps, |mcx| {
+        super::data_grid_inventory::build_inventory_demo(s, mcx, is_zh)
+    });
+    store.touch_scope(inv_cx.scope());
 
     let e_cx = cx.with_scope("demo/ddg-range-edit");
     let e_rev = store.scope_revision(e_cx.scope());
@@ -197,6 +227,47 @@ VirtualDataGrid::new("ddg-main-grid", cols, rows, |r| r.id.clone())
     })
     .build(cx)"#,
             d_finance,
+        ),
+        CodeBoxSpec::new(
+            "ddg-hr-org",
+            if is_zh { "人力资源与组织架构（AG Grid HR 风格）：4 层 Tree Data / 头像与部门标签 / 行内 RichSelect" }
+            else { "HR Management & Org Chart (AG Grid Style): 4-Level Tree Data, Avatars & Inline RichSelect" },
+            if is_zh {
+                "24 名员工构成 CEO → VP → 经理 → IC 四级汇报树（tree_data_path），默认展开至第 2 层。左固定员工列含缩进导轨、圆形姓名首字母头像与双行职位信息，右固定联系操作列；支持部门外部筛选自动保留祖先链（IncludeAncestors），以及部门/用工类型/地点/入职日期/月薪/发薪方式/状态行内编辑。"
+            } else {
+                "24-employee 4-level reporting hierarchy (CEO → VP → Manager → IC) powered by tree_data_path with default_expanded_depth(2). Left-pinned Employee column renders indent guide bars, initials avatars & job titles; right-pinned Contact actions; IncludeAncestors department filter; and inline RichSelect/Date/Number editing."
+            },
+            r#"VirtualDataGrid::new("ddg-hr-org-grid", cols, GridRows::from(Rc::clone(&hr.rows)), |r| r.id.clone())
+    .rows_version(proj_version)
+    .tree_data_path(|r, _| r.org_hierarchy.clone())
+    .default_expanded_depth(2)
+    .tree_filter_mode(GridTreeFilterMode::IncludeAncestors)
+    .on_cell_change::<GalleryState>(|st, orig, col, val, _| {
+        st.desktop.hr.apply_cell_edit(orig, col, val);
+    })
+    .build(cx)"#,
+            d_hr,
+        ),
+        CodeBoxSpec::new(
+            "ddg-inventory",
+            if is_zh { "商品库存与规格管理（AG Grid Inventory 风格）：状态分栏 / 低库存预警 / 嵌套 SKU 子表" }
+            else { "Inventory Management (AG Grid Style): Status Tabs, Low-Stock Alerts & Nested Master-Detail" },
+            if is_zh {
+                "16 款跨品类商品配合状态计数标签（全部/现货/已暂停/缺货）与跨 SKU/规格快速搜索；库存列低库存/缺货条件着色，预估利润随售价与库存编辑实时重算，操作列支持一键补货、暂停/恢复与移除。点击任意商品行「+」展开嵌套 SKU 规格子表（Master-Detail）并支持批量 +10 补货。"
+            } else {
+                "16 multi-category products with live-count status tabs (All / In Stock / Paused / Out of Stock), cross-variant SKU search, conditional low-stock cell highlighting, live Est. Profit, and row-level Restock / Pause / Delete actions. Expand any product row to inspect its nested SKU variants sub-grid (Master-Detail)."
+            },
+            r#"VirtualDataGrid::new("ddg-inv-grid", cols, GridRows::from(Rc::clone(&inv.rows)), |r| r.sku.clone())
+    .is_row_master(|r, _| !r.variants.is_empty())
+    .get_detail_row_height(|r, _| 90.0 + (r.variants.len() as f32) * 30.0)
+    .detail_render(move |r, _, base_cx| render_detail_panel(r, is_zh, base_cx))
+    .cell_style(move |r, _, col| match col {
+        "stock" if r.stock == 0 => Some(GridCellStyle { bg: Some(err_bg), fg: Some(err_fg), bold: Some(true) }),
+        "stock" if r.stock <= r.reorder_level => Some(GridCellStyle { bg: Some(warn_bg), fg: Some(warn_fg), bold: Some(true) }),
+        _ => None,
+    })
+    .build(cx)"#,
+            d_inv,
         ),
         CodeBoxSpec::new(
             "ddg-range-edit",
@@ -421,7 +492,7 @@ fn main_grid_columns(
             .sorter(|a, b| a.index.cmp(&b.index)),
         GridColumn::text("service", if is_zh { "微服务" } else { "Service" }, |r: &GridServiceRow| r.service.to_owned())
             .width(170.0)
-            .min_width(120.0)
+            .min_width(140.0)
             .flex(1.0)
             .max_width(300.0)
             .sortable(true)
@@ -432,6 +503,8 @@ fn main_grid_columns(
                 GridFilterOption::new("dx12-swapchain", "dx12-swapchain"),
             ])
             .on_filter(|r, v| r.service == v)
+            .enable_row_group(true)
+            .enable_pivot(true)
             .enable_cell_change_flash(false)
             .show_overflow_tooltip(true),
         GridColumn::text("region", if is_zh { "区域" } else { "Region" }, |r: &GridServiceRow| r.region.to_owned())
@@ -443,6 +516,8 @@ fn main_grid_columns(
                 GridFilterOption::new("eu-central", "eu-central"),
             ])
             .on_filter(|r, v| r.region == v)
+            .enable_row_group(true)
+            .enable_pivot(true)
             .enable_cell_change_flash(false),
         GridColumn::text("latency", if is_zh { "延迟 (ms)" } else { "Latency" }, |r: &GridServiceRow| {
             format!("{} ms", r.latency_ms)
@@ -480,21 +555,29 @@ fn main_grid_columns(
             .enable_cell_change_flash(false),
         GridColumn::text("tier", if is_zh { "等级" } else { "Tier" }, |r: &GridServiceRow| r.tier.to_owned())
             .width(112.0)
+            .enable_row_group(true)
+            .enable_pivot(true)
             .enable_cell_change_flash(false),
         GridColumn::text("owner", if is_zh { "负责人" } else { "Owner" }, move |r: &GridServiceRow| {
             edited_cell(&edits, r, "owner").unwrap_or_else(|| format!("team-{}", r.index % 5))
         })
         .width(130.0)
         .sortable(true)
+        .enable_row_group(true)
+        .enable_pivot(true)
         .enable_cell_change_flash(false),
         GridColumn::text("version", if is_zh { "版本" } else { "Version" }, |r: &GridServiceRow| {
             format!("v2.{}.{}", r.index % 12, r.index % 7)
         })
         .width(112.0)
+        .enable_row_group(true)
+        .enable_pivot(true)
         .enable_cell_change_flash(false),
         GridColumn::new("status", if is_zh { "健康度" } else { "Health" })
             .width(108.0)
             .fixed(GridPin::Right)
+            .enable_row_group(true)
+            .enable_pivot(true)
             .enable_cell_change_flash(false)
             .cell_text(|r: &GridServiceRow, _| r.status.to_owned())
             .render(|r: &GridServiceRow, _, cell_cx| {
@@ -528,7 +611,7 @@ fn build_virtual_100k_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
     let pinned_bottom = vec![
         GridPinnedRow::new()
             .cell("id", total_label)
-            .cell("service", if is_zh { "按可选筛选实时汇总" } else { "Live aggregate over active filter" })
+            .cell("service", if is_zh { "筛选实时汇总" } else { "Live filtered summary" })
             .cell("qps", "Σ 4.8M"),
     ];
     let grid_main = wire_gallery_export(
@@ -537,7 +620,11 @@ fn build_virtual_100k_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
         is_zh,
     )
         .selection_mode(SelectionMode::Multiple)
-        .selected_indices(ds.grid_selected.iter().copied())
+        .selected_row_ids(ds.grid_selected.iter().map(|i| {
+            let mut id = String::with_capacity(10);
+            GridServiceRow::write_id(*i, &mut id);
+            id
+        }))
         .column_widths(ds.grid_widths.clone())
         .draggable_columns(true)
         .pinned_columns(ds.grid_pins.clone())
@@ -576,7 +663,7 @@ fn build_virtual_100k_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
             GridToolbarItem::chart(),
         ])
         .on_selection_change::<GalleryState>(|st, sel, _| {
-            st.desktop.grid_selected = sel.to_vec();
+            st.desktop.grid_selected = sel.selected_indices.clone();
         })
         .on_column_resize::<GalleryState>(|st, col_id, w, _| {
             st.desktop.grid_widths.insert(col_id.to_owned(), w);
@@ -726,6 +813,8 @@ fn build_edit_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool, edits_version: u64
             mk_text("service", |r| r.service.to_owned()),
         )
         .width(156.0)
+        .min_width(140.0)
+        .flex(1.0)
         .editor(GridCellEditorKind::Text)
         .validator(move |txt| (txt.trim().len() < 3).then(|| if is_zh { "至少 3 字符" } else { "Min 3 chars" }.to_owned()))
         .show_overflow_tooltip(true),
@@ -734,7 +823,7 @@ fn build_edit_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool, edits_version: u64
             if is_zh { "等级 (RichSelect)" } else { "Tier (Rich)" },
             mk_text("tier", |r| r.tier.to_owned()),
         )
-        .width(124.0)
+        .width(152.0)
         .rich_select([
             GridEditorOption::new("Standard", "Standard"),
             GridEditorOption::new("Priority", "Priority"),
@@ -764,6 +853,8 @@ fn build_edit_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool, edits_version: u64
             mk_text("note", |r| format!("Node {} OK", r.index + 1)),
         )
         .width(136.0)
+        .min_width(130.0)
+        .flex(0.8)
         .large_text_editor(4, Some(240)),
         GridColumn::text("trend", if is_zh { "趋势线" } else { "Trend Line" }, |r: &GridServiceRow| {
             format!("{},{},{},{},{}", 10 + (r.index % 7), 22 + (r.index % 5), 15, 34, 28 + (r.index % 9))
@@ -836,7 +927,9 @@ fn build_group_demo(cx: &UiCtx, is_zh: bool) -> El {
             .width(110.0)
             .enable_row_group(true),
         GridColumn::text("service", if is_zh { "服务" } else { "Service" }, |r: &GridServiceRow| r.service.to_owned())
-            .width(150.0),
+            .width(150.0)
+            .min_width(140.0)
+            .flex(1.0),
         GridColumn::text("latency", if is_zh { "延迟" } else { "Latency" }, |r: &GridServiceRow| format!("{} ms", r.latency_ms))
             .width(110.0)
             .numeric(true)
@@ -845,6 +938,8 @@ fn build_group_demo(cx: &UiCtx, is_zh: bool) -> El {
             .agg_func(GridAggFunc::Avg),
         GridColumn::text("qps", "QPS", |r: &GridServiceRow| r.qps.to_string())
             .width(120.0)
+            .min_width(120.0)
+            .flex(0.5)
             .numeric(true)
             .align(GridAlign::Right)
             .sortable(true)
@@ -882,25 +977,27 @@ fn build_group_demo(cx: &UiCtx, is_zh: bool) -> El {
 fn build_pagination_demo(cx: &UiCtx, is_zh: bool) -> El {
     let page_rows = GridRows::lazy(200, GridServiceRow::synth).with_key_fn(GridServiceRow::write_id);
     let page_cols = vec![
-        GridColumn::text("id", "ID", |r: &GridServiceRow| r.id.clone()).width(104.0).sortable(true),
+        GridColumn::text("id", "ID", |r: &GridServiceRow| r.id.clone()).width(98.0).sortable(true),
         GridColumn::text("service", if is_zh { "服务" } else { "Service" }, |r: &GridServiceRow| r.service.to_owned())
-            .width(170.0)
+            .width(150.0)
+            .min_width(132.0)
+            .flex(1.0)
             .sortable(true),
         GridColumn::text("region", if is_zh { "区域" } else { "Region" }, |r: &GridServiceRow| r.region.to_owned())
-            .width(110.0)
+            .width(90.0)
             .sortable(true),
         GridColumn::text("latency", if is_zh { "延迟 (ms)" } else { "Latency (ms)" }, |r: &GridServiceRow| format!("{} ms", r.latency_ms))
-            .width(120.0)
+            .width(116.0)
             .numeric(true)
             .align(GridAlign::Right)
             .sortable(true),
         GridColumn::text("qps", "QPS", |r: &GridServiceRow| r.qps.to_string())
-            .width(110.0)
+            .width(90.0)
             .numeric(true)
             .align(GridAlign::Right)
             .sortable(true),
         GridColumn::text("status", if is_zh { "状态" } else { "Status" }, |r: &GridServiceRow| r.status.to_owned())
-            .width(120.0),
+            .width(100.0),
     ];
     let grid = wire_gallery_export(
         VirtualDataGrid::new("ddg-page-grid", page_cols, page_rows, |r| r.id.clone()),
@@ -924,9 +1021,9 @@ fn build_pagination_demo(cx: &UiCtx, is_zh: bool) -> El {
 fn build_tree_demo(cx: &UiCtx, is_zh: bool) -> El {
     let tree_rows: Vec<GridServiceRow> = (0..10).map(GridServiceRow::synth).collect();
     let tree_cols = vec![
-        GridColumn::text("id", "ID", |r: &GridServiceRow| r.id.clone()).width(104.0),
-        GridColumn::text("service", if is_zh { "树形节点" } else { "Tree Node" }, |r: &GridServiceRow| r.service.to_owned()).width(180.0),
-        GridColumn::text("region", if is_zh { "区域" } else { "Region" }, |r: &GridServiceRow| r.region.to_owned()).width(120.0),
+        GridColumn::text("id", "ID", |r: &GridServiceRow| r.id.clone()).width(184.0).min_width(164.0),
+        GridColumn::text("service", if is_zh { "树形节点" } else { "Tree Node" }, |r: &GridServiceRow| r.service.to_owned()).width(180.0).min_width(160.0).flex(1.0),
+        GridColumn::text("region", if is_zh { "区域" } else { "Region" }, |r: &GridServiceRow| r.region.to_owned()).width(120.0).min_width(110.0).flex(0.5),
         GridColumn::new("status", if is_zh { "状态" } else { "Status" })
             .width(110.0)
             .cell_text(|r: &GridServiceRow, _| r.status.to_owned())
@@ -992,7 +1089,7 @@ fn build_nested_cells_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
     let tier_overrides = s.desktop.grid_tier_overrides.clone();
     let cell_cols = vec![
         GridColumn::text("id", "ID", |r: &GridServiceRow| r.id.clone()).width(118.0),
-        GridColumn::text("service", if is_zh { "组件服务" } else { "Service" }, |r: &GridServiceRow| r.service.to_owned()).width(156.0),
+        GridColumn::text("service", if is_zh { "组件服务" } else { "Service" }, |r: &GridServiceRow| r.service.to_owned()).width(156.0).min_width(150.0).flex(1.0),
         GridColumn::new("tier", if is_zh { "调度等级 (嵌套 Select)" } else { "Tier (Nested Select)" })
             .width(172.0)
             .cell_text({
@@ -1025,6 +1122,8 @@ fn build_nested_cells_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
             }),
         GridColumn::new("status", if is_zh { "状态" } else { "Status" })
             .width(116.0)
+            .min_width(116.0)
+            .flex(0.4)
             .cell_text(|r: &GridServiceRow, _| r.status.to_owned())
             .render(|r: &GridServiceRow, _, cell_cx| {
                 Tag::new(r.status).color(status_tag_color(r.status)).build(cell_cx)

@@ -99,6 +99,9 @@ pub(super) fn mutate_doc<T: Clone + Default + 'static>(
 /// Renders the dedicated official Ant Design v6 documentation page for `slug` (any of the 71 components,
 /// or Tier-2 Desktop Suite routes).
 pub fn render_component_doc(slug: &str, s: &GalleryState, cx: &UiCtx) -> El {
+    if crate::signal_docs::is_signal_slug(slug) {
+        return crate::signal_docs::render_signal_doc(slug, s, cx);
+    }
     if crate::desktop_docs::is_desktop_slug(slug) {
         return crate::desktop_docs::render_desktop_doc(slug, s, cx);
     }

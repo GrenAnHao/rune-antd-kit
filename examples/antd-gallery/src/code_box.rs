@@ -95,7 +95,6 @@ fn render_code_box_bound(
         .pt(if narrow { 20.0 } else { 42.0 })
         .pb(if narrow { 24.0 } else { 50.0 })
         .gap(12.0)
-        .clip_x()
         .child(spec.demo);
 
     // 2. Horizontal Split Line + Bold Title + Chinese Paradigm Description (selectable)
@@ -224,13 +223,7 @@ fn render_code_box_bound(
     }
 
     if let Some(aid) = anchor_id {
-        card = Anchor::bind_target_tx(
-            cx,
-            aid,
-            format!("cb-{}", spec.id),
-            card,
-            |st: &mut GalleryState, k, _| st.active_anchor = k.to_owned(),
-        );
+        card = Anchor::bind_target_live(cx, aid, format!("cb-{}", spec.id), card);
     }
 
     if let Some(ver) = spec.ribbon {
@@ -340,86 +333,102 @@ pub fn render_doc_page(
     let use_two_col = two_col && demos.len() > 1 && scr.width >= 1120.0;
     let compact_tbl = scr.width < 900.0;
 
-    // Title Header + Concise Summary (selectable)
-    let mut title_row = row()
-        .key("gal-doc-top")
-        .w_full()
-        .flex_wrap()
-        .gap(12.0)
-        .center_y()
-        .child(
-            text(format!("{} {}", meta.en, meta.zh))
-                .font(TextStyle::new(if scr.is_mobile() { 24.0 } else { 30.0 }, 600.0).lh(if scr.is_mobile() { 32.0 } else { 38.0 }))
-                .color(theme.color_text)
-                .selectable(true)
-                .selection_color(sel_tint),
-        );
-    if let Some(ver) = meta.version_tag {
-        let ver_lbl = if ver.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
-            format!("v{ver}")
-        } else {
-            ver.to_owned()
-        };
-        title_row = title_row.child(Tag::new(ver_lbl).color(TagColor::Success).build(cx));
-    }
-
-    let header_sec = col()
-        .w_full()
-        .gap(14.0)
-        .child(title_row)
-        .child(
-            text(meta.summary)
-                .font(theme.font_base())
-                .color(theme.color_text)
-                .selectable(true)
-                .selection_color(sel_tint)
-                .wrap(),
-        );
-
-    // "何时使用" Section
-    let bullets = col().w_full().gap(10.0).children(meta.when_to_use.iter().map(|line| {
-        row()
+    let doc_memo_key = (
+        meta.slug,
+        theme.dark,
+        theme.density,
+        theme.primary.base.r.to_bits(),
+        theme.primary.base.g.to_bits(),
+        theme.primary.base.b.to_bits(),
+        cx.locale().lang_tag().to_owned(),
+        scr.is_mobile(),
+    );
+    let header_sec = cx.memo(format!("hdr-{}", meta.slug), doc_memo_key.clone(), |mcx| {
+        let th = mcx.theme();
+        let tint = th.primary.base.alpha(0.22);
+        let mob = th.screens().is_mobile();
+        let mut title_row = row()
+            .key("gal-doc-top")
             .w_full()
-            .gap(10.0)
-            .items_start()
+            .flex_wrap()
+            .gap(12.0)
+            .center_y()
             .child(
-                el().pt(8.0).child(
-                    el().w(5.0)
-                        .h(5.0)
-                        .radius(2.5)
-                        .border(1.0, theme.color_text_tertiary),
-                ),
-            )
-            .child(
-                text(*line)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .font(theme.font_base())
-                    .color(theme.color_text)
+                text(format!("{} {}", meta.en, meta.zh))
+                    .font(TextStyle::new(if mob { 24.0 } else { 30.0 }, 600.0).lh(if mob { 32.0 } else { 38.0 }))
+                    .color(th.color_text)
                     .selectable(true)
-                    .selection_color(sel_tint)
+                    .selection_color(tint),
+            );
+        if let Some(ver) = meta.version_tag {
+            let ver_lbl = if ver.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
+                format!("v{ver}")
+            } else {
+                ver.to_owned()
+            };
+            title_row = title_row.child(Tag::new(ver_lbl).color(TagColor::Success).build(mcx));
+        }
+        col()
+            .w_full()
+            .gap(14.0)
+            .child(title_row)
+            .child(
+                text(meta.summary)
+                    .font(th.font_base())
+                    .color(th.color_text)
+                    .selectable(true)
+                    .selection_color(tint)
                     .wrap(),
             )
-    }));
+    });
 
-    let when_sec = Anchor::bind_target_tx(
-        cx,
-        &anchor_id,
-        "sec-when-to-use",
+    // "何时使用" Section
+    let when_body = cx.memo(format!("when-{}", meta.slug), doc_memo_key, |mcx| {
+        let th = mcx.theme();
+        let loc = mcx.locale_ext::<GalleryShellLocale>();
+        let tint = th.primary.base.alpha(0.22);
+        let bullets = col().w_full().gap(10.0).children(meta.when_to_use.iter().map(|line| {
+            row()
+                .w_full()
+                .gap(10.0)
+                .items_start()
+                .child(
+                    el().pt(8.0).child(
+                        el().w(5.0)
+                            .h(5.0)
+                            .radius(2.5)
+                            .border(1.0, th.color_text_tertiary),
+                    ),
+                )
+                .child(
+                    text(*line)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .font(th.font_base())
+                        .color(th.color_text)
+                        .selectable(true)
+                        .selection_color(tint)
+                        .wrap(),
+                )
+        }));
         col()
-            .key("sec-when-to-use")
             .w_full()
             .pt(8.0)
             .gap(14.0)
             .child(
-                text(shell_loc.when_to_use)
+                text(loc.when_to_use)
                     .font(TextStyle::new(24.0, 500.0).lh(32.0))
-                    .color(theme.color_text)
+                    .color(th.color_text)
                     .selectable(true)
-                    .selection_color(sel_tint),
+                    .selection_color(tint),
             )
-            .child(bullets),
-        |st: &mut GalleryState, k, _| st.active_anchor = k.to_owned(),
+            .child(bullets)
+    });
+    let when_sec = Anchor::bind_target_live(
+        cx,
+        &anchor_id,
+        "sec-when-to-use",
+        when_body.key("sec-when-to-use"),
     );
 
     // "代码演示" Header + Expand-All Button + 2-Col / 1-Col CodeBox Grid
@@ -495,7 +504,7 @@ pub fn render_doc_page(
             .children(demos.into_iter().map(|spec| render_code_box_bound(spec, s, cx, Some(&anchor_id))))
     };
 
-    let demos_sec = Anchor::bind_target_tx(
+    let demos_sec = Anchor::bind_target_live(
         cx,
         &anchor_id,
         "sec-demos",
@@ -519,7 +528,6 @@ pub fn render_doc_page(
                     .child(expand_all_btn),
             )
             .child(demos_grid),
-        |st: &mut GalleryState, k, _| st.active_anchor = k.to_owned(),
     );
 
     let render_code_badge = move |val: &str, weight: f32, fg: Color, th: &AntTheme| -> El {
@@ -634,7 +642,7 @@ pub fn render_doc_page(
         },
     );
 
-    let api_sec = Anchor::bind_target_tx(
+    let api_sec = Anchor::bind_target_live(
         cx,
         &anchor_id,
         "sec-api",
@@ -659,7 +667,6 @@ pub fn render_doc_page(
                     .wrap(),
             )
             .child(api_table),
-        |st: &mut GalleryState, k, _| st.active_anchor = k.to_owned(),
     );
 
     // "主题变量 (Design Token)" Table (fully selectable & copyable)
@@ -726,7 +733,7 @@ pub fn render_doc_page(
         },
     );
 
-    let token_sec = Anchor::bind_target_tx(
+    let token_sec = Anchor::bind_target_live(
         cx,
         &anchor_id,
         "sec-tokens",
@@ -744,7 +751,6 @@ pub fn render_doc_page(
                     .selection_color(sel_tint),
             )
             .child(token_table),
-        |st: &mut GalleryState, k, _| st.active_anchor = k.to_owned(),
     );
 
     let main_col = col()
@@ -771,6 +777,7 @@ pub fn render_doc_page(
                 Anchor::new(anchor_id, s.active_anchor.clone(), toc_links)
                     .affix(false)
                     .show_ink_in_fixed(true)
+                    .live_scroll_spy(true)
                     .target_offset(16.0)
                     .on_click(|st: &mut GalleryState, k, _| st.active_anchor = k.to_owned())
                     .build(cx),

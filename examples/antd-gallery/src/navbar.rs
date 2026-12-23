@@ -6,6 +6,7 @@ use rune::{Cursor, El, col, el, row, text};
 
 use crate::catalog::{ALL_COMPONENTS, SPEC_PAGES};
 use crate::desktop_docs::DESKTOP_SUITES;
+use crate::signal_docs::SIGNAL_SUITES;
 use crate::state::{GalleryShellLocale, GalleryState, TopNavMode};
 
 /// Official multi-color Ant Design brand mark SVG (`KDpgvguMpGfqaHPjicRK.svg`).
@@ -134,6 +135,8 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         st.open_doc(comp.slug);
                     } else if let Some(desk) = DESKTOP_SUITES.iter().find(|c| c.matches_query(&q)) {
                         st.open_desktop(desk.slug);
+                    } else if let Some(sig) = SIGNAL_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(sig.slug);
                     } else if let Some(&(slug, _, _)) = SPEC_PAGES
                         .iter()
                         .find(|&&(sl, zh, desc)| sl.contains(&q) || zh.contains(&q) || desc.to_ascii_lowercase().contains(&q))
@@ -166,6 +169,11 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
             .filter(|c| c.matches_query(&q_low))
             .take(6)
             .collect();
+        let matched_signal: Vec<_> = SIGNAL_SUITES
+            .iter()
+            .filter(|c| c.matches_query(&q_low))
+            .take(3)
+            .collect();
 
         PopupDismiss::new(
             "nav-search-scrim",
@@ -176,7 +184,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         .push(cx);
 
         let mut list = col().w(300.0).padding(6.0).gap(2.0);
-        if matched_specs.is_empty() && matched_comps.is_empty() && matched_desktop.is_empty() {
+        if matched_specs.is_empty() && matched_comps.is_empty() && matched_desktop.is_empty() && matched_signal.is_empty() {
             list = list.child(
                 el().padding(12.0).child(
                     text(format!("未找到与 \"{query}\" 匹配的文档或组件"))
@@ -251,7 +259,30 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                             st.search = rune::TextEdit::default();
                         })
                         .child(text(desk.display_title()).font(theme.font_base()).color(theme.color_text))
-                        .child(Tag::new("desktop").size_hint(cx)),
+                        .child(Tag::new("ext").size_hint(cx)),
+                );
+            }
+            for sig in matched_signal {
+                let target_slug = sig.slug;
+                list = list.child(
+                    row()
+                        .key(format!("nav-srch-sig-{}", sig.slug))
+                        .role("menuitem")
+                        .label(sig.display_title())
+                        .w_full()
+                        .px(10.0)
+                        .py(6.0)
+                        .radius(theme.border_radius_sm)
+                        .hover_fill(theme.primary.bg)
+                        .cursor(Cursor::Pointer)
+                        .justify_between()
+                        .center_y()
+                        .on_press(move |st: &mut GalleryState| {
+                            st.open_doc(target_slug);
+                            st.search = rune::TextEdit::default();
+                        })
+                        .child(text(sig.display_title()).font(theme.font_base()).color(theme.color_text))
+                        .child(Tag::new("signal").size_hint(cx)),
                 );
             }
         }
@@ -261,6 +292,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
             .radius(theme.border_radius_lg)
             .fill(theme.color_bg_elevated)
             .border(1.0, theme.color_border_secondary)
+            .hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
             .anchored_fit(search_trigger_key, rune::Side::Bottom, rune::Align::Start, 6.0)
             .child(list);
         popup = theme.apply_shadow(popup, &theme.box_shadow_secondary);
@@ -419,39 +451,10 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         .on_press(|st: &mut GalleryState| st.toggle_locale())
         .build(cx);
 
-    let (fps_dot, fps_fg, fps_bg, fps_bd) = match s.fps.color_tier() {
-        0 => (
-            theme.color_text_tertiary,
-            theme.color_text_secondary,
-            theme.color_fill_quaternary,
-            theme.color_border_secondary,
-        ),
-        1 => (
-            theme.info.base,
-            theme.color_text_secondary,
-            theme.color_fill_quaternary,
-            theme.color_border_secondary,
-        ),
-        2 => (
-            theme.success.base,
-            theme.success.base,
-            theme.success.bg,
-            theme.success.border,
-        ),
-        3 => (
-            theme.warning.base,
-            theme.warning.base,
-            theme.warning.bg,
-            theme.warning.border,
-        ),
-        _ => (
-            theme.error.base,
-            theme.error.base,
-            theme.error.bg,
-            theme.error.border,
-        ),
-    };
-    let fps_live = if scr.xl && !compact_xl {
+    s.fps.sync_theme(theme);
+    let (fps_dot, fps_fg, fps_bg, fps_bd) = s.fps.palette(theme);
+    let fps_full = scr.xl && !compact_xl;
+    let fps_live = if fps_full {
         &s.fps.live_text
     } else {
         &s.fps.live_text_short
@@ -475,17 +478,23 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         .center_y()
         .radius(12.0)
         .fill(fps_bg)
+        .live_fill(&s.fps.live_bg)
         .border(1.0, fps_bd)
+        .live_border(&s.fps.live_bd)
         .cursor(Cursor::Pointer)
         .focusable(true)
         .keyboard_focus_only()
         .on_press(|st: &mut GalleryState| st.fps.toggle_continuous())
-        .child(el().w(6.0).h(6.0).radius(3.0).fill(fps_dot))
+        .child(el().w(6.0).h(6.0).radius(3.0).fill(fps_dot).live_fill(&s.fps.live_dot))
         .child(
             text(fps_text)
+                .w(if fps_full { 104.0 } else { 52.0 })
+                .align(rune::Align::Center)
                 .font(fps_font)
                 .color(fps_fg)
-                .live_text_reflow(fps_live),
+                .live_text_color(&s.fps.live_fg)
+                .truncate()
+                .live_text(fps_live),
         );
 
     let dark_icon = if s.dark { &icons::MOON } else { &icons::SUN };
@@ -635,6 +644,8 @@ pub fn render_drawer_controls(s: &GalleryState, cx: &UiCtx) -> El {
                         st.open_doc(comp.slug);
                     } else if let Some(desk) = DESKTOP_SUITES.iter().find(|c| c.matches_query(&q)) {
                         st.open_desktop(desk.slug);
+                    } else if let Some(sig) = SIGNAL_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(sig.slug);
                     } else if let Some(&(slug, _, _)) = SPEC_PAGES
                         .iter()
                         .find(|&&(sl, zh, desc)| sl.contains(&q) || zh.contains(&q) || desc.to_ascii_lowercase().contains(&q))

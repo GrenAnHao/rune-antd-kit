@@ -8,6 +8,7 @@ use antd_gallery::{
     build_app,
     catalog::ALL_COMPONENTS,
     desktop_docs::DESKTOP_SUITES,
+    signal_docs::SIGNAL_SUITES,
     state::{GalleryState, TopNavMode},
 };
 use antd_rune::testing::{
@@ -27,7 +28,8 @@ fn rect_of(rt: &rune::Runtime<GalleryState>, key: &str) -> [f32; 4] {
 #[test]
 fn tier1_catalog_stays_at_71_and_desktop_demos_collect_cleanly() {
     assert_eq!(ALL_COMPONENTS.len(), 71, "Tier-1 catalog count must remain strictly 71");
-    assert_eq!(DESKTOP_SUITES.len(), 13, "Expected 13 desktop suite documentation routes");
+    assert_eq!(DESKTOP_SUITES.len(), 13, "Expected 13 extension component documentation routes");
+    assert_eq!(SIGNAL_SUITES.len(), 3, "Expected 3 signal & plot documentation routes");
     assert!(
         DESKTOP_SUITES.iter().all(|s| s.slug != "desktop-growl"),
         "desktop-growl must remain merged into notification rather than a duplicate route"
@@ -36,7 +38,11 @@ fn tier1_catalog_stays_at_71_and_desktop_demos_collect_cleanly() {
     let all_demos = antd_gallery::collect_all_demos();
     for suite in DESKTOP_SUITES {
         let count = all_demos.iter().filter(|(slug, _, _)| slug == suite.slug).count();
-        assert!(count >= 2, "expected >=2 demos collected for desktop suite `{}`", suite.slug);
+        assert!(count >= 2, "expected >=2 demos collected for extension suite `{}`", suite.slug);
+    }
+    for suite in SIGNAL_SUITES {
+        let count = all_demos.iter().filter(|(slug, _, _)| slug == suite.slug).count();
+        assert!(count >= 2, "expected >=2 demos collected for signal suite `{}`", suite.slug);
     }
     for ntf_desk_id in ["ntf-desktop-modes", "ntf-desktop-overlay", "ntf-canvas-window"] {
         assert!(
@@ -53,8 +59,24 @@ fn desktop_navigation_all_8_suites_locale_switch_and_responsive_bounds() {
     rt.frame(0.0);
     assert_eq!(rt.state.top_mode, TopNavMode::Components);
     assert!(rt.find("nav-link-desktop").is_none(), "top navbar must stay unified as `设计 | 组件`");
-    assert!(rt.find("ov-cat-desktop").is_some(), "component overview must include the 8th Desktop Native category");
+    assert!(rt.find("ov-cat-desktop").is_some(), "component overview must include the Extensions category");
+    assert!(rt.find("ov-cat-signal").is_some(), "component overview must include the Signal & Plot category");
+    assert!(
+        rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref() == Some("扩展组件")),
+        "sidebar and overview must display renamed group title `扩展组件`"
+    );
+    assert!(
+        rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref() == Some("信号与绘图")),
+        "sidebar and overview must display split group title `信号与绘图`"
+    );
     for suite in DESKTOP_SUITES {
+        assert!(
+            rt.find(&format!("ov-card-{}", suite.slug)).is_some(),
+            "overview must render preview card for `{}`",
+            suite.slug
+        );
+    }
+    for suite in SIGNAL_SUITES {
         assert!(
             rt.find(&format!("ov-card-{}", suite.slug)).is_some(),
             "overview must render preview card for `{}`",
@@ -87,6 +109,20 @@ fn desktop_navigation_all_8_suites_locale_switch_and_responsive_bounds() {
         assert!(rt.find(&format!("doc-page-{}", suite.slug)).is_some());
         assert_no_duplicate_keys(&rt);
         assert_no_sticky_mouse_focus(&rt);
+    }
+
+    // Visit every Signal & Plot suite via unified `gal-menu` and verify clean 0-FPS render.
+    for suite in SIGNAL_SUITES {
+        click_key(&mut rt, &format!("gal-menu/item-{}", suite.slug));
+        for _ in 0..3 {
+            rt.frame(0.016);
+        }
+        assert_eq!(rt.state.top_mode, TopNavMode::Components);
+        assert_eq!(rt.state.active_doc, suite.slug);
+        assert!(rt.find(&format!("doc-page-{}", suite.slug)).is_some());
+        assert_no_duplicate_keys(&rt);
+        assert_no_sticky_mouse_focus(&rt);
+        assert!(rt.next_wake().is_none(), "signal suite `{}` must idle at 0 FPS by default", suite.slug);
     }
 
     // Explicitly verify locale toggle on ConfettiCannon page -> en-US updates copy cleanly.
@@ -292,50 +328,103 @@ fn floating_block_and_confetti_cannon_work_inside_gallery() {
 
 #[test]
 fn data_grid_page_scroll_avoids_per_frame_rebuilds_and_settles_to_zero_fps_idle() {
-    let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(false, 1.0));
-    rt.state.open_desktop("desktop-data-grid");
-    for _ in 0..5 {
-        rt.frame(1.0 / 60.0);
-    }
-    assert!(rt.find("ddg-count-seg/thumb").is_some(), "Segmented thumb must mount after initial layout");
-    assert!(rt.next_wake().is_none(), "desktop-data-grid must rest at 0 FPS idle before scroll");
+    const ALL_DEMO_SCOPES: [&str; 9] = [
+        "doc/desktop-data-grid/demo/ddg-virtual-100k",
+        "doc/desktop-data-grid/demo/ddg-finance-live",
+        "doc/desktop-data-grid/demo/ddg-hr-org",
+        "doc/desktop-data-grid/demo/ddg-inventory",
+        "doc/desktop-data-grid/demo/ddg-range-edit",
+        "doc/desktop-data-grid/demo/ddg-group-summary",
+        "doc/desktop-data-grid/demo/ddg-pagination",
+        "doc/desktop-data-grid/demo/ddg-tree-detail",
+        "doc/desktop-data-grid/demo/ddg-interactive-cells",
+    ];
 
-    let vp = rect_of(&rt, "gal-scroll");
-    // Place wheel pointer near the left padding of `gal-scroll` so wheel events scroll the outer doc page
-    // rather than being captured by the inner `ddg-main-grid-viewport`.
-    let (wx, wy) = (vp[0] + 12.0, vp[1] + 40.0);
+    for scale in [1.0_f32, 1.5_f32] {
+        let mut rt = build_app().headless_runtime((1440.0, 900.0), Env::new(false, scale));
+        rt.check_live_only(false);
+        rt.state.open_desktop("desktop-data-grid");
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("ddg-count-seg/thumb").is_some(), "Segmented thumb must mount after initial layout");
+        assert!(rt.next_wake().is_none(), "desktop-data-grid must rest at 0 FPS idle before scroll (scale={scale})");
+        assert!(
+            rt.has_non_identity_spatial_nodes(),
+            "desktop-data-grid must keep non-identity SpatialNodes active before scroll (scale={scale})"
+        );
 
-    // 1. Small multi-frame outer page scroll staying within the top section must cause ZERO view rebuilds
-    //    (verifying `Segmented` track/items report `tx.live_only()` on window-space scroll shifts).
-    let rebuilds_before_small = rt.stats.rebuilds;
-    for _ in 0..6 {
-        rt.wheel(wx, wy, -18.0);
-        rt.frame(1.0 / 60.0);
-    }
-    assert_eq!(
-        rt.stats.rebuilds,
-        rebuilds_before_small,
-        "outer page scroll within a section must cause 0 view rebuilds"
-    );
+        let vp = rect_of(&rt, "gal-scroll");
+        // Place wheel pointer near the left padding of `gal-scroll` so wheel events scroll the outer doc page
+        // rather than being captured by the inner `ddg-main-grid-viewport`.
+        let (wx, wy) = (vp[0] + 12.0, vp[1] + 40.0);
+        let revs_before: Vec<u64> = ALL_DEMO_SCOPES
+            .iter()
+            .map(|sc| rt.state.store.scope_revision(sc))
+            .collect();
 
-    // 2. Full top-to-bottom outer page scroll across all sections only rebuilds on Anchor section crossings
-    //    (never per scroll frame) and returns cleanly to 0 FPS idle.
-    let rebuilds_before_full = rt.stats.rebuilds;
-    for _ in 0..24 {
-        rt.wheel(wx, wy, -60.0);
-        rt.frame(1.0 / 60.0);
+        // 1. Small multi-frame outer page scroll staying within the top section must cause ZERO view rebuilds.
+        let rebuilds_before_small = rt.stats.rebuilds;
+        for _ in 0..6 {
+            rt.wheel(wx, wy, -18.0);
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(
+            rt.stats.rebuilds,
+            rebuilds_before_small,
+            "outer page scroll within a section must cause 0 view rebuilds (scale={scale})"
+        );
+        assert!(
+            rt.has_non_identity_spatial_nodes(),
+            "outer page scroll within a section must keep SpatialNodes active (scale={scale})"
+        );
+
+        // 2. Full top-to-bottom outer page scroll across all sections causes ZERO view rebuilds,
+        //    never busts any memoized grid scope revision, keeps SpatialNodes alive, and advances
+        //    live Anchor scroll-spy past `when-to-use`.
+        let rebuilds_before_full = rt.stats.rebuilds;
+        for _ in 0..24 {
+            rt.wheel(wx, wy, -60.0);
+            rt.frame(1.0 / 60.0);
+        }
+        let full_scroll_rebuilds = rt.stats.rebuilds - rebuilds_before_full;
+        assert_eq!(
+            full_scroll_rebuilds, 0,
+            "24 outer scroll frames must cause 0 view rebuilds with live Anchor scroll-spy, got {full_scroll_rebuilds} (scale={scale})"
+        );
+        let anchor_cx = antd_rune::UiCtx::new(
+            rt.state.theme(),
+            rt.state.locale.clone(),
+            rt.state.store.clone(),
+            std::rc::Rc::clone(&rt.state.host),
+        )
+        .with_scope("doc/desktop-data-grid");
+        let active_after =
+            antd_rune::navigation::Anchor::active_key(&anchor_cx, "doc-anchor-desktop-data-grid");
+        assert!(
+            active_after
+                .as_deref()
+                .is_some_and(|k| k != "when-to-use" && !k.is_empty()),
+            "live Anchor scroll-spy must advance past when-to-use after scrolling down, got {active_after:?} (scale={scale})"
+        );
+        for (sc, prev_rev) in ALL_DEMO_SCOPES.iter().zip(revs_before.iter()) {
+            assert_eq!(
+                rt.state.store.scope_revision(sc),
+                *prev_rev,
+                "outer page scroll must not bust memoized scope_revision for `{sc}` (scale={scale})"
+            );
+        }
+        assert!(
+            rt.has_non_identity_spatial_nodes(),
+            "outer page scroll across Anchor sections must keep SpatialNodes active (scale={scale})"
+        );
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_no_duplicate_keys(&rt);
+        assert_no_sticky_mouse_focus(&rt);
+        assert!(rt.next_wake().is_none(), "desktop-data-grid must return to 0 FPS idle after scrolling (scale={scale})");
     }
-    let full_scroll_rebuilds = rt.stats.rebuilds - rebuilds_before_full;
-    assert!(
-        full_scroll_rebuilds <= 8,
-        "24 outer scroll frames must only rebuild on Anchor section transitions (<= 8), got {full_scroll_rebuilds}"
-    );
-    for _ in 0..30 {
-        rt.frame(1.0 / 60.0);
-    }
-    assert_no_duplicate_keys(&rt);
-    assert_no_sticky_mouse_focus(&rt);
-    assert!(rt.next_wake().is_none(), "desktop-data-grid must return to 0 FPS idle after scrolling");
 }
 
 #[test]
@@ -532,21 +621,36 @@ fn data_grid_full_page_finance_ticks_preserve_memoized_sibling_grids_and_stay_fa
     }
     assert!(rt.find("ddg-main-grid-frame").is_some());
     assert!(rt.find("ddg-finance-grid-frame").is_some());
+    assert!(rt.find("ddg-hr-org-grid-frame").is_some());
+    assert!(rt.find("ddg-inv-grid-frame").is_some());
     assert!(rt.find("ddg-group-grid-frame").is_some());
     assert!(rt.next_wake().is_none(), "full desktop-data-grid must rest at 0 FPS idle");
     let main_rev_before = rt
         .state
         .store
         .scope_revision("doc/desktop-data-grid/demo/ddg-virtual-100k");
+    let hr_rev_before = rt
+        .state
+        .store
+        .scope_revision("doc/desktop-data-grid/demo/ddg-hr-org");
+    let inv_rev_before = rt
+        .state
+        .store
+        .scope_revision("doc/desktop-data-grid/demo/ddg-inventory");
     let group_rev_before = rt
         .state
         .store
         .scope_revision("doc/desktop-data-grid/demo/ddg-group-summary");
 
-    // Start 60ms / 35-row live ticks and advance across 12+ ticks (well past DEFAULT_GRACE_EPOCHS = 4).
+    // Start 60ms / 35-row live ticks with continuous FPS meter enabled and advance across 12+ ticks.
+    click_key(&mut rt, "gal-fps-pill");
     click_key(&mut rt, "ddg-fin-rate-seg/60");
     click_key(&mut rt, "ddg-fin-batch-seg/35");
     click_key(&mut rt, "ddg-fin-toggle-btn");
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let rebuilds_after_start = rt.stats.rebuilds;
     for _ in 0..60 {
         rt.frame(1.0 / 60.0);
     }
@@ -554,6 +658,11 @@ fn data_grid_full_page_finance_ticks_preserve_memoized_sibling_grids_and_stay_fa
         rt.state.desktop.finance.tick_count >= 12,
         "expected >=12 live ticks in 1.0s at 60ms, got {}",
         rt.state.desktop.finance.tick_count
+    );
+    assert_eq!(
+        rt.stats.rebuilds - rebuilds_after_start,
+        0,
+        "max-stress 60ms/35-row finance ticks + continuous FPS meter must cause 0 root view() rebuilds"
     );
     assert_eq!(
         rt.state
@@ -565,12 +674,27 @@ fn data_grid_full_page_finance_ticks_preserve_memoized_sibling_grids_and_stay_fa
     assert_eq!(
         rt.state
             .store
+            .scope_revision("doc/desktop-data-grid/demo/ddg-hr-org"),
+        hr_rev_before,
+        "memoized ddg-hr-org must not self-invalidate during finance ticks"
+    );
+    assert_eq!(
+        rt.state
+            .store
+            .scope_revision("doc/desktop-data-grid/demo/ddg-inventory"),
+        inv_rev_before,
+        "memoized ddg-inventory must not self-invalidate during finance ticks"
+    );
+    assert_eq!(
+        rt.state
+            .store
             .scope_revision("doc/desktop-data-grid/demo/ddg-group-summary"),
         group_rev_before,
         "memoized ddg-group-summary must not self-invalidate during finance ticks"
     );
 
-    // Pause and let flash animations settle back to 0 FPS idle.
+    // Disable continuous FPS meter, pause, and let flash animations settle back to 0 FPS idle.
+    click_key(&mut rt, "gal-fps-pill");
     click_key(&mut rt, "ddg-fin-toggle-btn");
     for _ in 0..75 {
         rt.frame(1.0 / 60.0);
@@ -602,7 +726,7 @@ fn data_grid_full_page_finance_ticks_preserve_memoized_sibling_grids_and_stay_fa
     let gal_rect = rect_of(&rt, "gal-scroll");
     let wx = gal_rect[0] + 12.0;
     let wy = gal_rect[1] + 40.0;
-    for _ in 0..40 {
+    for _ in 0..80 {
         let btn_rect = rect_of(&rt, "ddg-group-grid-rg-add-tier");
         if btn_rect[1] >= gal_rect[1] + 20.0
             && btn_rect[1] + btn_rect[3] <= gal_rect[1] + gal_rect[3] - 20.0
@@ -634,4 +758,332 @@ fn data_grid_full_page_finance_ticks_preserve_memoized_sibling_grids_and_stay_fa
     );
     assert_no_duplicate_keys(&rt);
     assert_no_sticky_mouse_focus(&rt);
+}
+
+
+#[test]
+fn desktop_data_grid_outer_scroll_hits_spatial_pure_scroll_at_1x_and_1_5x() {
+    for scale in [1.0_f32, 1.5_f32] {
+        let mut rt = build_app().headless_runtime((1440.0, 900.0), Env::new(false, scale));
+        rt.check_live_only(false);
+        rt.state.open_desktop("desktop-data-grid");
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.pointer_move(292.0, 240.0);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+
+        let commits0 = rt.core().commit.commits;
+        let mut hits = 0usize;
+        for _ in 0..24 {
+            let bg0 = rt.core().tree.build_gen;
+            rt.wheel(292.0, 240.0, -30.0);
+            rt.frame(1.0 / 60.0);
+            if rt.core().tree.build_gen == bg0 {
+                hits += 1;
+            }
+        }
+        assert_eq!(
+            rt.core().commit.commits,
+            commits0,
+            "outer scroll at scale={scale} must produce 0 commits"
+        );
+        assert!(
+            !rt.core().paint.spatial.live_rects.is_empty(),
+            "gal-scroll/v-scrollbar-thumb must promote to SpatialKind::LiveRect at scale={scale}"
+        );
+        assert!(
+            hits >= 10,
+            "expected >=10/24 spatial pure-scroll hits at scale={scale}, got {hits}"
+        );
+    }
+}
+
+#[test]
+fn desktop_data_grid_finance_max_stress_zero_rebuilds_quiet_skips_and_idle() {
+    // Part A: isolated demo with visible rows and active flash pills hits quiet-loop skips.
+    {
+        let mut rt = build_app().headless_runtime((1440.0, 900.0), Env::new(false, 1.5));
+        rt.check_live_only(false);
+        rt.state.isolate_demo = Some("ddg-finance-live".into());
+        rt.state.open_desktop("desktop-data-grid");
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        click_key(&mut rt, "ddg-fin-rate-seg/60");
+        click_key(&mut rt, "ddg-fin-batch-seg/35");
+        click_key(&mut rt, "ddg-fin-toggle-btn");
+        for _ in 0..55 {
+            rt.frame(1.0 / 60.0);
+        }
+        let rebuilds0 = rt.stats.rebuilds;
+        let commits0 = rt.core().commit.commits;
+        let mut quiet_skips = 0usize;
+        for _ in 0..12 {
+            let bg0 = rt.core().tree.build_gen;
+            rt.frame(1.0 / 60.0);
+            if rt.core().tree.build_gen == bg0 {
+                quiet_skips += 1;
+            }
+        }
+        assert_eq!(rt.stats.rebuilds, rebuilds0, "isolated live ticks must cause 0 view rebuilds");
+        assert_eq!(rt.core().commit.commits, commits0, "isolated live ticks must cause 0 commits");
+        assert!(
+            quiet_skips >= 4,
+            "expected >=4/12 quiet-loop skips with active flash pills, got {quiet_skips}"
+        );
+        click_key(&mut rt, "ddg-fin-toggle-btn");
+        for _ in 0..90 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.next_wake().is_none(), "paused isolated finance demo must return to 0-FPS idle");
+    }
+
+    // Part B: full page + navbar FPS meter ON + zero toggle layout shift + 0-FPS idle on pause.
+    {
+        let mut rt = build_app().headless_runtime((1440.0, 900.0), Env::new(false, 1.5));
+        rt.check_live_only(false);
+        rt.state.open_desktop("desktop-data-grid");
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        let gal = rect_of(&rt, "gal-scroll");
+        for _ in 0..30 {
+            let b = rect_of(&rt, "ddg-fin-toggle-btn");
+            if b[1] >= gal[1] + 20.0 && b[1] + b[3] <= gal[1] + gal[3] - 20.0 {
+                break;
+            }
+            rt.wheel(gal[0] + 12.0, gal[1] + 40.0, -120.0);
+            rt.frame(1.0 / 60.0);
+        }
+        click_key(&mut rt, "gal-fps-pill");
+        click_key(&mut rt, "ddg-fin-rate-seg/60");
+        click_key(&mut rt, "ddg-fin-batch-seg/35");
+        let btn_w_before = rect_of(&rt, "ddg-fin-toggle-btn")[2];
+        let tag_w_before = rect_of(&rt, "ddg-fin-status-tag")[2];
+        click_key(&mut rt, "ddg-fin-toggle-btn");
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        let btn_w_after = rect_of(&rt, "ddg-fin-toggle-btn")[2];
+        let tag_w_after = rect_of(&rt, "ddg-fin-status-tag")[2];
+        assert!(
+            (btn_w_after - btn_w_before).abs() < 0.5,
+            "toggle button width shifted: {btn_w_before} -> {btn_w_after}"
+        );
+        assert!(
+            (tag_w_after - tag_w_before).abs() < 0.5,
+            "status tag width shifted: {tag_w_before} -> {tag_w_after}"
+        );
+        let rebuilds0 = rt.stats.rebuilds;
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(
+            rt.stats.rebuilds, rebuilds0,
+            "full-page max-stress ticks with FPS meter ON must cause 0 view rebuilds"
+        );
+        click_key(&mut rt, "ddg-fin-toggle-btn");
+        click_key(&mut rt, "gal-fps-pill");
+        for _ in 0..90 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.next_wake().is_none(), "paused full page with FPS meter off must return to 0-FPS idle");
+    }
+}
+
+#[test]
+fn data_grid_hr_org_tree_filter_edit_contact_and_idle() {
+    let mut rt = build_app().headless_runtime((1440.0, 960.0), Env::new(false, 1.0));
+    rt.state.isolate_demo = Some("ddg-hr-org".into());
+    rt.state.open_desktop("desktop-data-grid");
+    for _ in 0..6 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("ddg-hr-org-grid-frame").is_some());
+    assert!(rt.next_wake().is_none(), "HR org demo must rest at 0 FPS idle");
+    assert!(rt.find("ddg-hr-org-grid-row-EMP-001").is_some(), "CEO row must be visible");
+    assert!(rt.find("ddg-hr-org-grid-row-EMP-006").is_some(), "Level-2 manager EMP-006 must be visible");
+    assert!(rt.find("ddg-hr-org-grid-row-EMP-014").is_none(), "Level-3 IC EMP-014 must start collapsed");
+
+    // Expand Level-2 manager EMP-006 and verify Level-3 IC appears, then collapse back.
+    click_key(&mut rt, "ddg-hr-org-grid-tree-tog-EMP-006");
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("ddg-hr-org-grid-row-EMP-014").is_some(), "EMP-014 must appear after expanding EMP-006");
+    click_key(&mut rt, "ddg-hr-org-grid-tree-tog-EMP-006");
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("ddg-hr-org-grid-row-EMP-014").is_none(), "EMP-014 must collapse after toggling EMP-006 again");
+
+    // Department filter preserves reporting ancestor chain (CEO EMP-001) and filters out Legal VP EMP-005.
+    click_key(&mut rt, "ddg-hr-dept-seg/Engineering");
+    for _ in 0..5 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("ddg-hr-org-grid-row-EMP-001").is_some(), "CEO ancestor must stay visible with IncludeAncestors");
+    assert!(rt.find("ddg-hr-org-grid-row-EMP-002").is_some(), "Engineering VP must remain visible");
+    assert!(rt.find("ddg-hr-org-grid-row-EMP-005").is_none(), "Legal VP must be filtered out under Engineering");
+    click_key(&mut rt, "ddg-hr-dept-seg/all");
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("ddg-hr-org-grid-row-EMP-005").is_some(), "Legal VP must return when filter resets to All");
+
+    // Contact action updates last_contact feedback cleanly.
+    click_key(&mut rt, "ddg-hr-mail-EMP-001");
+    for _ in 0..220 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        rt.state.desktop.hr.last_contact.contains("Eleanor Vance"),
+        "mail action must record Eleanor Vance contact, got {:?}",
+        rt.state.desktop.hr.last_contact
+    );
+
+    // Inline state edit + reset button restore defaults cleanly.
+    assert!(rt.state.desktop.hr.apply_cell_edit(0, "salary", "32000"));
+    assert!((rt.state.desktop.hr.rows[0].monthly_salary - 32_000.0).abs() < 1e-3);
+    click_key(&mut rt, "ddg-hr-reset-btn");
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!((rt.state.desktop.hr.rows[0].monthly_salary - 28_500.0).abs() < 1e-3);
+    assert!(rt.state.desktop.hr.last_contact.is_empty());
+
+    // Locale and theme switches must stay key-clean and return to 0 FPS idle.
+    rt.state.locale = antd_rune::locale::AntLocale::en_us();
+    rt.state.dark = true;
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_no_duplicate_keys(&rt);
+    assert_no_sticky_mouse_focus(&rt);
+    rt.state.locale = antd_rune::locale::AntLocale::zh_cn();
+    rt.state.dark = false;
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_no_duplicate_keys(&rt);
+    assert_no_sticky_mouse_focus(&rt);
+    assert!(rt.next_wake().is_none(), "HR org demo must return to 0 FPS idle");
+}
+
+#[test]
+fn data_grid_inventory_tabs_actions_master_detail_and_idle() {
+    let mut rt = build_app().headless_runtime((1440.0, 960.0), Env::new(false, 1.0));
+    rt.state.isolate_demo = Some("ddg-inventory".into());
+    rt.state.open_desktop("desktop-data-grid");
+    for _ in 0..6 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("ddg-inv-grid-frame").is_some());
+    assert!(rt.next_wake().is_none(), "Inventory demo must rest at 0 FPS idle");
+    assert_eq!(rt.state.desktop.inventory.rows.len(), 16);
+
+    let first_sku = rt.state.desktop.inventory.rows[0].sku.clone();
+    let first_variants = rt.state.desktop.inventory.rows[0].variants.len();
+    let first_stock0 = rt.state.desktop.inventory.rows[0].stock;
+    let oos_sku = rt
+        .state
+        .desktop
+        .inventory
+        .rows
+        .iter()
+        .find(|r| r.status == antd_gallery::desktop_docs::data_grid_inventory::InventoryStatus::OutOfStock)
+        .expect("inventory demo must seed OutOfStock rows")
+        .sku
+        .clone();
+    let last_sku = rt.state.desktop.inventory.rows.last().unwrap().sku.clone();
+
+    // Status tab filtering isolates Out of Stock products.
+    click_key(&mut rt, "ddg-inv-status-seg/out_of_stock");
+    for _ in 0..5 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find(&format!("ddg-inv-grid-row-{oos_sku}")).is_some());
+    assert!(rt.find(&format!("ddg-inv-grid-row-{first_sku}")).is_none());
+    click_key(&mut rt, "ddg-inv-status-seg/all");
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find(&format!("ddg-inv-grid-row-{first_sku}")).is_some());
+
+    // Expand Master-Detail on first product row and verify nested variant VirtualDataGrid mounts.
+    click_key(&mut rt, &format!("ddg-inv-grid-det-tog-{first_sku}"));
+    for _ in 0..5 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find(&format!("ddg-inv-det-panel-{first_sku}")).is_some());
+    assert!(rt.find(&format!("ddg-inv-det-grid-{first_sku}-frame")).is_some());
+    let ver_before = rt.state.desktop.inventory.version;
+    click_key(&mut rt, &format!("ddg-inv-det-boost-{first_sku}"));
+    for _ in 0..5 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.desktop.inventory.version > ver_before);
+    assert_eq!(
+        rt.state.desktop.inventory.rows[0].stock,
+        first_stock0 + (first_variants as u32) * 10
+    );
+
+    // One-click Restock flips Out of Stock product to In Stock and clears incoming.
+    click_key(&mut rt, &format!("ddg-inv-restock-{oos_sku}"));
+    for _ in 0..5 {
+        rt.frame(1.0 / 60.0);
+    }
+    let oos_after = rt.state.desktop.inventory.rows.iter().find(|r| r.sku == oos_sku).unwrap();
+    assert_eq!(oos_after.status, antd_gallery::desktop_docs::data_grid_inventory::InventoryStatus::InStock);
+    assert_eq!(oos_after.incoming, 0);
+    assert!(oos_after.stock > 0);
+
+    // Pause / Resume toggle on first product.
+    click_key(&mut rt, &format!("ddg-inv-toggle-{first_sku}"));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        rt.state.desktop.inventory.rows[0].status,
+        antd_gallery::desktop_docs::data_grid_inventory::InventoryStatus::Paused
+    );
+    click_key(&mut rt, &format!("ddg-inv-toggle-{first_sku}"));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        rt.state.desktop.inventory.rows[0].status,
+        antd_gallery::desktop_docs::data_grid_inventory::InventoryStatus::InStock
+    );
+
+    // Delete removes row (scroll down if needed via state or direct click if visible), then Reset restores 16 rows.
+    assert!(rt.state.desktop.inventory.delete_by_sku(&last_sku, true).is_some());
+    assert_eq!(rt.state.desktop.inventory.rows.len(), 15);
+    for _ in 0..220 {
+        rt.frame(1.0 / 60.0);
+    }
+    click_key(&mut rt, "ddg-inv-reset-btn");
+    for _ in 0..5 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.desktop.inventory.rows.len(), 16);
+
+    // Locale and theme switches must stay key-clean and return to 0 FPS idle.
+    rt.state.locale = antd_rune::locale::AntLocale::en_us();
+    rt.state.dark = true;
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_no_duplicate_keys(&rt);
+    assert_no_sticky_mouse_focus(&rt);
+    rt.state.locale = antd_rune::locale::AntLocale::zh_cn();
+    rt.state.dark = false;
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_no_duplicate_keys(&rt);
+    assert_no_sticky_mouse_focus(&rt);
+    assert!(rt.next_wake().is_none(), "Inventory demo must return to 0 FPS idle");
 }
