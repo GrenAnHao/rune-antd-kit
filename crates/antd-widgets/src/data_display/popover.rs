@@ -8,10 +8,10 @@ use std::rc::Rc;
 use rune::{Align, Cursor, El, Tx, col, el, text};
 
 use crate::context::UiCtx;
-use crate::data_display::tooltip::side_align_to_placement;
 use crate::primitives::{
-    MotionPrimitives, OpenChangeFn, PartModifiers, PopupSurface, PopupTriggerController,
-    PopupTriggerMode, PopupTriggerState, Slot, resolve_popup_arrow_cross_offset,
+    MotionPrimitives, OpenChangeFn, PartModifiers, PopupFrame, PopupSurface,
+    PopupTriggerController, PopupTriggerMode, PopupTriggerState, Slot,
+    resolve_popup_arrow_cross_offset,
 };
 use crate::theme::AntTheme;
 use crate::types::Placement;
@@ -31,16 +31,6 @@ pub enum PopoverPart {
 struct PopoverGeomState {
     trigger_rect: Option<[f32; 4]>,
     card_rect: Option<[f32; 4]>,
-}
-
-#[inline]
-fn geom_changed(prev: Option<[f32; 4]>, next: [f32; 4]) -> bool {
-    prev.is_none_or(|p| {
-        (p[0] - next[0]).abs() > 0.5
-            || (p[1] - next[1]).abs() > 0.5
-            || (p[2] - next[2]).abs() > 0.5
-            || (p[3] - next[3]).abs() > 0.5
-    })
 }
 
 /// Trigger interaction mode for [`Popover`] (`Click`, `Hover`, `Focus`, `ContextMenu`).
@@ -330,7 +320,7 @@ impl Popover {
                 && st_tr.set_trigger_width(&sc_tr, &tk_tr, rect[2]);
             if rect[2].is_finite() && rect[3].is_finite() && rect[2] > 0.0 && rect[3] > 0.0 {
                 st_tr.update(&sc_tr, &gk_tr, PopoverGeomState::default, |g| {
-                    if geom_changed(g.trigger_rect, rect) {
+                    if PopupFrame::rect_changed(g.trigger_rect, rect) {
                         g.trigger_rect = Some(rect);
                         changed = true;
                     }
@@ -373,7 +363,7 @@ impl Popover {
                 .then(|| rune::memo::anchor_placement(&anchor_probe_key))
                 .flatten()
                 .unwrap_or((side, align));
-            let eff_placement = side_align_to_placement(resolved_side, resolved_align);
+            let eff_placement = Placement::from_side_align(resolved_side, resolved_align);
 
             let arrow_align = if self.arrow_point_at_center {
                 Align::Center
@@ -411,7 +401,7 @@ impl Popover {
                     let mut changed = false;
                     if rect[2].is_finite() && rect[3].is_finite() && rect[2] > 0.0 && rect[3] > 0.0 {
                         st_cd.update(&sc_cd, &gk_cd, PopoverGeomState::default, |g| {
-                            if geom_changed(g.card_rect, rect) {
+                            if PopupFrame::rect_changed(g.card_rect, rect) {
                                 g.card_rect = Some(rect);
                                 changed = true;
                             }
@@ -479,14 +469,12 @@ impl Popover {
             card = self.parts.apply_part(PopoverPart::Card, card, theme);
 
             if has_hover {
-                let bridge_key = format!("{}/bridge", self.key);
-                let pad = 10.0_f32;
-                let shell = match resolved_side {
-                    rune::Side::Bottom => el().key(bridge_key).pt(pad).child(card),
-                    rune::Side::Top => el().key(bridge_key).pb(pad).child(card),
-                    rune::Side::Right => el().key(bridge_key).pl(pad).child(card),
-                    rune::Side::Left => el().key(bridge_key).pr(pad).child(card),
-                };
+                let shell = PopupFrame::hover_bridge_shell(
+                    format!("{}/bridge", self.key),
+                    resolved_side,
+                    10.0,
+                    card,
+                );
                 let anchored_shell = if self.auto_adjust_overflow {
                     shell.anchored_fit(trigger_key, side, align, 0.0)
                 } else {

@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, Key, KeyEvent, KeyHandler, Tx, row, text};
+use rune::{Cursor, El, Key, KeyEvent, KeyHandler, Tx, row, text};
 
 use super::pagination_parts::{
     PaginationUiState, compute_next_page_for_size, update_pagination_ui,
@@ -10,7 +10,7 @@ use super::pagination_parts::{
 use super::{PageChangeHandler, PageSizeChangeHandler};
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
-use crate::primitives::{FieldChrome, PopupFrame};
+use crate::primitives::{FieldChrome, MenuRow, MenuRowPalette, PopupFrame};
 use crate::types::{ComponentSize, Placement, Variant};
 
 #[allow(clippy::too_many_arguments)]
@@ -242,39 +242,21 @@ pub(super) fn build_size_changer(
         for (i, &opt) in options.iter().enumerate() {
             let sel = opt == page_size;
             let kb_active = active_idx == Some(i);
-            let row_bg = if sel && kb_active {
-                theme.primary.bg_hover
-            } else if sel {
-                theme.primary.bg
-            } else if kb_active {
-                theme.color_fill_tertiary
-            } else {
-                Color::TRANSPARENT
-            };
             let em = emit_size.clone();
             let opt_lbl = format_option(opt);
-            let mut opt_row = row()
-                .key(format!("{trigger_key}/opt-{i}"))
+            let pal = MenuRowPalette::option(theme, sel, false);
+            let mut row_b = MenuRow::new(format!("{trigger_key}/opt-{i}"), pal)
                 .role("option")
                 .label(opt_lbl.clone())
                 .a11y_selected(sel)
-                .w_full()
-                .h(theme.control_height)
+                .height(theme.control_height)
                 .px(12.0)
                 .gap(8.0)
-                .center_y()
-                .justify_between()
+                .justify_between(true)
                 .radius(theme.border_radius_sm)
-                .fill(row_bg)
-                .hover_fill(if sel {
-                    theme.primary.bg_hover
-                } else {
-                    theme.color_fill_tertiary
-                })
-                .cursor(Cursor::Pointer)
+                .active(kb_active)
                 .focusable(true)
-                .keyboard_focus_only()
-                .on_press(rune::TxHandler::from_erased(move |s, tx| em(s, opt, tx)))
+                .focus_ring_width(0.0)
                 .child(
                     text(opt_lbl)
                         .font(if sel {
@@ -282,20 +264,19 @@ pub(super) fn build_size_changer(
                         } else {
                             theme.font_base()
                         })
-                        .color(if sel {
-                            theme.primary.base
-                        } else {
-                            theme.color_text
-                        }),
+                        .color(pal.fg),
                 );
             if sel {
-                opt_row = opt_row.child(
+                row_b = row_b.child(
                     AntIcon::new(&crate::icons::CHECK)
                         .size(12.0)
                         .color(theme.primary.base)
                         .build(cx),
                 );
             }
+            let opt_row = row_b
+                .build(theme)
+                .on_press(rune::TxHandler::from_erased(move |s, tx| em(s, opt, tx)));
             opt_rows.push(opt_row);
         }
 

@@ -6,10 +6,9 @@ use std::rc::Rc;
 
 use rune::{Color, Easing, El, LoopSpec, col, el, row, text};
 
-use super::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc};
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
-use crate::primitives::PartModifiers;
+use crate::primitives::{CircularArc, CircularArcCap, PartModifiers};
 use crate::theme::AntTheme;
 use crate::types::ComponentSize;
 
@@ -51,11 +50,11 @@ pub enum ProgressLineCap {
 }
 
 impl ProgressLineCap {
-    fn to_arc_cap(self) -> ArcCap {
+    fn to_arc_cap(self) -> CircularArcCap {
         match self {
-            Self::Round => ArcCap::Round,
-            Self::Butt => ArcCap::Butt,
-            Self::Square => ArcCap::Square,
+            Self::Round => CircularArcCap::Round,
+            Self::Butt => CircularArcCap::Butt,
+            Self::Square => CircularArcCap::Square,
         }
     }
 }
@@ -440,20 +439,18 @@ impl Progress {
         };
         let sweep_rad: f32 = TAU - gap.to_radians();
 
-        let arc_canvas = build_circular_arc(CircularArcSpec {
-            size: sz,
-            stroke_width: sw,
-            start_rad,
-            sweep_rad,
-            frac,
-            success_frac: succ_frac,
-            cap: self.linecap.to_arc_cap(),
-            steps: self.steps,
-            trail_color: trail_c,
-            active_color: active_c,
-            success_color: success_c,
-            gradient_stops: self.stroke_gradient,
-        });
+        let arc_canvas = CircularArc::new(sz, frac)
+            .stroke_width(sw)
+            .start_rad(start_rad)
+            .sweep_rad(sweep_rad)
+            .success_frac(succ_frac)
+            .cap(self.linecap.to_arc_cap())
+            .steps(self.steps)
+            .trail_color(trail_c)
+            .active_color(active_c)
+            .success_color(success_c)
+            .gradient_stops_opt(self.stroke_gradient)
+            .build(theme);
 
         let center_info = if let Some(lbl) = custom_label {
             text(lbl)

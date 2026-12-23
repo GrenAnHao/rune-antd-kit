@@ -20,7 +20,7 @@ use crate::data_display::table_filter::{
 use crate::data_display::tooltip::Tooltip;
 use crate::data_entry::Checkbox;
 use crate::icons;
-use crate::primitives::{PartModifiers, PopupFrame};
+use crate::primitives::{MenuRow, MenuRowPalette, PartModifiers, PopupDismiss, PopupFrame};
 use crate::store::WidgetStore;
 use crate::types::Placement;
 
@@ -327,6 +327,22 @@ fn render_leaf_header_cell<T: 'static>(
                     cell = cell.child(down_btn);
 
                     if menu_open {
+                        let st_c = env.store.clone();
+                        let sc_c = env.scope.clone();
+                        let tk_c = env.key.clone();
+                        let close_h = TxHandler::from_erased(move |_, _| {
+                            update_table_state(&st_c, &sc_c, &tk_c, |st| {
+                                st.sel_menu_open = false;
+                            });
+                        });
+                        PopupDismiss::new(
+                            format!("{}/sel-menu-scrim", env.key),
+                            close_h.clone(),
+                        )
+                        .protect_popup(format!("{}/sel-menu-popup", env.key))
+                        .protect_trigger(trig_key.clone())
+                        .push(cx);
+
                         let mut items_col = col().w_full().gap(2.0);
                         for item in &cfg.selections {
                             let item_c = item.clone();
@@ -335,48 +351,50 @@ fn render_leaf_header_cell<T: 'static>(
                             let tk_i = env.key.clone();
                             let all_k = env.all_enabled_keys.clone();
                             let on_chg = cfg.on_change.clone();
-                            let row_item = el()
-                                .key(format!("{}/sel-opt-{}", env.key, item.key))
-                                .w_full()
-                                .px(10.0)
-                                .py(6.0)
-                                .radius(theme.border_radius_sm)
-                                .cursor(Cursor::Pointer)
-                                .hover_fill(theme.color_fill_tertiary)
-                                .child(
-                                    text(item.text.clone())
-                                        .font(theme.font_sm())
-                                        .color(theme.color_text),
-                                )
-                                .on_press(TxHandler::from_erased(move |s, tx| {
-                                    let next = update_table_state(&st_i, &sc_i, &tk_i, |st| {
-                                        st.sel_menu_open = false;
-                                        st.seeded_selection = true;
-                                        let res =
-                                            apply_selection_item(&item_c, &st.selected_keys, &all_k);
-                                        st.selected_keys = res.clone();
-                                        res
-                                    });
-                                    if let Some(f) = &on_chg {
-                                        f(s, &next, tx);
-                                    }
-                                }));
+                            let pal = MenuRowPalette::dropdown(theme, false, false, false);
+                            let row_item = MenuRow::new(
+                                format!("{}/sel-opt-{}", env.key, item.key),
+                                pal,
+                            )
+                            .role("menuitem")
+                            .px(10.0)
+                            .py(6.0)
+                            .radius(theme.border_radius_sm)
+                            .focusable(true)
+                            .focus_ring_width(0.0)
+                            .child(
+                                text(item.text.clone())
+                                    .font(theme.font_sm())
+                                    .color(pal.fg),
+                            )
+                            .build(theme)
+                            .on_press(TxHandler::from_erased(move |s, tx| {
+                                let next = update_table_state(&st_i, &sc_i, &tk_i, |st| {
+                                    st.sel_menu_open = false;
+                                    st.seeded_selection = true;
+                                    let res =
+                                        apply_selection_item(&item_c, &st.selected_keys, &all_k);
+                                    st.selected_keys = res.clone();
+                                    res
+                                });
+                                if let Some(f) = &on_chg {
+                                    f(s, &next, tx);
+                                }
+                            }));
                             items_col = items_col.child(row_item);
                         }
-                        let st_c = env.store.clone();
-                        let sc_c = env.scope.clone();
-                        let tk_c = env.key.clone();
-                        let popup = PopupFrame::new(format!("{}/sel-menu-popup", env.key), trig_key)
-                            .placement(Placement::BottomLeft)
-                            .min_width(140.0)
-                            .padding(4.0)
-                            .on_close(TxHandler::from_erased(move |_, _| {
-                                update_table_state(&st_c, &sc_c, &tk_c, |st| {
-                                    st.sel_menu_open = false;
-                                });
-                            }))
-                            .child(items_col)
-                            .build(cx);
+                        let popup = PopupFrame::new(
+                            format!("{}/sel-menu-popup", env.key),
+                            trig_key.clone(),
+                        )
+                        .role("menu")
+                        .placement(Placement::BottomLeft)
+                        .min_width(140.0)
+                        .padding(4.0)
+                        .focus_return(trig_key)
+                        .on_close(close_h)
+                        .child(items_col)
+                        .build(cx);
                         cx.push_popup(popup);
                     }
                 }

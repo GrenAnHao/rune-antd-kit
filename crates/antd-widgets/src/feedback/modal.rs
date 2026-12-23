@@ -13,7 +13,7 @@ use crate::feedback::skeleton::Skeleton;
 use crate::feedback::watermark::inherited_watermark;
 use crate::general::{Button, ButtonType};
 use crate::icons::AntIcon;
-use crate::primitives::{IconSource, MotionPrimitives, PartModifiers, Slot};
+use crate::primitives::{CloseIconButton, IconSource, MotionPrimitives, PartModifiers, Slot};
 use crate::theme::{AntTheme, AntThemeExt};
 
 /// Semantic sub-parts of [`Modal`] customizable via [`PartModifiers<ModalPart>`].
@@ -308,29 +308,11 @@ impl Modal {
         let modal_tr = MotionPrimitives::modal_transition(theme);
 
         let close_btn = self.closable.then(|| {
-            let mut close_x = el()
+            let close_x = CloseIconButton::new()
                 .key(format!("{}/close", self.key))
-                .role("button")
                 .label(close_label)
-                .w(24.0)
-                .h(24.0)
-                .center()
-                .radius(theme.border_radius_sm)
-                .hover_group_pointer()
-                .hover_fill(theme.color_bg_text_hover)
-                .cursor(Cursor::Pointer)
-                .focusable(true)
-                .keyboard_focus_only()
-                .child(
-                    AntIcon::new(&crate::icons::CLOSE)
-                        .size(14.0)
-                        .color(theme.color_text_tertiary)
-                        .group_color(theme.color_text)
-                        .build(cx),
-                );
-            if let Some(ch) = close_h.clone() {
-                close_x = close_x.on_press(ch);
-            }
+                .on_press_opt(close_h.clone())
+                .build(cx);
             self.parts.apply_part(ModalPart::CloseButton, close_x, theme)
         });
 
@@ -633,27 +615,11 @@ pub fn modal_with_typed_dismiss<S: 'static>(
     let sel_tint = theme.primary.base.alpha(0.22);
     let modal_tr = MotionPrimitives::modal_transition(theme);
 
-    let close_x = el()
+    let close_x = CloseIconButton::new()
         .key(format!("{key}/close"))
-        .role("button")
         .label(locale.modal.close_aria_label.clone())
-        .w(24.0)
-        .h(24.0)
-        .center()
-        .radius(theme.border_radius_sm)
-        .hover_group_pointer()
-        .hover_fill(theme.color_bg_text_hover)
-        .cursor(Cursor::Pointer)
-        .focusable(true)
-        .keyboard_focus_only()
-        .on_press(on_cancel)
-        .child(
-            AntIcon::new(&crate::icons::CLOSE)
-                .size(14.0)
-                .color(theme.color_text_tertiary)
-                .group_color(theme.color_text)
-                .build(cx),
-        );
+        .on_press(rune::TxHandler::new(on_cancel))
+        .build(cx);
 
     let modal_w = 520.0_f32.min((theme.viewport_width - 32.0).max(260.0));
     let mut dialog = col()

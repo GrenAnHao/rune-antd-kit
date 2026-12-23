@@ -4,12 +4,13 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use rune::{Cursor, El, Key, KeyEvent, KeyHandler, Tx, TxHandler, col, el, row, text};
+use rune::{El, Key, KeyEvent, KeyHandler, Tx, TxHandler, col, el, text};
 
 use crate::context::UiCtx;
 use crate::general::Button;
-use crate::icons::AntIcon;
-use crate::primitives::{IconSource, PartModifiers, PopupFrame};
+use crate::primitives::{
+    IconSource, MenuRow, MenuRowPalette, PartModifiers, PopupFrame, PopupSearchBox,
+};
 use crate::types::{ComponentSize, Placement};
 
 /// Semantic sub-parts of [`super::transfer_upload::Transfer`] customizable via `PartModifiers`.
@@ -134,101 +135,89 @@ pub(crate) fn build_panel_search_bar(
     let scope = cx.scope();
 
     let sk = format!("{base_key}/{side_name}-search");
-    let focus_sk = sk.clone();
-    let k_q = base_key.to_owned();
-    let st_q = store.clone();
-    let sc_q = scope.to_owned();
     let search_lbl = if title.is_empty() {
         locale.transfer.search_placeholder.clone()
     } else {
         format!("{} {title}", locale.transfer.search_placeholder)
     };
-    let mut sb = row()
-        .key(sk)
-        .role("textbox")
+    let mut sb = PopupSearchBox::new(sk, query, locale.transfer.search_placeholder.clone())
         .label(search_lbl)
-        .w_full()
-        .h(32.0)
+        .height(32.0)
         .px(11.0)
-        .gap(6.0)
-        .center_y()
         .radius(theme.border_radius)
-        .fill(if all_disabled {
-            theme.color_bg_container_disabled
-        } else {
-            theme.color_bg_container
-        })
-        .border(1.0, theme.color_border)
-        .border_layout()
-        .focusable(!all_disabled)
-        .focus_on_press()
-        .child(
-            AntIcon::new(&crate::icons::SEARCH)
-                .size(14.0)
-                .color(theme.color_text_quaternary)
-                .build(cx),
-        )
-        .child(
-            text(if query.is_empty() {
-                locale.transfer.search_placeholder.clone()
-            } else {
-                query.to_owned()
-            })
-            .grow(1.0)
-            .truncate()
-            .font(theme.font_base())
-            .color(if query.is_empty() {
-                theme.color_text_placeholder
-            } else {
-                theme.color_text
-            }),
-        );
+        .font(theme.font_base())
+        .icon_size(14.0)
+        .border_color(theme.color_border)
+        .focus_ring_alpha(0.18)
+        .disabled(all_disabled)
+        .preserve_focus_on_press(false)
+        .clear_focusable(false)
+        .clear_preserve_focus(false);
     if !all_disabled {
-        sb = sb
-            .hover_border(theme.primary.hover)
-            .focus_border(theme.primary.base)
-            .focus_ring(2.0, 0.0, theme.primary.base.alpha(0.18))
-            .cursor(Cursor::Text)
-            .on_press(TxHandler::any(move |tx: &mut Tx| {
-                tx.focus(&focus_sk, false);
-            }))
-            .on_key_handler(KeyHandler::from_erased(move |_, ev: &KeyEvent, tx| match &ev.key {
-                Key::Text(txt) if !txt.chars().all(char::is_control) => {
-                    let _ = st_q.update::<TransferSearchState>(
-                        &sc_q,
-                        &k_q,
-                        TransferSearchState::default,
-                        |entry| {
-                            if is_right {
-                                entry.1.push_str(txt);
-                            } else {
-                                entry.0.push_str(txt);
-                            }
-                        },
-                    );
-                    tx.instant();
-                    true
-                }
-                Key::Backspace => {
-                    let _ = st_q.update::<TransferSearchState>(
-                        &sc_q,
-                        &k_q,
-                        TransferSearchState::default,
-                        |entry| {
-                            if is_right {
-                                entry.1.pop();
-                            } else {
-                                entry.0.pop();
-                            }
-                        },
-                    );
-                    tx.instant();
-                    true
-                }
-                Key::Escape => {
-                    let _ = st_q.update::<TransferSearchState>(
-                        &sc_q,
-                        &k_q,
+        let k_q = base_key.to_owned();
+        let st_q = store.clone();
+        let sc_q = scope.to_owned();
+        sb = sb.on_key(KeyHandler::from_erased(move |_, ev: &KeyEvent, tx| match &ev.key {
+            Key::Text(txt) if !txt.chars().all(char::is_control) => {
+                let _ = st_q.update::<TransferSearchState>(
+                    &sc_q,
+                    &k_q,
+                    TransferSearchState::default,
+                    |entry| {
+                        if is_right {
+                            entry.1.push_str(txt);
+                        } else {
+                            entry.0.push_str(txt);
+                        }
+                    },
+                );
+                tx.instant();
+                true
+            }
+            Key::Backspace => {
+                let _ = st_q.update::<TransferSearchState>(
+                    &sc_q,
+                    &k_q,
+                    TransferSearchState::default,
+                    |entry| {
+                        if is_right {
+                            entry.1.pop();
+                        } else {
+                            entry.0.pop();
+                        }
+                    },
+                );
+                tx.instant();
+                true
+            }
+            Key::Escape => {
+                let _ = st_q.update::<TransferSearchState>(
+                    &sc_q,
+                    &k_q,
+                    TransferSearchState::default,
+                    |entry| {
+                        if is_right {
+                            entry.1.clear();
+                        } else {
+                            entry.0.clear();
+                        }
+                    },
+                );
+                tx.instant();
+                true
+            }
+            _ => false,
+        }));
+        if !query.is_empty() {
+            let k_c = base_key.to_owned();
+            let st_c = store.clone();
+            let sc_c = scope.to_owned();
+            sb = sb
+                .clear_key(format!("{base_key}/{side_name}-search-clear"))
+                .on_clear(TxHandler::from_erased(move |_, tx| {
+                    let _ = st_c.update::<TransferSearchState>(
+                        &sc_c,
+                        &k_c,
                         TransferSearchState::default,
                         |entry| {
                             if is_right {
@@ -239,52 +228,10 @@ pub(crate) fn build_panel_search_bar(
                         },
                     );
                     tx.instant();
-                    true
-                }
-                _ => false,
-            }));
-        if !query.is_empty() {
-            let k_c = base_key.to_owned();
-            let st_c = store.clone();
-            let sc_c = scope.to_owned();
-            sb = sb.child(
-                el().key(format!("{base_key}/{side_name}-search-clear"))
-                    .role("button")
-                    .label("Clear search")
-                    .w(16.0)
-                    .h(16.0)
-                    .center()
-                    .cursor(Cursor::Pointer)
-                    .hover_group_pointer()
-                    .keyboard_focus_only()
-                    .on_press(TxHandler::from_erased(move |_, tx| {
-                        let _ = st_c.update::<TransferSearchState>(
-                            &sc_c,
-                            &k_c,
-                            TransferSearchState::default,
-                            |entry| {
-                                if is_right {
-                                    entry.1.clear();
-                                } else {
-                                    entry.0.clear();
-                                }
-                            },
-                        );
-                        tx.instant();
-                    }))
-                    .child(
-                        AntIcon::new(&crate::icons::CLOSE_CIRCLE_FILLED)
-                            .size(12.0)
-                            .color(theme.color_text_quaternary)
-                            .group_color(theme.color_text_tertiary)
-                            .build(cx),
-                    ),
-            );
+                }));
         }
-    } else {
-        sb = sb.disabled(true).cursor(Cursor::NotAllowed);
     }
-    let sb = parts.apply_part(TransferPart::SearchInput, sb, theme);
+    let sb = parts.apply_part(TransferPart::SearchInput, sb.build(cx), theme);
     el().w_full().padding(12.0).child(sb)
 }
 
@@ -327,25 +274,22 @@ pub(crate) fn build_selection_menu_popup(
     let item_btn = |lbl: &str, k_suffix: &str, next_keys: Vec<String>| -> El {
         let rep = on_replace.clone();
         let cl = close_fn.clone();
-        row()
-            .key(format!("{menu_key}/{k_suffix}"))
+        let pal = MenuRowPalette::dropdown(theme, false, false, false);
+        MenuRow::new(format!("{menu_key}/{k_suffix}"), pal)
             .role("menuitem")
             .label(lbl.to_owned())
-            .w_full()
-            .h(28.0)
+            .height(28.0)
             .px(10.0)
-            .center_y()
             .radius(theme.border_radius_sm)
-            .cursor(Cursor::Pointer)
-            .hover_fill(theme.color_fill_tertiary)
             .preserve_focus_on_press(true)
             .focusable(true)
-            .keyboard_focus_only()
+            .focus_ring_width(0.0)
+            .child(text(lbl.to_owned()).font(theme.font_sm()).color(theme.color_text))
+            .build(theme)
             .on_press(TxHandler::from_erased(move |s, tx| {
                 rep(s, is_right, next_keys.clone(), tx);
                 cl(tx);
             }))
-            .child(text(lbl.to_owned()).font(theme.font_sm()).color(theme.color_text))
     };
 
     let mut inverted: Vec<String> = checked

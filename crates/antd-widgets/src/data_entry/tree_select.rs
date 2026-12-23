@@ -32,11 +32,12 @@ use crate::context::UiCtx;
 use crate::data_display::tree::{TreeNode, toggle_tree_node_checked};
 use crate::data_entry::auto_complete_parts::PopupMatchWidth;
 use crate::data_entry::input::{field_affix_color, field_pad_x, field_radius, field_text_color};
-use crate::data_entry::select::{
-    MaxTagCount, clear_button_with_icon, compute_responsive_visible_count,
-};
+use crate::data_entry::select::{MaxTagCount, compute_responsive_visible_count};
 use crate::icons::AntIcon;
-use crate::primitives::{FieldChrome, IconSource, PartModifiers, PopupFrame, Slot};
+use crate::primitives::{
+    FieldChrome, FieldClearButton, IconSource, PartModifiers, PopupFrame, SelectionOverflowTag,
+    SelectionTag, Slot,
+};
 use crate::types::{ComponentSize, Placement, ValidateStatus, Variant};
 
 /// Tree-structured dropdown selector (`TreeSelect`) with single/multiple/checkable modes,
@@ -533,60 +534,29 @@ impl<'a> TreeSelect<'a> {
             };
             for (idx, k) in cur_selected.iter().take(visible_n).enumerate() {
                 let lbl = labels[idx].clone();
-                let mut x = el()
-                    .key(format!("{}/tag-x-{idx}", self.key))
-                    .role("button")
-                    .label(format!("Remove {lbl}"))
-                    .w(14.0)
-                    .h(14.0)
-                    .center()
-                    .cursor(if self.disabled {
-                        Cursor::NotAllowed
-                    } else {
-                        Cursor::Pointer
-                    })
-                    .hover_group_pointer()
-                    .preserve_focus_on_press(true)
-                    .keyboard_focus_only()
-                    .child(
-                        AntIcon::new(&crate::icons::CLOSE)
-                            .size(10.0)
-                            .color(theme.color_text_tertiary)
-                            .group_color(theme.color_text)
-                            .build(cx),
-                    );
-                if !self.disabled {
+                let on_close = (!self.disabled).then(|| {
                     let sh = emit_select.clone();
                     let key_owned = k.clone();
-                    x = x.on_press(rune::TxHandler::from_erased(move |s, tx| {
-                        sh(s, &key_owned, tx)
-                    }));
-                }
-                let chip = row()
+                    rune::TxHandler::from_erased(move |s, tx| sh(s, &key_owned, tx))
+                });
+                let chip = SelectionTag::new(lbl)
                     .key(format!("{}/chip-{k}", self.key))
                     .px(6.0)
-                    .py(2.0)
-                    .gap(4.0)
-                    .center_y()
-                    .radius(theme.border_radius_sm)
-                    .fill(theme.color_fill_secondary)
-                    .child(text(lbl).font(theme.font_sm()).color(fg))
-                    .child(x);
+                    .fg(fg)
+                    .bg(theme.color_fill_secondary)
+                    .disabled(self.disabled)
+                    .show_close_when_disabled(true)
+                    .close_key(format!("{}/tag-x-{idx}", self.key))
+                    .on_close_opt(on_close)
+                    .build(cx);
                 tags = tags.child(self.parts.apply_part(TreeSelectPart::Tag, chip, theme));
             }
             if cur_selected.len() > visible_n {
                 let rem = cur_selected.len() - visible_n;
-                let rest = el()
+                let rest = SelectionOverflowTag::new(rem)
                     .key(format!("{}/tag-rest", self.key))
                     .px(6.0)
-                    .py(2.0)
-                    .radius(theme.border_radius_sm)
-                    .fill(theme.color_fill_secondary)
-                    .child(
-                        text(format!("+{rem} ..."))
-                            .font(theme.font_sm())
-                            .color(theme.color_text_secondary),
-                    );
+                    .build(cx);
                 tags = tags.child(self.parts.apply_part(TreeSelectPart::Tag, rest, theme));
             }
             tags
@@ -661,14 +631,10 @@ impl<'a> TreeSelect<'a> {
                 None
             };
             if let Some(h_clr) = clear_h {
-                let clr = clear_button_with_icon(
-                    cx,
-                    format!("{}/clear", self.key),
-                    "Clear selection",
-                    &crate::icons::CLOSE_CIRCLE_FILLED,
-                    true,
-                    Some(h_clr),
-                );
+                let clr = FieldClearButton::new(format!("{}/clear", self.key), "Clear selection")
+                    .focusable(true)
+                    .on_press(h_clr)
+                    .build(cx);
                 trigger = trigger.child(self.parts.apply_part(TreeSelectPart::ClearButton, clr, theme));
             }
         }

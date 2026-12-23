@@ -726,12 +726,7 @@ impl<'a> ColorPicker<'a> {
                 },
             );
             if let Some(ref ctrl) = hover_ctrl {
-                let placement = match side_for_bridge {
-                    Side::Top => Placement::TopLeft,
-                    Side::Right => Placement::RightTop,
-                    Side::Left => Placement::LeftTop,
-                    Side::Bottom => Placement::BottomLeft,
-                };
+                let placement = Placement::from_side_align(side_for_bridge, rune::Align::Start);
                 let (side, align) = placement.to_side_align();
                 popup = ctrl
                     .wrap_popup_hover_bridge(

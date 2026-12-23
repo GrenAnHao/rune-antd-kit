@@ -6,7 +6,6 @@ use std::rc::Rc;
 use rune::{El, Span, Tx, text};
 
 use crate::context::UiCtx;
-use crate::icons::AntIcon;
 use crate::primitives::Slot;
 
 #[derive(Clone, Debug, Default)]
@@ -323,52 +322,6 @@ pub(crate) fn resolve_path_labels<'a>(nodes: &'a [CascaderNode], path: &[String]
         .into_iter()
         .map(|n| n.label.as_str())
         .collect()
-}
-
-pub(crate) fn cascader_check_box(
-    cx: &UiCtx,
-    checked: bool,
-    indeterminate: bool,
-    disabled: bool,
-) -> El {
-    let theme = cx.theme();
-    let active = checked && !indeterminate;
-    let (bg, border) = if disabled {
-        (theme.color_bg_container_disabled, theme.color_border)
-    } else if active {
-        (theme.primary.base, theme.primary.base)
-    } else {
-        (theme.color_bg_container, theme.color_border)
-    };
-    let mut box_el = rune::el()
-        .w(14.0)
-        .h(14.0)
-        .radius(theme.border_radius_xs)
-        .fill(bg)
-        .border(1.0, border)
-        .border_layout()
-        .center();
-    if active {
-        let fg = if disabled {
-            theme.color_text_disabled
-        } else {
-            theme.color_text_light_solid
-        };
-        box_el = box_el.child(AntIcon::new(&crate::icons::CHECK).size(9.0).color(fg).build(cx));
-    } else if indeterminate {
-        box_el = box_el.child(
-            rune::el()
-                .w(7.0)
-                .h(7.0)
-                .radius(1.0)
-                .fill(if disabled {
-                    theme.color_text_disabled
-                } else {
-                    theme.primary.base
-                }),
-        );
-    }
-    box_el
 }
 
 #[derive(Clone)]

@@ -10,11 +10,11 @@ pub use choice_switch::Switch;
 
 use std::rc::Rc;
 
-use rune::{Cursor, El, Tx, col, el, row, text};
+use rune::{Cursor, El, Tx, col, row, text};
 use rune_headless::{Acts, StrHandler};
 
 use crate::context::UiCtx;
-use crate::icons::AntIcon;
+use crate::primitives::{CheckIndicator, CheckIndicatorHover, CheckIndicatorState};
 
 #[derive(Clone, Copy)]
 struct CheckboxUiState(bool);
@@ -100,56 +100,13 @@ impl Checkbox {
                 .map(|s| s.0)
                 .unwrap_or(self.checked)
         };
-        let active = cur_checked && !self.indeterminate;
-        let (box_bg, box_border) = if self.disabled {
-            (theme.color_bg_container_disabled, theme.color_border)
-        } else if active {
-            (theme.primary.base, theme.primary.base)
-        } else {
-            (theme.color_bg_container, theme.color_border)
-        };
-
-        let mut indicator = el()
-            .w(16.0)
-            .h(16.0)
-            .radius(theme.border_radius_sm)
-            .fill(box_bg)
-            .border(1.0, box_border)
-            .border_layout()
-            .center();
-        if !self.disabled {
-            if active {
-                indicator = indicator
-                    .group_fill(theme.primary.hover)
-                    .group_border(theme.primary.hover);
-            } else {
-                indicator = indicator.group_border(theme.primary.base);
-            }
-        }
-        if active {
-            let tick_c = if self.disabled {
-                theme.color_text_disabled
-            } else {
-                theme.color_text_light_solid
-            };
-            indicator = indicator.child(
-                AntIcon::new(&crate::icons::CHECK)
-                    .size(11.0)
-                    .color(tick_c)
-                    .build(cx),
-            );
-        } else if self.indeterminate {
-            indicator = indicator.child(
-                el().w(8.0)
-                    .h(8.0)
-                    .radius(1.5)
-                    .fill(if self.disabled {
-                        theme.color_text_disabled
-                    } else {
-                        theme.primary.base
-                    }),
-            );
-        }
+        let indicator = CheckIndicator::new(CheckIndicatorState::from_flags(
+            cur_checked,
+            self.indeterminate,
+        ))
+        .disabled(self.disabled)
+        .hover(CheckIndicatorHover::Group)
+        .build(cx);
 
         let mut root = row()
             .key(self.key.clone())

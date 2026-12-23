@@ -2,12 +2,13 @@
 
 use std::rc::Rc;
 
-use rune::{AnyPressHandler, Color, Cursor, El, ScrollSpec, Tx, TxHandler, col, el, row, text};
+use rune::{El, ScrollSpec, Tx, TxHandler, col, el, row, text};
 
 use crate::context::UiCtx;
-use crate::theme::AntThemeExt;
 use crate::icons::AntIcon;
-use crate::primitives::{MotionPrimitives, PartModifiers, Slot};
+use crate::primitives::{
+    MenuRow, MenuRowPalette, PartModifiers, PopupDismiss, PopupFrame, Slot,
+};
 use crate::types::Placement;
 
 /// Customizable sub-parts of [`Mentions`](super::Mentions) exposed via [`PartModifiers`].
@@ -253,35 +254,26 @@ pub(crate) fn render_mentions_popup(
                 opt.label.render_styled(cx, theme.font_base(), row_fg)
             };
 
-            let mut item_row = row()
-                .key(format!("{widget_key}/m-{i}"))
-                .role("option")
-                .label(format!("{pref}{}", opt.value))
-                .disabled(opt.disabled)
-                .w_full()
-                .h(32.0)
-                .px(12.0)
-                .center_y()
-                .radius(theme.border_radius_sm)
-                .fill(if highlighted {
-                    theme.color_fill_tertiary
-                } else {
-                    Color::TRANSPARENT
-                })
-                .cursor(if opt.disabled {
-                    Cursor::NotAllowed
-                } else {
-                    Cursor::Pointer
-                })
-                .preserve_focus_on_press(true)
-                .keyboard_focus_only()
-                .child(label_node);
+            let mut item_row = MenuRow::new(
+                format!("{widget_key}/m-{i}"),
+                MenuRowPalette::option(theme, false, opt.disabled),
+            )
+            .role("option")
+            .label(format!("{pref}{}", opt.value))
+            .height(32.0)
+            .px(12.0)
+            .radius(theme.border_radius_sm)
+            .active(highlighted)
+            .disabled(opt.disabled)
+            .focusable(false)
+            .preserve_focus_on_press(true)
+            .focus_ring_width(0.0)
+            .child(label_node)
+            .build(theme);
             if !opt.disabled {
                 let u = opt.value;
                 let ph = emit_pick.clone();
-                item_row = item_row
-                    .hover_fill(theme.color_fill_tertiary)
-                    .on_press(TxHandler::from_erased(move |s, tx| ph(s, &u, tx)));
+                item_row = item_row.on_press(TxHandler::from_erased(move |s, tx| ph(s, &u, tx)));
             }
             list = list.child(parts.apply_part(MentionsPart::OptionRow, item_row, theme));
         }
@@ -293,46 +285,30 @@ pub(crate) fn render_mentions_popup(
         list
     };
 
-    let (side, align) = placement.to_side_align();
     let k_any = widget_key.to_owned();
     let cl_any = close_handler.clone();
     let store_any = cx.store().clone();
     let scope_any = cx.scope().to_owned();
-    let mut popup = col()
-        .key(format!("{widget_key}/popup"))
-        .role("listbox")
-        .hit()
-        .preserve_focus_on_press(true)
-        .on_press(TxHandler::any(|tx: &mut Tx| tx.live_only()))
-        .min_w(108.0)
-        .padding(theme.padding_xxs)
-        .radius(theme.border_radius_lg)
-        .fill(theme.color_bg_elevated)
-        .anchored_fit(box_key, side, align, 4.0)
-        .focus_return(input_key)
-        .on_escape_handler(close_handler)
-        .on_any_press_handler(AnyPressHandler::from_erased(move |s, _btn, ev, tx| {
-            let in_popup = ev.x >= 0.0 && ev.y >= 0.0 && ev.x <= ev.w && ev.y <= ev.h;
-            let in_box = store_any
+    let popup = PopupDismiss::attach_outside_press(
+        PopupFrame::new(format!("{widget_key}/popup"), box_key)
+            .role("listbox")
+            .placement(placement)
+            .gap(4.0)
+            .min_width(108.0)
+            .padding(theme.padding_xxs)
+            .child_gap(0.0)
+            .focus_return(input_key)
+            .preserve_focus_on_press(true)
+            .swallow_press(true)
+            .on_close(close_handler)
+            .build(cx),
+        move || {
+            store_any
                 .get::<MentionsUiState>(&scope_any, &k_any)
                 .and_then(|st| st.box_rect)
-                .is_some_and(|[x, y, w, h]| {
-                    ev.window_x >= x
-                        && ev.window_x <= x + w
-                        && ev.window_y >= y
-                        && ev.window_y <= y + h
-                });
-            if !in_popup && !in_box {
-                cl_any.call(s, tx);
-            } else {
-                tx.live_only();
-            }
-        }))
-        .child(body);
-    popup = MotionPrimitives::popup_transition(popup, placement, theme);
-    if theme.dark {
-        popup = popup.border(1.0, theme.color_border_secondary);
-    }
-    popup = theme.apply_shadow(popup, &theme.box_shadow_secondary);
+        },
+        cl_any,
+    )
+    .child(body);
     parts.apply_part(MentionsPart::Popup, popup, theme)
 }

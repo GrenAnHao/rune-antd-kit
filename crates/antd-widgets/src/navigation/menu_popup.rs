@@ -3,22 +3,25 @@
 use std::time::Duration;
 
 use rune::{
-    Align, BoolHandler, Color, Curve, Cursor, Easing, El, ScrollSpec, Side, Transition, TxHandler,
-    col, el, row, text,
+    Align, Anim, BoolHandler, Color, El, ScrollSpec, Side, Transition, TxHandler, col, el, text,
 };
 use rune_headless::StrHandler;
 
 use super::menu_model::{MenuItem, MenuMode, MenuPart, MenuTheme, MenuTooltip, MenuTriggerAction, MenuUiState};
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
-use crate::primitives::PartModifiers;
+use crate::primitives::{
+    MenuRow, MenuRowPalette, MenuSurfaceCard, MotionPrimitives, PartModifiers, PopupFrame,
+    PopupSurface,
+};
 use crate::theme::{AntTheme, AntThemeExt};
+use crate::types::Placement;
 
 pub(crate) const OVERFLOW_SUBMENU_KEY: &str = "__antd_menu_overflow";
 
 pub(crate) fn menu_hover_anim(theme: &AntTheme) -> rune::Anim {
     if theme.motion {
-        Curve::tween(0.3, Easing::cubic(0.645, 0.045, 0.355, 1.0)).into()
+        rune::Curve::tween(0.3, rune::Easing::cubic(0.645, 0.045, 0.355, 1.0)).into()
     } else {
         rune::Anim::INSTANT
     }
@@ -33,115 +36,17 @@ pub(crate) fn vertical_item_colors(
     dark: bool,
     theme: &AntTheme,
 ) -> (Color, Color, Color, Color, Option<Color>) {
-    if item.disabled {
-        return (
-            Color::TRANSPARENT,
-            Color::TRANSPARENT,
-            Color::TRANSPARENT,
-            if dark {
-                Color::WHITE.alpha(0.25)
-            } else {
-                theme.color_text_disabled
-            },
-            None,
-        );
-    }
-    if is_selected && !has_children {
-        if item.danger {
-            return if dark {
-                (
-                    theme.error.base,
-                    theme.error.base,
-                    theme.error.base,
-                    theme.color_text_light_solid,
-                    None,
-                )
-            } else {
-                (theme.error.bg, theme.error.bg, theme.error.bg, theme.error.base, None)
-            };
-        }
-        return if dark {
-            (
-                theme.primary.base,
-                theme.primary.base,
-                theme.primary.base,
-                theme.color_text_light_solid,
-                None,
-            )
-        } else {
-            (
-                theme.primary.bg,
-                theme.primary.bg,
-                theme.primary.bg,
-                theme.primary.base,
-                None,
-            )
-        };
-    }
-    if has_selected_child {
-        return if dark {
-            (
-                Color::TRANSPARENT,
-                Color::TRANSPARENT,
-                Color::TRANSPARENT,
-                theme.color_text_light_solid,
-                None,
-            )
-        } else {
-            (
-                Color::TRANSPARENT,
-                theme.color_bg_text_hover,
-                theme.primary.bg,
-                theme.primary.base,
-                None,
-            )
-        };
-    }
-    if dark && is_popup_open {
-        return (
-            Color::TRANSPARENT,
-            Color::TRANSPARENT,
-            Color::TRANSPARENT,
-            theme.color_text_light_solid,
-            None,
-        );
-    }
-    if item.danger {
-        return if dark {
-            (
-                Color::TRANSPARENT,
-                Color::TRANSPARENT,
-                theme.error.base,
-                theme.error.base,
-                Some(theme.error.hover),
-            )
-        } else {
-            (
-                Color::TRANSPARENT,
-                theme.color_bg_text_hover,
-                theme.error.bg,
-                theme.error.base,
-                None,
-            )
-        };
-    }
-    if dark {
-        (
-            Color::TRANSPARENT,
-            Color::TRANSPARENT,
-            Color::TRANSPARENT,
-            Color::WHITE.alpha(0.65),
-            Some(theme.color_text_light_solid),
-        )
-    } else {
-        (
-            Color::TRANSPARENT,
-            theme.color_bg_text_hover,
-            theme.primary.bg,
-            theme.color_text,
-            None,
-        )
-    }
+    let pal = MenuRowPalette::popup_menu(
+        theme,
+        dark,
+        is_selected,
+        has_selected_child,
+        is_popup_open,
+        has_children,
+        item.danger,
+        item.disabled,
+    );
+    (pal.bg, pal.active_bg, pal.press_bg, pal.fg, pal.active_fg)
 }
 
 #[derive(Clone)]
@@ -279,16 +184,6 @@ pub(crate) fn attach_popup_trigger(
     }))
 }
 
-fn wrap_hover_bridge(shell_key: String, side: Side, gap: f32, child: El) -> El {
-    let s = el().key(shell_key).child(child);
-    match side {
-        Side::Bottom => s.pt(gap),
-        Side::Top => s.pb(gap),
-        Side::Right => s.pl(gap),
-        Side::Left => s.pr(gap),
-    }
-}
-
 fn popup_transition(side: Side) -> Transition {
     let (ox, oy) = match side {
         Side::Bottom => (0.0, -4.0),
@@ -369,15 +264,18 @@ fn build_popup_item(
     let has_selected_child = has_children && item.contains_selected(&ctx.selected_keys);
     let child_open = active_child_key == Some(item.key.as_str());
 
-    let (bg, hover_bg, press_bg, fg, hover_fg) = vertical_item_colors(
-        item,
+    let pal = MenuRowPalette::popup_menu(
+        theme,
+        dark,
         is_selected,
         has_selected_child,
         child_open,
         has_children,
-        dark,
-        theme,
+        item.danger,
+        item.disabled,
     );
+    let fg = pal.fg;
+    let hover_fg = pal.active_fg;
 
     let item_h = theme.components.menu_item_height;
     let pl = if in_group { 28.0 } else { 16.0 };
@@ -387,27 +285,25 @@ fn build_popup_item(
     } else {
         item.label.clone()
     };
-    let mut r = row()
-        .key(format!("{}/item-{}", ctx.menu_key, item.key))
+    let mut row_b = MenuRow::new(format!("{}/item-{}", ctx.menu_key, item.key), pal)
         .role("menuitem")
         .label(a11y_label)
         .mx(4.0)
-        .h(item_h)
+        .height(item_h)
         .pl(pl)
         .pr(pr)
         .gap(10.0)
         .radius(theme.border_radius_lg)
-        .fill(bg)
-        .center_y()
+        .disabled(item.disabled)
         .focusable(!item.disabled)
-        .keyboard_focus_only();
+        .focus_ring_width(3.0);
 
     if let Some(ref ic) = item.icon {
         let mut ic_b = AntIcon::new(ic.clone()).size(theme.font_size).color(fg);
         if let Some(hc) = hover_fg {
             ic_b = ic_b.group_color(hc);
         }
-        r = r.child(ic_b.build(cx));
+        row_b = row_b.child(ic_b.build(cx));
     }
     let lbl = if let Some(ref slot) = item.label_slot {
         slot.render_styled(cx, theme.font_base(), fg).grow(1.0)
@@ -422,14 +318,14 @@ fn build_popup_item(
         }
         t
     };
-    r = r.child(lbl);
+    row_b = row_b.child(lbl);
 
     if has_children {
         let mut arr = AntIcon::new(&crate::icons::RIGHT).size(10.0).color(fg);
         if let Some(hc) = hover_fg {
             arr = arr.group_color(hc);
         }
-        r = r.child(
+        row_b = row_b.child(
             el().inert()
                 .pin(None, Some(0.0), Some(16.0), Some(0.0))
                 .h_full()
@@ -439,18 +335,10 @@ fn build_popup_item(
     }
 
     let part_kind = if has_children { MenuPart::SubMenuTitle } else { MenuPart::Item };
+    let r = row_b.build(theme);
     if item.disabled {
-        return ctx.parts.apply_part(part_kind, r.disabled(true).cursor(Cursor::NotAllowed), theme);
+        return ctx.parts.apply_part(part_kind, r, theme);
     }
-
-    let ease = menu_hover_anim(theme);
-    r = r
-        .hover_group_pointer()
-        .hover_fill(hover_bg)
-        .press_fill(press_bg)
-        .press_motion(ease, ease)
-        .cursor(Cursor::Pointer)
-        .focus_ring(3.0, 1.0, theme.primary.border);
 
     let built = if has_children {
         attach_popup_trigger(
@@ -529,21 +417,17 @@ fn build_submenu_card(
     } else {
         theme.color_bg_elevated
     };
-    let ease = menu_hover_anim(theme);
-    let mut card = col()
-        .key(format!("{}/popup-{}", ctx.menu_key, sub_key))
-        .role("menu")
-        .w_fit()
-        .min_w(160.0)
+    let mut card_b = MenuSurfaceCard::new(format!("{}/popup-{}", ctx.menu_key, sub_key))
+        .w_fit(true)
+        .min_width(160.0)
         .py(4.0)
         .radius(theme.border_radius_lg)
-        .fill(card_bg)
-        .hover_motion_within(ease, ease)
+        .bg(card_bg)
         .child(list.max_h(360.0).scroll(ScrollSpec { stick_bottom: false }));
     if dark {
-        card = card.border(1.0, Color::WHITE.alpha(0.08));
+        card_b = card_b.border(1.0, Color::WHITE.alpha(0.08));
     }
-    card = theme.apply_shadow(card, &theme.box_shadow_secondary);
+    let mut card = card_b.build(theme);
 
     if !ctx.open_controlled {
         let store_esc = cx.store().clone();
@@ -702,13 +586,14 @@ pub(crate) fn push_submenu_popups(
         };
 
         let mut popup = if ctx.trigger_action == MenuTriggerAction::Hover {
-            let anchored = wrap_hover_bridge(
+            let anchored = PopupFrame::hover_bridge_shell(
                 format!("{}/pop-shell-{}", ctx.menu_key, sub_key),
                 side,
                 bridge_gap,
                 card,
             )
-            .anchored_fit(anchor_key, side, Align::Start, 0.0);
+            .anchored_fit(anchor_key, side, Align::Start, 0.0)
+            .hover_motion_within(Anim::INSTANT, Anim::INSTANT);
             attach_hover_track(anchored, cx, ctx, sub_key)
         } else {
             card.anchored_fit(anchor_key, side, Align::Start, bridge_gap)
@@ -750,25 +635,34 @@ pub(crate) fn push_collapsed_tooltip(
         MenuTooltip::Placement(p) => p.to_side_align(),
         MenuTooltip::Auto | MenuTooltip::Disabled => (Side::Right, Align::Center),
     };
-    let mut bubble = el()
-        .key(format!("{menu_key}/tip-{item_key}"))
+    let tip_key = format!("{menu_key}/tip-{item_key}");
+    let (resolved_side, resolved_align) =
+        rune::memo::anchor_placement(&tip_key).unwrap_or((side, align));
+    let eff_placement = Placement::from_side_align(resolved_side, resolved_align);
+    let radius = match resolved_side {
+        Side::Left | Side::Right => theme.border_radius.min(6.0),
+        _ => theme.border_radius,
+    };
+    let surface = PopupSurface::new(resolved_side, theme.color_bg_spotlight)
+        .align(resolved_align)
+        .arrow(true)
+        .radius(radius)
+        .shadow_alpha(if theme.dark { 0.30 } else { 0.16 })
+        .shadow_dy(3.5);
+    let bubble = el()
+        .key(tip_key)
         .role("tooltip")
         .inert()
         .px(8.0)
         .py(6.0)
-        .radius(theme.border_radius)
-        .fill(theme.color_bg_spotlight)
-        .anchored_fit(format!("{menu_key}/item-{item_key}"), side, align, 8.0)
+        .radius(radius)
+        .anchored_fit(format!("{menu_key}/item-{item_key}"), side, align, 10.0)
+        .child(surface.build_canvas())
         .child(
             text(tip_text.to_owned())
                 .font(theme.font_base())
                 .color(theme.color_text_light_solid),
         );
-    bubble = theme.apply_shadow(bubble, &theme.box_shadow_secondary);
-    bubble = if theme.motion {
-        bubble.transition(popup_transition(side))
-    } else {
-        bubble.transition(Transition::none())
-    };
+    let bubble = MotionPrimitives::popup_transition(bubble, eff_placement, theme);
     cx.push_popup(bubble);
 }

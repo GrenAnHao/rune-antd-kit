@@ -2,10 +2,9 @@
 
 use std::rc::Rc;
 
-use rune::{Align, Color, Cursor, El, Key, KeyEvent, KeyHandler, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{Align, Cursor, El, Key, KeyEvent, KeyHandler, ScrollSpec, TextEdit, col, el, row, text};
 use rune_headless::{EditActs, StrHandler};
 
-use crate::data_entry::select::{clear_button, popup_frame_placed};
 use super::tree_select_parts::{
     TreeSelectLoadDataHandler, TreeSelectNodeRender, TreeSelectPart, TreeSelectPopupRender,
     TreeSelectUiState, VisibleTreeRow, find_parent_key, step_visible_tree,
@@ -15,7 +14,9 @@ use crate::data_display::tree::{Tree, TreeNode, compute_node_check_state};
 use crate::data_entry::auto_complete_parts::PopupMatchWidth;
 use crate::data_entry::choice::Checkbox;
 use crate::icons::AntIcon;
-use crate::primitives::{PartModifiers, PopupFrame, Slot};
+use crate::primitives::{
+    MenuRow, MenuRowPalette, PartModifiers, PopupFrame, PopupSearchBox, PopupWidthMode, Slot,
+};
 use crate::types::Placement;
 
 pub(crate) struct TreeSelectKbConfig {
@@ -186,42 +187,23 @@ pub(crate) fn render_tree_node(
         || (ctx.checkable && !ctx.check_strictly && ctx.checked_leaves.iter().any(|k| k == &node.key));
     let is_kb = ctx.active_key == Some(node.key.as_str());
     let row_dis = node.disabled || (ctx.is_multi && !ctx.checkable && ctx.at_max && !is_selected);
+    let pal = MenuRowPalette::option(theme, is_selected && !ctx.checkable, row_dis);
+    let fg = pal.fg;
 
-    let row_bg = if is_selected && !ctx.checkable {
-        theme.primary.bg
-    } else if is_kb && !row_dis {
-        theme.color_fill_tertiary
-    } else {
-        Color::TRANSPARENT
-    };
-    let fg = if row_dis {
-        theme.color_text_disabled
-    } else if is_selected && !ctx.checkable {
-        theme.primary.base
-    } else {
-        theme.color_text
-    };
-
-    let mut r = row()
-        .key(format!("{}/node-{}", ctx.tree_key, node.key))
+    let mut r = MenuRow::new(format!("{}/node-{}", ctx.tree_key, node.key), pal)
         .role("treeitem")
         .label(node.title.clone())
         .a11y_selected(is_selected)
-        .w_full()
-        .h(28.0)
+        .height(28.0)
         .pl(depth as f32 * 20.0 + 4.0)
         .pr(8.0)
         .gap(4.0)
-        .center_y()
         .radius(theme.border_radius_sm)
-        .fill(row_bg);
-    if !row_dis {
-        r = r.hover_fill(if is_selected && !ctx.checkable {
-            theme.primary.bg_hover
-        } else {
-            theme.color_fill_tertiary
-        });
-    }
+        .active(is_kb && !row_dis)
+        .disabled(row_dis)
+        .aria_disabled(true)
+        .focusable(false)
+        .focus_ring_width(0.0);
 
     if is_loading {
         let spin = el()
@@ -355,8 +337,7 @@ pub(crate) fn render_tree_node(
     } else {
         lbl = lbl.cursor(Cursor::NotAllowed);
     }
-    r = r.child(lbl);
-    r = ctx.parts.apply_part(TreeSelectPart::NodeRow, r, theme);
+    let r = ctx.parts.apply_part(TreeSelectPart::NodeRow, r.child(lbl).build(theme), theme);
 
     if has_children && is_expanded {
         let branch = col().w_full().gap(2.0).child(r);
@@ -431,21 +412,22 @@ pub(crate) fn render_tree_select_popup(cx: &UiCtx, args: TreeSelectPopupArgs<'_>
         }
         PopupMatchWidth::Fixed(w) => w,
     };
-    let mut popup = popup_frame_placed(
-        cx,
-        format!("{}/popup", args.key),
-        args.trigger_key,
-        args.placement,
-        Some(min_w),
-        Some(args.close_handler.clone()),
-    )
-    .py(theme.padding_xs)
-    .px(theme.padding_xxs)
-    .gap(4.0)
-    .on_key_handler(args.key_handler_popup);
+    let mut frame = PopupFrame::new(format!("{}/popup", args.key), args.trigger_key.clone())
+        .role("listbox")
+        .placement(args.placement)
+        .gap(4.0)
+        .min_width(min_w)
+        .padding(theme.padding_xxs)
+        .child_gap(4.0)
+        .focus_return(args.trigger_key)
+        .on_close(args.close_handler.clone());
     if let PopupMatchWidth::Fixed(w) = args.match_width {
-        popup = popup.w(w);
+        frame = frame.width_mode(PopupWidthMode::Fixed(w));
     }
+    let mut popup = frame
+        .build(cx)
+        .py(theme.padding_xs)
+        .on_key_handler(args.key_handler_popup);
 
     if let (Some(edit), Some(acts)) = (args.search_edit, args.on_search_edit) {
         let mut si = rune::text_input(edit, theme.font_sm())
@@ -463,89 +445,33 @@ pub(crate) fn render_tree_select_popup(cx: &UiCtx, args: TreeSelectPopupArgs<'_>
             .apply(si, false)
             .on_escape_handler(args.close_handler.clone())
             .on_key_handler(args.key_handler_search_edit);
-        let sb = row()
-            .w_full()
-            .h(28.0)
-            .px(8.0)
-            .gap(6.0)
-            .center_y()
-            .radius(theme.border_radius_sm)
-            .fill(theme.color_bg_container)
-            .border(1.0, theme.color_border_secondary)
-            .border_layout()
-            .focus_within_ring(2.0, 0.0, theme.primary.base.alpha(0.18))
-            .child(
-                AntIcon::new(&crate::icons::SEARCH)
-                    .size(12.0)
-                    .color(theme.color_text_tertiary)
-                    .build(cx),
-            )
-            .child(si);
+        let sb = PopupSearchBox::wrap_input(cx, si, Some(theme.color_text_tertiary), 0.18);
         popup = popup.child(args.parts.apply_part(TreeSelectPart::SearchInput, sb, theme));
     } else if args.has_builtin_search {
-        let sk = format!("{}/search", args.key);
-        let focus_sk = sk.clone();
-        let mut sb = row()
-            .key(sk)
-            .role("textbox")
-            .label("Search tree")
-            .w_full()
-            .h(28.0)
-            .px(8.0)
-            .gap(6.0)
-            .center_y()
-            .radius(theme.border_radius_sm)
-            .fill(theme.color_bg_container)
-            .border(1.0, theme.color_border_secondary)
-            .border_layout()
-            .hover_border(theme.primary.hover)
-            .focus_border(theme.primary.base)
-            .focus_ring(2.0, 0.0, theme.primary.base.alpha(0.18))
-            .cursor(Cursor::Text)
-            .focusable(true)
-            .preserve_focus_on_press(true)
-            .focus_on_press()
-            .on_press(rune::TxHandler::any(move |tx: &mut Tx| tx.focus(&focus_sk, false)))
-            .on_escape_handler(args.close_handler.clone())
-            .on_key_handler(args.key_handler_search_builtin)
-            .child(
-                AntIcon::new(&crate::icons::SEARCH)
-                    .size(12.0)
-                    .color(theme.color_text_tertiary)
-                    .build(cx),
-            )
-            .child(
-                text(if args.query.is_empty() {
-                    args.search_placeholder
-                } else {
-                    args.query.to_owned()
-                })
-                .grow(1.0)
-                .truncate()
-                .font(theme.font_sm())
-                .color(if args.query.is_empty() {
-                    theme.color_text_placeholder
-                } else {
-                    theme.color_text
-                }),
-            );
+        let mut sb = PopupSearchBox::new(
+            format!("{}/search", args.key),
+            args.query,
+            args.search_placeholder,
+        )
+        .label("Search tree")
+        .icon_color(theme.color_text_tertiary)
+        .focus_ring_alpha(0.18)
+        .on_key(args.key_handler_search_builtin)
+        .on_escape(args.close_handler.clone());
         if !args.query.is_empty() {
             let k_clr = args.key.to_owned();
             let store_qc = store.clone();
             let scope_qc = scope.to_owned();
-            sb = sb.child(clear_button(
-                cx,
-                format!("{}/search-clear", args.key),
-                "Clear search",
-                Some(rune::TxHandler::from_erased(move |_, tx| {
+            sb = sb
+                .clear_key(format!("{}/search-clear", args.key))
+                .on_clear(rune::TxHandler::from_erased(move |_, tx| {
                     store_qc.update(&scope_qc, &k_clr, TreeSelectUiState::default, |st| {
                         st.query.clear();
                     });
                     tx.instant();
-                })),
-            ));
+                }));
         }
-        popup = popup.child(args.parts.apply_part(TreeSelectPart::SearchInput, sb, theme));
+        popup = popup.child(args.parts.apply_part(TreeSelectPart::SearchInput, sb.build(cx), theme));
     }
 
     let tree_key = format!("{}/tree", args.key);

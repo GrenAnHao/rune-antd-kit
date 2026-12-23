@@ -11,8 +11,9 @@ use crate::context::UiCtx;
 use crate::feedback::modal::ModalMaskStyle;
 use crate::feedback::skeleton::Skeleton;
 use crate::feedback::watermark::inherited_watermark;
-use crate::icons::AntIcon;
-use crate::primitives::{DragOutcome, DragSession, MotionPrimitives, PartModifiers, Slot};
+use crate::primitives::{
+    CloseIconButton, DragOutcome, DragSession, MotionPrimitives, PartModifiers, Slot,
+};
 use crate::theme::{AntTheme, AntThemeExt};
 
 /// Semantic sub-parts of [`Drawer`] customizable via [`PartModifiers<DrawerPart>`].
@@ -335,29 +336,11 @@ impl Drawer {
         };
 
         let close_btn = self.closable.then(|| {
-            let mut btn = el()
+            let btn = CloseIconButton::new()
                 .key(format!("{}/close", self.key))
-                .role("button")
                 .label(close_label)
-                .w(24.0)
-                .h(24.0)
-                .center()
-                .radius(theme.border_radius_sm)
-                .hover_group_pointer()
-                .hover_fill(theme.color_bg_text_hover)
-                .cursor(Cursor::Pointer)
-                .focusable(true)
-                .keyboard_focus_only()
-                .child(
-                    AntIcon::new(&crate::icons::CLOSE)
-                        .size(14.0)
-                        .color(theme.color_text_tertiary)
-                        .group_color(theme.color_text)
-                        .build(cx),
-                );
-            if let Some(ch) = self.on_close.clone() {
-                btn = btn.on_press(ch);
-            }
+                .on_press_opt(self.on_close.clone())
+                .build(cx);
             self.parts.apply_part(DrawerPart::CloseButton, btn, theme)
         });
 

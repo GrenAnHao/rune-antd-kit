@@ -15,6 +15,7 @@ use super::{
 };
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
+use crate::primitives::{ConcentricRing, PopupFrame};
 use crate::theme::{AntTheme, AntThemeExt};
 use crate::theme::palette::{hsv_to_rgb, rgb_to_hsv};
 use crate::types::{Placement, PresetColor, hex, parse_hex, relative_luminance, to_hex};
@@ -48,16 +49,12 @@ pub(super) struct ColorPanelBuildCfg<'a, 'cx> {
 
 fn slider_thumb(key: String, x: f32, fill: Color) -> El {
     let inner = (THUMB_SZ - 4.0).max(4.0);
-    el().key(key)
+    ConcentricRing::with_inner_size(THUMB_SZ, inner, Color::WHITE, fill)
+        .key(key)
+        .build()
         .pin(Some(x), Some(0.0), None, None)
-        .w(THUMB_SZ)
-        .h(THUMB_SZ)
-        .radius(THUMB_SZ * 0.5)
-        .fill(Color::WHITE)
         .box_shadow(Shadow { blur: 2.0, color: Color::BLACK.alpha(0.40), ..Shadow::default() })
-        .center()
         .inert()
-        .child(el().w(inner).h(inner).radius(inner * 0.5).fill(fill))
 }
 
 fn alpha_step_btn(
@@ -180,12 +177,12 @@ pub(super) fn build_panel_content(cfg: ColorPanelBuildCfg<'_, '_>) -> El {
                 .inert(),
         )
         .child(
-            el().key(format!("{}/sv-handle", picker.key))
+            ConcentricRing::with_inner_size(16.0, 12.0, Color::WHITE, solid_cur)
+                .key(format!("{}/sv-handle", picker.key))
+                .build()
                 .pin(Some(sv_x), Some(sv_y), None, None)
-                .w(16.0).h(16.0).radius(8.0).fill(Color::WHITE)
                 .box_shadow(Shadow { blur: 3.0, color: Color::BLACK.alpha(0.45), ..Shadow::default() })
-                .center().inert()
-                .child(el().w(12.0).h(12.0).radius(6.0).fill(solid_cur)),
+                .inert(),
         )
         .on_drag_handler(DragHandler::from_erased(move |mut s, d: &mut Drag, tx| {
             let w = if d.w > 1.0 { d.w } else { PANEL_W };
@@ -493,38 +490,37 @@ pub(super) fn build_panel_content(cfg: ColorPanelBuildCfg<'_, '_>) -> El {
         default_body
     };
 
-    let mut card = col()
-        .key(format!("{}/popup", picker.key))
-        .padding(12.0)
-        .radius(theme.border_radius_lg)
-        .fill(theme.color_bg_elevated)
-        .child(content);
+    let popup_key = format!("{}/popup", picker.key);
+    let mut card = col().key(popup_key.clone()).padding(12.0).child(content);
     if let Some(pw) = picker.popup_width {
         card = card.w(pw);
     }
-    if theme.dark {
-        card = card.border(1.0, theme.color_border_secondary);
-    }
-    card = picker.parts.apply_part(ColorPickerPart::Popup, theme.apply_shadow(card, &theme.box_shadow_secondary), theme);
-
     if cfg.pure_panel {
-        return card;
+        card = card
+            .radius(theme.border_radius_lg)
+            .fill(theme.color_bg_elevated);
+        if theme.dark {
+            card = card.border(1.0, theme.color_border_secondary);
+        }
+        return picker.parts.apply_part(
+            ColorPickerPart::Popup,
+            theme.apply_shadow(card, &theme.box_shadow_secondary),
+            theme,
+        );
     }
 
-    let placement = match picker.placement {
-        Side::Top => Placement::TopLeft,
-        Side::Right => Placement::RightTop,
-        Side::Left => Placement::LeftTop,
-        Side::Bottom => Placement::BottomLeft,
-    };
-    card = card.hit().on_press(rune::TxHandler::any(|tx: &mut Tx| tx.live_only()));
-    if cfg.anchored {
-        card = card
-            .anchored_fit(cfg.trigger_key.clone(), picker.placement, Align::Start, 4.0)
-            .focus_return(cfg.trigger_key);
-        if let Some(cl) = cfg.close_handler {
-            card = card.on_escape_handler(cl);
-        }
+    let placement = Placement::from_side_align(picker.placement, Align::Start);
+    let mut frame = PopupFrame::new(popup_key, cfg.trigger_key)
+        .placement(placement)
+        .gap(4.0)
+        .swallow_press(true)
+        .anchored(cfg.anchored)
+        .picker_slide_motion(cfg.enter_tween);
+    if !cfg.anchored {
+        frame = frame.no_focus_return();
+    } else if let Some(cl) = cfg.close_handler {
+        frame = frame.on_close(cl);
     }
-    crate::motion::apply_picker_slide_transition(card, placement, theme, cfg.enter_tween.as_ref())
+    let card = frame.apply(card, cx);
+    picker.parts.apply_part(ColorPickerPart::Popup, card, theme)
 }

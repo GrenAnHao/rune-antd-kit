@@ -2,15 +2,14 @@
 //! floating hover/click popup submenus, collapsed tooltips, responsive horizontal overflow,
 //! multi-level accordion, and uncontrolled fallback) (`Navigation`).
 
-use rune::{Color, Curve, Easing, El, Tx, col, row};
+use rune::{Anim, Color, Curve, Easing, El, Tx, col, row};
 use rune_headless::StrHandler;
 
 use super::menu_horiz::{HorizBuildCfg, build_horizontal};
 pub use super::menu_model::{MenuItem, MenuMode, MenuPart, MenuTheme, MenuTooltip, MenuTriggerAction};
 use super::menu_model::MenuUiState;
 use super::menu_popup::{
-    PopupMenuCtx, build_local_submenu_popups, menu_hover_anim, push_collapsed_tooltip,
-    push_submenu_popups,
+    PopupMenuCtx, build_local_submenu_popups, push_collapsed_tooltip, push_submenu_popups,
 };
 use crate::context::UiCtx;
 use crate::primitives::PartModifiers;
@@ -38,6 +37,7 @@ pub struct Menu {
     pub(super) close_delay: f32,
     pub(super) tooltip: MenuTooltip,
     pub(super) popup_in_parent: bool,
+    pub(super) bordered: bool,
     pub(super) parts: PartModifiers<MenuPart>,
     pub(super) on_select: Option<StrHandler>,
     pub(super) on_click: Option<StrHandler>,
@@ -66,6 +66,7 @@ impl Menu {
             close_delay: 0.1,
             tooltip: MenuTooltip::Auto,
             popup_in_parent: false,
+            bordered: true,
             parts: PartModifiers::default(),
             on_select: None,
             on_click: None,
@@ -178,6 +179,13 @@ impl Menu {
         self
     }
 
+    /// Controls whether the menu renders its trailing/bottom divider border (default `true`).
+    /// Set to `false` when nested inside a `Sider` or container that already draws its own border.
+    pub fn bordered(mut self, bordered: bool) -> Self {
+        self.bordered = bordered;
+        self
+    }
+
     /// Attaches semantic part style/attribute overrides via [`PartModifiers<MenuPart>`].
     pub fn parts(mut self, parts: PartModifiers<MenuPart>) -> Self {
         self.parts = parts;
@@ -284,6 +292,7 @@ impl Menu {
                 on_select: &self.on_select,
                 on_click: &self.on_click,
                 on_open_change: &self.on_open_change,
+                bordered: self.bordered,
                 parts: &self.parts,
                 ctx,
             };
@@ -327,14 +336,13 @@ impl Menu {
             rune::Anim::INSTANT
         };
 
-        let ease = menu_hover_anim(theme);
         let mut list = col()
             .key(self.key.clone())
             .role("menu")
             .py(theme.padding_xxs)
             .gap(theme.margin_xxs)
             .fill(bg)
-            .hover_motion_within(ease, ease)
+            .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
             .frame_motion(width_anim);
         if self.mode == MenuMode::Inline {
             list = list.clip_x().clip_y();
@@ -351,7 +359,7 @@ impl Menu {
             list.w_full()
         };
 
-        if !dark_sider {
+        if !dark_sider && self.bordered {
             list = list.border_sides([0.0, 1.0, 0.0, 0.0], theme.color_split);
         }
 

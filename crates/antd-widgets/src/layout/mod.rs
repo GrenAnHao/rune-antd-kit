@@ -5,6 +5,7 @@ pub mod flex;
 pub mod grid;
 pub mod layout;
 pub mod masonry;
+pub mod scroll_area;
 pub mod space;
 pub mod splitter;
 mod splitter_bar;
@@ -15,6 +16,9 @@ pub use flex::{Flex, FlexAlign, FlexGap, FlexJustify};
 pub use grid::{Breakpoint, Col, ColFlex, GridPart, Row, ScreenMap, active_breakpoints};
 pub use layout::{Content, Footer, Header, Layout, LayoutPart, Sider, SiderTheme};
 pub use masonry::{Masonry, MasonryPart};
+pub use scroll_area::{OverlayScrollBarInsets, OverlayScrollBarStyle, ScrollArea, ScrollAreaPart};
+#[cfg(not(feature = "data-display"))]
+pub use scroll_area::ScrollBarVisibility;
 pub use space::{Space, SpaceAddon, SpaceCompact, SpaceDirection, SpacePart};
 pub use splitter::{
     PanelCollapsible, ShowCollapsibleIcon, Splitter, SplitterLayout, SplitterPanel,

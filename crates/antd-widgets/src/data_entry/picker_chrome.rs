@@ -1,18 +1,22 @@
 //! Shared `WidgetStore` picker state, 4-variant focus/open trigger chrome, placement anchoring,
 //! mask editing, and format resolution for `DatePicker`, `RangePicker`, and `TimePicker`.
 
-use rune::{Color, Cursor, El, Key, KeyEvent, KeyHandler, Shadow, TextEdit, TextStyle, Tx, el};
+use rune::{
+    Align, Color, Cursor, El, Key, KeyEvent, KeyHandler, Live, Side, TextEdit, TextStyle, col, el,
+};
 
 use super::picker_date_mod::{
     CalendarDate, PickerPanelMode, PickerPopupStyles, PickerStyles, RangePart,
 };
 use crate::context::UiCtx;
-use crate::data_entry::input::{field_colors, field_focus_halo, field_hover_border};
 use crate::data_entry::time_picker::TimeValue;
 use crate::icons::AntIcon;
-use crate::primitives::IconSource;
+use crate::primitives::{
+    FieldChrome, IconSource, POPUP_ARROW_ALONG_PT, POPUP_ARROW_OUT_EXT_PT, PopupDismiss,
+    PopupFrame, PopupSurface,
+};
 use crate::store::WidgetStore;
-use crate::theme::{AntTheme, AntThemeExt};
+use crate::theme::AntTheme;
 use crate::types::{Placement, ValidateStatus, Variant};
 
 #[derive(Clone, Debug, Default)]
@@ -74,39 +78,11 @@ pub(crate) fn update_range_ui(
     store.update(scope, key, RangeUiState::default, f);
 }
 
-/// Shared Ant Design close-circle clear button inside picker triggers (`allow_clear`).
-pub(crate) fn picker_clear_btn(
-    cx: &UiCtx,
-    key: String,
-    label: &'static str,
-    on_press: rune::TxHandler,
-) -> El {
-    let theme = cx.theme();
-    el().key(key)
-        .role("button")
-        .label(label)
-        .w(14.0)
-        .h(14.0)
-        .center()
-        .cursor(Cursor::Pointer)
-        .hover_group_pointer()
-        .preserve_focus_on_press(true)
-        .keyboard_focus_only()
-        .on_press(on_press)
-        .child(
-            AntIcon::new(&crate::icons::CLOSE_CIRCLE_FILLED)
-                .size(12.0)
-                .color(theme.color_text_quaternary)
-                .group_color(theme.color_text_tertiary)
-                .build(cx),
-        )
-}
-
 /// Applies exact Ant Design v6 4-variant trigger chrome plus semantic [`PickerStyles`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn style_picker_trigger_styled(
     cx: &UiCtx,
-    mut trigger: El,
+    trigger: El,
     variant: Variant,
     status: Option<ValidateStatus>,
     disabled: bool,
@@ -114,94 +90,27 @@ pub(crate) fn style_picker_trigger_styled(
     on_toggle: Option<rune::TxHandler>,
     styles: &PickerStyles,
 ) -> El {
-    let theme = cx.theme();
-    let (rest_bg, rest_border, accent, rest_hover_bg) =
-        field_colors(theme, variant, status, disabled);
-    let hover_b = field_hover_border(theme, status);
-    let active = open && !disabled;
-    let bw = styles.root_border_width.unwrap_or(1.0);
-
-    let bg = styles.root_bg.unwrap_or_else(|| {
-        if active && variant == Variant::Filled {
-            theme.color_bg_container
-        } else {
-            rest_bg
-        }
-    });
-    trigger = trigger.fill(bg).focusable(!disabled).keyboard_focus_only();
-
-    if bw > 0.0 && (variant != Variant::Borderless || styles.root_border_color.is_some()) {
-        let base_border = match variant {
-            Variant::Filled if active => accent,
-            Variant::Filled => rest_border.unwrap_or(Color::TRANSPARENT),
-            _ if active => accent,
-            _ => rest_border.unwrap_or(theme.color_border),
-        };
-        let eff_border = styles.root_border_color.unwrap_or(base_border);
-        match variant {
-            Variant::Underlined => {
-                trigger = trigger.border_sides([0.0, 0.0, bw, 0.0], eff_border).border_layout();
-                if !disabled {
-                    trigger = trigger.hover_border(
-                        styles
-                            .root_border_color
-                            .unwrap_or(if active { accent } else { hover_b }),
-                    );
-                }
-            }
-            Variant::Filled => {
-                trigger = trigger.border(bw, eff_border).border_layout();
-                if !disabled {
-                    let hbg = styles.root_bg.unwrap_or_else(|| {
-                        if active { theme.color_bg_container } else { rest_hover_bg }
-                    });
-                    trigger = trigger
-                        .hover_border(
-                            styles
-                                .root_border_color
-                                .unwrap_or(if active { accent } else { Color::TRANSPARENT }),
-                        )
-                        .hover_fill(hbg);
-                }
-            }
-            Variant::Outlined => {
-                trigger = trigger.border(bw, eff_border).border_layout();
-                if !disabled {
-                    let hbg = styles.root_bg.unwrap_or(rest_hover_bg);
-                    trigger = trigger
-                        .hover_border(
-                            styles
-                                .root_border_color
-                                .unwrap_or(if active { accent } else { hover_b }),
-                        )
-                        .hover_fill(hbg);
-                    if active {
-                        trigger = trigger.box_shadow(Shadow {
-                            spread: 2.0,
-                            color: field_focus_halo(theme, status),
-                            ..Shadow::default()
-                        });
-                    }
-                }
-            }
-            Variant::Borderless => {
-                if let Some(bc) = styles.root_border_color {
-                    trigger = trigger.border(bw, bc).border_layout();
-                }
-            }
-        }
+    let key = trigger.key_ref().unwrap_or_default().to_owned();
+    let mut fc = FieldChrome::new(key)
+        .variant(variant)
+        .status(status)
+        .disabled(disabled)
+        .focused(open && !disabled)
+        .track_focus_within(false);
+    if let Some(bg) = styles.root_bg {
+        fc = fc.bg(bg);
     }
-
+    if let Some(bw) = styles.root_border_width {
+        fc = fc.border_width(bw);
+    }
+    if let Some(bc) = styles.root_border_color {
+        fc = fc.border_color(bc).active_border_color(bc);
+    }
+    let mut trigger = fc.apply(trigger.focusable(!disabled).keyboard_focus_only(), cx);
     if disabled {
-        trigger.disabled(true).cursor(Cursor::NotAllowed)
+        trigger.disabled(true)
     } else {
-        trigger = trigger
-            .hover_group_pointer()
-            .hover_motion(
-                crate::motion::picker_hover_anim(theme),
-                crate::motion::picker_hover_anim(theme),
-            )
-            .cursor(Cursor::Pointer);
+        trigger = trigger.hover_group_pointer().cursor(Cursor::Pointer);
         if let Some(t) = on_toggle {
             trigger = trigger.on_press(t);
         }
@@ -249,7 +158,8 @@ pub(crate) fn attach_picker_open_keys(
     }))
 }
 
-/// Anchors and styles a picker popup with explicit `Placement` and semantic [`PickerPopupStyles`].
+/// Anchors and styles a picker popup via [`PopupFrame::apply`] with explicit `Placement`,
+/// vertical `ant-slide-*` motion, and semantic [`PickerPopupStyles`].
 pub(crate) fn finish_picker_popup_placed(
     cx: &UiCtx,
     mut popup: El,
@@ -259,33 +169,197 @@ pub(crate) fn finish_picker_popup_placed(
     popup_styles: &PickerPopupStyles,
     enter_tween: Option<&rune::Tween<f32>>,
 ) -> El {
-    let theme = cx.theme();
-    let (side, align) = placement.to_side_align();
-    let radius = popup_styles.container_radius.unwrap_or(theme.border_radius_lg);
-    let bg = popup_styles.container_bg.unwrap_or(theme.color_bg_elevated);
-    popup = crate::motion::apply_picker_slide_transition(
-        popup
-            .hit()
-            .on_press(rune::TxHandler::any(|tx: &mut Tx| tx.live_only()))
-            .radius(radius)
-            .fill(bg)
-            .instant_changes()
-            .anchored_fit(trigger_key.clone(), side, align, 4.0)
-            .focus_return(trigger_key),
-        placement,
-        theme,
-        enter_tween,
-    );
+    let popup_key = popup.key_ref().unwrap_or_default().to_owned();
+    let mut frame = PopupFrame::new(popup_key, trigger_key)
+        .placement(placement)
+        .gap(4.0)
+        .swallow_press(true)
+        .picker_slide_motion(enter_tween.cloned());
+    if let Some(r) = popup_styles.container_radius {
+        frame = frame.radius(r);
+    }
+    if let Some(bg) = popup_styles.container_bg {
+        frame = frame.bg(bg);
+    }
     if let Some(bc) = popup_styles.container_border_color {
         let bw = popup_styles.container_border_width.unwrap_or(1.0);
-        popup = popup.border(bw, bc).border_layout();
-    } else if theme.dark {
-        popup = popup.border(1.0, theme.color_border_secondary);
+        frame = frame.border(bw, bc);
+        popup = popup.border_layout();
     }
     if let Some(cl) = on_close {
-        popup = popup.on_escape_handler(cl);
+        frame = frame.on_close(cl);
     }
-    theme.apply_shadow(popup, &theme.box_shadow_secondary)
+    frame.apply(popup.instant_changes(), cx)
+}
+
+#[derive(Clone)]
+struct RangePopupLive {
+    arrow: Live<[f32; 4]>,
+    card: Live<[f32; 4]>,
+}
+
+impl Default for RangePopupLive {
+    fn default() -> Self {
+        Self {
+            arrow: Live::new([0.0; 4]),
+            card: Live::new([0.0; 4]),
+        }
+    }
+}
+
+pub(crate) struct RangePopupShellCfg<'a> {
+    pub(crate) key: &'a str,
+    pub(crate) trigger_key: String,
+    pub(crate) placement: Placement,
+    pub(crate) flipped_top: Option<bool>,
+    pub(crate) active_part: RangePart,
+    pub(crate) half_w: f32,
+    pub(crate) arrow_x: f32,
+    pub(crate) popup_styles: &'a PickerPopupStyles,
+    pub(crate) enter_tween: Option<&'a rune::Tween<f32>>,
+    pub(crate) close_handler: rune::TxHandler,
+}
+
+/// Shared elevated arrow-surface popup shell for `RangePicker` and `TimeRangePicker`, including
+/// live GPU arrow tracking, viewport flip detection, passive outside-press dismissal, and vertical
+/// `ant-slide-*` motion.
+pub(crate) fn push_range_picker_popup(
+    cx: &UiCtx,
+    cfg: RangePopupShellCfg<'_>,
+    card_inner: El,
+    map_card: impl FnOnce(El) -> El,
+    get_box_rect: impl Fn() -> Option<[f32; 4]> + Clone + 'static,
+    get_flipped_top: impl Fn() -> Option<bool> + 'static,
+    set_flipped_top: impl Fn(bool) + 'static,
+) {
+    let theme = cx.theme();
+    let store = cx.store();
+    let scope = cx.scope();
+
+    let radius = cfg
+        .popup_styles
+        .container_radius
+        .unwrap_or(theme.border_radius_lg);
+    let bg = cfg
+        .popup_styles
+        .container_bg
+        .unwrap_or(theme.color_bg_elevated);
+    let (side, align) = cfg.placement.to_side_align();
+    let default_top = side == Side::Top;
+    let is_top = cfg.flipped_top.unwrap_or(default_top);
+    let eff_placement = if is_top == default_top {
+        cfg.placement
+    } else if is_top {
+        match align {
+            Align::End => Placement::TopRight,
+            Align::Center => Placement::Top,
+            Align::Start => Placement::TopLeft,
+        }
+    } else {
+        match align {
+            Align::End => Placement::BottomRight,
+            Align::Center => Placement::Bottom,
+            Align::Start => Placement::BottomLeft,
+        }
+    };
+
+    let live_key = format!("{}::surf_live", cfg.key);
+    let live = store
+        .get::<RangePopupLive>(scope, &live_key)
+        .unwrap_or_default();
+    store.set(scope, &live_key, live.clone());
+
+    let card_border = if let Some(bc) = cfg.popup_styles.container_border_color {
+        let bw = cfg.popup_styles.container_border_width.unwrap_or(1.0);
+        (bw > 0.0).then_some((bw, bc))
+    } else if theme.dark {
+        Some((1.0, theme.color_border_secondary))
+    } else {
+        None
+    };
+    let arrow_side = if is_top { Side::Top } else { Side::Bottom };
+    let fallback_cx = (cfg.arrow_x - 7.0).max(5.0) + POPUP_ARROW_ALONG_PT * 0.5;
+    let surface = PopupSurface::new(arrow_side, bg)
+        .radius(radius)
+        .border_opt(card_border)
+        .shadow_alpha(if theme.dark { 0.34 } else { 0.14 })
+        .live_arrow_rects(&live.arrow, &live.card, fallback_cx);
+
+    let card = map_card(
+        col()
+            .key(format!("{}/card", cfg.key))
+            .hit()
+            .on_press(rune::TxHandler::any(|tx: &mut rune::Tx| tx.live_only()))
+            .radius(radius)
+            .drawn_rect_into(&live.card)
+            .instant_changes()
+            .child(surface.build_canvas().key(format!("{}/surface", cfg.key)))
+            .child(card_inner),
+    );
+
+    let arrow_anim = crate::motion::range_bar_anim(theme);
+    let arrow_raw = el()
+        .key(format!("{}/range-arrow", cfg.key))
+        .w(POPUP_ARROW_ALONG_PT)
+        .h(POPUP_ARROW_OUT_EXT_PT)
+        .fill(Color::TRANSPARENT)
+        .drawn_rect_into(&live.arrow)
+        .inert()
+        .a11y_hidden();
+    let mut arrow_strip = rune::row().h(POPUP_ARROW_OUT_EXT_PT).inert();
+    let arrow = if align == Align::End {
+        let right_inset = match cfg.active_part {
+            RangePart::Start => (cfg.half_w + 32.0 + cfg.half_w).max(16.0),
+            RangePart::End => cfg.half_w.max(16.0),
+        };
+        arrow_strip = arrow_strip.justify_end().pr(5.0);
+        arrow_raw
+            .offset(-right_inset, 0.0)
+            .offset_motion(arrow_anim)
+            .animated_changes()
+    } else {
+        arrow_raw
+            .offset((cfg.arrow_x - 7.0).max(5.0), 0.0)
+            .offset_motion(arrow_anim)
+            .animated_changes()
+    };
+    let strip_pin = 6.0 - POPUP_ARROW_OUT_EXT_PT;
+    let arrow_strip = if is_top {
+        arrow_strip.pin(Some(0.0), None, Some(0.0), Some(strip_pin))
+    } else {
+        arrow_strip.pin(Some(0.0), Some(strip_pin), Some(0.0), None)
+    }
+    .child(arrow);
+
+    let box_rect_flip = get_box_rect.clone();
+    let cl_any = cfg.close_handler.clone();
+    let mut outer = col().key(format!("{}/popup", cfg.key)).child(card);
+    outer = if is_top { outer.pb(6.0) } else { outer.pt(6.0) };
+    outer = outer
+        .child(arrow_strip)
+        .instant_changes()
+        .anchored_fit(cfg.trigger_key.clone(), side, align, 4.0)
+        .focus_return(cfg.trigger_key)
+        .on_escape_handler(cfg.close_handler)
+        .on_layout_any(move |pop_rect, tx| {
+            if let Some(tr_rect) = box_rect_flip() {
+                let actually_above = pop_rect[1] + pop_rect[3] <= tr_rect[1] + 2.0;
+                let cur_top = get_flipped_top().unwrap_or(default_top);
+                if cur_top != actually_above {
+                    set_flipped_top(actually_above);
+                    return;
+                }
+            }
+            tx.live_only();
+        });
+    outer = PopupDismiss::attach_outside_press(outer, get_box_rect, cl_any);
+    outer = crate::motion::apply_picker_slide_transition(
+        outer,
+        eff_placement,
+        theme,
+        cfg.enter_tween,
+    );
+    cx.push_popup(outer);
 }
 
 /// Prefix/suffix input representation preserving theme token inheritance for icons and text.

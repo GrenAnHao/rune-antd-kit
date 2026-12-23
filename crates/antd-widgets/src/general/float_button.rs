@@ -8,7 +8,7 @@ use rune_headless::Acts;
 use antd_primitives::dnd::{DndContext, PersistentDragOffset};
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
-use crate::primitives::{IconSource, PartModifiers};
+use crate::primitives::{CircularArc, IconSource, PartModifiers};
 use crate::theme::{AntTheme, AntThemeExt};
 
 /// Semantic sub-part keys for customizing `FloatButton` and `FloatButtonGroup`.
@@ -250,23 +250,13 @@ impl FloatButton {
 
         if let Some(ratio) = self.progress {
             if self.shape == FloatButtonShape::Circle {
-                let arc = antd_primitives::circular_arc::build_circular_arc(
-                    antd_primitives::circular_arc::CircularArcSpec {
-                        size,
-                        stroke_width: 2.0,
-                        start_rad: -std::f32::consts::FRAC_PI_2,
-                        sweep_rad: std::f32::consts::TAU,
-                        frac: ratio,
-                        success_frac: None,
-                        cap: antd_primitives::circular_arc::ArcCap::Round,
-                        steps: None,
-                        trail_color: theme.color_border_secondary,
-                        active_color: theme.primary.base,
-                        success_color: theme.success.base,
-                        gradient_stops: None,
-                    },
-                )
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+                let arc = CircularArc::new(size, ratio)
+                    .stroke_width(2.0)
+                    .trail_color(theme.color_border_secondary)
+                    .active_color(theme.primary.base)
+                    .success_color(theme.success.base)
+                    .build(theme)
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
                 btn = btn.child(self.parts.apply_part(FloatButtonPart::Progress, arc, theme));
             } else {
                 let ring_c = if ratio > 0.01 {
@@ -392,7 +382,11 @@ impl FloatButton {
         }
 
         if let (Some(r), Some(b)) = (self.right, self.bottom) {
-            out = el().pin(None, None, Some(r), Some(b)).child(out);
+            let mut pin = el().pin(None, None, Some(r), Some(b));
+            if let Some(ref k) = self.key {
+                pin = pin.key(format!("{k}-pin"));
+            }
+            out = pin.child(out);
         }
         self.parts.apply_root(out, theme)
     }

@@ -15,9 +15,9 @@ use rune::{
 
 use crate::context::UiCtx;
 use crate::general::Button;
-use crate::icons::AntIcon;
 use crate::primitives::{
-    IconSource, PartModifiers, PopupSurface, Slot, resolve_popup_arrow_cross_offset,
+    CloseIconButton, IconSource, PartModifiers, PopupSurface, Slot,
+    resolve_popup_arrow_cross_offset,
 };
 use crate::store::WidgetStore;
 use crate::theme::AntTheme;
@@ -435,33 +435,23 @@ impl Tour {
         let close_src = self
             .close_icon
             .unwrap_or_else(|| (&crate::icons::CLOSE).into());
-        let mut close_icon = el()
+        let mut close_icon = CloseIconButton::new()
             .key(format!("{}/close", self.key))
-            .role("button")
             .label(close_lbl)
-            .w(22.0)
-            .h(22.0)
-            .radius(theme.border_radius_sm)
-            .center()
-            .hover_group_pointer()
+            .size(22.0)
+            .icon_size(12.0)
+            .icon(close_src)
+            .icon_color(muted_fg)
+            .hover_icon_color(title_fg)
             .hover_fill(if is_primary {
                 Color::WHITE.alpha(0.18)
             } else {
                 theme.color_bg_text_hover
             })
-            .cursor(Cursor::Pointer)
-            .focusable(true)
-            .keyboard_focus_only()
-            .frame_motion(Anim::INSTANT)
-            .transition(Transition::none())
             .on_press(make_close_handler())
-            .child(
-                AntIcon::new(close_src)
-                    .size(12.0)
-                    .color(muted_fg)
-                    .group_color(title_fg)
-                    .build(cx),
-            );
+            .build(cx)
+            .frame_motion(Anim::INSTANT)
+            .transition(Transition::none());
         close_icon = self
             .parts
             .apply_part(TourPart::CloseButton, close_icon, theme);

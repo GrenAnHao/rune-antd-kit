@@ -9,7 +9,7 @@ use rune::{
 
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
-use crate::primitives::{FieldChrome, IconSource};
+use crate::primitives::{FieldChrome, FieldClearButton, IconSource};
 use crate::theme::AntTheme;
 use crate::types::{ComponentSize, ValidateStatus, Variant};
 
@@ -551,30 +551,11 @@ pub(crate) fn input_clear_button_with_icon(
     has_lens: bool,
 ) -> El {
     let theme = cx.theme();
-    let icon_c = color_override.unwrap_or(theme.color_text_quaternary);
-    let hover_c = color_override.unwrap_or(theme.color_text_tertiary);
     let store = cx.store().clone();
     let scope = cx.scope().to_owned();
-    el()
-        .key(key)
-        .role("button")
-        .label(label)
-        .w(16.0)
-        .h(16.0)
-        .center()
-        .cursor(Cursor::Pointer)
-        .hover_group_pointer()
-        .focusable(false)
-        .preserve_focus_on_press(true)
-        .keyboard_focus_only()
+    let mut btn = FieldClearButton::new(key, label)
+        .icon(icon_glyph)
         .press_color(theme.color_text)
-        .child(
-            AntIcon::new(icon_glyph)
-                .size(12.0)
-                .color(icon_c)
-                .group_color(hover_c)
-                .build(cx),
-        )
         .on_press(TxHandler::from_erased(move |mut s, tx| {
             if !has_lens {
                 store.set(&scope, &focus_target, InputTextState(TextEdit::default()));
@@ -590,5 +571,9 @@ pub(crate) fn input_clear_button_with_icon(
             if let Some(chg) = &on_change {
                 chg.call(s, tx);
             }
-        }))
+        }));
+    if let Some(c) = color_override {
+        btn = btn.color(c);
+    }
+    btn.build(cx)
 }

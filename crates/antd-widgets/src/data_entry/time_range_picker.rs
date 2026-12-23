@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use rune::{Align, Color, Cursor, El, Live, Side, Tx, TxHandler, col, el, row, text};
+use rune::{Cursor, El, Tx, TxHandler, col, el, row, text};
 
 use super::{
     TimeAffix, TimeColumnsCfg, TimeExtraFooterFn, TimePickerPart, TimeValue, build_time_affix,
@@ -13,31 +13,15 @@ use super::{
 use crate::context::UiCtx;
 use crate::data_entry::input::{field_pad_x, field_radius, field_text_color};
 use crate::data_entry::picker::{
-    DisabledTime, PickerStyles, RangePart, attach_picker_open_keys, build_suffix_with_clear,
-    picker_clear_btn, picker_prefix_color, picker_suffix_color, style_picker_trigger_styled,
+    DisabledTime, PickerPopupStyles, PickerStyles, RangePart, RangePopupShellCfg,
+    attach_picker_open_keys, build_suffix_with_clear, picker_prefix_color, picker_suffix_color,
+    push_range_picker_popup, style_picker_trigger_styled,
 };
 use crate::icons::AntIcon;
 use crate::locale::is_zh_cn_tag;
-use crate::primitives::{
-    IconSource, POPUP_ARROW_ALONG_PT, POPUP_ARROW_OUT_EXT_PT, PartModifiers, PopupSurface, Slot,
-};
+use crate::primitives::{FieldClearButton, IconSource, PartModifiers, Slot};
 use crate::theme::AntTheme;
 use crate::types::{ComponentSize, Placement, ValidateStatus, Variant};
-
-#[derive(Clone)]
-struct TimeRangePopupLive {
-    arrow: Live<[f32; 4]>,
-    card: Live<[f32; 4]>,
-}
-
-impl Default for TimeRangePopupLive {
-    fn default() -> Self {
-        Self {
-            arrow: Live::new([0.0; 4]),
-            card: Live::new([0.0; 4]),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct TimeRangeUiState {
@@ -408,7 +392,14 @@ impl TimeRangePicker {
                         er_clr(s, na, nb, tx);
                     }
                 });
-                self.parts.apply_part(TimePickerPart::ClearButton, picker_clear_btn(cx, format!("{}/clear", self.key), "Clear time range", ch), theme)
+                self.parts.apply_part(
+                    TimePickerPart::ClearButton,
+                    FieldClearButton::new(format!("{}/clear", self.key), "Clear time range")
+                        .size(14.0)
+                        .on_press(ch)
+                        .build(cx),
+                    theme,
+                )
             });
         trigger = trigger.child(build_suffix_with_clear(suf_el, clear_btn, is_open).ml(4.0));
         trigger = style_picker_trigger_styled(
@@ -509,9 +500,6 @@ impl TimeRangePicker {
                     .border_sides([1.0, 0.0, 0.0, 0.0], theme.color_split).border_layout().child(ok_btn);
                 card_col = card_col.child(self.parts.apply_part(TimePickerPart::Footer, footer_row, theme));
             }
-            let (side, align) = self.placement.to_side_align();
-            let default_top = side == Side::Top;
-            let is_top = snap.popup_flipped_top.unwrap_or(default_top);
             let pad_x = field_pad_x(size);
             let pre_w = if has_prefix { 20.0 } else { 0.0 };
             let half_w = self.width.map(|w| ((w - 2.0 * pad_x - pre_w - 32.0 - 18.0) * 0.5).max(56.0)).unwrap_or(part_min_w);
@@ -519,83 +507,34 @@ impl TimeRangePicker {
                 RangePart::Start => pad_x + pre_w + 16.0,
                 RangePart::End => pad_x + pre_w + half_w + 32.0 + 16.0,
             };
-            let live_key = format!("{}::surf_live", self.key);
-            let live = store.get::<TimeRangePopupLive>(scope, &live_key).unwrap_or_default();
-            store.set(scope, &live_key, live.clone());
-
-            let bg = theme.color_bg_elevated;
-            let arrow_side = if is_top { Side::Top } else { Side::Bottom };
-            let fallback_cx = (arrow_x - 7.0).max(5.0) + POPUP_ARROW_ALONG_PT * 0.5;
-            let surface = PopupSurface::new(arrow_side, bg)
-                .radius(theme.border_radius_lg)
-                .border_opt(theme.dark.then_some((1.0, theme.color_border_secondary)))
-                .shadow_alpha(if theme.dark { 0.34 } else { 0.14 })
-                .live_arrow_rects(&live.arrow, &live.card, fallback_cx);
-
-            let card = self.parts.apply_part(
-                TimePickerPart::Popup,
-                col()
-                    .key(format!("{}/card", self.key))
-                    .hit()
-                    .on_press(TxHandler::any(|tx: &mut Tx| tx.live_only()))
-                    .radius(theme.border_radius_lg)
-                    .drawn_rect_into(&live.card)
-                    .instant_changes()
-                    .child(surface.build_canvas().key(format!("{}/surface", self.key)))
-                    .child(card_col),
-                theme,
+            let (st_box, sc_box, k_box) = (store.clone(), scope.to_owned(), self.key.clone());
+            let (st_get, sc_get, k_get) = (store.clone(), scope.to_owned(), self.key.clone());
+            let (st_set, sc_set, k_set) = (store.clone(), scope.to_owned(), self.key.clone());
+            let popup_styles = PickerPopupStyles::default();
+            push_range_picker_popup(
+                cx,
+                RangePopupShellCfg {
+                    key: &self.key,
+                    trigger_key,
+                    placement: self.placement,
+                    flipped_top: snap.popup_flipped_top,
+                    active_part,
+                    half_w,
+                    arrow_x,
+                    popup_styles: &popup_styles,
+                    enter_tween: enter_tween.as_ref(),
+                    close_handler,
+                },
+                card_col,
+                |card| self.parts.apply_part(TimePickerPart::Popup, card, theme),
+                move || st_box.get::<TimeRangeUiState>(&sc_box, &k_box).and_then(|s| s.box_rect),
+                move || st_get.get::<TimeRangeUiState>(&sc_get, &k_get).and_then(|s| s.popup_flipped_top),
+                move |above| {
+                    st_set.update(&sc_set, &k_set, TimeRangeUiState::default, |u| {
+                        u.popup_flipped_top = Some(above);
+                    });
+                },
             );
-
-            let arrow_anim = crate::motion::range_bar_anim(theme);
-            let arrow_raw = el()
-                .key(format!("{}/range-arrow", self.key))
-                .w(POPUP_ARROW_ALONG_PT)
-                .h(POPUP_ARROW_OUT_EXT_PT)
-                .fill(Color::TRANSPARENT)
-                .drawn_rect_into(&live.arrow)
-                .inert()
-                .a11y_hidden();
-            let mut arrow_strip = row().h(POPUP_ARROW_OUT_EXT_PT).inert();
-            let arrow = if align == Align::End {
-                let right_inset = if active_part == RangePart::Start { (half_w + 32.0 + half_w).max(16.0) } else { half_w.max(16.0) };
-                arrow_strip = arrow_strip.justify_end().pr(5.0);
-                arrow_raw.offset(-right_inset, 0.0).offset_motion(arrow_anim).animated_changes()
-            } else {
-                arrow_raw.offset((arrow_x - 7.0).max(5.0), 0.0).offset_motion(arrow_anim).animated_changes()
-            };
-            let strip_pin = 6.0 - POPUP_ARROW_OUT_EXT_PT;
-            let arrow_strip = if is_top {
-                arrow_strip.pin(Some(0.0), None, Some(0.0), Some(strip_pin))
-            } else {
-                arrow_strip.pin(Some(0.0), Some(strip_pin), Some(0.0), None)
-            }.child(arrow);
-
-            let (k_flip, k_any, cl_any) = (self.key.clone(), self.key.clone(), close_handler.clone());
-            let (st_flip, sc_flip, st_any, sc_any) = (store.clone(), scope.to_owned(), store.clone(), scope.to_owned());
-            let mut outer = col().key(format!("{}/popup", self.key)).child(card);
-            outer = if is_top { outer.pb(6.0) } else { outer.pt(6.0) }.child(arrow_strip)
-                .instant_changes().anchored_fit(trigger_key.clone(), side, align, 4.0)
-                .focus_return(trigger_key).on_escape_handler(close_handler)
-                .on_layout_any(move |pop_rect, tx| {
-                    let st = st_flip.get::<TimeRangeUiState>(&sc_flip, &k_flip).unwrap_or_default();
-                    if let Some(tr_rect) = st.box_rect {
-                        let actually_above = pop_rect[1] + pop_rect[3] <= tr_rect[1] + 2.0;
-                        if st.popup_flipped_top.unwrap_or(default_top) != actually_above {
-                            st_flip.update(&sc_flip, &k_flip, TimeRangeUiState::default, |u| u.popup_flipped_top = Some(actually_above));
-                            return;
-                        }
-                    }
-                    tx.live_only();
-                })
-                .on_any_press_handler(rune::AnyPressHandler::from_erased(move |s, _btn, ev, tx| {
-                    let in_popup = ev.x >= 0.0 && ev.y >= 0.0 && ev.x <= ev.w && ev.y <= ev.h;
-                    let in_box = st_any.get::<TimeRangeUiState>(&sc_any, &k_any).unwrap_or_default().box_rect
-                        .is_some_and(|[x, y, w, h]| ev.window_x >= x && ev.window_x <= x + w && ev.window_y >= y && ev.window_y <= y + h);
-                    if !in_popup && !in_box { cl_any.call(s, tx); } else { tx.live_only(); }
-                }));
-            let eff_placement = if is_top == default_top { self.placement } else if is_top { Placement::TopLeft } else { Placement::BottomLeft };
-            outer = crate::motion::apply_picker_slide_transition(outer, eff_placement, theme, enter_tween.as_ref());
-            cx.push_popup(outer);
         }
         let built = self.parts.apply_part(TimePickerPart::Trigger, trigger, theme);
         self.parts.apply_root(built, theme)

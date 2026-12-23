@@ -2,12 +2,12 @@
 
 use std::time::Duration;
 
-use rune::{BoolHandler, Color, Cursor, El, Spring, TxHandler, col, el, row, text};
+use rune::{Anim, BoolHandler, Color, Cursor, El, Spring, TxHandler, col, el, row, text};
 
 use super::menu::Menu;
 use super::menu_model::{MenuItem, MenuMode, MenuPart, MenuTheme, MenuUiState};
 use super::menu_popup::{
-    attach_popup_trigger, menu_hover_anim, toggle_key_in_selected, vertical_item_colors,
+    attach_popup_trigger, toggle_key_in_selected, vertical_item_colors,
 };
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
@@ -190,12 +190,12 @@ impl Menu {
         }
 
         if !item.disabled {
-            let ease = menu_hover_anim(theme);
             r = r
                 .hover_group_pointer()
                 .hover_fill(hover_bg)
                 .press_fill(press_bg)
-                .press_motion(ease, ease)
+                .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                .press_motion(Anim::INSTANT, Anim::INSTANT)
                 .cursor(Cursor::Pointer)
                 .focus_ring(3.0, 1.0, theme.primary.border);
 

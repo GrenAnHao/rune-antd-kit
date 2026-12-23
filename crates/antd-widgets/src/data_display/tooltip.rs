@@ -368,7 +368,7 @@ impl Tooltip {
                     let mut active_moved = false;
                     st_gl.update(&sc_gl, &gk_gl, TooltipGroupState::default, |gs| {
                         let prev = gs.trigger_rects.insert(ik_gl.clone(), rect);
-                        if rect_changed(prev, rect)
+                        if PopupFrame::rect_changed(prev, rect)
                             && gs.active_item.as_deref() == Some(ik_gl.as_str())
                         {
                             gs.last_active_rect = Some(rect);
@@ -603,7 +603,7 @@ impl Tooltip {
             if rect[2].is_finite() && rect[3].is_finite() && rect[2] > 0.0 && rect[3] > 0.0 {
                 let _ = st_tr.set_trigger_width(&sc_tr, &tk_tr, rect[2]);
                 st_tr.update(&sc_tr, &gk_tr, TooltipGeomState::default, |g| {
-                    if rect_changed(g.trigger_rect, rect) {
+                    if PopupFrame::rect_changed(g.trigger_rect, rect) {
                         g.trigger_rect = Some(rect);
                         changed = true;
                     }
@@ -719,33 +719,6 @@ fn geom_store_key(key: &str) -> String {
     format!("{key}::geom")
 }
 
-#[inline]
-fn rect_changed(prev: Option<[f32; 4]>, next: [f32; 4]) -> bool {
-    prev.is_none_or(|p| {
-        (p[0] - next[0]).abs() > 0.5
-            || (p[1] - next[1]).abs() > 0.5
-            || (p[2] - next[2]).abs() > 0.5
-            || (p[3] - next[3]).abs() > 0.5
-    })
-}
-
-pub(crate) fn side_align_to_placement(side: Side, align: Align) -> Placement {
-    match (side, align) {
-        (Side::Top, Align::Start) => Placement::TopLeft,
-        (Side::Top, Align::End) => Placement::TopRight,
-        (Side::Top, _) => Placement::Top,
-        (Side::Bottom, Align::Start) => Placement::BottomLeft,
-        (Side::Bottom, Align::End) => Placement::BottomRight,
-        (Side::Bottom, _) => Placement::Bottom,
-        (Side::Left, Align::Start) => Placement::LeftTop,
-        (Side::Left, Align::End) => Placement::LeftBottom,
-        (Side::Left, _) => Placement::Left,
-        (Side::Right, Align::Start) => Placement::RightTop,
-        (Side::Right, Align::End) => Placement::RightBottom,
-        (Side::Right, _) => Placement::Right,
-    }
-}
-
 fn apply_tooltip_transition(el: El, placement: Placement, theme: &AntTheme) -> El {
     if !theme.motion {
         return el
@@ -785,7 +758,7 @@ fn build_tooltip_bubble(
     let theme = cx.theme();
     let (side, align) = placement.to_side_align();
     let (resolved_side, resolved_align) = resolved_placement.unwrap_or((side, align));
-    let effective_placement = side_align_to_placement(resolved_side, resolved_align);
+    let effective_placement = Placement::from_side_align(resolved_side, resolved_align);
     let bg = color.unwrap_or(theme.color_bg_spotlight);
     let fg = if let Some(c) = color {
         if relative_luminance(c) > 0.62 {
@@ -844,7 +817,7 @@ fn build_tooltip_bubble(
             let mut changed = false;
             if rect[2].is_finite() && rect[3].is_finite() && rect[2] > 0.0 && rect[3] > 0.0 {
                 st_b.update(&sc_b, &gk_b, TooltipGeomState::default, |g| {
-                    if rect_changed(g.bubble_rect, rect) {
+                    if PopupFrame::rect_changed(g.bubble_rect, rect) {
                         g.bubble_rect = Some(rect);
                         changed = true;
                     }

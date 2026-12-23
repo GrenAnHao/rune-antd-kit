@@ -3,6 +3,7 @@
 use rune::{BoolHandler, Color, Cursor, El, Spring, col, el, row};
 
 use super::grid::Breakpoint;
+use super::scroll_area::{ScrollArea, ScrollBarVisibility};
 use crate::context::UiCtx;
 use crate::theme::AntThemeExt;
 use crate::icons::AntIcon;
@@ -515,11 +516,14 @@ impl Sider {
     }
 }
 
-/// Main scrolling `Layout.Content` region (`.grow(1.0).min_h(0.0)`).
+/// Main `Layout.Content` region (`.grow(1.0).min_h(0.0)`), with opt-in vertical scrolling
+/// and overlay scrollbar via [`Content::scrollable`].
 pub struct Content {
     key: Option<String>,
     padding: Option<f32>,
     bg: Option<Color>,
+    scrollable: bool,
+    scrollbar: ScrollBarVisibility,
     children: Vec<El>,
 }
 
@@ -529,6 +533,8 @@ impl Content {
             key: None,
             padding: None,
             bg: None,
+            scrollable: false,
+            scrollbar: ScrollBarVisibility::Always,
             children: Vec::new(),
         }
     }
@@ -548,6 +554,18 @@ impl Content {
         self
     }
 
+    /// Enables vertical scrolling with an overlay scrollbar on this `Layout.Content` region.
+    pub fn scrollable(mut self, scrollable: bool) -> Self {
+        self.scrollable = scrollable;
+        self
+    }
+
+    /// Sets overlay scrollbar visibility used when [`Content::scrollable`] is `true`.
+    pub fn scrollbar(mut self, visibility: impl Into<ScrollBarVisibility>) -> Self {
+        self.scrollbar = visibility.into();
+        self
+    }
+
     pub fn child(mut self, child: El) -> Self {
         self.children.push(child);
         self
@@ -560,11 +578,23 @@ impl Content {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
+        let pad = self.padding.unwrap_or(theme.padding_lg);
+        if self.scrollable {
+            let mut area = ScrollArea::new(self.key.unwrap_or_else(|| "antd-layout-content".into()))
+                .grow(1.0)
+                .padding(pad)
+                .scrollbar(self.scrollbar)
+                .children(self.children);
+            if let Some(bg) = self.bg {
+                area = area.bg(bg);
+            }
+            return area.build(cx);
+        }
         let mut c = col()
             .grow(1.0)
             .min_h(0.0)
             .min_w(0.0)
-            .padding(self.padding.unwrap_or(theme.padding_lg))
+            .padding(pad)
             .children(self.children);
         if let Some(bg) = self.bg {
             c = c.fill(bg);

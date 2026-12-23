@@ -2,16 +2,13 @@
 //! debounce via `WidgetStore` + single-shot `AnimExt::completion`, fixed-depth `[ContentLayer,
 //! VeilLayer, SectionLayer]` container veil, `fullscreen` overlay, and `SpinPart`).
 
-use std::f32::consts::{FRAC_PI_2, TAU};
-
 use rune::{
     Anim, AnimExt, Color, Curve, Easing, El, Icon, LoopSpec, Transition, Tx,
     col, el, icon, text,
 };
 
-use super::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc};
 use crate::context::UiCtx;
-use crate::primitives::PartModifiers;
+use crate::primitives::{CircularArc, PartModifiers};
 use crate::theme::AntTheme;
 use crate::types::ComponentSize;
 
@@ -219,20 +216,12 @@ impl Spin {
             if let Some(pct) = percent {
                 let sw = (box_sz * 0.14).clamp(2.0, 4.0);
                 let frac = (pct / 100.0).clamp(0.0, 1.0);
-                build_circular_arc(CircularArcSpec {
-                    size: box_sz,
-                    stroke_width: sw,
-                    start_rad: -FRAC_PI_2,
-                    sweep_rad: TAU,
-                    frac,
-                    success_frac: None,
-                    cap: ArcCap::Round,
-                    steps: None,
-                    trail_color,
-                    active_color: fg_color,
-                    success_color: fg_color,
-                    gradient_stops: None,
-                })
+                CircularArc::new(box_sz, frac)
+                    .stroke_width(sw)
+                    .trail_color(trail_color)
+                    .active_color(fg_color)
+                    .success_color(fg_color)
+                    .build(theme)
             } else {
                 let cell_sz = (box_sz - 2.0) * 0.5;
                 let r = (box_sz - cell_sz) * 0.5 * std::f32::consts::SQRT_2;

@@ -221,8 +221,11 @@ impl Segmented {
             .radius(track_r)
             .fill(theme.color_bg_layout)
             .on_layout_any(move |rect, tx| {
-                st_track.update(&sc_track, &k_track, SegmentedUiState::default, |st| {
-                    st.track_origin = Some([rect[0], rect[1]]);
+                st_track.update_in_place_silent(&sc_track, &k_track, SegmentedUiState::default, |st| {
+                    let next = [rect[0], rect[1]];
+                    if st.track_origin != Some(next) {
+                        st.track_origin = Some(next);
+                    }
                 });
                 tx.live_only();
             });
@@ -304,7 +307,7 @@ impl Segmented {
                 .on_layout_any(move |rect, tx| {
                     let mut changed = false;
                     let mut had_active = false;
-                    st_item.update(&sc_item, &k_seg_item, SegmentedUiState::default, |st| {
+                    st_item.update_in_place_silent(&sc_item, &k_seg_item, SegmentedUiState::default, |st| {
                         let Some([ox, oy]) = st.track_origin else {
                             return;
                         };
@@ -328,6 +331,7 @@ impl Segmented {
                         changed = diff;
                     });
                     if changed {
+                        st_item.update_in_place(&sc_item, &k_seg_item, SegmentedUiState::default, |_| {});
                         if had_active && track_motion {
                             tx.animated();
                         } else {

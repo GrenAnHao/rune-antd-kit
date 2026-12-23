@@ -15,11 +15,11 @@ use crate::context::UiCtx;
 use crate::data_entry::input::{field_pad_x, field_radius, field_text_color};
 use crate::data_entry::picker::{
     DisabledTime, PickerPopupStyles, PickerStyles, attach_picker_open_keys, build_suffix_with_clear,
-    finish_picker_popup_placed, picker_clear_btn, picker_prefix_color, picker_suffix_color,
+    finish_picker_popup_placed, picker_prefix_color, picker_suffix_color,
     style_picker_trigger_styled,
 };
 use crate::icons::AntIcon;
-use crate::primitives::{IconSource, PartModifiers, Slot};
+use crate::primitives::{FieldClearButton, IconSource, PartModifiers, Slot};
 use crate::theme::AntTheme;
 use crate::types::{ComponentSize, Placement, ValidateStatus, Variant};
 
@@ -599,7 +599,10 @@ impl TimePicker {
                     None
                 };
                 clear_h.map(|ch| {
-                    let b = picker_clear_btn(cx, format!("{}/clear", self.key), "Clear time", ch);
+                    let b = FieldClearButton::new(format!("{}/clear", self.key), "Clear time")
+                        .size(14.0)
+                        .on_press(ch)
+                        .build(cx);
                     self.parts.apply_part(TimePickerPart::ClearButton, b, theme)
                 })
             })

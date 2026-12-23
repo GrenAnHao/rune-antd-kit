@@ -3,17 +3,17 @@
 
 use std::rc::Rc;
 
-use rune::{
-    AnyPressHandler, Color, Cursor, El, KeyEvent, ScrollSpec, Span, TextEdit, Tx, TxHandler, col,
-    row, text,
-};
+use rune::{Color, Cursor, El, KeyEvent, ScrollSpec, Span, TextEdit, TxHandler, col, row, text};
 use rune_headless::StrHandler;
 
 use crate::context::UiCtx;
 use crate::data_entry::input::apply_uncontrolled_text_key_diff;
-use crate::data_entry::select::{measured_or_width, popup_frame_placed};
+use crate::data_entry::select::measured_or_width;
 use crate::icons::AntIcon;
-use crate::primitives::{IconSource, PartModifiers, Slot};
+use crate::primitives::{
+    IconSource, MenuRow, MenuRowPalette, PartModifiers, PopupDismiss, PopupFrame, PopupWidthMode,
+    Slot,
+};
 use crate::types::{ComponentSize, Placement, Variant};
 
 /// Customizable sub-parts of [`crate::AutoComplete`] exposed via [`PartModifiers`].
@@ -200,6 +200,7 @@ pub(crate) struct AutoUiState {
     pub(crate) initialized_default_open: bool,
     pub(crate) focused: bool,
     pub(crate) active_idx: Option<usize>,
+    pub(crate) pointer_hovered_idx: Option<usize>,
     pub(crate) edit: Option<TextEdit>,
     pub(crate) box_rect: Option<[f32; 4]>,
 }
@@ -394,6 +395,7 @@ pub(crate) fn render_option_row(
     opt: AutoCompleteOption,
     grouped: bool,
     highlighted: bool,
+    kb_mode: bool,
     styles: &AutoCompleteStyles,
     parts: &PartModifiers<AutoCompletePart>,
     emit_select: StrHandler,
@@ -403,13 +405,7 @@ pub(crate) fn render_option_row(
     let display = opt.label.clone().unwrap_or_else(|| opt.value.clone());
     let flat_display = display.replace(['\r', '\n'], " ");
     let left_pad = styles.option_indent_left.unwrap_or(if grouped { 24.0 } else { 12.0 });
-    let bg = if opt.disabled {
-        Color::TRANSPARENT
-    } else if highlighted {
-        theme.color_fill_tertiary
-    } else {
-        Color::TRANSPARENT
-    };
+    let pal = MenuRowPalette::option(theme, false, opt.disabled);
     let item_fg = if opt.disabled {
         theme.color_text_disabled
     } else {
@@ -461,43 +457,42 @@ pub(crate) fn render_option_row(
         content = content.child(right_box);
     }
 
-    let mut opt_row = row()
-        .key(format!("{ac_key}/opt-{idx}"))
+    let mut opt_row = MenuRow::new(format!("{ac_key}/opt-{idx}"), pal)
         .role("option")
         .label(display)
         .a11y_selected(false)
-        .disabled(opt.disabled)
-        .w_full()
-        .h(theme.control_height)
+        .height(theme.control_height)
         .pl(left_pad)
         .pr(12.0)
-        .clip_x()
-        .center_y()
+        .clip_x(true)
         .radius(theme.border_radius_sm)
-        .fill(bg)
-        .cursor(if opt.disabled { Cursor::NotAllowed } else { Cursor::Pointer })
+        .active(highlighted)
+        .suppress_hover(kb_mode)
+        .disabled(opt.disabled)
         .focusable(false)
         .preserve_focus_on_press(true)
-        .child(content);
+        .focus_ring_width(0.0)
+        .child(content)
+        .build(theme);
 
     if !opt.disabled {
         let k_hov = ac_key.to_owned();
         let store_hov = cx.store().clone();
         let scope_hov = cx.scope().to_owned();
         opt_row = opt_row.on_hover_change_any(move |hovered, tx| {
-            let mut changed = false;
-            store_hov.update(&scope_hov, &k_hov, AutoUiState::default, |st| {
+            let mut cleared_kb = false;
+            store_hov.update_in_place_silent(&scope_hov, &k_hov, AutoUiState::default, |st| {
                 if hovered {
-                    if st.active_idx != Some(idx) {
-                        st.active_idx = Some(idx);
-                        changed = true;
-                    }
-                } else if st.active_idx == Some(idx) {
-                    st.active_idx = None;
-                    changed = true;
+                    st.pointer_hovered_idx = Some(idx);
+                    cleared_kb = st.active_idx.take().is_some();
+                } else if st.pointer_hovered_idx == Some(idx) {
+                    st.pointer_hovered_idx = None;
                 }
             });
-            if !changed {
+            if cleared_kb {
+                store_hov.update(&scope_hov, &k_hov, AutoUiState::default, |_| {});
+                tx.instant();
+            } else {
                 tx.live_only();
             }
         });
@@ -533,45 +528,39 @@ pub(crate) fn build_popup(
     let cl_any = close_handler.clone();
     let store_any = cx.store().clone();
     let scope_any = cx.scope().to_owned();
-    let mut popup = popup_frame_placed(
-        cx,
-        format!("{ac_key}/popup"),
-        anchor_key.to_owned(),
-        placement,
-        None,
-        Some(close_handler.clone()),
-    )
-    .gap(0.0)
-    .hit()
-    .preserve_focus_on_press(true)
-    .on_press(TxHandler::any(|tx: &mut Tx| tx.live_only()))
-    .focus_return(ac_key.to_owned())
-    .on_any_press_handler(AnyPressHandler::from_erased(move |s, _btn, ev, tx| {
-        let in_popup = ev.x >= 0.0 && ev.y >= 0.0 && ev.x <= ev.w && ev.y <= ev.h;
-        let in_box = store_any
-            .get::<AutoUiState>(&scope_any, &k_any)
-            .and_then(|st| st.box_rect)
-            .is_some_and(|[x, y, w, h]| {
-                ev.window_x >= x && ev.window_x <= x + w && ev.window_y >= y && ev.window_y <= y + h
-            });
-        if !in_popup && !in_box {
-            cl_any.call(s, tx);
-        } else {
-            tx.live_only();
+    let kb_mode = active_idx.is_some();
+    let mut frame = PopupFrame::new(format!("{ac_key}/popup"), anchor_key)
+        .role("listbox")
+        .placement(placement)
+        .gap(4.0)
+        .padding(4.0)
+        .child_gap(0.0)
+        .focus_return(ac_key)
+        .preserve_focus_on_press(true)
+        .swallow_press(true)
+        .on_close(close_handler.clone());
+    frame = match popup_match_select_width {
+        PopupMatchWidth::MatchTrigger => {
+            frame.width_mode(PopupWidthMode::Fixed(measured_or_width(cx, anchor_key, width)))
         }
-    }));
-
-    popup = match popup_match_select_width {
-        PopupMatchWidth::MatchTrigger => popup.w(measured_or_width(cx, anchor_key, width)),
-        PopupMatchWidth::MinTrigger => popup,
-        PopupMatchWidth::Fixed(w) => popup.min_w(0.0).w(w),
+        PopupMatchWidth::MinTrigger => frame.min_width(measured_or_width(cx, anchor_key, None)),
+        PopupMatchWidth::Fixed(w) => frame.width_mode(PopupWidthMode::Fixed(w)),
     };
     if let (Some(bw), Some(bc)) = (resolved_styles.popup_border_width, resolved_styles.popup_border_color) {
-        popup = popup.border(bw, bc);
+        frame = frame.border(bw, bc);
     }
     if let Some(bg) = resolved_styles.popup_list_bg {
-        popup = popup.fill(bg);
+        frame = frame.bg(bg);
     }
+    let popup = PopupDismiss::attach_outside_press(
+        frame.build(cx),
+        move || {
+            store_any
+                .get::<AutoUiState>(&scope_any, &k_any)
+                .and_then(|st| st.box_rect)
+        },
+        cl_any,
+    );
 
     let mut list = col().w_full().max_h(256.0).scroll(ScrollSpec { stick_bottom: false }).gap(0.0);
     if !has_matches {
@@ -602,6 +591,7 @@ pub(crate) fn build_popup(
                         option,
                         grouped,
                         active_idx == Some(idx),
+                        kb_mode,
                         resolved_styles,
                         parts,
                         emit_select.clone(),

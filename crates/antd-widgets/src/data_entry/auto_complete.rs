@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use rune::{
-    BoolHandler, Cursor, EditLens, El, InputPressHandler, Key, KeyEvent, KeyHandler, ScrollSpec,
+    BoolHandler, EditLens, El, InputPressHandler, Key, KeyEvent, KeyHandler, ScrollSpec,
     TextEdit, Tx, TxHandler, col, row,
 };
 use rune_headless::StrHandler;
@@ -24,10 +24,7 @@ pub use crate::data_entry::auto_complete_parts::{
 use crate::data_entry::input::{
     AffixContent, field_affix_color, textarea_height_or, textarea_resize_grip,
 };
-use crate::data_entry::select::{
-    apply_field_frame, clear_button_with_icon, select_palette, size_radius,
-};
-use crate::primitives::{IconSource, PartModifiers, PopupFrame};
+use crate::primitives::{FieldChrome, FieldClearButton, IconSource, PartModifiers, PopupFrame};
 use crate::types::{ComponentSize, Placement, ValidateStatus, Variant};
 
 type StylesFn = Rc<dyn Fn(AutoCompleteStyleInfo) -> AutoCompleteStyles>;
@@ -315,6 +312,7 @@ impl<'a> AutoComplete<'a> {
                 }
                 if !was {
                     st.active_idx = default_idx;
+                    st.pointer_hovered_idx = None;
                 }
                 became_open = !was;
             });
@@ -332,6 +330,7 @@ impl<'a> AutoComplete<'a> {
                 was_open = st.open || is_open;
                 st.open = false;
                 st.active_idx = None;
+                st.pointer_hovered_idx = None;
             });
             if was_open {
                 if let Some(h) = &user_open_cl {
@@ -355,6 +354,7 @@ impl<'a> AutoComplete<'a> {
                     st.edit = Some(TextEdit::new(val));
                     st.open = false;
                     st.active_idx = None;
+                    st.pointer_hovered_idx = None;
                 });
             }
             if let Some(h) = &user_select {
@@ -371,10 +371,11 @@ impl<'a> AutoComplete<'a> {
 
         let h = theme.size_height(size);
         let font = theme.size_font(size);
-        let radius = resolved_styles.root_radius.unwrap_or_else(|| size_radius(theme, size, self.variant));
+        let radius = resolved_styles
+            .root_radius
+            .unwrap_or_else(|| FieldChrome::default_radius(theme, self.variant, size));
         let pad_x = if size == ComponentSize::Small { 7.0 } else { 11.0 };
         let is_active = !self.disabled && (is_open || snap.focused);
-        let pal = select_palette(theme, self.variant, self.status, self.disabled, is_active);
         let affix_c = field_affix_color(theme, self.status, self.disabled);
         let is_textarea = matches!(self.input_kind, AutoCompleteInputKind::TextArea { .. });
         let is_search = matches!(self.input_kind, AutoCompleteInputKind::Search { .. });
@@ -431,6 +432,7 @@ impl<'a> AutoComplete<'a> {
             field = field.on_input_change_handler(TxHandler::from_erased(move |mut s, tx| {
                 store_act.update(&scope_act, &k_act, AutoUiState::default, |st| {
                     st.active_idx = default_idx;
+                    st.pointer_hovered_idx = None;
                 });
                 open_chg.call(s.reborrow(), tx);
                 if let Some(sh) = &search_chg
@@ -485,7 +487,8 @@ impl<'a> AutoComplete<'a> {
                         if is_open && !nav_items.is_empty() {
                             let mut next = None;
                             store_nav.update(&scope_nav, &k_nav, AutoUiState::default, |st| {
-                                let n = step_enabled_idx(&nav_items, st.active_idx.or(active_idx), delta);
+                                let anchor = st.active_idx.or(st.pointer_hovered_idx).or(active_idx);
+                                let n = step_enabled_idx(&nav_items, anchor, delta);
                                 st.active_idx = n;
                                 next = n;
                             });
@@ -539,6 +542,7 @@ impl<'a> AutoComplete<'a> {
                         caret_changed = cc;
                         if tc {
                             st.active_idx = def_first.then_some(0);
+                            st.pointer_hovered_idx = None;
                             next_txt = cur.text.clone();
                         }
                     });
@@ -557,21 +561,27 @@ impl<'a> AutoComplete<'a> {
             }));
         }
 
-        let mut box_row = row().key(box_key).px(pad_x).gap(6.0);
+        let mut box_row = row().key(&box_key).px(pad_x).gap(6.0);
+        let search_enter_outlined = matches!(
+            &self.input_kind,
+            AutoCompleteInputKind::Search {
+                enter_button: Some(_)
+            }
+        ) && self.variant == Variant::Outlined;
+        let is_search_kind = matches!(&self.input_kind, AutoCompleteInputKind::Search { .. });
         let textarea_eff_h = match self.input_kind {
             AutoCompleteInputKind::TextArea { height } => {
                 let eh = textarea_height_or(cx, &self.key, height.max(32.0));
                 box_row = box_row.h(eh).py(4.0).items_start().radius(radius);
                 Some(eh)
             }
-            AutoCompleteInputKind::Search { ref enter_button } => {
-                let b = box_row.h(h).center_y().corners([radius, 0.0, 0.0, radius]).grow(1.0).min_w(0.0);
-                box_row = if enter_button.is_some() && self.variant == Variant::Outlined {
-                    b.border_sides([1.0, 0.0, 1.0, 1.0], pal.border.unwrap_or(theme.color_border))
-                        .border_layout()
-                } else {
-                    b
-                };
+            AutoCompleteInputKind::Search { .. } => {
+                box_row = box_row
+                    .h(h)
+                    .center_y()
+                    .corners([radius, 0.0, 0.0, radius])
+                    .grow(1.0)
+                    .min_w(0.0);
                 None
             }
             AutoCompleteInputKind::SingleLine => {
@@ -617,6 +627,7 @@ impl<'a> AutoComplete<'a> {
                         st.edit = Some(TextEdit::default());
                     }
                     st.active_idx = None;
+                    st.pointer_hovered_idx = None;
                 });
                 tx.focus(&k_clr, false);
                 if let Some(h) = &user_clr {
@@ -633,14 +644,13 @@ impl<'a> AutoComplete<'a> {
                     ch.call(s, tx);
                 }
             });
-            let clr = clear_button_with_icon(
-                cx,
-                format!("{}/clear", self.key),
-                "Clear input",
-                self.clear_icon.unwrap_or_else(|| IconSource::from(&crate::icons::CLOSE_CIRCLE_FILLED)),
-                false,
-                Some(clear_h),
-            );
+            let clr = FieldClearButton::new(format!("{}/clear", self.key), "Clear input")
+                .icon(
+                    self.clear_icon
+                        .unwrap_or_else(|| IconSource::from(&crate::icons::CLOSE_CIRCLE_FILLED)),
+                )
+                .on_press(clear_h)
+                .build(cx);
             box_row = box_row.child(self.parts.apply_part(AutoCompletePart::ClearButton, clr, theme));
         }
         if let Some(suf) = self.suffix {
@@ -649,26 +659,21 @@ impl<'a> AutoComplete<'a> {
         }
 
         // In Search mode with primary enterButton on Outlined, keep left/top/bottom 3-side border flush
-        if let AutoCompleteInputKind::Search { enter_button: Some(_) } = &self.input_kind
-            && self.variant == Variant::Outlined
-        {
-            box_row = box_row.fill(pal.bg);
-            if !self.disabled {
-                box_row = box_row.hover_border(pal.hover_border).hover_fill(pal.hover_bg);
-                if is_active && let Some(oc) = pal.outline {
-                    box_row = box_row.box_shadow(rune::Shadow {
-                        spread: 2.0,
-                        color: oc.alpha(if theme.dark { 0.24 } else { 0.10 }),
-                        ..rune::Shadow::default()
-                    });
-                }
-            }
+        let mut chrome = FieldChrome::new(&box_key)
+            .variant(self.variant)
+            .status(self.status)
+            .disabled(self.disabled)
+            .focused(is_active)
+            .track_focus_within(false);
+        chrome = if is_search_kind {
+            chrome.corners([radius, 0.0, 0.0, radius])
         } else {
-            box_row = apply_field_frame(box_row, theme, self.variant, &pal, self.disabled, is_active);
+            chrome.radius(radius)
+        };
+        if search_enter_outlined {
+            chrome = chrome.border_sides([1.0, 0.0, 1.0, 1.0]);
         }
-        if self.disabled {
-            box_row = box_row.cursor(Cursor::NotAllowed);
-        }
+        box_row = chrome.apply(box_row, cx);
         let box_row = self.parts.apply_part(AutoCompletePart::Box, box_row, theme);
 
         let mut root_el = match &self.input_kind {

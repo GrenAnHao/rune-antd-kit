@@ -9,7 +9,7 @@ use rune_headless::{Acts, StrHandler};
 
 use super::ChoiceOption;
 use crate::context::UiCtx;
-use crate::primitives::PartModifiers;
+use crate::primitives::{ConcentricRing, PartModifiers};
 use crate::theme::AntTheme;
 use crate::types::ComponentSize;
 
@@ -123,19 +123,24 @@ impl Radio {
         };
 
         let dot = if cur_checked && !self.disabled {
-            el().w(16.0).h(16.0).radius(8.0).fill(theme.primary.base).group_fill(theme.primary.hover).center()
-                .child(el().w(6.0).h(6.0).radius(3.0).fill(theme.color_text_light_solid))
+            ConcentricRing::with_inner_size(
+                16.0,
+                6.0,
+                theme.primary.base,
+                theme.color_text_light_solid,
+            )
+            .group_outer_color(theme.primary.hover)
+            .build()
         } else {
-            let mut inner = el().w(14.0).h(14.0).radius(7.0)
-                .fill(crate::types::alpha_over(bg, theme.color_bg_container)).center();
+            let mut ring = ConcentricRing::new(16.0, 1.0, border_c, theme.color_bg_container)
+                .inner_over(bg, theme.color_bg_container);
             if cur_checked {
-                inner = inner.child(el().w(6.0).h(6.0).radius(3.0).fill(theme.color_text_disabled));
+                ring = ring.center_dot(6.0, theme.color_text_disabled);
             }
-            let mut outer = el().w(16.0).h(16.0).radius(8.0).fill(border_c).center();
             if !self.disabled {
-                outer = outer.group_fill(theme.primary.base);
+                ring = ring.group_outer_color(theme.primary.base);
             }
-            outer.child(inner)
+            ring.build()
         };
         let dot = self.parts.apply_part(RadioPart::Indicator, dot, theme);
         let label_el = self.parts.apply_part(

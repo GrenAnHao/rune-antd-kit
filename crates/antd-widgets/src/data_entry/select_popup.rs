@@ -5,20 +5,20 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use rune::{
-    Color, Cursor, El, GrowthSpec, KeyHandler, ScrollSpec, TextEdit, Tx, VirtualFill, col, el,
-    row, text,
+    El, GrowthSpec, KeyHandler, ScrollSpec, TextEdit, VirtualFill, col, el, text,
 };
 use rune_headless::EditActs;
 
 use crate::context::UiCtx;
 use crate::data_entry::auto_complete_parts::PopupMatchWidth;
-use super::select_chrome::{clear_button, popup_frame_placed};
 use super::select_parts::{
     SelectMode, SelectOption, SelectOptionRender, SelectPart, SelectPopupRender, SelectPopupRow,
-    SelectUiState,
+    SelectUiState, measured_or_width,
 };
 use crate::icons::AntIcon;
-use crate::primitives::{PartModifiers, Slot};
+use crate::primitives::{
+    MenuRow, MenuRowPalette, PartModifiers, PopupFrame, PopupSearchBox, PopupWidthMode, Slot,
+};
 
 pub(crate) struct SelectPopupArgs<'a> {
     pub(crate) key: &'a str,
@@ -70,18 +70,9 @@ fn build_option_row(
     let theme = cx.theme();
     let sel = cur_selected.iter().any(|s| s == &opt.value);
     let row_dis = opt.disabled || (at_max && !sel);
+    let kb_mode = active_idx.is_some();
     let kb_active = active_idx == Some(idx);
-    let row_bg = if row_dis && sel {
-        theme.color_bg_container_disabled
-    } else if sel && kb_active {
-        theme.primary.bg_hover
-    } else if sel {
-        theme.primary.bg
-    } else if kb_active {
-        theme.color_fill_tertiary
-    } else {
-        Color::TRANSPARENT
-    };
+    let pal = MenuRowPalette::option(theme, sel, row_dis);
     let indent = if opt.group.is_some() { 20.0 } else { 12.0 };
     let content = if let Some(render) = option_render {
         el().grow(1.0).min_w(0.0).child(render(cx, &opt))
@@ -94,32 +85,25 @@ fn build_option_row(
             } else {
                 theme.font_base()
             })
-            .color(if row_dis {
-                theme.color_text_disabled
-            } else if sel {
-                theme.primary.base
-            } else {
-                theme.color_text
-            })
+            .color(pal.fg)
     };
 
-    let mut opt_row = row()
-        .key(format!("{widget_key}/opt-{idx}"))
+    let mut row_b = MenuRow::new(format!("{widget_key}/opt-{idx}"), pal)
         .role("option")
         .label(opt.label.clone())
         .a11y_selected(sel)
-        .w_full()
-        .h(opt_h)
+        .height(opt_h)
         .pl(indent)
         .pr(12.0)
         .gap(8.0)
-        .center_y()
-        .justify_between()
+        .justify_between(true)
         .radius(theme.border_radius_sm)
-        .fill(row_bg)
+        .active(kb_active)
+        .suppress_hover(kb_mode)
+        .disabled(row_dis)
         .focusable(!row_dis)
         .preserve_focus_on_press(true)
-        .keyboard_focus_only()
+        .focus_ring_width(0.0)
         .child(content);
     if sel {
         let ck_c = if row_dis {
@@ -127,27 +111,38 @@ fn build_option_row(
         } else {
             theme.primary.base
         };
-        opt_row = opt_row.child(AntIcon::new(&crate::icons::CHECK).size(12.0).color(ck_c).build(cx));
+        row_b = row_b.child(AntIcon::new(&crate::icons::CHECK).size(12.0).color(ck_c).build(cx));
     }
+    let mut opt_row = row_b.build(theme);
     if !row_dis {
         let ch = emit_choose.clone();
         let cl = close_handler.clone();
         let val = opt.value;
+        let (st_h, sc_h, wk_h) = (cx.store().clone(), cx.scope().to_owned(), widget_key.to_owned());
         opt_row = opt_row
-            .hover_fill(if sel {
-                theme.primary.bg_hover
-            } else {
-                theme.color_fill_tertiary
+            .on_hover_change_any(move |hovered, tx| {
+                let mut cleared_kb = false;
+                st_h.update_in_place_silent(&sc_h, &wk_h, SelectUiState::default, |st| {
+                    if hovered {
+                        st.pointer_hovered_idx = Some(idx);
+                        cleared_kb = st.active_idx.take().is_some();
+                    } else if st.pointer_hovered_idx == Some(idx) {
+                        st.pointer_hovered_idx = None;
+                    }
+                });
+                if cleared_kb {
+                    st_h.update(&sc_h, &wk_h, SelectUiState::default, |_| {});
+                    tx.instant();
+                } else {
+                    tx.live_only();
+                }
             })
-            .cursor(Cursor::Pointer)
             .on_press(rune::TxHandler::from_erased(move |mut s, tx| {
                 ch(s.reborrow(), &val, tx);
                 if !is_multi {
                     cl.call(s, tx);
                 }
             }));
-    } else {
-        opt_row = opt_row.disabled(true).cursor(Cursor::NotAllowed);
     }
     parts.apply_part(SelectPart::OptionRow, opt_row, theme)
 }
@@ -173,23 +168,22 @@ pub(crate) fn render_select_popup(cx: &UiCtx, args: SelectPopupArgs<'_>) -> El {
     let store = cx.store();
     let scope = cx.scope();
 
-    let explicit_min_w = match args.match_width {
-        PopupMatchWidth::MatchTrigger => None,
-        PopupMatchWidth::MinTrigger => Some(120.0),
-        PopupMatchWidth::Fixed(w) => Some(w),
+    let mut frame = PopupFrame::new(format!("{}/popup", args.key), args.trigger_key)
+        .role("listbox")
+        .placement(args.placement)
+        .gap(4.0)
+        .padding(4.0)
+        .child_gap(2.0)
+        .focus_return(args.trigger_key)
+        .on_close(args.close_handler.clone());
+    frame = match args.match_width {
+        PopupMatchWidth::MatchTrigger => {
+            frame.min_width(measured_or_width(cx, args.trigger_key, None))
+        }
+        PopupMatchWidth::MinTrigger => frame.min_width(120.0),
+        PopupMatchWidth::Fixed(w) => frame.width_mode(PopupWidthMode::Fixed(w)),
     };
-    let mut popup = popup_frame_placed(
-        cx,
-        format!("{}/popup", args.key),
-        args.trigger_key.to_owned(),
-        args.placement,
-        explicit_min_w,
-        Some(args.close_handler.clone()),
-    )
-    .on_key_handler(args.key_handler_popup);
-    if let PopupMatchWidth::Fixed(w) = args.match_width {
-        popup = popup.w(w);
-    }
+    let mut popup = frame.build(cx).on_key_handler(args.key_handler_popup);
 
     if let (Some(edit), Some(acts)) = (args.search_edit, args.on_search_edit) {
         let mut si = rune::text_input(edit, theme.font_sm())
@@ -207,98 +201,37 @@ pub(crate) fn render_select_popup(cx: &UiCtx, args: SelectPopupArgs<'_>) -> El {
             .apply(si, false)
             .on_escape_handler(args.close_handler.clone())
             .on_key_handler(args.key_handler_search_edit);
-        let search_box = row()
-            .w_full()
-            .h(28.0)
-            .px(8.0)
-            .gap(6.0)
-            .center_y()
-            .fill(theme.color_bg_container)
-            .border(1.0, theme.color_border_secondary)
-            .border_layout()
-            .hover_border(theme.primary.hover)
-            .focus_within_ring(2.0, 0.0, theme.primary.base.alpha(0.20))
-            .radius(theme.border_radius_sm)
-            .child(
-                AntIcon::new(&crate::icons::SEARCH)
-                    .size(12.0)
-                    .color(theme.color_text_quaternary)
-                    .build(cx),
-            )
-            .child(si);
+        let search_box = PopupSearchBox::wrap_input(cx, si, None, 0.20);
         let search_box = args.parts.apply_part(SelectPart::SearchInput, search_box, theme);
         popup = popup.child(el().w_full().padding(4.0).child(search_box));
     } else if args.has_builtin_search {
-        let search_key = format!("{}/search", args.key);
-        let focus_sk = search_key.clone();
         let placeholder_txt = if args.mode == SelectMode::Tags {
             args.tags_search_placeholder
         } else {
             args.search_placeholder
         };
-        let mut search_box = row()
-            .key(search_key)
-            .role("textbox")
-            .label("Search options")
-            .w_full()
-            .h(28.0)
-            .px(8.0)
-            .gap(6.0)
-            .center_y()
-            .fill(theme.color_bg_container)
-            .border(1.0, theme.color_border_secondary)
-            .border_layout()
-            .hover_border(theme.primary.hover)
-            .focus_border(theme.primary.base)
-            .focus_ring(2.0, 0.0, theme.primary.base.alpha(0.20))
-            .radius(theme.border_radius_sm)
-            .cursor(Cursor::Text)
-            .focusable(true)
-            .preserve_focus_on_press(true)
-            .focus_on_press()
-            .on_press(rune::TxHandler::any(move |tx: &mut Tx| {
-                tx.focus(&focus_sk, false);
-            }))
-            .on_key_handler(args.key_handler_search_builtin)
-            .on_escape_handler(args.close_handler.clone())
-            .child(
-                AntIcon::new(&crate::icons::SEARCH)
-                    .size(12.0)
-                    .color(theme.color_text_quaternary)
-                    .build(cx),
-            )
-            .child(
-                text(if args.query.is_empty() {
-                    placeholder_txt
-                } else {
-                    args.query.to_owned()
-                })
-                .grow(1.0)
-                .truncate()
-                .font(theme.font_sm())
-                .color(if args.query.is_empty() {
-                    theme.color_text_placeholder
-                } else {
-                    theme.color_text
-                }),
-            );
+        let mut sb = PopupSearchBox::new(
+            format!("{}/search", args.key),
+            args.query,
+            placeholder_txt,
+        )
+        .label("Search options")
+        .on_key(args.key_handler_search_builtin)
+        .on_escape(args.close_handler.clone());
         if !args.query.is_empty() {
             let k_q = args.key.to_owned();
             let store_q = store.clone();
             let scope_q = scope.to_owned();
-            search_box = search_box.child(clear_button(
-                cx,
-                format!("{}/search-clear", args.key),
-                "Clear search",
-                Some(rune::TxHandler::from_erased(move |_, tx| {
+            sb = sb
+                .clear_key(format!("{}/search-clear", args.key))
+                .on_clear(rune::TxHandler::from_erased(move |_, tx| {
                     store_q.update(&scope_q, &k_q, SelectUiState::default, |st| {
                         st.query.clear();
                     });
                     tx.instant();
-                })),
-            ));
+                }));
         }
-        let search_box = args.parts.apply_part(SelectPart::SearchInput, search_box, theme);
+        let search_box = args.parts.apply_part(SelectPart::SearchInput, sb.build(cx), theme);
         popup = popup.child(el().w_full().padding(4.0).child(search_box));
     }
 

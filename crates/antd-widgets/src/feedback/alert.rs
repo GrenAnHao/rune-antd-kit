@@ -3,12 +3,12 @@
 //! fixed-topology height collapse, `loop_banner` auto-cycling / marquee, `AlertErrorBoundary`,
 //! `custom-title-alignment`, and `AlertPart`).
 
-use rune::{Anim, AnimExt, Cursor, Curve, Easing, El, LoopSpec, Transition, col, el, row, text};
+use rune::{Anim, AnimExt, Curve, Easing, El, LoopSpec, Transition, col, el, row, text};
 
 use crate::context::UiCtx;
 use crate::general::Button;
 use crate::icons::AntIcon;
-use crate::primitives::{IconSource, MotionPrimitives, PartModifiers, Slot};
+use crate::primitives::{CloseIconButton, IconSource, MotionPrimitives, PartModifiers, Slot};
 use crate::theme::AntTheme;
 
 /// Semantic sub-parts of [`Alert`] customizable via [`PartModifiers<AlertPart>`].
@@ -405,47 +405,40 @@ impl Alert {
         }
         if self.closable || self.on_close.is_some() {
             let close_key = format!("{}-close", self.key.as_deref().unwrap_or("alert"));
-            let close_child = if let Some(ci) = self.close_icon {
-                ci
-            } else if let Some(ct) = self.close_text {
-                text(ct)
-                    .font(theme.font_sm())
-                    .color(theme.color_text_tertiary)
-                    .group_color(theme.color_text)
+            let close_handler = if let Some(ch) = self.on_close {
+                Some(ch)
             } else {
-                AntIcon::new(&crate::icons::CLOSE)
-                    .size(12.0)
-                    .color(theme.color_text_tertiary)
-                    .group_color(theme.color_text)
-                    .build(cx)
+                self.key.as_ref().map(|k| {
+                    let store_close = store.clone();
+                    let scope_close = scope.to_owned();
+                    let k_close = k.clone();
+                    rune::TxHandler::any(move |_| {
+                        store_close.set(&scope_close, &k_close, AlertClosedState(true));
+                    })
+                })
             };
-            let mut close_btn = el()
+            let mut close_btn = CloseIconButton::new()
                 .key(close_key)
-                .role("button")
                 .label("Close alert")
-                .w_fit()
-                .min_w(22.0)
-                .h(22.0)
-                .px(4.0)
-                .center()
-                .radius(theme.border_radius_sm)
-                .hover_group_pointer()
-                .hover_fill(theme.color_bg_text_hover)
-                .cursor(Cursor::Pointer)
-                .focusable(true)
-                .keyboard_focus_only()
-                .child(close_child);
-            if let Some(ch) = self.on_close {
-                close_btn = close_btn.on_press(ch);
-            } else if let Some(ref k) = self.key {
-                let store_close = store.clone();
-                let scope_close = scope.to_owned();
-                let k_close = k.clone();
-                close_btn = close_btn.on_press(rune::TxHandler::any(move |_| {
-                    store_close.set(&scope_close, &k_close, AlertClosedState(true));
-                }));
+                .size(22.0)
+                .fit_width(22.0, 4.0)
+                .icon_size(12.0)
+                .on_press_opt(close_handler);
+            if let Some(ci) = self.close_icon {
+                close_btn = close_btn.custom_content(ci);
+            } else if let Some(ct) = self.close_text {
+                close_btn = close_btn.custom_content(
+                    text(ct)
+                        .font(theme.font_sm())
+                        .color(theme.color_text_tertiary)
+                        .group_color(theme.color_text),
+                );
             }
-            box_row = box_row.child(self.parts.apply_part(AlertPart::CloseButton, close_btn, theme));
+            box_row = box_row.child(self.parts.apply_part(
+                AlertPart::CloseButton,
+                close_btn.build(cx),
+                theme,
+            ));
         }
         if let Some(timer) = loop_timer {
             box_row = box_row.child(timer);

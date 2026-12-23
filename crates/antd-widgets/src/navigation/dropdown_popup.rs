@@ -1,54 +1,20 @@
-//! Popup menu list, item rows, arrow, and hover-bridge builders for `Dropdown`.
+//! Popup menu list, item rows, arrow, and surface builders for `Dropdown` backed by
+//! `antd_primitives::primitives::menu`.
 
 use std::time::Duration;
 
-use rune::{
-    Align, BoolHandler, Color, Cursor, El, ScrollSpec, Side, StateAccess, Transition, Tx, col, el,
-    row, text,
-};
+use rune::{Align, BoolHandler, El, ScrollSpec, Side, StateAccess, Transition, Tx, col, el, text};
 use rune_headless::StrHandler;
 
 use super::dropdown::{DropdownItem, DropdownPart};
 use super::dropdown_menu::DropdownRtState;
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
-use crate::primitives::{PartModifiers, PopupSurface};
-use crate::theme::{AntTheme, AntThemeExt};
-
-fn menu_item_colors(
-    item: &DropdownItem,
-    theme: &AntTheme,
-) -> (Color, Color, Color, Color, Option<Color>) {
-    let fg = if item.disabled {
-        theme.color_text_disabled
-    } else if item.danger {
-        theme.error.base
-    } else if item.selected {
-        theme.primary.base
-    } else {
-        theme.color_text
-    };
-    let (bg, hover_bg, press_bg, hover_fg) = if item.disabled {
-        (Color::TRANSPARENT, Color::TRANSPARENT, Color::TRANSPARENT, None)
-    } else if item.danger {
-        (
-            Color::TRANSPARENT,
-            theme.error.base,
-            theme.error.active,
-            Some(theme.color_text_light_solid),
-        )
-    } else if item.selected {
-        (theme.primary.bg, theme.primary.bg_hover, theme.primary.border, None)
-    } else {
-        (
-            Color::TRANSPARENT,
-            theme.color_fill_tertiary,
-            theme.color_fill_secondary,
-            None,
-        )
-    };
-    (fg, bg, hover_bg, press_bg, hover_fg)
-}
+use crate::primitives::{
+    MenuFocusState, MenuRow, MenuRowPalette, MenuSurfaceCard, PartModifiers, PopupSurface,
+    menu_divider, menu_group_header,
+};
+use crate::theme::AntTheme;
 
 #[allow(clippy::too_many_arguments)]
 fn build_leaf_row(
@@ -56,52 +22,44 @@ fn build_leaf_row(
     root_key: &str,
     row_key: String,
     item: DropdownItem,
+    depth: usize,
+    focus: &MenuFocusState,
     auto_close: bool,
     on_select: &Option<StrHandler>,
     effective_close: &rune::TxHandler,
 ) -> El {
     let theme = cx.theme();
-    let item_h = theme.control_height;
-    let item_px = theme.padding_sm;
     let icon_sz = if theme.compact { 12.0 } else { 14.0 };
-    let (fg, bg, hover_bg, press_bg, hover_fg) = menu_item_colors(&item, theme);
+    let kb_mode = focus.is_keyboard_mode();
+    let is_active = focus.is_row_active(depth, &item.key);
+    let pal = MenuRowPalette::dropdown(theme, item.selected, item.danger, item.disabled);
+    let fg = pal.resolved_fg(is_active);
+    let hover_fg = pal.hover_group_fg(is_active, item.disabled, kb_mode);
 
     let a11y_label = if item.label.trim().is_empty() {
         item.key.clone()
     } else {
         item.label.clone()
     };
-    let mut row_el = row()
-        .key(row_key)
+    let mut row_b = MenuRow::new(row_key, pal)
         .role("menuitem")
         .label(a11y_label)
-        .w_full()
-        .h(item_h)
-        .px(item_px)
+        .height(theme.control_height)
+        .px(theme.padding_sm)
         .gap(theme.margin_xs)
-        .center_y()
         .radius(theme.border_radius_sm)
-        .fill(bg)
+        .active(is_active)
+        .suppress_hover(kb_mode)
+        .disabled(item.disabled)
         .focusable(!item.disabled)
-        .keyboard_focus_only();
-
-    if !item.disabled {
-        row_el = row_el
-            .hover_group_pointer()
-            .hover_fill(hover_bg)
-            .press_fill(press_bg)
-            .cursor(Cursor::Pointer)
-            .focus_ring(2.0, 1.0, theme.primary.border);
-    } else {
-        row_el = row_el.disabled(true).cursor(Cursor::NotAllowed);
-    }
+        .focus_ring_width(2.0);
 
     if let Some(ic) = item.icon {
         let mut ic_b = AntIcon::new(ic).size(icon_sz).color(fg);
         if let Some(hfg) = hover_fg {
             ic_b = ic_b.group_color(hfg);
         }
-        row_el = row_el.child(ic_b.build(cx));
+        row_b = row_b.child(ic_b.build(cx));
     }
     let lbl = if let Some(ref slot) = item.label_slot {
         slot.render_styled(cx, theme.font_base(), fg).grow(1.0)
@@ -112,16 +70,20 @@ fn build_leaf_row(
         }
         t
     };
-    row_el = row_el.child(lbl);
+    row_b = row_b.child(lbl);
 
     if let Some(extra) = item.extra {
-        let mut ex = text(extra).font(theme.font_sm()).color(theme.color_text_tertiary);
+        let mut ex = text(extra).font(theme.font_sm()).color(if is_active && hover_fg.is_none() && item.danger {
+            fg
+        } else {
+            theme.color_text_tertiary
+        });
         if let Some(hfg) = hover_fg {
             ex = ex.group_color(hfg);
         }
-        row_el = row_el.child(ex);
+        row_b = row_b.child(ex);
     } else if item.selected {
-        row_el = row_el.child(
+        row_b = row_b.child(
             AntIcon::new(&crate::icons::CHECK)
                 .size(12.0)
                 .color(theme.primary.base)
@@ -129,21 +91,49 @@ fn build_leaf_row(
         );
     }
 
+    let mut row_el = row_b.build(theme);
     if !item.disabled {
+        let store_h = cx.store().clone();
+        let scope_h = cx.scope().to_owned();
+        let k_h = root_key.to_owned();
+        let iid_h = item.key.clone();
         let item_key = item.key.clone();
         let on_sel = on_select.clone();
         let on_close = effective_close.clone();
-        let _ = root_key;
-        row_el = row_el.on_press(rune::TxHandler::from_erased(
-            move |mut s: StateAccess<'_>, tx: &mut Tx| {
-                if let Some(sel) = &on_sel {
-                    sel(s.reborrow(), &item_key, tx);
+        row_el = row_el
+            .on_hover_change_handler(BoolHandler::from_erased(move |_, inside, tx| {
+                if !inside {
+                    store_h.update_in_place_silent(&scope_h, &k_h, DropdownRtState::default, |st| {
+                        st.focus.on_row_hover_leave(&iid_h);
+                    });
+                    tx.live_only();
+                    return;
                 }
-                if auto_close {
-                    on_close.call(s, tx);
+                let mut need_commit = false;
+                let mut path_changed = false;
+                store_h.update_in_place_silent(&scope_h, &k_h, DropdownRtState::default, |st| {
+                    (need_commit, path_changed) =
+                        st.focus.on_row_hover_enter(depth, &iid_h, false, true);
+                });
+                if !need_commit {
+                    tx.live_only();
+                } else {
+                    store_h.update(&scope_h, &k_h, DropdownRtState::default, |_| {});
+                    if !path_changed {
+                        tx.instant();
+                    }
                 }
-            },
-        ));
+            }))
+            .on_press(rune::TxHandler::from_erased(
+                move |mut s: StateAccess<'_>, tx: &mut Tx| {
+                    if let Some(sel) = &on_sel {
+                        sel(s.reborrow(), &item_key, tx);
+                    }
+                    if auto_close {
+                        on_close.call(s, tx);
+                    }
+                },
+            ));
     }
     row_el
 }
@@ -155,55 +145,45 @@ fn build_submenu_row(
     sub_key: &str,
     label: &str,
     item: &DropdownItem,
-    active_sub: bool,
+    depth: usize,
+    focus: &MenuFocusState,
     leave_delay: f32,
 ) -> El {
     let theme = cx.theme();
-    let item_h = theme.control_height;
-    let item_px = theme.padding_sm;
     let icon_sz = if theme.compact { 12.0 } else { 14.0 };
-    let fg = if item.disabled {
-        theme.color_text_disabled
-    } else if active_sub {
-        theme.primary.base
-    } else {
-        theme.color_text
+    let kb_mode = focus.is_keyboard_mode();
+    let is_active = focus.is_row_active(depth, sub_key) && !item.disabled;
+    let is_open = focus.active_path.get(depth).is_some_and(|p| p == sub_key) && !item.disabled;
+    let base_pal = MenuRowPalette::dropdown(theme, false, false, item.disabled);
+    let pal = MenuRowPalette {
+        fg: if !item.disabled && is_open {
+            theme.primary.base
+        } else {
+            base_pal.fg
+        },
+        ..base_pal
     };
-    let bg = if active_sub && !item.disabled {
-        theme.color_fill_tertiary
-    } else {
-        Color::TRANSPARENT
-    };
+    let fg = pal.resolved_fg(is_active);
 
-    let mut row_el = row()
-        .key(format!("{root_key}/sub-row-{sub_key}"))
+    let mut row_b = MenuRow::new(format!("{root_key}/sub-row-{sub_key}"), pal)
         .role("menuitem")
         .label(label.to_owned())
-        .w_full()
-        .h(item_h)
-        .px(item_px)
+        .height(theme.control_height)
+        .px(theme.padding_sm)
         .gap(theme.margin_xs)
-        .center_y()
         .radius(theme.border_radius_sm)
-        .fill(bg)
+        .active(is_active)
+        .suppress_hover(kb_mode)
+        .has_popup_menu(true)
+        .expanded(is_open)
+        .disabled(item.disabled)
         .focusable(!item.disabled)
-        .keyboard_focus_only();
-
-    if !item.disabled {
-        row_el = row_el
-            .hover_group_pointer()
-            .hover_fill(theme.color_fill_tertiary)
-            .press_fill(theme.color_fill_secondary)
-            .cursor(Cursor::Pointer)
-            .focus_ring(2.0, 1.0, theme.primary.border);
-    } else {
-        row_el = row_el.disabled(true).cursor(Cursor::NotAllowed);
-    }
+        .focus_ring_width(2.0);
 
     if let Some(ref ic) = item.icon {
-        row_el = row_el.child(AntIcon::new(ic.clone()).size(icon_sz).color(fg).build(cx));
+        row_b = row_b.child(AntIcon::new(ic.clone()).size(icon_sz).color(fg).build(cx));
     }
-    row_el = row_el
+    row_b = row_b
         .child(text(label.to_owned()).grow(1.0).font(theme.font_base()).color(fg))
         .child(
             AntIcon::new(&crate::icons::RIGHT)
@@ -216,6 +196,7 @@ fn build_submenu_row(
                 .build(cx),
         );
 
+    let mut row_el = row_b.build(theme);
     if !item.disabled {
         let store_hov = cx.store().clone();
         let scope_hov = cx.scope().to_owned();
@@ -233,32 +214,45 @@ fn build_submenu_row(
                 Duration::from_secs_f32(leave_delay.max(0.05)),
             )
             .on_hover_change_handler(BoolHandler::from_erased(move |_, inside, tx| {
-                let mut changed = false;
-                store_hov.update(&scope_hov, &k_hov, DropdownRtState::default, |st| {
+                let mut need_commit = false;
+                let mut path_changed = false;
+                store_hov.update_in_place_silent(&scope_hov, &k_hov, DropdownRtState::default, |st| {
                     if inside {
-                        st.submenu_row_hovered = true;
-                        changed = st.active_submenu.as_deref() != Some(sk_hov.as_str());
-                        st.active_submenu = Some(sk_hov.clone());
+                        if !st.hovered_submenu_rows.contains(&sk_hov) {
+                            st.hovered_submenu_rows.push(sk_hov.clone());
+                        }
+                        (need_commit, path_changed) =
+                            st.focus.on_row_hover_enter(depth, &sk_hov, true, true);
                     } else {
-                        st.submenu_row_hovered = false;
-                        if !st.submenu_card_hovered
-                            && st.active_submenu.as_deref() == Some(sk_hov.as_str())
+                        st.hovered_submenu_rows.retain(|r| r != &sk_hov);
+                        st.focus.on_row_hover_leave(&sk_hov);
+                        if !st.hovered_submenu_cards.contains(&sk_hov)
+                            && st.focus.active_path.get(depth).map(String::as_str)
+                                == Some(sk_hov.as_str())
                         {
-                            st.active_submenu = None;
-                            changed = true;
+                            st.focus.active_path.truncate(depth);
+                            need_commit = true;
+                            path_changed = true;
                         }
                     }
                 });
-                if !changed {
+                if !need_commit {
                     tx.live_only();
+                } else {
+                    store_hov.update(&scope_hov, &k_hov, DropdownRtState::default, |_| {});
+                    if !path_changed {
+                        tx.instant();
+                    }
                 }
             }))
             .on_press(rune::TxHandler::any(move |_| {
                 store_clk.update(&scope_clk, &k_clk, DropdownRtState::default, |st| {
-                    if st.active_submenu.as_deref() == Some(sk_clk.as_str()) {
-                        st.active_submenu = None;
+                    if st.focus.active_path.get(depth).map(String::as_str) == Some(sk_clk.as_str())
+                    {
+                        st.focus.active_path.truncate(depth);
                     } else {
-                        st.active_submenu = Some(sk_clk.clone());
+                        st.focus.active_path.truncate(depth);
+                        st.focus.active_path.push(sk_clk.clone());
                     }
                 });
             }));
@@ -272,13 +266,13 @@ pub(super) fn build_menu_list(
     root_key: &str,
     items: Vec<DropdownItem>,
     item_key_prefix: &str,
-    active_submenu: Option<&str>,
+    depth: usize,
+    focus: &MenuFocusState,
     auto_close: bool,
     leave_delay: f32,
     on_select: &Option<StrHandler>,
     effective_close: &rune::TxHandler,
     parts: &PartModifiers<DropdownPart>,
-    submenu_out: &mut Option<(String, Vec<DropdownItem>)>,
 ) -> El {
     let theme = cx.theme();
     let mut list = col().w_full().min_w(152.0).gap(2.0);
@@ -286,7 +280,12 @@ pub(super) fn build_menu_list(
         if item.divider_before {
             let div = parts.apply_part(
                 DropdownPart::Divider,
-                el().w_full().h(1.0).my(theme.margin_xxs).fill(theme.color_split),
+                menu_divider(
+                    format!("{root_key}/{item_key_prefix}-div-{idx}"),
+                    false,
+                    theme.margin_xxs,
+                    theme,
+                ),
                 theme,
             );
             list = list.child(div);
@@ -301,10 +300,12 @@ pub(super) fn build_menu_list(
             };
             let gt = parts.apply_part(
                 DropdownPart::GroupTitle,
-                el().w_full()
-                    .px(theme.padding_sm)
-                    .py(5.0)
-                    .child(gt_inner),
+                menu_group_header(
+                    format!("{root_key}/{item_key_prefix}-grp-{idx}"),
+                    gt_inner,
+                    theme.padding_sm,
+                    5.0,
+                ),
                 theme,
             );
             list = list.child(gt);
@@ -313,10 +314,12 @@ pub(super) fn build_menu_list(
                 if child.divider_before {
                     let div = parts.apply_part(
                         DropdownPart::Divider,
-                        el().w_full()
-                            .h(1.0)
-                            .my(theme.margin_xxs)
-                            .fill(theme.color_split),
+                        menu_divider(
+                            format!("{root_key}/{item_key_prefix}-div-{idx}-{gidx}"),
+                            false,
+                            theme.margin_xxs,
+                            theme,
+                        ),
                         theme,
                     );
                     g_col = g_col.child(div);
@@ -327,6 +330,8 @@ pub(super) fn build_menu_list(
                     root_key,
                     rkey,
                     child,
+                    depth,
+                    focus,
                     auto_close,
                     on_select,
                     effective_close,
@@ -336,12 +341,8 @@ pub(super) fn build_menu_list(
             list = list.child(g_col);
         } else if !item.children.is_empty() {
             let sk = item.key.clone();
-            let is_active = active_submenu == Some(sk.as_str()) && !item.disabled;
             let row_el =
-                build_submenu_row(cx, root_key, &sk, &item.label, &item, is_active, leave_delay);
-            if is_active {
-                *submenu_out = Some((sk, item.children));
-            }
+                build_submenu_row(cx, root_key, &sk, &item.label, &item, depth, focus, leave_delay);
             list = list.child(parts.apply_part(DropdownPart::Item, row_el, theme));
         } else {
             let rkey = format!("{root_key}/{item_key_prefix}-{idx}");
@@ -350,6 +351,8 @@ pub(super) fn build_menu_list(
                 root_key,
                 rkey,
                 item,
+                depth,
+                focus,
                 auto_close,
                 on_select,
                 effective_close,
@@ -382,34 +385,27 @@ pub(super) fn build_dropdown_surface(
 pub(super) fn build_menu_card(
     key: String,
     list: El,
-    surface: Option<&PopupSurface>,
+    surface: Option<PopupSurface>,
     theme: &AntTheme,
+    footer: Option<El>,
 ) -> El {
-    let mut card = col()
-        .key(key)
-        .role("menu")
+    let mut card = MenuSurfaceCard::new(key)
         .padding(theme.padding_xxs)
-        .radius(theme.border_radius_lg);
+        .child(list.max_h(312.0).scroll(ScrollSpec { stick_bottom: false }));
     if let Some(surf) = surface {
-        card = card.hit().child(surf.build_canvas());
-    } else {
-        card = card.fill(theme.color_bg_elevated);
-        if theme.dark {
-            card = card.border(1.0, theme.color_border_secondary);
-        }
-        card = theme.apply_shadow(card, &theme.box_shadow_secondary);
+        card = card.surface(surf);
     }
-    card.child(list.max_h(312.0).scroll(ScrollSpec { stick_bottom: false }))
-}
-
-pub(super) fn wrap_hover_bridge(shell_key: String, side: Side, gap: f32, child: El) -> El {
-    let s = el().key(shell_key).child(child);
-    match side {
-        Side::Bottom => s.pt(gap),
-        Side::Top => s.pb(gap),
-        Side::Right => s.pl(gap),
-        Side::Left => s.pr(gap),
+    if let Some(footer_el) = footer {
+        card = card
+            .child(el().w_full().h(1.0).my(theme.margin_xxs).fill(theme.color_split))
+            .child(
+                el().w_full()
+                    .px(theme.padding_xs)
+                    .py(theme.padding_xxs)
+                    .child(footer_el),
+            );
     }
+    card.build(theme)
 }
 
 pub(super) fn slide_transition(side: Side) -> Transition {

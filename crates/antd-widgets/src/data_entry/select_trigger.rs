@@ -5,7 +5,6 @@ use std::rc::Rc;
 use rune::{Cursor, El, Key, KeyEvent, KeyHandler, el, row, text};
 use rune_headless::StrHandler;
 
-use super::select_chrome::clear_button;
 use super::select_parts::{
     MaxTagCount, SelectLabelRender, SelectMaxTagPlaceholder, SelectOption, SelectPart,
     SelectTagProps, SelectTagRender, SelectTokenizerFn, SelectUiState,
@@ -13,7 +12,10 @@ use super::select_parts::{
 };
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
-use crate::primitives::{FieldChrome, IconSource, PartModifiers, PopupFrame, Slot};
+use crate::primitives::{
+    FieldChrome, FieldClearButton, IconSource, PartModifiers, PopupFrame, SelectionOverflowTag,
+    SelectionTag, Slot,
+};
 use crate::types::{ComponentSize, ValidateStatus, Variant};
 
 pub(crate) type SelectAddBatchHandler =
@@ -55,11 +57,12 @@ pub(crate) fn build_select_key_handler(
             }
             let mut chosen_idx = None;
             store.update(&scope, &cfg.key, SelectUiState::default, |st| {
+                let anchor = st.active_idx.or(st.pointer_hovered_idx);
                 let next = match &ev.key {
                     Key::Home => cfg.enabled.first().copied(),
                     Key::End => cfg.enabled.last().copied(),
-                    Key::Down => step_enabled(&cfg.enabled, st.active_idx, 1),
-                    Key::Up => step_enabled(&cfg.enabled, st.active_idx, -1),
+                    Key::Down => step_enabled(&cfg.enabled, anchor, 1),
+                    Key::Up => step_enabled(&cfg.enabled, anchor, -1),
                     _ => st.active_idx,
                 };
                 st.active_idx = next;
@@ -88,6 +91,7 @@ pub(crate) fn build_select_key_handler(
                     store.update(&scope, &cfg.key, SelectUiState::default, |st| {
                         st.query.clear();
                         st.active_idx = None;
+                        st.pointer_hovered_idx = None;
                     });
                     if let Some(cb) = &cfg.on_search {
                         cb(s, "", tx);
@@ -116,6 +120,7 @@ pub(crate) fn build_select_key_handler(
                 store.update(&scope, &cfg.key, SelectUiState::default, |st| {
                     st.query.push_str(txt);
                     st.active_idx = None;
+                    st.pointer_hovered_idx = None;
                     updated_q = st.query.clone();
                 });
                 let should_tokenize = (!cfg.seps.is_empty()
@@ -152,6 +157,7 @@ pub(crate) fn build_select_key_handler(
             store.update(&scope, &cfg.key, SelectUiState::default, |st| {
                 st.query.pop();
                 st.active_idx = None;
+                st.pointer_hovered_idx = None;
                 next_q = st.query.clone();
             });
             if let Some(cb) = &cfg.on_search {
@@ -305,47 +311,19 @@ pub(crate) fn build_select_trigger(cx: &UiCtx, args: SelectTriggerArgs<'_>) -> E
                 );
                 row().key(format!("{}/chip-{val}", args.key)).child(custom)
             } else {
-                let mut c = row()
+                SelectionTag::new(lbl.clone())
                     .key(format!("{}/chip-{val}", args.key))
-                    .h(tag_h)
+                    .height(tag_h)
                     .pl(8.0)
-                    .pr(if args.disabled { 8.0 } else { 4.0 })
-                    .gap(4.0)
-                    .center_y()
                     .radius(tag_r)
-                    .fill(tag_bg)
-                    .child(text(lbl.clone()).font(tag_font).color(if args.disabled {
-                        theme.color_text_disabled
-                    } else {
-                        theme.color_text
-                    }));
-                if filled_variant {
-                    c = c.border(1.0, theme.color_split).border_layout();
-                }
-                if !args.disabled {
-                    let x = el()
-                        .key(format!("{}/tag-x-{idx}", args.key))
-                        .role("button")
-                        .label(format!("Remove {lbl}"))
-                        .w(14.0)
-                        .h(14.0)
-                        .center()
-                        .hover_group_pointer()
-                        .cursor(Cursor::Pointer)
-                        .focusable(true)
-                        .preserve_focus_on_press(true)
-                        .keyboard_focus_only()
-                        .on_press(close_h)
-                        .child(
-                            AntIcon::new(&crate::icons::CLOSE)
-                                .size(10.0)
-                                .color(theme.color_text_tertiary)
-                                .group_color(theme.color_text)
-                                .build(cx),
-                        );
-                    c = c.child(x);
-                }
-                c
+                    .font(tag_font)
+                    .bg(tag_bg)
+                    .bordered(filled_variant)
+                    .disabled(args.disabled)
+                    .close_key(format!("{}/tag-x-{idx}", args.key))
+                    .close_focusable(true)
+                    .on_close(close_h)
+                    .build(cx)
             };
             tags = tags.child(args.parts.apply_part(SelectPart::Tag, chip, theme));
         }
@@ -366,21 +344,19 @@ pub(crate) fn build_select_trigger(cx: &UiCtx, args: SelectTriggerArgs<'_>) -> E
                         })
                 })
                 .collect();
-            let rest_inner = if let Some(ph_fn) = &args.max_tag_placeholder {
-                ph_fn(cx, &omitted)
-            } else {
-                text(format!("+{extra} ..."))
-                    .font(tag_font)
-                    .color(theme.color_text_secondary)
-            };
-            let rest = row()
+            let rest_custom = args
+                .max_tag_placeholder
+                .as_ref()
+                .map(|ph_fn| ph_fn(cx, &omitted));
+            let rest = SelectionOverflowTag::new(extra)
                 .key(format!("{}/tag-rest", args.key))
-                .h(tag_h)
+                .height(tag_h)
                 .px(8.0)
-                .center_y()
                 .radius(tag_r)
-                .fill(tag_bg)
-                .child(rest_inner);
+                .font(tag_font)
+                .bg(tag_bg)
+                .content_opt(rest_custom)
+                .build(cx);
             tags = tags.child(args.parts.apply_part(SelectPart::Tag, rest, theme));
         }
         tags
@@ -441,12 +417,10 @@ pub(crate) fn build_select_trigger(cx: &UiCtx, args: SelectTriggerArgs<'_>) -> E
     }
 
     if args.allow_clear && !args.disabled && !args.cur_selected.is_empty() {
-        let clr = clear_button(
-            cx,
-            format!("{}/clear", args.key),
-            "Clear selection",
-            Some(args.emit_clear),
-        );
+        let clr = FieldClearButton::new(format!("{}/clear", args.key), "Clear selection")
+            .focusable(true)
+            .on_press(args.emit_clear)
+            .build(cx);
         trigger = trigger.child(args.parts.apply_part(SelectPart::ClearButton, clr, theme));
     }
 

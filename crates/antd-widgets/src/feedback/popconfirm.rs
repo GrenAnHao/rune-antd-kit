@@ -15,6 +15,7 @@ use crate::general::ButtonType;
 use crate::primitives::IconSource;
 use crate::primitives::OpenChangeFn;
 use crate::primitives::PartModifiers;
+use crate::primitives::PopupFrame;
 use crate::primitives::PopupTriggerController;
 use crate::primitives::PopupTriggerMode;
 use crate::primitives::PopupTriggerState;
@@ -337,9 +338,9 @@ impl Popconfirm {
                 .drawn_rect_into(&live_rects.trigger)
                 .on_layout_any(move |rect, tx| {
                     let mut changed = false;
-                    if valid_rect(rect).is_some() {
+                    if PopupFrame::valid_rect(rect).is_some() {
                         st_trig.update(&sc_trig, &pk_trig, PopconfirmPlaceState::default, |st| {
-                            if rect_differs(st.trigger_rect, rect) {
+                            if PopupFrame::rect_changed(st.trigger_rect, rect) {
                                 st.trigger_rect = Some(rect);
                                 changed = true;
                             }
@@ -392,44 +393,6 @@ impl Popconfirm {
 }
 
 // ─── Merged from `popconfirm_card.rs (popup card layout & async sentinel)` ────────────────────────────────────────────────
-
-fn side_align_to_placement(side: Side, align: Align) -> Placement {
-    match (side, align) {
-        (Side::Top, Align::Start) => Placement::TopLeft,
-        (Side::Top, Align::End) => Placement::TopRight,
-        (Side::Top, _) => Placement::Top,
-        (Side::Bottom, Align::Start) => Placement::BottomLeft,
-        (Side::Bottom, Align::End) => Placement::BottomRight,
-        (Side::Bottom, _) => Placement::Bottom,
-        (Side::Left, Align::Start) => Placement::LeftTop,
-        (Side::Left, Align::End) => Placement::LeftBottom,
-        (Side::Left, _) => Placement::Left,
-        (Side::Right, Align::Start) => Placement::RightTop,
-        (Side::Right, Align::End) => Placement::RightBottom,
-        (Side::Right, _) => Placement::Right,
-    }
-}
-
-#[inline]
-fn valid_rect(r: [f32; 4]) -> Option<[f32; 4]> {
-    (r[0].is_finite()
-        && r[1].is_finite()
-        && r[2].is_finite()
-        && r[3].is_finite()
-        && r[2] > 0.5
-        && r[3] > 0.5)
-        .then_some(r)
-}
-
-#[inline]
-fn rect_differs(prev: Option<[f32; 4]>, next: [f32; 4]) -> bool {
-    prev.is_none_or(|p| {
-        (p[0] - next[0]).abs() > 0.5
-            || (p[1] - next[1]).abs() > 0.5
-            || (p[2] - next[2]).abs() > 0.5
-            || (p[3] - next[3]).abs() > 0.5
-    })
-}
 
 fn reset_async(store: &WidgetStore, scope: &str, async_key: &str) {
     store.update(scope, async_key, PopconfirmAsyncState::default, |st| {
@@ -678,13 +641,9 @@ fn push_popconfirm_popup(
                         tx.live_only();
                         return;
                     }
-                    let rect = valid_rect(card_live.get()).or(fallback_card);
-                    let inside = rect.is_some_and(|r| {
-                        ev.window_x >= r[0]
-                            && ev.window_x <= r[0] + r[2]
-                            && ev.window_y >= r[1]
-                            && ev.window_y <= r[1] + r[3]
-                    });
+                    let rect = PopupFrame::valid_rect(card_live.get()).or(fallback_card);
+                    let inside = rect
+                        .is_some_and(|r| PopupDismiss::rect_contains(r, ev.window_x, ev.window_y));
                     if inside {
                         pc.call(s, tx);
                     } else {
@@ -858,8 +817,8 @@ fn push_popconfirm_popup(
     }
     msg_row = msg_row.child(msg_col);
 
-    let trig_rect_eff = valid_rect(live_rects.trigger.get()).or(place_st.trigger_rect);
-    let card_rect_eff = valid_rect(live_rects.card.get()).or(place_st.card_rect);
+    let trig_rect_eff = PopupFrame::valid_rect(live_rects.trigger.get()).or(place_st.trigger_rect);
+    let card_rect_eff = PopupFrame::valid_rect(live_rects.card.get()).or(place_st.card_rect);
     let est_card_w = p
         .width
         .or_else(|| card_rect_eff.map(|r| r[2]))
@@ -893,7 +852,7 @@ fn push_popconfirm_popup(
     } else {
         (side, align)
     };
-    let eff_placement = side_align_to_placement(arrow_side, resolved_align);
+    let eff_placement = Placement::from_side_align(arrow_side, resolved_align);
     let arrow_align = if p.arrow_point_at_center {
         Align::Center
     } else {
@@ -961,7 +920,9 @@ fn push_popconfirm_popup(
     card = card.on_layout_any(move |rect, tx| {
         let mut changed = false;
         st_card.update(&sc_card, &pk_card, PopconfirmPlaceState::default, |st| {
-            if valid_rect(rect).is_some() && rect_differs(st.card_rect, rect) {
+            if PopupFrame::valid_rect(rect).is_some()
+                && PopupFrame::rect_changed(st.card_rect, rect)
+            {
                 st.card_rect = Some(rect);
                 changed = true;
             }

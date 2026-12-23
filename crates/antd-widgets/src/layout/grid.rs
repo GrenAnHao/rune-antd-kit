@@ -312,7 +312,9 @@ impl Row {
                 .min_w(0.0)
                 .grid_place(visual_col, span as usize, cur_row, 1);
             if gx > 0.0 {
-                cell = cell.px(gx * 0.5);
+                let left_pad = gx * (visual_col as f32 / 24.0);
+                let right_pad = gx * ((24 - visual_col - span as usize) as f32 / 24.0);
+                cell = cell.pl(left_pad).pr(right_pad);
             }
             cell = cell.child(c.child);
             if let Some(key) = c.key {
@@ -329,5 +331,109 @@ impl Row {
 impl Default for Row {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::el;
+
+    use super::{Col, Row};
+    use crate::testing::RuneTestHarness;
+
+    #[test]
+    fn grid_24_gutter_aligns_outer_edges_flush() {
+        let mut h = RuneTestHarness::new(
+            (),
+            |_, ui| {
+                let c = |k: &str| el().key(k).w_full().h(40.0);
+                el().w_full().h_full().child(
+                    rune::col()
+                        .w(1120.0)
+                        .gap(16.0)
+                        .child(
+                            Row::new()
+                                .key("r4")
+                                .gutter(20.0, 20.0)
+                                .cols([
+                                    Col::new(6, c("c4-0")),
+                                    Col::new(6, c("c4-1")),
+                                    Col::new(6, c("c4-2")),
+                                    Col::new(6, c("c4-3")),
+                                ])
+                                .build(ui),
+                        )
+                        .child(
+                            Row::new()
+                                .key("r2")
+                                .gutter(20.0, 20.0)
+                                .cols([Col::new(12, c("c2-0")), Col::new(12, c("c2-1"))])
+                                .build(ui),
+                        )
+                        .child(
+                            el().w(1200.0).child(
+                                Row::new()
+                                    .key("r-asym")
+                                    .gutter(24.0, 0.0)
+                                    .cols([Col::new(8, c("ca-0")), Col::new(16, c("ca-1"))])
+                                    .build(ui),
+                            ),
+                        ),
+                )
+            },
+            (1300.0, 300.0),
+        );
+        h.pump_frames(2, 1.0 / 60.0);
+
+        let rect_of = |key: &str| {
+            h.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing element {key}"))
+                .rect
+        };
+
+        let r4 = rect_of("r4");
+        let c4 = [
+            rect_of("c4-0"),
+            rect_of("c4-1"),
+            rect_of("c4-2"),
+            rect_of("c4-3"),
+        ];
+        assert!((c4[0][0] - r4[0]).abs() < 0.5, "c4-0 left={:?} r4={r4:?}", c4[0]);
+        assert!(
+            ((c4[3][0] + c4[3][2]) - (r4[0] + r4[2])).abs() < 0.5,
+            "c4-3 right={:?} r4={r4:?}",
+            c4[3]
+        );
+        for (i, item) in c4.iter().enumerate() {
+            assert!((item[2] - 265.0).abs() < 0.5, "c4-{i} width={:?}", item);
+        }
+        for i in 0..3 {
+            let gap = c4[i + 1][0] - (c4[i][0] + c4[i][2]);
+            assert!((gap - 20.0).abs() < 0.5, "c4 gap {i}={gap}");
+        }
+
+        let r2 = rect_of("r2");
+        let c2 = [rect_of("c2-0"), rect_of("c2-1")];
+        assert!((c2[0][0] - r2[0]).abs() < 0.5, "c2-0 left={:?} r2={r2:?}", c2[0]);
+        assert!(
+            ((c2[1][0] + c2[1][2]) - (r2[0] + r2[2])).abs() < 0.5,
+            "c2-1 right={:?} r2={r2:?}",
+            c2[1]
+        );
+        assert!((c2[0][2] - 550.0).abs() < 0.5, "c2-0 width={:?}", c2[0]);
+        assert!((c2[1][2] - 550.0).abs() < 0.5, "c2-1 width={:?}", c2[1]);
+        assert!((c2[1][0] - (c2[0][0] + c2[0][2]) - 20.0).abs() < 0.5);
+
+        let ra = rect_of("r-asym");
+        let ca0 = rect_of("ca-0");
+        let ca1 = rect_of("ca-1");
+        assert!((ca0[0] - ra[0]).abs() < 0.5, "ca-0 left={ca0:?} ra={ra:?}");
+        assert!(
+            ((ca1[0] + ca1[2]) - (ra[0] + ra[2])).abs() < 0.5,
+            "ca-1 right={ca1:?} ra={ra:?}"
+        );
+        assert!((ca1[0] - (ca0[0] + ca0[2]) - 24.0).abs() < 0.5);
     }
 }

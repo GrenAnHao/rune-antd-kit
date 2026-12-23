@@ -13,7 +13,7 @@ use crate::context::UiCtx;
 use crate::data_entry::{Checkbox, Radio};
 use crate::general::Button;
 use crate::icons;
-use crate::primitives::{IconSource, PopupFrame};
+use crate::primitives::{IconSource, MenuRow, MenuRowPalette, PopupFrame, PopupSearchBox};
 use crate::store::WidgetStore;
 use crate::types::{ComponentSize, Placement};
 
@@ -238,16 +238,16 @@ fn build_filter_option_rows(
             (draft_vals.iter().any(|v| v == &opt.value), false)
         };
 
-        let mut opt_row = row()
-            .w_full()
-            .min_h(28.0)
-            .px(8.0)
+        let opt_key = format!("{table_key}/filter-opt-{col_key}-{}", opt.value);
+        let mut opt_row_b = MenuRow::new(opt_key.clone(), MenuRowPalette::option(theme, false, false))
+            .role("menuitem")
+            .min_height(28.0)
             .pl(8.0 + depth as f32 * 16.0)
+            .pr(8.0)
             .gap(6.0)
-            .center_y()
             .radius(theme.border_radius_sm)
-            .cursor(Cursor::Pointer)
-            .hover_fill(theme.color_fill_tertiary);
+            .focusable(false)
+            .focus_ring_width(0.0);
 
         if has_children {
             let st_exp = store.clone();
@@ -283,9 +283,9 @@ fn build_filter_option_rows(
                         }
                     });
                 }));
-            opt_row = opt_row.child(exp_btn);
+            opt_row_b = opt_row_b.child(exp_btn);
         } else if mode == TableFilterMode::Tree {
-            opt_row = opt_row.child(el().w(16.0).h(16.0));
+            opt_row_b = opt_row_b.child(el().w(16.0).h(16.0));
         }
 
         let opt_clone = opt.clone();
@@ -293,9 +293,8 @@ fn build_filter_option_rows(
         let sc_opt = scope.to_owned();
         let tk_opt = table_key.to_owned();
         let ck_opt = col_key.to_owned();
-        let opt_key = format!("{table_key}/filter-opt-{col_key}-{}", opt.value);
 
-        if multiple {
+        let opt_row = if multiple {
             let mut cb = Checkbox::new(format!("{opt_key}/cb"), is_chk)
                 .indeterminate(is_ind)
                 .label(opt.text.clone());
@@ -305,9 +304,9 @@ fn build_filter_option_rows(
                     toggle_filter_tree_option(&opt_clone, entry, true);
                 });
             }));
-            opt_row = opt_row
-                .key(opt_key)
+            opt_row_b
                 .child(cb.build(cx))
+                .build(theme)
                 .on_press(TxHandler::from_erased({
                     let st_r = store.clone();
                     let sc_r = scope.to_owned();
@@ -320,7 +319,7 @@ fn build_filter_option_rows(
                             toggle_filter_tree_option(&oc, entry, true);
                         });
                     }
-                }));
+                }))
         } else {
             let oc_rd = opt.clone();
             let st_rd = store.clone();
@@ -340,16 +339,16 @@ fn build_filter_option_rows(
             let tk_r = table_key.to_owned();
             let ck_r = col_key.to_owned();
             let oc_r = opt.clone();
-            opt_row = opt_row
-                .key(opt_key)
+            opt_row_b
                 .child(rd)
+                .build(theme)
                 .on_press(TxHandler::from_erased(move |_, _| {
                     st_r.update(&sc_r, &tk_r, TableFilterUiState::default, |state| {
                         let entry = state.draft_keys.entry(ck_r.clone()).or_default();
                         toggle_filter_tree_option(&oc_r, entry, false);
                     });
-                }));
-        }
+                }))
+        };
 
         out.push(opt_row);
 
@@ -486,41 +485,15 @@ pub(crate) fn build_filter_trigger_and_popup(
                 let sc_qs = scope.clone();
                 let tk_qs = table_key.to_owned();
                 let ck_qs = col_key.to_owned();
-                let sk_focus = search_key.clone();
-                let mut search_box = row()
-                    .key(search_key.clone())
-                    .w_full()
-                    .h(26.0)
-                    .px(8.0)
-                    .gap(6.0)
-                    .center_y()
-                    .radius(theme.border_radius_sm)
-                    .fill(theme.color_bg_container)
-                    .border(1.0, theme.color_border)
-                    .focusable(true)
-                    .keyboard_focus_only()
-                    .cursor(Cursor::Text)
-                    .child(icon(&icons::SEARCH, 12.0).color(theme.color_text_tertiary))
-                    .child(
-                        text(if raw_q.is_empty() {
-                            placeholder
-                        } else {
-                            raw_q.clone()
-                        })
-                        .font(theme.font_sm())
-                        .color(if raw_q.is_empty() {
-                            theme.color_text_placeholder
-                        } else {
-                            theme.color_text
-                        })
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate(),
-                    )
-                    .on_press(TxHandler::from_erased(move |_, tx| {
-                        tx.focus(&sk_focus, true);
-                    }))
-                    .on_key_handler(KeyHandler::from_erased(move |_, ev, _| match &ev.key {
+                let st_clr = store.clone();
+                let sc_clr = scope.clone();
+                let tk_clr = table_key.to_owned();
+                let ck_clr = col_key.to_owned();
+                let search_box = PopupSearchBox::new(search_key, raw_q, placeholder)
+                    .height(26.0)
+                    .icon_color(theme.color_text_tertiary)
+                    .border_color(theme.color_border)
+                    .on_key(KeyHandler::from_erased(move |_, ev, _| match &ev.key {
                         Key::Text(txt) => {
                             st_qs.update(&sc_qs, &tk_qs, TableFilterUiState::default, |st| {
                                 st.search_queries
@@ -539,24 +512,13 @@ pub(crate) fn build_filter_trigger_and_popup(
                             true
                         }
                         _ => false,
-                    }));
-                if !raw_q.is_empty() {
-                    let st_clr = store.clone();
-                    let sc_clr = scope.clone();
-                    let tk_clr = table_key.to_owned();
-                    let ck_clr = col_key.to_owned();
-                    search_box = search_box.child(
-                        el().size(14.0, 14.0)
-                            .center()
-                            .cursor(Cursor::Pointer)
-                            .child(icon(&icons::CLOSE_CIRCLE, 12.0).color(theme.color_text_quaternary))
-                            .on_press(TxHandler::from_erased(move |_, _| {
-                                st_clr.update(&sc_clr, &tk_clr, TableFilterUiState::default, |st| {
-                                    st.search_queries.remove(&ck_clr);
-                                });
-                            })),
-                    );
-                }
+                    }))
+                    .on_clear(TxHandler::from_erased(move |_, _| {
+                        st_clr.update(&sc_clr, &tk_clr, TableFilterUiState::default, |st| {
+                            st.search_queries.remove(&ck_clr);
+                        });
+                    }))
+                    .build(cx);
                 inner_col = inner_col.child(el().w_full().px(4.0).pt(4.0).child(search_box));
             }
 
@@ -642,6 +604,7 @@ pub(crate) fn build_filter_trigger_and_popup(
         };
 
         let popup = PopupFrame::new(format!("{table_key}/filter-popup-{col_key}"), trig_key)
+            .role("menu")
             .placement(Placement::BottomRight)
             .min_width(160.0)
             .max_width(300.0)

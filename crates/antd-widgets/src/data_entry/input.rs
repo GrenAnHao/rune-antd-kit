@@ -23,7 +23,7 @@ pub use input_otp::OtpInput;
 pub(crate) use input_parts::{
     AffixContent, FieldChromeOpts, apply_exceed_formatter, apply_focus_field_chrome,
     apply_uncontrolled_text_key, apply_uncontrolled_text_key_diff, field_affix_color, field_colors,
-    field_focus_halo, field_hover_border, field_pad_x, field_radius, field_text_color,
+    field_pad_x, field_radius, field_text_color,
     format_count_config, input_clear_button_with_icon, resolve_uncontrolled_edit,
     textarea_height_or, textarea_resize_grip,
 };

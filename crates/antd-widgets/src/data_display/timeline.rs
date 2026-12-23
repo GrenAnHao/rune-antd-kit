@@ -6,7 +6,7 @@ use rune::{Color, El, col, el, row, text};
 
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
-use crate::primitives::PartModifiers;
+use crate::primitives::{ConcentricRing, PartModifiers};
 
 /// Semantic sub-parts of [`Timeline`] customisable via [`PartModifiers<TimelinePart>`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -296,13 +296,9 @@ impl Timeline {
         item.dot.take().unwrap_or_else(|| {
             let inner_bg = item.dot_container_bg.unwrap_or(theme.color_bg_container);
             match variant {
-                TimelineVariant::Outlined => el()
-                    .w(10.0)
-                    .h(10.0)
-                    .radius(5.0)
-                    .fill(dot_c)
-                    .center()
-                    .child(el().w(6.0).h(6.0).radius(3.0).fill(inner_bg)),
+                TimelineVariant::Outlined => {
+                    ConcentricRing::new(10.0, 2.0, dot_c, inner_bg).build()
+                }
                 TimelineVariant::Filled => el().w(10.0).h(10.0).radius(5.0).fill(dot_c),
             }
         })

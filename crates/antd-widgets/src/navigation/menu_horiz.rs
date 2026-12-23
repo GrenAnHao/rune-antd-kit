@@ -36,6 +36,7 @@ pub(crate) struct HorizBuildCfg<'a> {
     pub(crate) on_select: &'a Option<StrHandler>,
     pub(crate) on_click: &'a Option<StrHandler>,
     pub(crate) on_open_change: &'a Option<StrHandler>,
+    pub(crate) bordered: bool,
     pub(crate) parts: &'a PartModifiers<MenuPart>,
     pub(crate) ctx: PopupMenuCtx,
 }
@@ -115,7 +116,7 @@ pub(crate) fn build_horizontal(cfg: &HorizBuildCfg<'_>, cx: &UiCtx) -> El {
                 tx.live_only();
             }
         });
-    if !cfg.dark_sider {
+    if !cfg.dark_sider && cfg.bordered {
         r = r.border_sides([0.0, 0.0, 1.0, 0.0], theme.color_split);
     }
     if let Some((px, pw)) = dark_pill_geom {

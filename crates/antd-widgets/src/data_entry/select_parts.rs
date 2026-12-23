@@ -7,12 +7,21 @@ use std::rc::Rc;
 use rune::{El, StateAccess, Tx, TxHandler};
 
 use crate::context::UiCtx;
+use crate::primitives::PopupFrame;
+
+pub(crate) fn measured_or_width(cx: &UiCtx, trigger_key: &str, explicit: Option<f32>) -> f32 {
+    PopupFrame::measured_trigger_width(cx, trigger_key)
+        .filter(|&w| w > 40.0)
+        .or(explicit)
+        .unwrap_or(200.0)
+}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SelectUiState {
     pub(crate) open: bool,
     pub(crate) selected: Option<Vec<String>>,
     pub(crate) active_idx: Option<usize>,
+    pub(crate) pointer_hovered_idx: Option<usize>,
     pub(crate) query: String,
 }
 

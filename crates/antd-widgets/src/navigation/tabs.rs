@@ -16,7 +16,7 @@ use rune_headless::StrHandler;
 
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
-use crate::primitives::{IconSource, PartModifiers, Slot};
+use crate::primitives::{CloseIconButton, IconSource, PartModifiers, Slot};
 use crate::store::WidgetStore;
 use crate::types::ComponentSize;
 
@@ -502,36 +502,13 @@ impl Tabs {
             if self.tabs_type == TabsType::EditableCard && pane.closable && !pane.disabled {
                 let close_k = pane.key.clone();
                 let rm_ic = pane.close_icon.unwrap_or_else(|| self.remove_icon.clone());
-                let mut x_btn = el()
-                    .key(format!("{}/close-{}", self.key, pane.key))
-                    .role("button")
-                    .label(format!("{close_word} {a11y_label}"))
-                    .w(16.0)
-                    .h(16.0)
-                    .center()
-                    .radius(4.0)
-                    .hover_group_pointer()
-                    .hover_fill(theme.color_fill_secondary)
-                    .cursor(Cursor::Pointer)
-                    .focusable(true)
-                    .keyboard_focus_only()
-                    .focus_ring(2.0, 1.0, theme.primary.border)
-                    .child(
-                        AntIcon::new(rm_ic)
-                            .size(10.0)
-                            .color(theme.color_text_tertiary)
-                            .group_color(theme.color_text)
-                            .build(cx),
-                    );
-                if let Some(close_h) = self.on_close.clone() {
-                    x_btn = x_btn.on_press(rune::TxHandler::from_erased(move |s, tx| {
-                        close_h(s, &close_k, tx)
-                    }));
+                let close_press_handler = if let Some(close_h) = self.on_close.clone() {
+                    rune::TxHandler::from_erased(move |s, tx| close_h(s, &close_k, tx))
                 } else {
                     let st_c = store.clone();
                     let sc_c = scope.clone();
                     let ck = closed_store_key.clone();
-                    x_btn = x_btn.on_press(rune::TxHandler::from_erased(move |_, _| {
+                    rune::TxHandler::from_erased(move |_, _| {
                         let mut list = st_c
                             .get::<TabsClosedUiState>(&sc_c, &ck)
                             .unwrap_or_default();
@@ -539,9 +516,20 @@ impl Tabs {
                             list.0.push(close_k.clone());
                         }
                         st_c.set(&sc_c, &ck, list);
-                    }));
-                }
-                x_btn = self.parts.apply_part(TabsPart::RemoveButton, x_btn, theme);
+                    })
+                };
+                let x_btn = CloseIconButton::new()
+                    .key(format!("{}/close-{}", self.key, pane.key))
+                    .label(format!("{close_word} {a11y_label}"))
+                    .size(16.0)
+                    .icon_size(10.0)
+                    .icon(rm_ic)
+                    .radius(4.0)
+                    .hover_fill(theme.color_fill_secondary)
+                    .on_press(close_press_handler)
+                    .build(cx)
+                    .focus_ring(2.0, 1.0, theme.primary.border);
+                let x_btn = self.parts.apply_part(TabsPart::RemoveButton, x_btn, theme);
                 tab_row = tab_row.child(x_btn);
             }
 

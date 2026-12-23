@@ -14,7 +14,7 @@ use rune::{
 };
 
 use crate::context::UiCtx;
-use crate::primitives::PartModifiers;
+use crate::primitives::{ConcentricRing, PartModifiers};
 use crate::theme::{AntTheme, AntThemeExt};
 
 /// Ant Design `Slider` supporting single, dual-thumb range, 2+ multi-handle, `editable` dynamic
@@ -755,18 +755,17 @@ fn build_handle_slot(
     let disabled_ring = crate::types::alpha_over(theme.color_text_disabled, theme.color_bg_container);
     let handle_border = if handle_disabled { disabled_ring } else { theme.primary.border };
     let inner_sz = (HANDLE_SZ - 4.0).max(4.0);
-    let mut handle_circle = el()
-        .key(handle_key)
-        .w(HANDLE_SZ)
-        .h(HANDLE_SZ)
-        .radius(HANDLE_R)
-        .fill(handle_border)
-        .center()
-        .child(el().w(inner_sz).h(inner_sz).radius(inner_sz * 0.5).fill(theme.color_bg_elevated));
+    let mut ring = ConcentricRing::with_inner_size(
+        HANDLE_SZ,
+        inner_sz,
+        handle_border,
+        theme.color_bg_elevated,
+    )
+    .key(handle_key);
     if !handle_disabled {
-        handle_circle = handle_circle.group_fill(theme.primary.base).group_scale(1.14);
+        ring = ring.group_outer_color(theme.primary.base).group_scale(1.14);
     }
-    let handle_circle = spec.parts.apply_part(SliderPart::Handle, handle_circle, theme);
+    let handle_circle = spec.parts.apply_part(SliderPart::Handle, ring.build(), theme);
 
     let mut slot = el().w(HANDLE_SZ).h(HANDLE_SZ).center();
     if !handle_disabled {
@@ -976,11 +975,20 @@ fn build_slider(
             theme.color_border_secondary
         };
         let inner_dot = (DOT_SZ - 4.0).max(2.0);
-        let mut dot = el().w(DOT_SZ).h(DOT_SZ).radius(DOT_SZ * 0.5).fill(dot_c).center()
-            .child(el().w(inner_dot).h(inner_dot).radius(inner_dot * 0.5).fill(theme.color_bg_elevated));
+        let mut dot_ring = ConcentricRing::with_inner_size(
+            DOT_SZ,
+            inner_dot,
+            dot_c,
+            theme.color_bg_elevated,
+        );
         if !spec.disabled {
-            dot = dot.group_fill(if active { theme.primary.border_hover } else { theme.color_border });
+            dot_ring = dot_ring.group_outer_color(if active {
+                theme.primary.border_hover
+            } else {
+                theme.color_border
+            });
         }
+        let dot = dot_ring.build();
         let dot_layer = if spec.vertical {
             col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).py(DOT_INSET).items_center().inert()
                 .child(el().h(0.0).grow(d_pos)).child(dot).child(el().h(0.0).grow(1.0 - d_pos))

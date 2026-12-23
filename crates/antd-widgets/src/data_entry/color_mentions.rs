@@ -27,8 +27,7 @@ use crate::data_entry::input::{
     FieldChromeOpts, apply_focus_field_chrome, apply_uncontrolled_text_key, field_colors,
     field_pad_x, field_radius, field_text_color,
 };
-use crate::data_entry::select::clear_button_with_icon;
-use crate::primitives::{IconSource, PartModifiers, Slot};
+use crate::primitives::{FieldClearButton, IconSource, PartModifiers, Slot};
 use crate::types::{ComponentSize, Placement, ValidateStatus, Variant};
 
 /// `Mentions` input box showing trigger-prefix (`@`, `#`, ...) suggestion popups, rich
@@ -536,15 +535,14 @@ impl<'a> Mentions<'a> {
                     cb.call(s, tx);
                 }
             });
-            let clr = clear_button_with_icon(
-                cx,
-                format!("{}/clear", self.key),
-                "Clear mentions",
-                self.clear_icon
-                    .unwrap_or_else(|| IconSource::from(&crate::icons::CLOSE_CIRCLE_FILLED)),
-                true,
-                Some(clear_h),
-            );
+            let clr = FieldClearButton::new(format!("{}/clear", self.key), "Clear mentions")
+                .icon(
+                    self.clear_icon
+                        .unwrap_or_else(|| IconSource::from(&crate::icons::CLOSE_CIRCLE_FILLED)),
+                )
+                .focusable(true)
+                .on_press(clear_h)
+                .build(cx);
             self.parts.apply_part(MentionsPart::ClearButton, clr, theme)
         });
 

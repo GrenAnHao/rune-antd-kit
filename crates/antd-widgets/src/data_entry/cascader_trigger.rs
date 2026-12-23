@@ -11,11 +11,14 @@ use super::cascader_parts::{
     format_paths_for_strategy, resolve_path_labels, resolve_path_nodes, step_node_enabled,
     step_search_enabled,
 };
-use crate::data_entry::select::{MaxTagCount, clear_button_with_icon, compute_responsive_visible_count};
+use crate::data_entry::select::{MaxTagCount, compute_responsive_visible_count};
 use crate::context::UiCtx;
 use crate::data_entry::input::{AffixContent, field_affix_color, field_pad_x, field_text_color};
 use crate::icons::AntIcon;
-use crate::primitives::{FieldChrome, IconSource, PartModifiers, PopupFrame, Slot};
+use crate::primitives::{
+    FieldChrome, FieldClearButton, IconSource, PartModifiers, PopupFrame, SelectionOverflowTag,
+    SelectionTag, Slot,
+};
 use crate::types::{ComponentSize, ValidateStatus, Variant};
 
 pub(crate) fn resolve_columns<'a>(
@@ -379,59 +382,37 @@ pub(crate) fn build_cascader_trigger(cx: &UiCtx, args: CascaderTriggerArgs<'_>) 
                     let mut next_paths = args.cur_multi.to_vec();
                     next_paths.remove(ti);
                     let em = args.emit_multi.clone();
-                    let mut chip = row()
+                    let mut chip_b = SelectionTag::new(tag_lbl)
                         .key(format!("{}/tag-{ti}", args.key))
-                        .h(tag_h)
+                        .height(tag_h)
                         .px(6.0)
-                        .gap(4.0)
-                        .center_y()
-                        .radius(theme.border_radius_sm)
-                        .fill(if args.disabled {
+                        .fg(fg)
+                        .bg(if args.disabled {
                             theme.color_fill_quaternary
                         } else {
                             theme.color_fill_secondary
                         })
-                        .child(text(tag_lbl.clone()).font(theme.font_sm()).color(fg));
+                        .disabled(args.disabled)
+                        .close_key(format!("{}/tag-x-{ti}", args.key))
+                        .close_icon_size(9.0);
                     if !args.disabled {
-                        chip = chip.child(
-                            el().key(format!("{}/tag-x-{ti}", args.key))
-                                .role("button")
-                                .label(format!("Remove {tag_lbl}"))
-                                .w(14.0)
-                                .h(14.0)
-                                .center()
-                                .cursor(Cursor::Pointer)
-                                .hover_group_pointer()
-                                .preserve_focus_on_press(true)
-                                .keyboard_focus_only()
-                                .on_press(rune::TxHandler::from_erased(move |s, tx| {
-                                    em(s, next_paths.clone(), tx)
-                                }))
-                                .child(
-                                    AntIcon::new(&crate::icons::CLOSE)
-                                        .size(9.0)
-                                        .color(theme.color_text_tertiary)
-                                        .group_color(theme.color_text)
-                                        .build(cx),
-                                ),
-                        );
+                        chip_b = chip_b.on_close(rune::TxHandler::from_erased(move |s, tx| {
+                            em(s, next_paths.clone(), tx)
+                        }));
                     }
-                    tags = tags.child(args.parts.apply_part(CascaderPart::Tag, chip, theme));
+                    tags = tags.child(args.parts.apply_part(
+                        CascaderPart::Tag,
+                        chip_b.build(cx),
+                        theme,
+                    ));
                 }
                 if args.cur_multi.len() > max_show {
                     let rem = args.cur_multi.len() - max_show;
-                    let rest = el()
+                    let rest = SelectionOverflowTag::new(rem)
                         .key(format!("{}/tag-rest", args.key))
-                        .h(tag_h)
+                        .height(tag_h)
                         .px(6.0)
-                        .center()
-                        .radius(theme.border_radius_sm)
-                        .fill(theme.color_fill_secondary)
-                        .child(
-                            text(format!("+{rem} ..."))
-                                .font(theme.font_sm())
-                                .color(theme.color_text_secondary),
-                        );
+                        .build(cx);
                     tags = tags.child(args.parts.apply_part(CascaderPart::Tag, rest, theme));
                 }
                 tags
@@ -508,13 +489,9 @@ pub(crate) fn build_cascader_trigger(cx: &UiCtx, args: CascaderTriggerArgs<'_>) 
             let is_multi = args.multiple;
             let store_c = store.clone();
             let scope_c = scope.to_owned();
-            let clr = clear_button_with_icon(
-                cx,
-                format!("{}/clear", args.key),
-                "Clear selection",
-                &crate::icons::CLOSE_CIRCLE_FILLED,
-                true,
-                Some(rune::TxHandler::from_erased(move |s, tx| {
+            let clr = FieldClearButton::new(format!("{}/clear", args.key), "Clear selection")
+                .focusable(true)
+                .on_press(rune::TxHandler::from_erased(move |s, tx| {
                     store_c.update(&scope_c, &k_clr, CascaderUiState::default, |st| {
                         st.expanded = Some(Vec::new());
                         st.active_cursor = None;
@@ -524,8 +501,8 @@ pub(crate) fn build_cascader_trigger(cx: &UiCtx, args: CascaderTriggerArgs<'_>) 
                     } else {
                         chg_h(s, Vec::new(), tx);
                     }
-                })),
-            );
+                }))
+                .build(cx);
             trig = trig.child(args.parts.apply_part(CascaderPart::ClearButton, clr, theme));
         }
 

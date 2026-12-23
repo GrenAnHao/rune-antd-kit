@@ -9,8 +9,8 @@ use rune::{Cursor, El, Tx, TxHandler, el, row, text};
 
 use super::picker_chrome_mod::{
     PickerAffix, attach_picker_open_keys, build_picker_affix, build_suffix_with_clear,
-    get_range_ui, get_range_ui_scoped, picker_clear_btn, picker_prefix_color,
-    picker_suffix_color, style_picker_trigger_styled, update_range_ui,
+    get_range_ui, get_range_ui_scoped, picker_prefix_color, picker_suffix_color,
+    style_picker_trigger_styled, update_range_ui,
 };
 use super::picker_date_mod::{
     CalendarDate, CellRenderFn, DateFormatFn, DatePickerPart, DateViewCb, DisabledDateFn,
@@ -664,7 +664,15 @@ impl RangePicker {
                 }
             })
             .flatten()
-            .map(|ch| picker_clear_btn(cx, format!("{}/clear", self.key), "Clear date range", ch))
+            .map(|ch| {
+                crate::primitives::FieldClearButton::new(
+                    format!("{}/clear", self.key),
+                    "Clear date range",
+                )
+                .size(14.0)
+                .on_press(ch)
+                .build(cx)
+            })
             .map(|btn| self.parts.apply_part(DatePickerPart::ClearButton, btn, theme));
         trigger = trigger.child(build_suffix_with_clear(suf_el, clear_btn, is_open).ml(4.0));
         trigger = style_picker_trigger_styled(

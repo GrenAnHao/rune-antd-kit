@@ -30,12 +30,17 @@ pub use crate::overlay::{
     OverlayCollector, OverlayLayer, OverlaySink, OverlaySlice, OverlayTier,
 };
 pub use crate::primitives::{
-    CircularArc, CircularArcCap, ConcentricRing, DragAxis, DragOutcome, DragSession,
-    DrawerEdge, DrawerTransition, FieldChrome, FieldChromePalette, IconSource, ModalTransition,
-    MotionPrimitives, OpenChangeFn, POPUP_ARROW_ALONG_PT, POPUP_ARROW_OUT_EXT_PT,
-    POPUP_SURFACE_APRON_PT, PartModifierFn, PartModifiers, PopupArrow, PopupDismiss, PopupFrame,
-    PopupSurface, PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode,
-    SelectionKeyOutcome, SelectionMode, SelectionModel, Slot, resolve_popup_arrow_cross_offset,
+    CheckIndicator, CheckIndicatorHover, CheckIndicatorState, CircularArc, CircularArcCap,
+    CloseIconButton, ConcentricRing, DragAxis, DragOutcome, DragSession, DrawerEdge,
+    DrawerTransition, FieldChrome, FieldChromePalette, FieldClearButton, IconSource,
+    MenuFocusState, MenuKeyOutcome, MenuNavItem, MenuNavKind, MenuRow, MenuRowPalette,
+    MenuSurfaceCard, ModalTransition, MotionPrimitives, OpenChangeFn, POPUP_ARROW_ALONG_PT,
+    POPUP_ARROW_OUT_EXT_PT, POPUP_SURFACE_APRON_PT, PartModifierFn, PartModifiers, PopupArrow,
+    PopupDismiss, PopupFrame, PopupSearchBox, PopupSurface, PopupTriggerController,
+    PopupTriggerMode, PopupTriggerState, PopupWidthMode, SelectionKeyOutcome, SelectionMode,
+    SelectionModel, SelectionOverflowTag, SelectionTag, Slot, attach_menu_kb_pointer_exit,
+    find_interactive_item, first_enabled_id, handle_menu_key, items_at_path, menu_divider,
+    menu_group_header, resolve_popup_arrow_cross_offset, step_active_id,
 };
 pub use crate::store::WidgetStore;
 pub use crate::theme::{

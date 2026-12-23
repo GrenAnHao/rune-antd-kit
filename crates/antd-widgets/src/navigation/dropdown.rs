@@ -11,7 +11,7 @@ use super::dropdown_menu::{
 };
 use crate::context::UiCtx;
 use crate::general::{Button, ButtonType};
-use crate::primitives::{IconSource, PartModifiers, Slot};
+use crate::primitives::{IconSource, MenuNavItem, MenuNavKind, PartModifiers, Slot};
 use crate::types::{ComponentSize, Placement};
 
 /// Semantic part identifiers for `Dropdown` & `DropdownButton` overrides via `PartModifiers<DropdownPart>`.
@@ -148,6 +148,26 @@ impl DropdownItem {
     pub fn divider_before(mut self) -> Self {
         self.divider_before = true;
         self
+    }
+}
+
+impl MenuNavItem for DropdownItem {
+    fn nav_id(&self) -> &str {
+        &self.key
+    }
+
+    fn nav_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    fn nav_kind(&self) -> MenuNavKind<'_, Self> {
+        if self.is_group {
+            MenuNavKind::Group(&self.children)
+        } else if !self.children.is_empty() {
+            MenuNavKind::Submenu(&self.children)
+        } else {
+            MenuNavKind::Leaf
+        }
     }
 }
 

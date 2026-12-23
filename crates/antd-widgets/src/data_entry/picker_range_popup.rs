@@ -2,9 +2,11 @@
 
 use std::rc::Rc;
 
-use rune::{Align, Color, Cursor, Live, Side, Tx, TxHandler, col, el, row, text};
+use rune::{Cursor, Tx, TxHandler, el, row, text};
 
-use super::picker_chrome_mod::{get_range_ui_scoped, update_range_ui};
+use super::picker_chrome_mod::{
+    RangePopupShellCfg, get_range_ui_scoped, push_range_picker_popup, update_range_ui,
+};
 use super::picker_date_mod::{
     CalendarDate, CellRenderFn, DateChangeCb, DatePickerPart, DateViewCb, DisabledDateFn,
     DisabledRangeTimeFn, DisabledTime, ExtraFooterFn, PickerMode, PickerPanelMode,
@@ -16,25 +18,8 @@ use super::picker_panel_mod::{
 };
 use crate::context::UiCtx;
 use crate::data_entry::time_picker::TimeValue;
-use crate::primitives::{
-    POPUP_ARROW_ALONG_PT, POPUP_ARROW_OUT_EXT_PT, PartModifiers, PopupSurface,
-};
+use crate::primitives::PartModifiers;
 use crate::types::Placement;
-
-#[derive(Clone)]
-struct RangePopupLive {
-    arrow: Live<[f32; 4]>,
-    card: Live<[f32; 4]>,
-}
-
-impl Default for RangePopupLive {
-    fn default() -> Self {
-        Self {
-            arrow: Live::new([0.0; 4]),
-            card: Live::new([0.0; 4]),
-        }
-    }
-}
 
 pub(crate) type EmitRangeFn = Rc<
     dyn Fn(
@@ -405,49 +390,6 @@ pub(crate) fn push_range_popup(cfg: RangePopupCfg<'_>, cx: &UiCtx) {
         main_col = main_col.child(cfg.parts.apply_part(DatePickerPart::Footer, footer_row, theme));
     }
 
-    let radius = cfg.popup_styles.container_radius.unwrap_or(theme.border_radius_lg);
-    let bg = cfg.popup_styles.container_bg.unwrap_or(theme.color_bg_elevated);
-    let (side, align) = cfg.placement.to_side_align();
-    let default_top = side == Side::Top;
-    let is_top = cfg.flipped_top.unwrap_or(default_top);
-    let eff_placement = if is_top == default_top {
-        cfg.placement
-    } else if is_top {
-        match align {
-            Align::End => Placement::TopRight,
-            Align::Center => Placement::Top,
-            Align::Start => Placement::TopLeft,
-        }
-    } else {
-        match align {
-            Align::End => Placement::BottomRight,
-            Align::Center => Placement::Bottom,
-            Align::Start => Placement::BottomLeft,
-        }
-    };
-
-    let live_key = format!("{}::surf_live", cfg.key);
-    let live = store
-        .get::<RangePopupLive>(scope, &live_key)
-        .unwrap_or_default();
-    store.set(scope, &live_key, live.clone());
-
-    let card_border = if let Some(bc) = cfg.popup_styles.container_border_color {
-        let bw = cfg.popup_styles.container_border_width.unwrap_or(1.0);
-        (bw > 0.0).then_some((bw, bc))
-    } else if theme.dark {
-        Some((1.0, theme.color_border_secondary))
-    } else {
-        None
-    };
-    let arrow_side = if is_top { Side::Top } else { Side::Bottom };
-    let fallback_cx = (cfg.arrow_x - 7.0).max(5.0) + POPUP_ARROW_ALONG_PT * 0.5;
-    let surface = PopupSurface::new(arrow_side, bg)
-        .radius(radius)
-        .border_opt(card_border)
-        .shadow_alpha(if theme.dark { 0.34 } else { 0.14 })
-        .live_arrow_rects(&live.arrow, &live.card, fallback_cx);
-
     let card_inner = if cfg.presets.is_empty() {
         main_col
     } else {
@@ -461,108 +403,34 @@ pub(crate) fn push_range_popup(cfg: RangePopupCfg<'_>, cx: &UiCtx) {
         );
         row().gap(0.0).child(rail).child(main_col)
     };
-    let card = cfg.parts.apply_part(
-        DatePickerPart::Popup,
-        col()
-            .key(format!("{}/card", cfg.key))
-            .hit()
-            .on_press(TxHandler::any(|tx: &mut Tx| tx.live_only()))
-            .radius(radius)
-            .drawn_rect_into(&live.card)
-            .instant_changes()
-            .child(surface.build_canvas().key(format!("{}/surface", cfg.key)))
-            .child(card_inner),
-        theme,
+    let k_box = cfg.key.to_owned();
+    let k_get = cfg.key.to_owned();
+    let k_set = cfg.key.to_owned();
+    let (st_box, sc_box) = (store.clone(), scope.to_owned());
+    let (st_get, sc_get) = (store.clone(), scope.to_owned());
+    let (st_set, sc_set) = (store.clone(), scope.to_owned());
+    push_range_picker_popup(
+        cx,
+        RangePopupShellCfg {
+            key: cfg.key,
+            trigger_key: cfg.trigger_key,
+            placement: cfg.placement,
+            flipped_top: cfg.flipped_top,
+            active_part,
+            half_w: cfg.half_w,
+            arrow_x: cfg.arrow_x,
+            popup_styles: cfg.popup_styles,
+            enter_tween: cfg.enter_tween.as_ref(),
+            close_handler: cfg.close_handler,
+        },
+        card_inner,
+        |card| cfg.parts.apply_part(DatePickerPart::Popup, card, theme),
+        move || get_range_ui_scoped(&st_box, &sc_box, &k_box).box_rect,
+        move || get_range_ui_scoped(&st_get, &sc_get, &k_get).popup_flipped_top,
+        move |above| {
+            update_range_ui(&st_set, &sc_set, &k_set, |u| {
+                u.popup_flipped_top = Some(above);
+            });
+        },
     );
-
-    // Zero-pixel transparent motion sentinel driving live GPU `PopupSurface` arrow X coordinate.
-    let arrow_anim = crate::motion::range_bar_anim(theme);
-    let mut arrow = el()
-        .key(format!("{}/range-arrow", cfg.key))
-        .w(POPUP_ARROW_ALONG_PT)
-        .h(POPUP_ARROW_OUT_EXT_PT)
-        .fill(Color::TRANSPARENT)
-        .drawn_rect_into(&live.arrow)
-        .inert()
-        .a11y_hidden();
-    let mut arrow_strip = row().h(POPUP_ARROW_OUT_EXT_PT).inert();
-    if align == Align::End {
-        let right_inset = match active_part {
-            RangePart::Start => (cfg.half_w + 32.0 + cfg.half_w).max(16.0),
-            RangePart::End => cfg.half_w.max(16.0),
-        };
-        arrow_strip = arrow_strip.justify_end().pr(5.0);
-        arrow = arrow
-            .offset(-right_inset, 0.0)
-            .offset_motion(arrow_anim)
-            .animated_changes();
-    } else {
-        let clamped_x = (cfg.arrow_x - 7.0).max(5.0);
-        arrow = arrow
-            .offset(clamped_x, 0.0)
-            .offset_motion(arrow_anim)
-            .animated_changes();
-    }
-    let strip_pin = 6.0 - POPUP_ARROW_OUT_EXT_PT;
-    arrow_strip = if is_top {
-        arrow_strip.pin(Some(0.0), None, Some(0.0), Some(strip_pin))
-    } else {
-        arrow_strip.pin(Some(0.0), Some(strip_pin), Some(0.0), None)
-    }
-    .child(arrow);
-
-    let k_any = cfg.key.to_owned();
-    let k_flip = cfg.key.to_owned();
-    let cl_any = cfg.close_handler.clone();
-    let store_flip = store.clone();
-    let scope_flip = scope.to_owned();
-    let store_any = store.clone();
-    let scope_any = scope.to_owned();
-    let mut outer = rune::col().key(format!("{}/popup", cfg.key)).child(card);
-    outer = if is_top { outer.pb(6.0) } else { outer.pt(6.0) };
-    outer = outer
-        .child(arrow_strip)
-        .instant_changes()
-        .anchored_fit(cfg.trigger_key.clone(), side, align, 4.0)
-        .focus_return(cfg.trigger_key)
-        .on_escape_handler(cfg.close_handler)
-        .on_layout_any(move |pop_rect, tx| {
-            let st = get_range_ui_scoped(&store_flip, &scope_flip, &k_flip);
-            if let Some(tr_rect) = st.box_rect {
-                let actually_above = pop_rect[1] + pop_rect[3] <= tr_rect[1] + 2.0;
-                let cur_top = st.popup_flipped_top.unwrap_or(default_top);
-                if cur_top != actually_above {
-                    update_range_ui(&store_flip, &scope_flip, &k_flip, |u| {
-                        u.popup_flipped_top = Some(actually_above);
-                    });
-                    return;
-                }
-            }
-            tx.live_only();
-        })
-        .on_any_press_handler(rune::AnyPressHandler::from_erased(
-            move |s, _btn, ev, tx| {
-                let in_popup = ev.x >= 0.0 && ev.y >= 0.0 && ev.x <= ev.w && ev.y <= ev.h;
-                let in_box = get_range_ui_scoped(&store_any, &scope_any, &k_any)
-                    .box_rect
-                    .is_some_and(|[x, y, w, h]| {
-                        ev.window_x >= x
-                            && ev.window_x <= x + w
-                            && ev.window_y >= y
-                            && ev.window_y <= y + h
-                    });
-                if !in_popup && !in_box {
-                    cl_any.call(s, tx);
-                } else {
-                    tx.live_only();
-                }
-            },
-        ));
-    outer = crate::motion::apply_picker_slide_transition(
-        outer,
-        eff_placement,
-        theme,
-        cfg.enter_tween.as_ref(),
-    );
-    cx.push_popup(outer);
 }

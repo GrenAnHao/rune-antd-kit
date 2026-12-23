@@ -13,6 +13,7 @@ use rune::text;
 use rune_headless::Acts;
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
+use crate::primitives::CloseIconButton;
 use crate::primitives::IconSource;
 use crate::primitives::PartModifiers;
 use crate::theme::AntTheme;
@@ -464,46 +465,26 @@ impl Tag {
                     })
                 })
             };
-            let mut x = el()
+            let mut close_btn = CloseIconButton::new()
                 .key(format!("{}-close", self.key.as_deref().unwrap_or("tag")))
-                .role("button")
-                .label(cx.locale().common.close.clone())
-                .h(14.0)
+                .size(14.0)
+                .icon_size(10.0)
                 .radius(theme.border_radius_xs)
-                .center()
-                .focusable(!self.disabled)
-                .keyboard_focus_only();
-            if self.close_label.is_some() {
-                x = x.w_fit().px(3.0);
-            } else {
-                x = x.w(14.0);
+                .icon_color(close_fg)
+                .hover_icon_color(close_hover_fg)
+                .hover_fill(close_hover_bg)
+                .disabled(self.disabled)
+                .on_press_opt(close_handler);
+            if let Some(lbl) = self.close_label {
+                close_btn = close_btn.fit_width(0.0, 3.0).custom_content(
+                    text(lbl)
+                        .font(rune::TextStyle::new(11.0, 400.0).lh(14.0))
+                        .color(close_fg),
+                );
+            } else if let Some(ci) = self.close_icon {
+                close_btn = close_btn.icon(ci);
             }
-            if self.disabled {
-                x = x.disabled(true).cursor(Cursor::NotAllowed);
-            } else {
-                x = x
-                    .hover_group_pointer()
-                    .hover_fill(close_hover_bg)
-                    .cursor(Cursor::Pointer);
-                if let Some(ch) = close_handler {
-                    x = x.on_press(ch);
-                }
-            }
-            let close_child = if let Some(lbl) = self.close_label {
-                text(lbl)
-                    .font(rune::TextStyle::new(11.0, 400.0).lh(14.0))
-                    .color(close_fg)
-            } else {
-                let close_src = self
-                    .close_icon
-                    .unwrap_or_else(|| (&crate::icons::CLOSE).into());
-                let mut close_ic = AntIcon::new(close_src).size(10.0).color(close_fg);
-                if !self.disabled {
-                    close_ic = close_ic.group_color(close_hover_fg);
-                }
-                close_ic.build(cx)
-            };
-            let close_el = self.parts.apply_part(TagPart::Close, x.child(close_child), theme);
+            let close_el = self.parts.apply_part(TagPart::Close, close_btn.build(cx), theme);
             tag = tag.child(close_el);
         }
 

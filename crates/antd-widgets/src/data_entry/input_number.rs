@@ -13,7 +13,7 @@ use rune::{
 use crate::context::UiCtx;
 use crate::data_entry::input::{AffixContent, field_affix_color, field_pad_x, field_radius, field_text_color};
 use crate::icons::AntIcon;
-use crate::primitives::{FieldChrome, IconSource, PartModifiers};
+use crate::primitives::{FieldChrome, FieldClearButton, IconSource, PartModifiers};
 use crate::theme::AntTheme;
 use crate::types::{ComponentSize, ValidateStatus, Variant};
 
@@ -523,15 +523,19 @@ impl InputNumber {
             let em_c = emit_opt.clone();
             let user_clr = self.on_clear;
             let reset_opt = if self.nullable { None } else { Some(reset_val) };
-            let clr_btn = el()
-                .key(format!("{}/clear", self.key)).role("button").label("Clear number")
-                .w(16.0).h(16.0).mr(if is_focused && self.controls && !is_spinner && self.suffix.is_none() { handle_w } else { 0.0 })
-                .center().cursor(Cursor::Pointer).hover_group_pointer().preserve_focus_on_press(true).keyboard_focus_only()
+            let clr_btn = FieldClearButton::new(format!("{}/clear", self.key), "Clear number")
                 .on_press(rune::TxHandler::from_erased(move |mut s, tx| {
                     em_c(s.reborrow(), reset_opt, tx);
-                    if let Some(h) = &user_clr { h.call(s, tx); }
+                    if let Some(h) = &user_clr {
+                        h.call(s, tx);
+                    }
                 }))
-                .child(AntIcon::new(&crate::icons::CLOSE_CIRCLE_FILLED).size(12.0).color(theme.color_text_quaternary).group_color(theme.color_text_tertiary).build(cx));
+                .build(cx)
+                .mr(if is_focused && self.controls && !is_spinner && self.suffix.is_none() {
+                    handle_w
+                } else {
+                    0.0
+                });
             wrap = wrap.child(self.parts.apply_part(InputNumberPart::ClearButton, clr_btn, theme));
         }
         if let Some(suf) = self.suffix {

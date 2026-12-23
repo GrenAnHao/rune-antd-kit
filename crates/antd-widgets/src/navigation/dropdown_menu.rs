@@ -1,17 +1,26 @@
-//! Internal `Dropdown` popup, hover-bridge, context-menu anchor, and cascading submenu engine.
+//! Internal `Dropdown` popup, hover-bridge, context-menu anchor, keyboard traversal, and
+//! cascading submenu engine built on `antd_primitives::primitives::menu`.
 
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{Align, BoolHandler, El, PointerEvent, PointerHandler, Side, StateAccess, Transition, Tx, el};
+use rune::{
+    Align, BoolHandler, El, KeyEvent, KeyHandler, PointerEvent, PointerHandler, Side, StateAccess,
+    Transition, Tx, el,
+};
 use rune_headless::StrHandler;
 
-use super::dropdown::{DropdownItem, DropdownOpenSource, DropdownPart, DropdownPopupRenderFn, DropdownTrigger};
+use super::dropdown::{
+    DropdownItem, DropdownOpenSource, DropdownPart, DropdownPopupRenderFn, DropdownTrigger,
+};
 use super::dropdown_popup::{
-    build_dropdown_surface, build_menu_card, build_menu_list, slide_transition, wrap_hover_bridge,
+    build_dropdown_surface, build_menu_card, build_menu_list, slide_transition,
 };
 use crate::context::UiCtx;
-use crate::primitives::PartModifiers;
+use crate::primitives::{
+    MenuFocusState, MenuKeyOutcome, MenuNavItem, MenuNavKind, PartModifiers, PopupFrame,
+    attach_menu_kb_pointer_exit, find_interactive_item, handle_menu_key,
+};
 use crate::store::WidgetStore;
 use crate::types::Placement;
 
@@ -24,11 +33,35 @@ pub(super) struct DropdownRtState {
     pub(super) opened_by_hover: bool,
     pub(super) trigger_hovered: bool,
     pub(super) menu_hovered: bool,
-    pub(super) active_submenu: Option<String>,
-    pub(super) submenu_row_hovered: bool,
-    pub(super) submenu_card_hovered: bool,
+    pub(super) focus: MenuFocusState,
+    pub(super) hovered_submenu_rows: Vec<String>,
+    pub(super) hovered_submenu_cards: Vec<String>,
     pub(super) context_point: Option<[f32; 2]>,
     pub(super) trigger_size: [f32; 2],
+}
+
+impl DropdownRtState {
+    pub(super) fn any_submenu_card_hovered(&self) -> bool {
+        !self.hovered_submenu_cards.is_empty()
+    }
+
+    fn clear_session(&mut self) {
+        self.opened_by_hover = false;
+        self.menu_hovered = false;
+        self.focus.reset();
+        self.hovered_submenu_rows.clear();
+        self.hovered_submenu_cards.clear();
+    }
+
+    fn has_stale_open_state(&self) -> bool {
+        self.opened_by_hover
+            || self.menu_hovered
+            || !self.focus.active_path.is_empty()
+            || self.focus.kb_active_id.is_some()
+            || self.focus.pointer_hovered_id.is_some()
+            || !self.hovered_submenu_rows.is_empty()
+            || !self.hovered_submenu_cards.is_empty()
+    }
 }
 
 pub(crate) fn dropdown_open_state(cx: &UiCtx, key: &str) -> bool {
@@ -41,10 +74,7 @@ pub(crate) fn set_dropdown_open_state(store: &WidgetStore, scope: &str, key: &st
     store.update(scope, key, DropdownRtState::default, |st| {
         st.open = open;
         if !open {
-            st.opened_by_hover = false;
-            st.active_submenu = None;
-            st.submenu_row_hovered = false;
-            st.submenu_card_hovered = false;
+            st.clear_session();
         }
     });
 }
@@ -93,9 +123,7 @@ fn notify_open(
             st.opened_by_hover = by_hover;
         }
         if !controlled && !next_open {
-            st.active_submenu = None;
-            st.submenu_row_hovered = false;
-            st.submenu_card_hovered = false;
+            st.clear_session();
         }
     });
     if let Some(cb) = on_open_change {
@@ -104,6 +132,27 @@ fn notify_open(
     if !next_open && let Some(ch) = on_close {
         ch.call(s, tx);
     }
+}
+
+fn collect_open_submenus<'a>(
+    root: &'a [DropdownItem],
+    active_path: &[String],
+) -> Vec<(usize, String, &'a [DropdownItem])> {
+    let mut out = Vec::new();
+    let mut cur = root;
+    for (depth, sk) in active_path.iter().enumerate() {
+        let Some(found) = find_interactive_item(cur, sk) else {
+            break;
+        };
+        match found.nav_kind() {
+            MenuNavKind::Submenu(children) => {
+                out.push((depth, sk.clone(), children));
+                cur = children;
+            }
+            _ => break,
+        }
+    }
+    out
 }
 
 pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
@@ -118,18 +167,8 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
             .open
             .unwrap_or_else(|| prev_snap.as_ref().is_some_and(|st| st.open));
     let rt_snap = if let Some(mut st) = prev_snap {
-        if !is_open
-            && (st.opened_by_hover
-                || st.menu_hovered
-                || st.active_submenu.is_some()
-                || st.submenu_row_hovered
-                || st.submenu_card_hovered)
-        {
-            st.opened_by_hover = false;
-            st.menu_hovered = false;
-            st.active_submenu = None;
-            st.submenu_row_hovered = false;
-            st.submenu_card_hovered = false;
+        if !is_open && st.has_stale_open_state() {
+            st.clear_session();
             store.set(scope, &spec.key, st.clone());
         }
         st
@@ -189,8 +228,12 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
         let scope_lay = scope.to_owned();
         let k_lay = spec.key.clone();
         trigger = trigger.on_layout_any(move |rect, tx| {
-            store_lay.update(&scope_lay, &k_lay, DropdownRtState::default, |st| {
-                st.trigger_size = [rect[2], rect[3]];
+            store_lay.update_in_place_silent(&scope_lay, &k_lay, DropdownRtState::default, |st| {
+                if (st.trigger_size[0] - rect[2]).abs() > 0.5
+                    || (st.trigger_size[1] - rect[3]).abs() > 0.5
+                {
+                    st.trigger_size = [rect[2], rect[3]];
+                }
             });
             tx.live_only();
         });
@@ -218,8 +261,9 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
                     action = if inside {
                         (!is_open).then_some(true)
                     } else {
-                        let any_hover =
-                            st.trigger_hovered || st.menu_hovered || st.submenu_card_hovered;
+                        let any_hover = st.trigger_hovered
+                            || st.menu_hovered
+                            || st.any_submenu_card_hovered();
                         (!any_hover && st.opened_by_hover).then_some(false)
                     };
                 });
@@ -254,6 +298,9 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
                 let win = ev.window();
                 store_ctx.update(&scope_ctx, &k_ctx, DropdownRtState::default, |st| {
                     st.context_point = Some([win.x, win.y]);
+                    st.focus.reset();
+                    st.hovered_submenu_rows.clear();
+                    st.hovered_submenu_cards.clear();
                 });
                 notify_open(
                     &store_ctx,
@@ -318,20 +365,26 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
             spec.placement.to_side_align()
         };
         let offset_px = if spec.arrow { 8.0 } else { 4.0 };
+        let kb_mode = rt_snap.focus.is_keyboard_mode();
+        let open_submenus: Vec<(usize, String, Vec<DropdownItem>)> =
+            collect_open_submenus(&spec.items, &rt_snap.focus.active_path)
+                .into_iter()
+                .map(|(d, k, ch)| (d, k, ch.to_vec()))
+                .collect();
+        let items_for_keys = spec.items.clone();
 
-        let mut active_sub_out = None;
         let list = build_menu_list(
             cx,
             &spec.key,
             spec.items,
             "item",
-            rt_snap.active_submenu.as_deref(),
+            0,
+            &rt_snap.focus,
             spec.auto_close,
             spec.mouse_leave_delay,
             &spec.on_select,
             &close_from_menu,
             &spec.parts,
-            &mut active_sub_out,
         );
 
         // Hover-opened dropdowns omit passive dismiss observer so adjacent hover triggers work smoothly.
@@ -341,16 +394,17 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
                 && (!controlled || spec.on_open_change.is_some())
                 && ctx_anchor_pt.is_none())
             .then(|| trigger_key.clone());
-            let mut dismiss = crate::primitives::PopupDismiss::new(
+            let sub_keys = open_submenus
+                .iter()
+                .map(|(_, sk, _)| format!("{}/submenu-{sk}", spec.key));
+            crate::primitives::PopupDismiss::new(
                 format!("{}/scrim", spec.key),
                 close_from_trigger.clone(),
             )
             .protect_popup(format!("{}/menu", spec.key))
-            .protect_trigger_opt(protect_trig);
-            if let Some((ref sk, _)) = active_sub_out {
-                dismiss = dismiss.protect_popup(format!("{}/submenu-{sk}", spec.key));
-            }
-            dismiss.push(cx);
+            .protect_popups(sub_keys)
+            .protect_trigger_opt(protect_trig)
+            .push(cx);
         }
 
         let probe_key = if has_hover && ctx_anchor_pt.is_none() {
@@ -375,34 +429,89 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
         let mut card = build_menu_card(
             format!("{}/menu", spec.key),
             list,
-            menu_surface.as_ref(),
+            menu_surface,
             theme,
+            spec.popup_footer,
         );
-        if let Some(footer) = spec.popup_footer {
-            card = card
-                .child(el().w_full().h(1.0).my(theme.margin_xxs).fill(theme.color_split))
-                .child(
-                    el().w_full()
-                        .px(theme.padding_xs)
-                        .py(theme.padding_xxs)
-                        .child(footer),
-                );
-        }
         card = spec.parts.apply_part(DropdownPart::Popup, card, theme);
         if let Some(ref render_fn) = spec.popup_render {
             card = render_fn(card, cx);
         }
-        if let Some(ref surf) = menu_surface {
+        if spec.arrow && ctx_anchor_pt.is_none() {
+            let arrow_surf = build_dropdown_surface(
+                resolved_side,
+                resolved_align,
+                spec.arrow_point_at_center,
+                rt_snap.trigger_size,
+                theme,
+            );
             let probe = spec.parts.apply_part(
                 DropdownPart::Arrow,
-                surf.build_arrow_probe(),
+                arrow_surf.build_arrow_probe(),
                 theme,
             );
             card = card.child(probe);
         }
         if can_self_close {
-            card = card.on_escape_handler(close_from_trigger);
+            card = card.on_escape_handler(close_from_trigger.clone());
         }
+
+        let (st_k, sc_k, k_k, on_sel_k, auto_cl_k, cl_menu_k, cl_trig_k) = (
+            store.clone(),
+            scope.to_owned(),
+            spec.key.clone(),
+            spec.on_select.clone(),
+            spec.auto_close,
+            close_from_menu.clone(),
+            close_from_trigger.clone(),
+        );
+        card = card.key_layer_handler(KeyHandler::from_erased(
+            move |mut s: StateAccess<'_>, ev: &KeyEvent, tx: &mut Tx| -> bool {
+                let mut outcome = MenuKeyOutcome::Ignored;
+                let mut path_unchanged = true;
+                st_k.update_in_place_silent(&sc_k, &k_k, DropdownRtState::default, |st| {
+                    let before_path = st.focus.active_path.clone();
+                    outcome = handle_menu_key(ev, &items_for_keys, &mut st.focus);
+                    path_unchanged = st.focus.active_path == before_path;
+                });
+                match outcome {
+                    MenuKeyOutcome::Ignored => false,
+                    MenuKeyOutcome::Handled => {
+                        st_k.update(&sc_k, &k_k, DropdownRtState::default, |_| {});
+                        if path_unchanged {
+                            tx.instant();
+                        }
+                        true
+                    }
+                    MenuKeyOutcome::Close { .. } => {
+                        if can_self_close {
+                            cl_trig_k.call(s, tx);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    MenuKeyOutcome::Activate(id) => {
+                        if let Some(sel) = &on_sel_k {
+                            sel(s.reborrow(), &id, tx);
+                        }
+                        if auto_cl_k {
+                            cl_menu_k.call(s, tx);
+                        }
+                        true
+                    }
+                }
+            },
+        ));
+        card = attach_menu_kb_pointer_exit(
+            card,
+            kb_mode,
+            store.clone(),
+            scope.to_owned(),
+            spec.key.clone(),
+            DropdownRtState::default,
+            |st| &mut st.focus,
+        );
 
         let mut popup_root = if has_hover && ctx_anchor_pt.is_none() {
             let store_m = store.clone();
@@ -410,7 +519,7 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
             let k_m = spec.key.clone();
             let oc_m = spec.on_open_change.clone();
             let cl_m = spec.on_close.clone();
-            wrap_hover_bridge(format!("{}/menu-shell", spec.key), side, offset_px, card)
+            PopupFrame::hover_bridge_shell(format!("{}/menu-shell", spec.key), side, offset_px, card)
                 .anchored_fit(anchor_key, side, align, 0.0)
                 .focus_return(trigger_key)
                 .hover_delays(Duration::ZERO, Duration::from_secs_f32(spec.mouse_leave_delay))
@@ -421,7 +530,7 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
                         if !inside {
                             let any_hover = st.trigger_hovered
                                 || st.menu_hovered
-                                || st.submenu_card_hovered;
+                                || st.any_submenu_card_hovered();
                             close_now = !any_hover && st.opened_by_hover;
                         }
                     });
@@ -454,25 +563,39 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
         };
         cx.push_popup(popup_root);
 
-        if let Some((sub_key, sub_children)) = active_sub_out {
-            let mut nested = None;
+        for (depth, sub_key, sub_children) in open_submenus {
             let sub_list = build_menu_list(
                 cx,
                 &spec.key,
                 sub_children,
                 &format!("sub-{sub_key}-item"),
-                None,
+                depth + 1,
+                &rt_snap.focus,
                 spec.auto_close,
                 spec.mouse_leave_delay,
                 &spec.on_select,
                 &close_from_menu,
                 &spec.parts,
-                &mut nested,
             );
             let sub_card = spec.parts.apply_part(
                 DropdownPart::Popup,
-                build_menu_card(format!("{}/submenu-{sub_key}", spec.key), sub_list, None, theme),
+                build_menu_card(
+                    format!("{}/submenu-{sub_key}", spec.key),
+                    sub_list,
+                    None,
+                    theme,
+                    None,
+                ),
                 theme,
+            );
+            let sub_card = attach_menu_kb_pointer_exit(
+                sub_card,
+                kb_mode,
+                store.clone(),
+                scope.to_owned(),
+                spec.key.clone(),
+                DropdownRtState::default,
+                |st| &mut st.focus,
             );
 
             let row_key = format!("{}/sub-row-{sub_key}", spec.key);
@@ -482,7 +605,7 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
             let sk_s = sub_key.clone();
             let oc_s = spec.on_open_change.clone();
             let cl_s = spec.on_close.clone();
-            let mut sub_shell = wrap_hover_bridge(
+            let mut sub_shell = PopupFrame::hover_bridge_shell(
                 format!("{}/submenu-shell-{sub_key}", spec.key),
                 Side::Right,
                 4.0,
@@ -494,19 +617,29 @@ pub(crate) fn render_dropdown(spec: DropdownRenderSpec, cx: &UiCtx) -> El {
                 let mut changed_sub = false;
                 let mut close_root = false;
                 store_s.update(&scope_s, &k_s, DropdownRtState::default, |st| {
-                    st.submenu_card_hovered = inside;
                     if inside {
-                        changed_sub = st.active_submenu.as_deref() != Some(sk_s.as_str());
-                        st.active_submenu = Some(sk_s.clone());
+                        if !st.hovered_submenu_cards.contains(&sk_s) {
+                            st.hovered_submenu_cards.push(sk_s.clone());
+                        }
+                        if st.focus.active_path.get(depth).map(String::as_str)
+                            != Some(sk_s.as_str())
+                        {
+                            st.focus.active_path.truncate(depth);
+                            st.focus.active_path.push(sk_s.clone());
+                            changed_sub = true;
+                        }
                     } else {
-                        changed_sub = !st.submenu_row_hovered
-                            && st.active_submenu.as_deref() == Some(sk_s.as_str());
-                        if changed_sub {
-                            st.active_submenu = None;
+                        st.hovered_submenu_cards.retain(|c| c != &sk_s);
+                        if !st.hovered_submenu_rows.contains(&sk_s)
+                            && st.focus.active_path.get(depth).map(String::as_str)
+                                == Some(sk_s.as_str())
+                        {
+                            st.focus.active_path.truncate(depth);
+                            changed_sub = true;
                         }
                         let any_hover = st.trigger_hovered
                             || st.menu_hovered
-                            || st.submenu_card_hovered;
+                            || st.any_submenu_card_hovered();
                         close_root = !any_hover && st.opened_by_hover;
                     }
                 });

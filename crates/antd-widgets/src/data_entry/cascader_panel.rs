@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{El, Tx, el};
+use rune::{Anim, El, Tx, el};
 
 use super::cascader_parts::{
     CascaderCheckedStrategy, CascaderExpandTrigger, CascaderFieldNames, CascaderLoadDataHandler,
@@ -236,6 +236,7 @@ impl CascaderPanel {
             })
             .border(1.0, theme.color_border_secondary)
             .border_layout()
+            .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
             .child(cols);
         let panel = self.parts.apply_part(CascaderPart::Panel, panel, theme);
         self.parts.apply_root(panel, theme)

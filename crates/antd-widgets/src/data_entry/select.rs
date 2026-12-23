@@ -3,8 +3,6 @@
 //! `label_in_value`, `hide_selected`, responsive `maxTagCount`, multi-field search & sort,
 //! `PartModifiers<SelectPart>`, keyboard navigation, lazy i18n, and uncontrolled fallback.
 
-#[path = "select_chrome.rs"]
-mod select_chrome;
 #[path = "select_parts.rs"]
 mod select_parts;
 #[path = "select_popup.rs"]
@@ -12,11 +10,7 @@ mod select_popup;
 #[path = "select_trigger.rs"]
 mod select_trigger;
 
-pub(crate) use select_chrome::{
-    apply_field_frame, clear_button, clear_button_with_icon, measured_or_width, popup_frame_placed,
-    select_palette, size_radius,
-};
-pub(crate) use select_parts::compute_responsive_visible_count;
+pub(crate) use select_parts::{compute_responsive_visible_count, measured_or_width};
 pub use select_parts::{
     MaxTagCount, SelectFilterFn, SelectFilterSortFn, SelectLabelRender, SelectLabeledHandler,
     SelectLabeledValue, SelectMaxTagPlaceholder, SelectMode, SelectOption, SelectOptionRender,
@@ -34,7 +28,7 @@ use crate::context::UiCtx;
 pub use crate::data_entry::auto_complete::AutoComplete;
 use crate::data_entry::auto_complete_parts::PopupMatchWidth;
 use crate::locale::is_zh_cn_tag;
-use crate::primitives::{IconSource, PartModifiers, PopupFrame, Slot};
+use crate::primitives::{FieldChrome, IconSource, PartModifiers, PopupFrame, Slot};
 use crate::types::{ComponentSize, Placement, ValidateStatus, Variant};
 
 use select_parts::{SelectUiState, build_popup_rows, filter_and_sort_options};
@@ -342,7 +336,7 @@ impl<'a> Select<'a> {
             .unwrap_or_else(|| locale.select.not_found.clone());
 
         let size = self.size.unwrap_or(theme.component_size);
-        let radius = size_radius(theme, size, self.variant);
+        let radius = FieldChrome::default_radius(theme, self.variant, size);
         let trigger_key = format!("{}/trigger", self.key);
         let is_multi = self.mode != SelectMode::Single;
         let has_builtin_search = self.search_edit.is_none()
@@ -526,6 +520,7 @@ impl<'a> Select<'a> {
             store_cl.update(&scope_cl, &k_cl, SelectUiState::default, |st| {
                 st.open = false;
                 st.active_idx = None;
+                st.pointer_hovered_idx = None;
                 st.query.clear();
             });
             if let Some(cl) = &user_close {
@@ -544,6 +539,7 @@ impl<'a> Select<'a> {
                     st.open = !st.open;
                     if !st.open {
                         st.active_idx = None;
+                        st.pointer_hovered_idx = None;
                         st.query.clear();
                     }
                 });

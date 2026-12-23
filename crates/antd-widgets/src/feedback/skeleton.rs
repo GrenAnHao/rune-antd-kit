@@ -29,10 +29,11 @@ pub enum SkeletonShape {
     Round,
 }
 
-fn shimmer_block(base: El, active: bool, theme: &AntTheme) -> El {
+fn shimmer_block(base: El, radius: f32, active: bool, theme: &AntTheme) -> El {
     let bar_c = theme.color_fill_secondary;
+    let base = base.radius(radius).fill(bar_c);
     if !(active && theme.motion) {
-        return base.fill(bar_c);
+        return base;
     }
     let highlight_c = if theme.dark {
         Color::WHITE.alpha(0.11)
@@ -51,7 +52,7 @@ fn shimmer_block(base: El, active: bool, theme: &AntTheme) -> El {
             ],
         )
         .looping(LoopSpec::slide(1.4, [-1.0, 0.0], [1.0, 0.0]).easing(Easing::EASE_IN_OUT));
-    base.fill(bar_c).clip_soft(0.0).child(sweep)
+    base.clip_rounded(radius).child(sweep)
 }
 
 /// Ant Design `Skeleton` loading placeholder (`avatar`, `title`, `paragraph`, `rows`, `round`, `active`, `loading`).
@@ -117,7 +118,8 @@ impl Skeleton {
         let mut lines = col().grow(1.0).min_w(0.0).gap(16.0);
         if self.title {
             let title_bar = shimmer_block(
-                el().w_frac(self.title_width).h(16.0).radius(bar_r),
+                el().w_frac(self.title_width).h(16.0),
+                bar_r,
                 self.active,
                 theme,
             );
@@ -130,9 +132,9 @@ impl Skeleton {
         if self.paragraph {
             for i in 0..self.rows {
                 let bar = if self.rows > 2 && i + 1 == self.rows {
-                    shimmer_block(el().w_frac(0.61).h(16.0).radius(bar_r), self.active, theme)
+                    shimmer_block(el().w_frac(0.61).h(16.0), bar_r, self.active, theme)
                 } else {
-                    shimmer_block(el().w_full().h(16.0).radius(bar_r), self.active, theme)
+                    shimmer_block(el().w_full().h(16.0), bar_r, self.active, theme)
                 };
                 lines = lines.child(self.parts.apply_part(SkeletonPart::Line, bar, theme));
             }
@@ -149,7 +151,7 @@ impl Skeleton {
                 SkeletonShape::Square => theme.border_radius_sm,
                 _ => av_sz * 0.5,
             };
-            let av = shimmer_block(el().w(av_sz).h(av_sz).radius(av_r), self.active, theme);
+            let av = shimmer_block(el().w(av_sz).h(av_sz), av_r, self.active, theme);
             r = r.child(self.parts.apply_part(SkeletonPart::Avatar, av, theme));
         }
         r = r.child(lines);
@@ -197,7 +199,7 @@ impl SkeletonAvatar {
             SkeletonShape::Square => theme.border_radius_sm,
             _ => self.size * 0.5,
         };
-        let mut out = shimmer_block(el().w(self.size).h(self.size).radius(r), self.active, theme);
+        let mut out = shimmer_block(el().w(self.size).h(self.size), r, self.active, theme);
         if let Some(key) = self.key {
             out = out.key(key);
         }
@@ -243,15 +245,15 @@ impl SkeletonButton {
             SkeletonShape::Square | SkeletonShape::Default => theme.border_radius_sm,
         };
         let base = if self.block {
-            el().w_full().h(h).radius(r)
+            el().w_full().h(h)
         } else {
             let w = match self.shape {
                 SkeletonShape::Circle | SkeletonShape::Square => h,
                 _ => h * 2.0,
             };
-            el().w(w).h(h).radius(r)
+            el().w(w).h(h)
         };
-        let mut out = shimmer_block(base, self.active, theme);
+        let mut out = shimmer_block(base, r, self.active, theme);
         if let Some(key) = self.key {
             out = out.key(key);
         }
@@ -285,11 +287,11 @@ impl SkeletonInput {
         let theme = cx.theme();
         let h = theme.size_height(self.size);
         let base = if self.block {
-            el().w_full().h(h).radius(theme.border_radius_sm)
+            el().w_full().h(h)
         } else {
-            el().w(h * 5.0).h(h).radius(theme.border_radius_sm)
+            el().w(h * 5.0).h(h)
         };
-        let mut out = shimmer_block(base, self.active, theme);
+        let mut out = shimmer_block(base, theme.border_radius_sm, self.active, theme);
         if let Some(key) = self.key {
             out = out.key(key);
         }
@@ -326,7 +328,8 @@ impl SkeletonImage {
             .color(theme.color_text_quaternary)
             .build(cx);
         let mut out = shimmer_block(
-            el().w(self.width).h(self.height).radius(theme.border_radius_sm).center(),
+            el().w(self.width).h(self.height).center(),
+            theme.border_radius_sm,
             self.active,
             theme,
         )
@@ -364,7 +367,8 @@ impl SkeletonNode {
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
         let mut out = shimmer_block(
-            el().w(self.width).h(self.height).radius(theme.border_radius_sm).center(),
+            el().w(self.width).h(self.height).center(),
+            theme.border_radius_sm,
             self.active,
             theme,
         );

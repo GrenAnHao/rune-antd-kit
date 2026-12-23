@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use rune::{
-    Align, Cursor, Curve, Easing, El, InputPressHandler, Key, KeyEvent, KeyHandler, TextEdit,
-    TextStyle, Transition, Tx, TxHandler, el, row, text, text_input,
+    Align, Curve, Easing, El, InputPressHandler, Key, KeyEvent, KeyHandler, TextEdit,
+    TextStyle, Transition, Tx, TxHandler, row, text, text_input,
 };
 
 use super::picker_chrome_mod::{
@@ -22,7 +22,7 @@ use super::picker_panel_mod::{CalendarPanelOpts, DualSide, PanelExtraOpts, build
 use crate::context::UiCtx;
 use crate::data_entry::input::{apply_uncontrolled_text_key_diff, field_pad_x};
 use crate::data_entry::time_picker::TimeValue;
-use crate::icons::AntIcon;
+use crate::primitives::{SelectionOverflowTag, SelectionTag};
 use crate::primitives::PartModifiers;
 use crate::types::{ComponentSize, Placement, Variant};
 
@@ -86,27 +86,19 @@ pub(crate) fn build_multi_trigger_inner(
         };
         for (i, d) in cur_multi.iter().take(visible_n).enumerate() {
             let chip_txt = format_val(*d, None);
-            let mut chip = row()
+            let mut chip_b = SelectionTag::new(chip_txt)
                 .key(format!("{key}/tag-{}", d.format_iso()))
-                .h(tag_h)
+                .height(tag_h)
                 .pl(8.0)
                 .pr(4.0)
-                .gap(4.0)
-                .center_y()
-                .radius(theme.border_radius_sm)
-                .fill(chip_bg)
-                .child(text(chip_txt).font(chip_font).color(fg));
-            chip = if theme.motion {
-                chip.transition(Transition::opacity()).transition_motion(
-                    Curve::tween(0.15, Easing::EASE_OUT),
-                    Curve::tween(0.15, Easing::EASE_IN),
-                )
-            } else {
-                chip.transition(Transition::none())
-            };
-            if variant == Variant::Filled {
-                chip = chip.border(1.0, theme.color_split).border_layout();
-            }
+                .font(chip_font)
+                .fg(fg)
+                .bg(chip_bg)
+                .bordered(variant == Variant::Filled)
+                .disabled(disabled)
+                .close_key(format!("{key}/tag-x-{i}"))
+                .close_label(format!("Remove tag {i}"))
+                .close_box_width(10.0);
             if !disabled {
                 let next_vec: Vec<CalendarDate> = cur_multi
                     .iter()
@@ -114,40 +106,30 @@ pub(crate) fn build_multi_trigger_inner(
                     .filter_map(|(idx, &v)| (idx != i).then_some(v))
                     .collect();
                 let em = emit_multi.clone();
-                chip = chip.child(
-                    el().key(format!("{key}/tag-x-{i}"))
-                        .role("button")
-                        .label(format!("Remove tag {i}"))
-                        .w(10.0)
-                        .h(14.0)
-                        .center()
-                        .cursor(Cursor::Pointer)
-                        .hover_group_pointer()
-                        .preserve_focus_on_press(true)
-                        .keyboard_focus_only()
-                        .on_press(TxHandler::from_erased(move |s, tx| em(s, next_vec.clone(), tx)))
-                        .child(
-                            AntIcon::new(&crate::icons::CLOSE)
-                                .size(10.0)
-                                .color(theme.color_text_tertiary)
-                                .group_color(theme.color_text)
-                                .build(cx),
-                        ),
-                );
+                chip_b = chip_b.on_close(TxHandler::from_erased(move |s, tx| {
+                    em(s, next_vec.clone(), tx)
+                }));
             }
+            let chip = chip_b.build(cx);
+            let chip = if theme.motion {
+                chip.transition(Transition::opacity()).transition_motion(
+                    Curve::tween(0.15, Easing::EASE_OUT),
+                    Curve::tween(0.15, Easing::EASE_IN),
+                )
+            } else {
+                chip.transition(Transition::none())
+            };
             tags_wrap = tags_wrap.child(chip);
         }
         if overflow_n > 0 {
-            let mut ov = row()
-                .h(tag_h)
+            let ov = SelectionOverflowTag::new(overflow_n)
+                .height(tag_h)
                 .px(8.0)
-                .center_y()
-                .radius(theme.border_radius_sm)
-                .fill(chip_bg)
-                .child(text(format!("+{overflow_n} ...")).font(chip_font).color(fg));
-            if variant == Variant::Filled {
-                ov = ov.border(1.0, theme.color_split).border_layout();
-            }
+                .font(chip_font)
+                .fg(fg)
+                .bg(chip_bg)
+                .bordered(variant == Variant::Filled)
+                .build(cx);
             tags_wrap = tags_wrap.child(ov);
         }
     }

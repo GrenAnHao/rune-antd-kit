@@ -403,3 +403,38 @@ fn tabs_store_isolation_locale_close_label_and_icon_source() {
     h.pump_grace_epochs(1.0 / 60.0);
     h.assert_store_gc_clean(0);
 }
+
+#[test]
+fn menu_bordered_false_omits_divider_in_inline_and_horizontal_modes() {
+    let mut h = RuneTestHarness::new(
+        (),
+        |_, ui| {
+            col()
+                .w(400.0)
+                .gap(8.0)
+                .child(
+                    Menu::new(
+                        "m-inl-nb",
+                        vec![MenuItem::new("a", "Alpha"), MenuItem::new("b", "Beta")],
+                    )
+                    .mode(MenuMode::Inline)
+                    .bordered(false)
+                    .build(ui),
+                )
+                .child(
+                    Menu::new(
+                        "m-hor-nb",
+                        vec![MenuItem::new("x", "One"), MenuItem::new("y", "Two")],
+                    )
+                    .mode(MenuMode::Horizontal)
+                    .bordered(false)
+                    .build(ui),
+                )
+        },
+        (440.0, 260.0),
+    );
+    h.pump_frames(2, 1.0 / 60.0);
+    h.assert_no_duplicate_keys();
+    assert!(has_live_text(&h, "Alpha"));
+    assert!(has_live_text(&h, "One"));
+}

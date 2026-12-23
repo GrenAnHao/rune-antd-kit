@@ -2,9 +2,9 @@
 
 use rune::{Color, El, TextStyle, el, text};
 
-use antd_primitives::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc};
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
+use crate::primitives::CircularArc;
 use crate::theme::AntTheme;
 use crate::types::alpha_over;
 
@@ -486,21 +486,13 @@ pub(super) fn build_step_indicator(
         && let Some(pct) = percent
     {
         let outer_sz = icon_sz + 8.0;
-        let arc = build_circular_arc(CircularArcSpec {
-            size: outer_sz,
-            stroke_width: 2.0,
-            start_rad: -std::f32::consts::FRAC_PI_2,
-            sweep_rad: std::f32::consts::TAU,
-            frac: (pct / 100.0).clamp(0.0, 1.0),
-            success_frac: None,
-            cap: ArcCap::Round,
-            steps: None,
-            trail_color: theme.color_split,
-            active_color: theme.primary.base,
-            success_color: theme.success.base,
-            gradient_stops: None,
-        })
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+        let arc = CircularArc::new(outer_sz, (pct / 100.0).clamp(0.0, 1.0))
+            .stroke_width(2.0)
+            .trail_color(theme.color_split)
+            .active_color(theme.primary.base)
+            .success_color(theme.success.base)
+            .build(theme)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
         return el()
             .w(outer_sz)
             .h(outer_sz)

@@ -26,14 +26,14 @@ use rune::{El, TextEdit, Tx, TxHandler, el, row, text};
 use crate::context::UiCtx;
 use crate::data_entry::input::{field_pad_x, field_radius, field_text_color};
 pub use crate::data_entry::time_picker::{TimePicker, TimeValue};
-use crate::primitives::{IconSource, PartModifiers};
+use crate::primitives::{FieldClearButton, IconSource, PartModifiers};
 use crate::theme::AntTheme;
 use crate::types::{ComponentSize, Placement, ValidateStatus, Variant};
 use picker_chrome_mod::{get_date_ui, update_date_ui};
 pub(crate) use picker_chrome_mod::{
-    PickerAffix, attach_picker_open_keys, build_picker_affix, build_suffix_with_clear,
-    finish_picker_popup_placed, picker_clear_btn, picker_prefix_color, picker_suffix_color,
-    style_picker_trigger_styled,
+    PickerAffix, RangePopupShellCfg, attach_picker_open_keys, build_picker_affix,
+    build_suffix_with_clear, finish_picker_popup_placed, picker_prefix_color, picker_suffix_color,
+    push_range_picker_popup, style_picker_trigger_styled,
 };
 use picker_date_mod::{
     CellRenderFn, CustomPanelFn, DateChangeCb, DateFormatFn, DateTimeChangeCb, DateViewCb,
@@ -608,7 +608,10 @@ impl DatePicker {
                 let ec = emit_commit.clone();
                 TxHandler::from_erased(move |s, tx| ec(s, None, None, tx))
             };
-            picker_clear_btn(cx, format!("{}/clear", self.key), "Clear date", clear_h)
+            FieldClearButton::new(format!("{}/clear", self.key), "Clear date")
+                .size(14.0)
+                .on_press(clear_h)
+                .build(cx)
         })
         .map(|btn| self.parts.apply_part(DatePickerPart::ClearButton, btn, theme));
         trigger = trigger.child(build_suffix_with_clear(suf_el, clear_btn, is_open));

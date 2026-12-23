@@ -6,11 +6,11 @@ use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::icons::AntIcon;
-use antd_primitives::primitives::{IconSource, PartModifiers, Slot};
+use antd_primitives::primitives::{CloseIconButton, IconSource, PartModifiers, Slot};
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::theme::AntTheme;
 use antd_tokens::types::{ComponentSize, mix};
-use rune::{Color, Cursor, El, PointerEvent, PointerHandler, Tx, TxHandler, col, el, row, text};
+use rune::{Color, El, PointerEvent, PointerHandler, Tx, TxHandler, col, el, row, text};
 
 use crate::feedback::message::{NoticeKind, build_notice_icon, notice_color};
 use crate::general::Button;
@@ -487,32 +487,18 @@ fn build_card(
             item.on_before_close.clone(),
             None,
         );
-        let close_btn = el()
+        let close_btn = CloseIconButton::new()
             .key(format!("{prefix}-close-{id}"))
-            .role("button")
             .label("Close notification")
-            .w(22.0)
-            .h(22.0)
-            .center()
-            .radius(theme.border_radius_sm)
-            .hover_group_pointer()
-            .hover_fill(theme.color_bg_text_hover)
-            .cursor(Cursor::Pointer)
-            .focusable(true)
-            .keyboard_focus_only()
+            .size(22.0)
+            .icon_size(12.0)
+            .on_press(close_handler)
+            .build(cx)
             .opacity(if !item.close_on_hover || card_hovered {
                 1.0
             } else {
                 0.0
-            })
-            .on_press(close_handler)
-            .child(
-                AntIcon::new(&crate::icons::CLOSE)
-                    .size(12.0)
-                    .color(theme.color_text_tertiary)
-                    .group_color(theme.color_text)
-                    .build(cx),
-            );
+            });
         header_row = header_row.child(parts.apply_part(
             NotificationPart::CloseButton,
             close_btn,
