@@ -25,6 +25,8 @@ fn default_and_builtin_packs_cover_all_desktop_subtables() {
     assert_eq!(MagnifierLocale::default(), en.magnifier);
     assert_eq!(ScreenshotLocale::default(), en.screenshot);
     assert_eq!(RibbonLocale::default(), en.ribbon);
+    assert_eq!(AudioWaveformLocale::default(), en.audio_waveform);
+    assert_eq!(MermaidLocale::default(), en.mermaid);
 
     let pairs: &[(&str, &str, &str, &str)] = &[
         ("window.min", &en.window_chrome.minimize, &zh.window_chrome.minimize, "Minimize|最小化"),
@@ -84,6 +86,16 @@ fn default_and_builtin_packs_cover_all_desktop_subtables() {
         ("rb.col", &en.ribbon.collapse_ribbon, &zh.ribbon.collapse_ribbon, "Collapse Ribbon|收起功能区"),
         ("rb.pin", &en.ribbon.pin_ribbon, &zh.ribbon.pin_ribbon, "Pin Ribbon|固定功能区"),
         ("rb.more", &en.ribbon.more_commands, &zh.ribbon.more_commands, "More commands|更多命令"),
+        ("aw.play", &en.audio_waveform.play, &zh.audio_waveform.play, "Play|播放"),
+        ("aw.pause", &en.audio_waveform.pause, &zh.audio_waveform.pause, "Pause|暂停"),
+        ("aw.live", &en.audio_waveform.live_badge, &zh.audio_waveform.live_badge, "LIVE|实时流"),
+        ("aw.idle", &en.audio_waveform.paused_badge, &zh.audio_waveform.paused_badge, "IDLE 0 FPS|待机 0 FPS"),
+        ("mm.title", &en.mermaid.default_title, &zh.mermaid.default_title, "Mermaid|Mermaid 图表"),
+        ("mm.copy", &en.mermaid.copy_code, &zh.mermaid.copy_code, "Copy Mermaid source|复制 Mermaid 源码"),
+        ("mm.copied", &en.mermaid.copied, &zh.mermaid.copied, "Copied|已复制"),
+        ("mm.export", &en.mermaid.export_svg, &zh.mermaid.export_svg, "Export SVG|导出 SVG"),
+        ("mm.render", &en.mermaid.rendering, &zh.mermaid.rendering, "Rendering diagram...|正在渲染图表..."),
+        ("mm.empty", &en.mermaid.empty_text, &zh.mermaid.empty_text, "Empty diagram|空图表"),
     ];
     for (name, got_en, got_zh, expected) in pairs {
         let (exp_en, exp_zh) = expected.split_once('|').unwrap();

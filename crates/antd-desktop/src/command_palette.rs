@@ -6,13 +6,15 @@ use std::fmt;
 use std::rc::Rc;
 
 use rune::{
-    Align, BoolHandler, Color, El, Key, KeyEvent, KeyHandler, ScrollSpec, StateAccess, TextEdit,
+    Align, Anim, BoolHandler, El, Key, KeyEvent, KeyHandler, ScrollSpec, StateAccess, TextEdit,
     Tx, TxHandler, col, el, row, text, text_input,
 };
 
 use antd_primitives::context::UiCtx;
-use antd_primitives::icons::{AntIcon, CLOCK_CIRCLE, CLOSE_CIRCLE_FILLED, SEARCH};
-use antd_primitives::primitives::{IconSource, MotionPrimitives, Slot};
+use antd_primitives::icons::{AntIcon, CLOCK_CIRCLE, SEARCH};
+use antd_primitives::primitives::{
+    FieldClearButton, IconSource, MenuRow, MenuRowPalette, MotionPrimitives, Slot,
+};
 use antd_primitives::store::WidgetStore;
 use antd_primitives::theme_ext::AntThemeExt;
 use antd_tokens::theme::AntTheme;
@@ -380,12 +382,18 @@ impl CommandPalette {
         if !session.query.text.is_empty() {
             let (s_clr, sc_clr, k_clr) = (store.clone(), scope.to_owned(), self.key.clone());
             r = r.child(
-                el().key(format!("{}-clear", self.key)).padding(4.0).radius(theme.border_radius_sm)
-                    .hover_fill(theme.color_bg_text_hover).preserve_focus_on_press(true).keyboard_focus_only()
+                FieldClearButton::new(format!("{}-clear", self.key), "Clear")
+                    .padded(4.0, theme.border_radius_sm)
+                    .icon_size(14.0)
+                    .color(theme.color_text_tertiary)
+                    .hover_fill(theme.color_bg_text_hover)
                     .on_press(TxHandler::any(move |_| {
-                        s_clr.update(&sc_clr, &k_clr, PaletteSessionState::default, |st| { st.query = TextEdit::default(); st.selected_index = 0; });
+                        s_clr.update(&sc_clr, &k_clr, PaletteSessionState::default, |st| {
+                            st.query = TextEdit::default();
+                            st.selected_index = 0;
+                        });
                     }))
-                    .child(AntIcon::new(&CLOSE_CIRCLE_FILLED).size(14.0).color(theme.color_text_tertiary).build(cx)),
+                    .build(cx),
             );
         }
         r
@@ -397,7 +405,8 @@ impl CommandPalette {
         visible: &[VisibleCommand<'_>], active_idx: Option<usize>, platform: PlatformTarget,
         empty_text: &str, recent_group: &str, all_group: &str,
     ) -> El {
-        let mut list = col().key(format!("{}-list", self.key)).w_full().max_h(360.0)
+        let mut list = col().key(format!("{}-list", self.key)).role("listbox").w_full().max_h(360.0)
+            .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
             .scroll(ScrollSpec { stick_bottom: false }).padding(8.0).gap(4.0);
         if visible.is_empty() {
             return list.child(col().key(format!("{}-empty", self.key)).w_full().py(28.0).items_center()
@@ -424,22 +433,19 @@ impl CommandPalette {
         idx: usize, item: &VisibleCommand<'_>, selected: bool, platform: PlatformTarget,
     ) -> El {
         let spec = item.spec;
-        let bg = if selected { theme.primary.bg } else { Color::TRANSPARENT };
-        let fg = if spec.disabled { theme.color_text_disabled } else if selected { theme.primary.base } else { theme.color_text };
-        let mut r = row().key(format!("{}-row-{idx}-{}", self.key, spec.id)).w_full().items_center().gap(8.0)
-            .px(10.0).py(8.0).radius(theme.border_radius_sm).fill(bg).preserve_focus_on_press(true);
+        let pal = MenuRowPalette::option(theme, selected, spec.disabled);
+        let fg = pal.fg;
+        let mut r = MenuRow::new(format!("{}-row-{idx}-{}", self.key, spec.id), pal)
+            .role("option")
+            .px(10.0)
+            .py(8.0)
+            .gap(8.0)
+            .radius(theme.border_radius_sm)
+            .disabled(spec.disabled)
+            .focusable(false)
+            .preserve_focus_on_press(true)
+            .focus_ring_width(0.0);
 
-        if !spec.disabled {
-            let (s_c, sc_c, k_c, id_c, ex_c, oc_c, os_c) = (
-                store.clone(), scope.to_owned(), self.key.clone(), spec.id.clone(),
-                spec.on_execute.clone(), self.on_open_change.clone(), self.on_select.clone(),
-            );
-            let (max_rec, ctrl) = (self.max_recent, self.open.is_some());
-            r = r.hover_fill(if selected { theme.primary.bg_hover } else { theme.color_fill_tertiary })
-                .on_press(TxHandler::from_erased(move |app_state, tx| {
-                    execute_entry(app_state, tx, &s_c, &sc_c, &k_c, &id_c, ex_c.as_ref(), max_rec, ctrl, oc_c.as_ref(), os_c.as_ref());
-                }));
-        }
         if let Some(icon) = &spec.icon {
             r = r.child(AntIcon::new(icon.clone()).size(theme.font_size).color(fg).build(cx));
         } else if item.group == PaletteGroup::Recent {
@@ -457,7 +463,18 @@ impl CommandPalette {
                     .child(text(chord.format_for(platform, &dl.shortcuts)).font(theme.font_code()).color(theme.color_text_secondary)),
             );
         }
-        r
+        let mut built = r.build(theme);
+        if !spec.disabled {
+            let (s_c, sc_c, k_c, id_c, ex_c, oc_c, os_c) = (
+                store.clone(), scope.to_owned(), self.key.clone(), spec.id.clone(),
+                spec.on_execute.clone(), self.on_open_change.clone(), self.on_select.clone(),
+            );
+            let (max_rec, ctrl) = (self.max_recent, self.open.is_some());
+            built = built.on_press(TxHandler::from_erased(move |app_state, tx| {
+                execute_entry(app_state, tx, &s_c, &sc_c, &k_c, &id_c, ex_c.as_ref(), max_rec, ctrl, oc_c.as_ref(), os_c.as_ref());
+            }));
+        }
+        built
     }
 
     fn nav_ctx(&self, store: &WidgetStore, scope: &str, visible: &[VisibleCommand<'_>]) -> PaletteNavCtx {

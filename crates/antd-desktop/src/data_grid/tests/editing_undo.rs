@@ -1294,8 +1294,8 @@ mod undo_redo_and_keyboard_nav {
     use antd_tokens::theme::ThemeConfig;
     use rune::{Key, Mods};
 
-    use crate::data_grid::batch::{commit_batch_edit, start_batch_edit};
-    use crate::data_grid::undo_redo::{
+    use crate::data_grid::interact::batch::{commit_batch_edit, start_batch_edit};
+    use crate::data_grid::interact::undo_redo::{
         clear_undo_redo_stacks, redo_cell_editing, redo_stack_size, undo_cell_editing, undo_stack_size,
     };
     use crate::data_grid::{GridColumn, GridRows, GridStoreState, GridToolbarItem, VirtualDataGrid};
@@ -1661,9 +1661,9 @@ mod full_row_and_large_text_edit {
     use antd_tokens::theme::ThemeConfig;
     use rune::{Key, Mods};
 
-    use crate::data_grid::column::GridDateEditorSpec;
-    use crate::data_grid::row_edit::{GridEditType, validate_date_str};
-    use crate::data_grid::undo_redo::undo_stack_size;
+    use crate::data_grid::model::column::GridDateEditorSpec;
+    use crate::data_grid::interact::row_edit::{GridEditType, validate_date_str};
+    use crate::data_grid::interact::undo_redo::undo_stack_size;
     use crate::data_grid::{GridCellEditorKind, GridColumn, GridRows, GridStoreState, VirtualDataGrid};
 
     #[derive(Clone, Debug)]

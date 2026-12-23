@@ -18,8 +18,8 @@ pub use core::{
 };
 pub use data_grid::DataGridLocale;
 pub use productivity::{
-    CompareSliderLocale, MagnifierLocale, PropertyGridLocale, RibbonLocale, ScreenshotLocale,
-    TimeBarLocale,
+    AudioWaveformLocale, CompareSliderLocale, MagnifierLocale, MermaidLocale, PropertyGridLocale,
+    RibbonLocale, ScreenshotLocale, TimeBarLocale,
 };
 
 pub(crate) fn format_count_template(one: &str, many: &str, count: usize) -> String {
@@ -83,6 +83,8 @@ pub struct DesktopLocale {
     pub magnifier: MagnifierLocale,
     pub screenshot: ScreenshotLocale,
     pub ribbon: RibbonLocale,
+    pub audio_waveform: AudioWaveformLocale,
+    pub mermaid: MermaidLocale,
 }
 
 impl Default for DesktopLocale {
@@ -108,6 +110,8 @@ impl DesktopLocale {
             magnifier: MagnifierLocale::en_us(),
             screenshot: ScreenshotLocale::en_us(),
             ribbon: RibbonLocale::en_us(),
+            audio_waveform: AudioWaveformLocale::en_us(),
+            mermaid: MermaidLocale::en_us(),
         }
     }
 
@@ -127,6 +131,8 @@ impl DesktopLocale {
             magnifier: MagnifierLocale::zh_cn(),
             screenshot: ScreenshotLocale::zh_cn(),
             ribbon: RibbonLocale::zh_cn(),
+            audio_waveform: AudioWaveformLocale::zh_cn(),
+            mermaid: MermaidLocale::zh_cn(),
         }
     }
 }

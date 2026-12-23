@@ -92,7 +92,7 @@ mod grouping_tree_and_context_menu {
         let center_x0 = rect(&h, "g5p-prow-0-region").unwrap()[0];
         let right_x0 = rect(&h, "g5p-prow-0-act").unwrap()[0];
         let hdr_x0 = rect(&h, "g5p-hdr-cell-region").unwrap()[0];
-        h.update_state(|_, tx| tx.scroll_to_x("g5p-viewport", 140.0));
+        h.update_state(|_, tx| tx.scroll_to_x("g5p-h-viewport", 140.0));
         for _ in 0..4 { h.step(1.0 / 60.0); }
         let left_x1 = rect(&h, "g5p-prow-0-id").unwrap()[0];
         let center_x1 = rect(&h, "g5p-prow-0-region").unwrap()[0];
@@ -1013,14 +1013,15 @@ mod pivot_and_export_adversarial {
 
     #[test]
     fn parse_leading_f64_is_allocation_path_equivalent_for_edge_tokens() {
-        use crate::data_grid::column::parse_leading_f64;
+        use crate::data_grid::model::column::parse_leading_f64;
         assert_eq!(parse_leading_f64("142 ms"), Some(142.0));
         assert_eq!(parse_leading_f64("$1,280.5"), Some(1280.5));
         assert_eq!(parse_leading_f64("-3.2"), Some(-3.2));
         assert_eq!(parse_leading_f64("-.5"), Some(-0.5));
         assert_eq!(parse_leading_f64("  +42.5x"), Some(42.5));
         assert_eq!(parse_leading_f64("1.2.3"), Some(1.2));
-        assert_eq!(parse_leading_f64("1.2e3"), Some(1.2), "letters stop the token");
+        assert_eq!(parse_leading_f64("1.2e3"), Some(1200.0));
+        assert_eq!(parse_leading_f64("12 34"), Some(12.0));
         assert_eq!(parse_leading_f64("abc"), None);
         assert_eq!(parse_leading_f64("NaN"), None);
         assert_eq!(parse_leading_f64(""), None);
@@ -1093,7 +1094,7 @@ mod pivot_and_export_adversarial {
                 )
                 .rows_version(s.version)
                 .quick_filter(s.query.clone())
-                .selected_indices(0..3)
+                .selected_row_ids(["r0", "r1", "r2"])
                 .on_copy::<ExportCacheState>(move |_, tsv, _| {
                     *copied_cb.borrow_mut() = tsv.to_owned();
                 })
@@ -1158,7 +1159,7 @@ mod pivot_and_export_adversarial {
                     GridRows::from(Rc::clone(&s.rows)),
                     |r| r.id.clone(),
                 )
-                .selected_indices(s.selected.iter().copied())
+                .selected_row_ids(s.selected.iter().map(|i| format!("r{i}")))
                 .width(300.0)
                 .height(180.0)
                 .row_height(26.0)
@@ -1415,7 +1416,7 @@ mod pivot_and_export_adversarial {
     #[test]
     fn pdf_assembler_emits_valid_xref_offsets_for_multiple_pages() {
         let pages = vec!["BT ET\n".to_owned(), "BT ET\n".to_owned()];
-        let pdf = crate::data_grid::pdf::assemble_pdf(&pages);
+        let pdf = crate::data_grid::export::pdf::assemble_pdf(&pages);
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.starts_with("%PDF-1.4\n"));
         assert!(text.contains("/Count 2"));
@@ -1471,7 +1472,7 @@ mod pivot_and_export_adversarial {
                 ];
                 VirtualDataGrid::new("g26sc", cols, GridRows::from(Rc::clone(&rows)), |r| r.id.clone())
                     .quick_filter(s.query.clone())
-                    .selected_indices(0..2)
+                    .selected_row_ids(["r0", "r1"])
                     .on_copy::<St>(move |_, tsv, _| *copied_cb.borrow_mut() = tsv.to_owned())
                     .width(300.0)
                     .height(180.0)
@@ -1501,7 +1502,7 @@ mod pivot_and_export_adversarial {
 
     #[test]
     fn grouped_row_cache_budget_rejects_oversized_grids_and_wide_aggregations() {
-        use crate::data_grid::row_group::cacheable;
+        use crate::data_grid::model::row_group::cacheable;
         assert!(cacheable(100_000, 3));
         assert!(cacheable(200_000, 10));
         assert!(!cacheable(200_001, 1), "row cap exceeded");
@@ -1550,11 +1551,11 @@ mod dynamic_row_group_totals {
     use antd_tokens::locale::AntLocale;
     use antd_tokens::theme::ThemeConfig;
 
-    use crate::data_grid::row_group_panel::{
+    use crate::data_grid::view::row_group_panel::{
         GridGrandTotalPosition, GridGroupDisplayType, GridRowGroupPanelShow, GridTotalRowPosition,
         row_group_columns, set_row_group_columns,
     };
-    use crate::data_grid::row_model::{GridAggFunc, GridAggregation, GridGroupConfig};
+    use crate::data_grid::model::row_model::{GridAggFunc, GridAggregation, GridGroupConfig};
     use crate::data_grid::{GridColumn, GridRows, GridStoreState, GridToolbarItem, VirtualDataGrid};
 
     #[derive(Clone)]
@@ -1702,7 +1703,7 @@ mod dynamic_row_group_totals {
             h.pump_frames(1, 1.0 / 60.0);
         }
         let st = cx_of(&h).store().get::<GridStoreState>("", "g39").expect("state");
-        assert_eq!(st.column_agg_funcs.get("amount").copied(), Some(GridAggFunc::First));
+        assert_eq!(st.column_agg_funcs.get("amount").cloned(), Some(GridAggFunc::First));
 
         // Programmatic set_row_group_columns clears grouping.
         h.click_key("g39-toolbar-api-clear-grp");

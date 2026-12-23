@@ -31,18 +31,22 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use rune::{
-    BoolHandler, Chord, ChordKey, ChordMod, Color, Cursor, El, HasPopup, Key, KeyEvent,
-    KeyHandler, KeyPlatform, PointerEvent, PointerHandler, ScrollSpec, Side, StateAccess, Tx,
-    TxHandler, col, el, row, text,
+    BoolHandler, Chord, ChordKey, ChordMod, El, KeyEvent,
+    KeyHandler, KeyPlatform, PointerEvent, PointerHandler, Side, StateAccess, Tx,
+    TxHandler, el, text,
 };
 use rune_headless::{FloatingPlacement, Placement as HeadlessPlacement, resolve_submenu_side};
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::host::DesktopHost;
 use antd_primitives::icons::{self, AntIcon};
-use antd_primitives::primitives::{ConcentricRing, IconSource, MotionPrimitives, PartModifiers, PopupDismiss, PopupFrame, Slot};
+use antd_primitives::primitives::{
+    ConcentricRing, IconSource, MenuFocusState, MenuKeyOutcome, MenuNavItem, MenuNavKind,
+    MenuRow, MenuRowPalette, MenuSurfaceCard, MotionPrimitives, PartModifiers, PopupDismiss,
+    PopupFrame, Slot, attach_menu_kb_pointer_exit, find_interactive_item, handle_menu_key,
+    menu_divider, menu_group_header,
+};
 use antd_primitives::store::WidgetStore;
-use antd_primitives::theme_ext::AntThemeExt;
 use antd_tokens::theme::AntTheme;
 use antd_tokens::types::Placement as AntPlacement;
 
@@ -197,12 +201,26 @@ impl ContextMenuItem {
     fn has_check_or_radio(&self) -> bool { matches!(self.kind, ContextMenuItemKind::Checkbox { .. } | ContextMenuItemKind::Radio { .. }) }
 }
 
+impl MenuNavItem for ContextMenuItem {
+    fn nav_id(&self) -> &str { &self.id }
+    fn nav_disabled(&self) -> bool { self.disabled }
+    fn nav_kind(&self) -> MenuNavKind<'_, Self> {
+        match &self.kind {
+            ContextMenuItemKind::Divider | ContextMenuItemKind::Group => MenuNavKind::Static,
+            ContextMenuItemKind::Submenu { children } => MenuNavKind::Submenu(children),
+            ContextMenuItemKind::Action
+            | ContextMenuItemKind::Edit(_)
+            | ContextMenuItemKind::Checkbox { .. }
+            | ContextMenuItemKind::Radio { .. } => MenuNavKind::Leaf,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ContextMenuRtState {
     open: bool,
     anchor_xy: [f32; 2],
-    active_path: Vec<String>,
-    highlighted_id: Option<String>,
+    focus: MenuFocusState,
     submenu_sides: Vec<(String, Side)>,
     root_rect: Option<[f32; 4]>,
     submenu_rects: Vec<(String, [f32; 4])>,
@@ -241,46 +259,6 @@ fn is_checked_effective(item: &ContextMenuItem, siblings: &[ContextMenuItem], se
     }
 }
 
-fn items_at_path<'a>(root: &'a [ContextMenuItem], path: &[String]) -> Option<&'a [ContextMenuItem]> {
-    let mut cur = root;
-    for seg in path {
-        cur = cur.iter().find_map(|it| match &it.kind {
-            ContextMenuItemKind::Submenu { children } if !it.disabled && it.id == *seg => Some(children.as_slice()),
-            _ => None,
-        })?;
-    }
-    Some(cur)
-}
-
-fn first_enabled_id(items: &[ContextMenuItem]) -> Option<String> {
-    items.iter().find(|it| it.is_interactive()).map(|it| it.id.clone())
-}
-
-fn step_highlighted(items: &[ContextMenuItem], current: Option<&str>, delta: isize) -> Option<String> {
-    let ids: Vec<&str> = items.iter().filter(|it| it.is_interactive()).map(|it| it.id.as_str()).collect();
-    if ids.is_empty() { return None; }
-    let next = match current.and_then(|c| ids.iter().position(|id| *id == c)) {
-        Some(i) => (i as isize + delta).rem_euclid(ids.len() as isize) as usize,
-        None if delta >= 0 => 0,
-        None => ids.len() - 1,
-    };
-    Some(ids[next].to_owned())
-}
-
-fn update_highlight(store: &WidgetStore, scope: &str, menu_key: &str, id: Option<String>) {
-    if let Some(target) = id {
-        store.update(scope, menu_key, ContextMenuRtState::default, |st| st.highlighted_id = Some(target));
-    }
-}
-
-fn open_submenu_at(store: &WidgetStore, scope: &str, menu_key: &str, item: &ContextMenuItem, children: &[ContextMenuItem]) {
-    let child_first = first_enabled_id(children);
-    store.update(scope, menu_key, ContextMenuRtState::default, |st| {
-        st.active_path.push(item.id.clone());
-        st.highlighted_id = child_first;
-    });
-}
-
 fn finish_menu_close(
     store: &WidgetStore, scope: &str, menu_key: &str, controlled: Option<bool>,
     on_open: &Option<ContextMenuOpenFn>, mut s: StateAccess<'_>, tx: &mut Tx, restore_focus: bool,
@@ -288,8 +266,7 @@ fn finish_menu_close(
     let mut ret_key = None;
     store.update(scope, menu_key, ContextMenuRtState::default, |st| {
         if controlled.is_none() { st.open = false; }
-        st.active_path.clear();
-        st.highlighted_id = None;
+        st.focus.reset();
         st.opened_via_keyboard = false;
         ret_key = st.trigger_focus_key.clone();
     });
@@ -409,25 +386,40 @@ impl ContextMenu {
         let (theme, dl) = (cx.theme(), cx.locale_ext::<DesktopLocale>());
         let rkey = menu_row_key(&self.key, depth, prefix, &item.id);
         if matches!(item.kind, ContextMenuItemKind::Divider) {
-            return self.parts.apply_part(ContextMenuPart::Divider, el().key(format!("{}/div-{depth}", self.key)).role("separator").w_full().h(1.0).mt(2.0).mb(2.0).fill(theme.color_split), theme);
+            return self.parts.apply_part(ContextMenuPart::Divider, menu_divider(format!("{}/div-{depth}", self.key), false, 2.0, theme), theme);
         }
         if matches!(item.kind, ContextMenuItemKind::Group) {
             let hdr_el = item.label.as_ref().map_or_else(|| text("").font(theme.font_sm()), |s| s.render_styled(cx, theme.font_sm(), theme.color_text_tertiary));
-            return self.parts.apply_part(ContextMenuPart::GroupHeader, row().key(rkey).px(theme.padding_xs).py(2.0).child(hdr_el), theme);
+            return self.parts.apply_part(ContextMenuPart::GroupHeader, menu_group_header(rkey, hdr_el, theme.padding_xs, 2.0), theme);
         }
 
-        let is_hl = rt.highlighted_id.as_deref() == Some(item.id.as_str()) || rt.active_path.get(depth).is_some_and(|id| id == &item.id);
+        let is_active = rt.focus.is_row_active(depth, &item.id);
+        let suppress_hover = rt.focus.is_keyboard_mode();
         let is_checked = is_checked_effective(item, siblings, sel);
-        let ink = if item.disabled { theme.color_text_disabled } else if item.danger { theme.error.base } else { theme.color_text };
+        let palette = MenuRowPalette::context_menu(theme, item.danger, item.disabled);
+        let ink = palette.resolved_fg(is_active);
         let role = match &item.kind { ContextMenuItemKind::Checkbox { .. } => "menuitemcheckbox", ContextMenuItemKind::Radio { .. } => "menuitemradio", _ => "menuitem" };
 
-        let mut r = row().key(rkey.clone()).role(role).w_full().min_h(theme.control_height_sm.max(24.0)).px(theme.padding_xs).gap(theme.margin_xs).radius(theme.border_radius_sm).center_y();
-        if matches!(item.kind, ContextMenuItemKind::Checkbox { .. } | ContextMenuItemKind::Radio { .. }) { r = r.checked(is_checked); }
-        if item.is_submenu() { r = r.has_popup(HasPopup::Menu).expanded(rt.active_path.get(depth).is_some_and(|id| id == &item.id)); }
-        r = if is_hl && !item.disabled { r.fill(theme.color_bg_text_hover).focus_selected(true) } else { r.fill(Color::TRANSPARENT) };
-        r = if item.disabled { r.aria_disabled(true).cursor(Cursor::NotAllowed) } else {
-            r.cursor(Cursor::Pointer).hover_fill(if item.danger { theme.error.bg_hover } else { theme.color_bg_text_hover })
-        };
+        let mut row_builder = MenuRow::new(rkey.clone(), palette)
+            .role(role)
+            .min_height(theme.control_height_sm.max(24.0))
+            .px(theme.padding_xs)
+            .gap(theme.margin_xs)
+            .radius(theme.border_radius_sm)
+            .active(is_active)
+            .suppress_hover(suppress_hover)
+            .disabled(item.disabled)
+            .aria_disabled(item.disabled)
+            .focusable(false)
+            .focus_ring_width(0.0);
+        if matches!(item.kind, ContextMenuItemKind::Checkbox { .. } | ContextMenuItemKind::Radio { .. }) {
+            row_builder = row_builder.checked(is_checked);
+        }
+        if item.is_submenu() {
+            row_builder = row_builder
+                .has_popup_menu(true)
+                .expanded(rt.focus.active_path.get(depth).is_some_and(|id| id == &item.id));
+        }
 
         if show_check {
             let mut ind = el().w(14.0).h(14.0).center().shrink_by(0.0);
@@ -438,12 +430,12 @@ impl ContextMenu {
                     _ => ind,
                 };
             }
-            r = r.child(self.parts.apply_part(ContextMenuPart::CheckIndicator, ind, theme));
+            row_builder = row_builder.child(self.parts.apply_part(ContextMenuPart::CheckIndicator, ind, theme));
         }
         if show_icon {
             let mut ib = el().w(14.0).h(14.0).center().shrink_by(0.0);
             if let Some(ref ic) = item.icon { ib = ib.child(AntIcon::new(ic.clone()).size(14.0).color(ink).build(cx)); }
-            r = r.child(self.parts.apply_part(ContextMenuPart::Icon, ib, theme));
+            row_builder = row_builder.child(self.parts.apply_part(ContextMenuPart::Icon, ib, theme));
         }
 
         let lbl = match (&item.label, &item.kind) {
@@ -451,31 +443,43 @@ impl ContextMenu {
             (None, ContextMenuItemKind::Edit(act)) => text(act.resolve_label(&dl).to_owned()).font(theme.font_base()).color(ink),
             (None, _) => text(item.id.clone()).font(theme.font_base()).color(ink),
         };
-        r = r.child(self.parts.apply_part(ContextMenuPart::Label, el().grow(1.0).min_w(0.0).child(lbl.truncate()), theme));
+        row_builder = row_builder.child(self.parts.apply_part(ContextMenuPart::Label, el().grow(1.0).min_w(0.0).child(lbl.truncate()), theme));
 
         let hint = item.shortcut.clone().or_else(|| match &item.kind { ContextMenuItemKind::Edit(act) => Some(act.default_shortcut(self.platform, &dl)), _ => None });
         if let Some(h) = hint {
-            r = r.shortcut_hint(h.clone());
+            row_builder = row_builder.shortcut_hint(h.clone());
             let h_el = text(h).font(theme.font_tabular(theme.font_size_sm)).color(if item.disabled { theme.color_text_disabled } else { theme.color_text_tertiary }).ml(theme.margin_sm).shrink_by(0.0);
-            r = r.child(self.parts.apply_part(ContextMenuPart::ShortcutHint, h_el, theme));
+            row_builder = row_builder.child(self.parts.apply_part(ContextMenuPart::ShortcutHint, h_el, theme));
         }
         if item.is_submenu() {
             let arr = AntIcon::new(&icons::RIGHT).size(11.0).color(if item.disabled { theme.color_text_disabled } else { theme.color_text_tertiary }).build(cx);
-            r = r.child(self.parts.apply_part(ContextMenuPart::SubmenuArrow, el().ml(theme.margin_xs).shrink_by(0.0).child(arr), theme));
+            row_builder = row_builder.child(self.parts.apply_part(ContextMenuPart::SubmenuArrow, el().ml(theme.margin_xs).shrink_by(0.0).child(arr), theme));
         }
 
+        let mut r = row_builder.build(theme);
         if !item.disabled {
             let (store, scope, mkey, iid, is_sub) = (cx.store().clone(), cx.scope().to_owned(), self.key.clone(), item.id.clone(), item.is_submenu());
             r = r.on_hover_change_handler(BoolHandler::from_erased(move |_, inside, tx| {
-                if !inside { tx.live_only(); return; }
-                let mut changed = false;
-                store.update(&scope, &mkey, ContextMenuRtState::default, |st| {
-                    if st.highlighted_id.as_deref() != Some(iid.as_str()) { st.highlighted_id = Some(iid.clone()); changed = true; }
-                    if is_sub && st.active_path.get(depth).map(String::as_str) != Some(iid.as_str()) {
-                        st.active_path.truncate(depth); st.active_path.push(iid.clone()); changed = true;
-                    } else if !is_sub && st.active_path.len() > depth { st.active_path.truncate(depth); changed = true; }
+                if !inside {
+                    store.update_in_place_silent(&scope, &mkey, ContextMenuRtState::default, |st| {
+                        st.focus.on_row_hover_leave(&iid);
+                    });
+                    tx.live_only();
+                    return;
+                }
+                let mut need_commit = false;
+                let mut path_changed = false;
+                store.update_in_place_silent(&scope, &mkey, ContextMenuRtState::default, |st| {
+                    (need_commit, path_changed) = st.focus.on_row_hover_enter(depth, &iid, is_sub, true);
                 });
-                if !changed { tx.live_only(); }
+                if !need_commit {
+                    tx.live_only();
+                } else {
+                    store.update(&scope, &mkey, ContextMenuRtState::default, |_| {});
+                    if !path_changed {
+                        tx.instant();
+                    }
+                }
             }));
             if !is_sub {
                 let (store, scope, mkey, host, ctrl, oc, os, it, sibs) = (
@@ -494,11 +498,13 @@ impl ContextMenu {
         let (show_check, show_icon) = (items.iter().any(|it| it.has_check_or_radio()), items.iter().any(|it| it.icon.is_some()));
         // The menu surface swallows presses that land on disabled items or padding so they never
         // fall through to the content underneath the open menu.
-        let mut card = col().key(card_key).role("menu").padding(4.0).gap(2.0).min_w(self.min_width.unwrap_or(180.0)).max_w(self.max_width.unwrap_or(320.0)).radius(theme.border_radius_lg).fill(theme.color_bg_elevated)
-            .on_press(TxHandler::from_erased(|_, tx| tx.live_only()));
-        if let Some(mh) = self.max_height { card = card.max_h(mh).scroll(ScrollSpec::default()); }
-        if theme.dark { card = card.border(1.0, theme.color_border_secondary); }
-        card = theme.apply_shadow(card, &theme.box_shadow_secondary);
+        let mut card = MenuSurfaceCard::new(card_key)
+            .padding(4.0)
+            .gap(2.0)
+            .min_width(self.min_width.unwrap_or(180.0))
+            .max_width(self.max_width.unwrap_or(320.0))
+            .swallow_press(true);
+        if let Some(mh) = self.max_height { card = card.max_height(mh); }
 
         if items.is_empty() {
             let empty_el = match &self.empty_text {
@@ -513,7 +519,16 @@ impl ContextMenu {
                 card = card.child(row_el);
             }
         }
-        self.parts.apply_part(if depth == 0 { ContextMenuPart::Menu } else { ContextMenuPart::Submenu }, card, theme)
+        let built = attach_menu_kb_pointer_exit(
+            card.build(theme),
+            rt.focus.is_keyboard_mode(),
+            cx.store().clone(),
+            cx.scope().to_owned(),
+            self.key.clone(),
+            ContextMenuRtState::default,
+            |st| &mut st.focus,
+        );
+        self.parts.apply_part(if depth == 0 { ContextMenuPart::Menu } else { ContextMenuPart::Submenu }, built, theme)
     }
 
     fn key_layer_handler(&self, cx: &UiCtx) -> KeyHandler {
@@ -521,40 +536,34 @@ impl ContextMenu {
         let (ctrl, oc, os, items) = (self.open, self.on_open_change.clone(), self.on_select.clone(), self.items.clone());
 
         KeyHandler::from_erased(move |s, ev: &KeyEvent, tx: &mut Tx| -> bool {
-            if ev.mods.alt || ev.mods.ctrl || ev.mods.cmd || (ev.mods.logo && !ev.mods.cmd) { return false; }
-            let rt = store.get::<ContextMenuRtState>(&scope, &mkey).unwrap_or_default();
-            let depth_items = items_at_path(&items, &rt.active_path).unwrap_or(&[]);
-
-            match &ev.key {
-                Key::Escape => { finish_menu_close(&store, &scope, &mkey, ctrl, &oc, s, tx, true); true }
-                Key::Down => { update_highlight(&store, &scope, &mkey, step_highlighted(depth_items, rt.highlighted_id.as_deref(), 1)); true }
-                Key::Up => { update_highlight(&store, &scope, &mkey, step_highlighted(depth_items, rt.highlighted_id.as_deref(), -1)); true }
-                Key::Home => { update_highlight(&store, &scope, &mkey, first_enabled_id(depth_items)); true }
-                Key::End => { update_highlight(&store, &scope, &mkey, step_highlighted(depth_items, None, -1)); true }
-                Key::Right => {
-                    let Some(hid) = rt.highlighted_id.as_deref() else { return false; };
-                    let Some(item) = depth_items.iter().find(|it| it.id == hid && it.is_interactive()) else { return false; };
-                    if let ContextMenuItemKind::Submenu { children } = &item.kind { open_submenu_at(&store, &scope, &mkey, item, children); return true; }
-                    false
-                }
-                Key::Left if !rt.active_path.is_empty() => {
-                    store.update(&scope, &mkey, ContextMenuRtState::default, |st| if let Some(pid) = st.active_path.pop() { st.highlighted_id = Some(pid); });
+            let mut outcome = MenuKeyOutcome::Ignored;
+            let mut path_unchanged = true;
+            let mut depth_path = Vec::new();
+            store.update_in_place_silent(&scope, &mkey, ContextMenuRtState::default, |st| {
+                let before_path = st.focus.active_path.clone();
+                outcome = handle_menu_key(ev, &items, &mut st.focus);
+                path_unchanged = st.focus.active_path == before_path;
+                depth_path = st.focus.active_path.clone();
+            });
+            match outcome {
+                MenuKeyOutcome::Ignored => false,
+                MenuKeyOutcome::Handled => {
+                    store.update(&scope, &mkey, ContextMenuRtState::default, |_| {});
+                    if path_unchanged { tx.instant(); }
                     true
                 }
-                Key::Enter => {
-                    let Some(hid) = rt.highlighted_id.as_deref() else { return false; };
-                    let Some(item) = depth_items.iter().find(|it| it.id == hid && it.is_interactive()) else { return false; };
-                    if let ContextMenuItemKind::Submenu { children } = &item.kind { open_submenu_at(&store, &scope, &mkey, item, children); }
-                    else { activate_menu_item(item, depth_items, &store, &scope, &mkey, &host, ctrl, &oc, &os, s, tx, true); }
+                MenuKeyOutcome::Close { restore_focus } => {
+                    finish_menu_close(&store, &scope, &mkey, ctrl, &oc, s, tx, restore_focus);
                     true
                 }
-                Key::Text(t) if t == " " => {
-                    let Some(hid) = rt.highlighted_id.as_deref() else { return false; };
-                    let Some(item) = depth_items.iter().find(|it| it.id == hid && it.is_interactive() && !it.is_submenu()) else { return false; };
-                    activate_menu_item(item, depth_items, &store, &scope, &mkey, &host, ctrl, &oc, &os, s, tx, true);
+                MenuKeyOutcome::Activate(id) => {
+                    if let Some(depth_items) = antd_primitives::primitives::items_at_path(&items, &depth_path)
+                        && let Some(item) = find_interactive_item(depth_items, &id)
+                    {
+                        activate_menu_item(item, depth_items, &store, &scope, &mkey, &host, ctrl, &oc, &os, s, tx, true);
+                    }
                     true
                 }
-                _ => false,
             }
         })
     }
@@ -574,8 +583,8 @@ impl ContextMenu {
             cx.push_popup(el().key(probe_key.clone()).role("none").a11y_hidden().absolute(rt.anchor_xy[0], rt.anchor_xy[1]).w(1.0).h(1.0));
             probe_key.clone()
         };
-        let sub_keys = (0..rt.active_path.len())
-            .map(|i| format!("{}/sub/{}", self.key, rt.active_path[..=i].join("/")));
+        let sub_keys = (0..rt.focus.active_path.len())
+            .map(|i| format!("{}/sub/{}", self.key, rt.focus.active_path[..=i].join("/")));
         PopupDismiss::new(format!("{}/scrim", self.key), self.close_tx_handler(cx, false))
             .protect_popup(format!("{}/menu", self.key))
             .protect_popups(sub_keys)
@@ -590,14 +599,14 @@ impl ContextMenu {
             .on_escape_handler(self.close_tx_handler(cx, true))
             .key_layer_handler(self.key_layer_handler(cx))
             .on_layout_any(move |rect, tx| {
-                store.update(&scope, &mkey, ContextMenuRtState::default, |st| st.root_rect = Some(rect));
+                store.update_in_place_silent(&scope, &mkey, ContextMenuRtState::default, |st| st.root_rect = Some(rect));
                 tx.live_only();
             });
         cx.push_popup(root_card);
 
         let mut parent_items: &[ContextMenuItem] = &self.items;
         let mut prefix: Vec<String> = Vec::new();
-        for (depth_idx, sub_id) in rt.active_path.iter().enumerate() {
+        for (depth_idx, sub_id) in rt.focus.active_path.iter().enumerate() {
             let Some(ContextMenuItem { kind: ContextMenuItemKind::Submenu { children }, .. }) = parent_items.iter().find(|it| it.id == *sub_id && !it.disabled) else { break; };
             let parent_row_key = menu_row_key(&self.key, depth_idx, &prefix, sub_id);
             prefix.push(sub_id.clone());
@@ -671,11 +680,10 @@ impl ContextMenu {
         rt.open = true;
         if !was_open {
             rt.anchor_xy = anchor_xy;
-            rt.active_path.clear();
+            rt.focus.reset();
             rt.submenu_sides.clear();
             rt.submenu_rects.clear();
             rt.root_rect = None;
-            rt.highlighted_id = None;
         }
         rt.trigger_focus_key = Some(trigger_key.to_owned());
         let rt_snap = rt.clone();
@@ -696,10 +704,10 @@ impl ContextMenu {
         target = target.chain_on_secondary_press_local_handler(PointerHandler::from_erased(move |mut s, ev: PointerEvent, tx: &mut Tx| {
             tx.save_menu_return_focus();
             let (win, by_keys) = (ev.window(), tx.by_keys());
-            let first_id = if by_keys { first_enabled_id(&items_snap) } else { None };
             st_c.update(&sc_c, &mkey, ContextMenuRtState::default, |rt| {
-                rt.anchor_xy = [win.x, win.y]; rt.active_path.clear(); rt.submenu_sides.clear(); rt.submenu_rects.clear();
-                rt.root_rect = None; rt.opened_via_keyboard = by_keys; rt.highlighted_id = first_id.clone();
+                rt.anchor_xy = [win.x, win.y]; rt.submenu_sides.clear(); rt.submenu_rects.clear();
+                rt.root_rect = None; rt.opened_via_keyboard = by_keys;
+                if by_keys { rt.focus.open_keyboard(&items_snap); } else { rt.focus.reset(); }
                 rt.trigger_focus_key = Some(trig.clone());
                 if ctrl.is_none() { rt.open = true; }
             });
@@ -748,7 +756,7 @@ impl ContextMenuExt for El { fn with_context_menu(self, cx: &UiCtx, menu: Contex
 mod tests {
         use std::cell::{Cell, RefCell};
         use std::rc::Rc;
-        use rune::{Key, el, text};
+        use rune::{Key, col, el, row, text};
         use super::*;
         use antd_primitives::testing::RuneTestHarness;
         use antd_primitives::testing::assertions::{assert_focus_returned, assert_no_sticky_mouse_focus};
@@ -894,5 +902,110 @@ mod tests {
             h.press_key(Key::Up);
             h.press_key(Key::Enter);
             assert_eq!(paste_reads.get(), 1);
+        }
+
+        #[test]
+        fn context_menu_fast_sweep_zero_ghosting_and_leave_clears_highlight() {
+            let mut h = RuneTestHarness::new((), |_, ui| {
+                let menu = ContextMenu::new("sweep-ctx").items([
+                    ContextMenuItem::cut(),
+                    ContextMenuItem::copy(),
+                    ContextMenuItem::paste(),
+                    ContextMenuItem::divider(),
+                    ContextMenuItem::checkbox("ruler", "Show Ruler"),
+                    ContextMenuItem::checkbox("wrap", "Word Wrap"),
+                    ContextMenuItem::divider(),
+                    ContextMenuItem::radio("std", "density", "Standard").default_checked(true),
+                    ContextMenuItem::radio("dense", "density", "IdeDense"),
+                    ContextMenuItem::divider(),
+                    ContextMenuItem::delete(),
+                ]);
+                ContextMenuArea::new("sweep-area", el().w(320.0).h(120.0).child(text("Area")))
+                    .menu(menu)
+                    .build(ui)
+            }, (600.0, 520.0));
+
+            let lit_rows = |rt: &rune::Runtime<()>| -> Vec<String> {
+                rt.elements()
+                    .into_iter()
+                    .filter(|e| {
+                        !e.exiting
+                            && matches!(e.role, "menuitem" | "menuitemcheckbox" | "menuitemradio")
+                            && e.effective_fill.is_some_and(|c| c.a > 0.001)
+                    })
+                    .filter_map(|e| e.key)
+                    .collect()
+            };
+
+            h.right_click_at((120.0, 80.0));
+            h.pump_frames(20, 1.0 / 60.0);
+            h.runtime_mut().check_live_only(false);
+            let commits_open = h.runtime().stats.commits;
+
+            let row_ids = [
+                "edit-cut", "edit-copy", "edit-paste", "ruler", "wrap", "std", "dense", "edit-delete",
+                "dense", "edit-copy", "edit-delete",
+            ];
+            for id in row_ids {
+                let key = format!("sweep-ctx/d0/{id}");
+                let before_c = h.runtime().stats.commits;
+                let (x, y) = h.find(&key).unwrap_or_else(|| panic!("missing {key}"));
+                h.runtime_mut().pointer_move(x, y);
+                h.runtime_mut().frame(1.0 / 60.0);
+                let lit = lit_rows(h.runtime());
+                assert_eq!(lit, vec![key.clone()], "only {key} should be lit during fast sweep, got {lit:?}");
+                assert_eq!(
+                    h.runtime().stats.commits,
+                    before_c,
+                    "sweeping onto ContextMenu leaf {key} must stay 0-commit (open={commits_open}, before={before_c})"
+                );
+            }
+            // Re-enable Rune's debug stale-view check and verify no warnings fire.
+            h.runtime_mut().check_live_only(true);
+            let (wx, wy) = h.find("sweep-ctx/d0/edit-copy").unwrap();
+            h.runtime_mut().pointer_move(wx, wy);
+            h.runtime_mut().frame(1.0 / 60.0);
+            assert!(
+                h.runtime().live_only_warnings().is_empty(),
+                "live-only ContextMenu hover emitted stale-view warnings: {:?}",
+                h.runtime().live_only_warnings()
+            );
+            let (dx, dy) = h.find("sweep-ctx/d0/edit-delete").unwrap();
+            h.runtime_mut().pointer_move(dx, dy);
+            h.runtime_mut().frame(1.0 / 60.0);
+
+            // Leaving from the danger Delete item must clear highlight immediately (no stuck row).
+            let del_fill_hovered = h.elements().into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("sweep-ctx/d0/edit-delete"))
+                .and_then(|e| e.effective_fill)
+                .expect("hovered delete fill");
+            h.runtime_mut().pointer_move(540.0, 480.0);
+            h.runtime_mut().frame(1.0 / 60.0);
+            assert!(lit_rows(h.runtime()).is_empty(), "leaving menu must leave 0 lit rows");
+            assert!(h.next_wake().is_none(), "settled ContextMenu must idle at 0 FPS");
+
+            // Danger item uses identical error.bg_hover fill for both hover and keyboard highlight.
+            h.press_key(Key::Up);
+            h.runtime_mut().frame(1.0 / 60.0);
+            let del_fill_kb = h.elements().into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("sweep-ctx/d0/edit-delete"))
+                .and_then(|e| e.effective_fill)
+                .expect("kb delete fill");
+            assert_eq!(del_fill_kb, del_fill_hovered, "danger hover and keyboard fills must match");
+
+            // Park pointer on Copy, press Up -> keyboard highlight stays exclusively on Cut.
+            let (cx, cy) = h.find("sweep-ctx/d0/edit-copy").unwrap();
+            h.runtime_mut().pointer_move(cx, cy);
+            h.runtime_mut().frame(1.0 / 60.0);
+            assert_eq!(lit_rows(h.runtime()), vec!["sweep-ctx/d0/edit-copy".to_owned()]);
+            h.press_key(Key::Up);
+            h.runtime_mut().frame(1.0 / 60.0);
+            assert_eq!(lit_rows(h.runtime()), vec!["sweep-ctx/d0/edit-cut".to_owned()]);
+            // Moving pointer over Copy again hands highlight cleanly back to mouse.
+            h.runtime_mut().pointer_move(cx, cy);
+            h.runtime_mut().frame(1.0 / 60.0);
+            h.runtime_mut().pointer_move(cx + 6.0, cy);
+            h.runtime_mut().frame(1.0 / 60.0);
+            assert_eq!(lit_rows(h.runtime()), vec!["sweep-ctx/d0/edit-copy".to_owned()]);
         }
 }

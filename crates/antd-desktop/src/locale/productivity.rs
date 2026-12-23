@@ -1,6 +1,6 @@
 //! Localization sub-tables for the desktop productivity controls:
 //! `PropertyGrid`, `CompareSlider`, `PreviewSlider`, `TimeBar`, `Magnifier`, `ScreenshotOverlay`,
-//! and `Ribbon`.
+//! `Ribbon`, `AudioWaveform`, and `Mermaid`.
 
 /// Localized copy for `PropertyGrid`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -302,6 +302,162 @@ impl RibbonLocale {
             quick_access_aria: "快捷访问工具栏".into(),
             tabs_aria: "功能区页签".into(),
             keytips_hint: "按 Alt 显示快捷键角标".into(),
+        }
+    }
+}
+
+/// Localized labels, transport controls, and status badges for `AudioWaveform`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioWaveformLocale {
+    pub play: String,
+    pub pause: String,
+    pub zoom_in: String,
+    pub zoom_out: String,
+    pub reset_zoom: String,
+    pub clear_selection: String,
+    pub time_label: String,
+    pub selection_label: String,
+    pub hover_label: String,
+    pub live_badge: String,
+    pub paused_badge: String,
+    pub channel_left: String,
+    pub channel_right: String,
+    pub channel_mono: String,
+    pub empty_text: String,
+    pub waveform_aria: String,
+    pub zoom_hint: String,
+}
+
+impl Default for AudioWaveformLocale {
+    fn default() -> Self {
+        Self::en_us()
+    }
+}
+
+impl AudioWaveformLocale {
+    /// English (`en-US`) audio waveform copy.
+    pub fn en_us() -> Self {
+        Self {
+            play: "Play".into(),
+            pause: "Pause".into(),
+            zoom_in: "Zoom in".into(),
+            zoom_out: "Zoom out".into(),
+            reset_zoom: "Reset zoom".into(),
+            clear_selection: "Clear selection".into(),
+            time_label: "Time".into(),
+            selection_label: "Loop".into(),
+            hover_label: "Cursor".into(),
+            live_badge: "LIVE".into(),
+            paused_badge: "IDLE 0 FPS".into(),
+            channel_left: "L".into(),
+            channel_right: "R".into(),
+            channel_mono: "M".into(),
+            empty_text: "No audio samples".into(),
+            waveform_aria: "Audio waveform viewer".into(),
+            zoom_hint: "Wheel zoom · Shift+Drag select · Double-click reset".into(),
+        }
+    }
+
+    /// Simplified Chinese (`zh-CN`) audio waveform copy.
+    pub fn zh_cn() -> Self {
+        Self {
+            play: "播放".into(),
+            pause: "暂停".into(),
+            zoom_in: "放大".into(),
+            zoom_out: "缩小".into(),
+            reset_zoom: "重置缩放".into(),
+            clear_selection: "清除选区".into(),
+            time_label: "时间".into(),
+            selection_label: "选区".into(),
+            hover_label: "游标".into(),
+            live_badge: "实时流".into(),
+            paused_badge: "待机 0 FPS".into(),
+            channel_left: "左".into(),
+            channel_right: "右".into(),
+            channel_mono: "单".into(),
+            empty_text: "暂无音频采样数据".into(),
+            waveform_aria: "音频波形视图".into(),
+            zoom_hint: "滚轮缩放 · Shift+拖拽选区 · 双击复位".into(),
+        }
+    }
+}
+
+/// Localized titles, toolbar actions, status labels, and lightbox hints for `Mermaid`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MermaidLocale {
+    pub default_title: String,
+    pub copy_code: String,
+    pub copied: String,
+    pub copy_svg: String,
+    pub export_svg: String,
+    pub expand: String,
+    pub collapse: String,
+    pub preview: String,
+    pub close_preview: String,
+    pub zoom_in: String,
+    pub zoom_out: String,
+    pub reset_zoom: String,
+    pub show_code: String,
+    pub show_diagram: String,
+    pub rendering: String,
+    pub empty_text: String,
+    pub error_title: String,
+    pub lightbox_hint: String,
+}
+
+impl Default for MermaidLocale {
+    fn default() -> Self {
+        Self::en_us()
+    }
+}
+
+impl MermaidLocale {
+    /// English (`en-US`) Mermaid diagram copy.
+    pub fn en_us() -> Self {
+        Self {
+            default_title: "Mermaid".into(),
+            copy_code: "Copy Mermaid source".into(),
+            copied: "Copied".into(),
+            copy_svg: "Copy SVG".into(),
+            export_svg: "Export SVG".into(),
+            expand: "Expand diagram".into(),
+            collapse: "Collapse diagram".into(),
+            preview: "Open diagram preview".into(),
+            close_preview: "Close preview".into(),
+            zoom_in: "Zoom in".into(),
+            zoom_out: "Zoom out".into(),
+            reset_zoom: "Reset view".into(),
+            show_code: "View source".into(),
+            show_diagram: "View diagram".into(),
+            rendering: "Rendering diagram...".into(),
+            empty_text: "Empty diagram".into(),
+            error_title: "Failed to render diagram".into(),
+            lightbox_hint: "Scroll to zoom · Drag to pan · Double-click to zoom · Esc to close"
+                .into(),
+        }
+    }
+
+    /// Simplified Chinese (`zh-CN`) Mermaid diagram copy.
+    pub fn zh_cn() -> Self {
+        Self {
+            default_title: "Mermaid 图表".into(),
+            copy_code: "复制 Mermaid 源码".into(),
+            copied: "已复制".into(),
+            copy_svg: "复制 SVG".into(),
+            export_svg: "导出 SVG".into(),
+            expand: "展开图表".into(),
+            collapse: "收起图表".into(),
+            preview: "放大预览图表".into(),
+            close_preview: "关闭预览".into(),
+            zoom_in: "放大".into(),
+            zoom_out: "缩小".into(),
+            reset_zoom: "重置视图".into(),
+            show_code: "查看源码".into(),
+            show_diagram: "查看图表".into(),
+            rendering: "正在渲染图表...".into(),
+            empty_text: "空图表".into(),
+            error_title: "图表渲染失败".into(),
+            lightbox_hint: "滚轮缩放 · 拖拽平移 · 双击放大 · Esc 关闭".into(),
         }
     }
 }

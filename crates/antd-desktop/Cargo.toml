@@ -19,6 +19,7 @@ antd-primitives.workspace = true
 antd-tokens.workspace = true
 rune.workspace = true
 rune-headless.workspace = true
+rune-mermaid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

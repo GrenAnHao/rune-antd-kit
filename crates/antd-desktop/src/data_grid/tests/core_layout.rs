@@ -72,7 +72,7 @@ mod virtual_body {
         assert!(mid_rows > 0 && mid_rows < 100, "mid mounted={mid_rows}");
         assert!(h.runtime().elements().iter().any(|e| e.key.as_deref() == Some("g100k-row-r50000")));
 
-        h.update_state(|_, tx| tx.scroll_to_x("g100k-viewport", 180.0));
+        h.update_state(|_, tx| tx.scroll_to_x("g100k-h-viewport", 180.0));
         h.pump_frames(3, 0.016);
         let elems = h.runtime().elements();
         let vp = elems.iter().find(|e| e.key.as_deref() == Some("g100k-viewport")).unwrap().rect;
@@ -112,7 +112,7 @@ mod virtual_body {
                 VirtualDataGrid::new("gsel", cols, rows.clone(), |r| r.id.clone())
                     .selection_mode(SelectionMode::Multiple)
                     .is_row_disabled(|_, orig| orig == 2)
-                    .on_selection_change::<State>(|s, v, _| *s.sel.borrow_mut() = v.to_vec())
+                    .on_selection_change::<State>(|s, v, _| *s.sel.borrow_mut() = v.selected_indices.clone())
                     .build(cx)
             },
             (460.0, 360.0),
@@ -294,7 +294,7 @@ mod virtual_body {
                     .width(140.0)
                     .sorter(|a, b| a.amount.total_cmp(&b.amount));
                 VirtualDataGrid::new("gperf", cols, rows, |r| r.id.clone())
-                    .selected_indices(s.selected.iter().copied())
+                    .selected_row_ids(s.selected.iter().map(|i| format!("r{i}")))
                     .sort_state(s.sort.clone())
                     .column_widths(s.widths.clone())
                     .draggable_columns(true)
@@ -622,7 +622,7 @@ mod ag_features {
 
         // Horizontally scroll far right so column window shifts to mid columns.
         h.update_state(|_, tx| {
-            tx.scroll_to_instant_f64("gwide-viewport", 3000.0, 0.0);
+            tx.scroll_to_instant_f64("gwide-h-viewport", 3000.0, 0.0);
         });
         for _ in 0..4 {
             h.step(1.0 / 60.0);
@@ -853,7 +853,7 @@ mod column_groups_and_sort {
                     .show_checkbox_col(true)
                     .show_row_numbers(true)
                     .is_row_disabled(|_: &Item, i| i == 2)
-                    .on_selection_change::<St>(|s, sel, _| *s.selected.borrow_mut() = sel.to_vec())
+                    .on_selection_change::<St>(|s, sel, _| *s.selected.borrow_mut() = sel.selected_indices.clone())
                     .width(520.0)
                     .height(280.0)
                     .build(cx)
@@ -1593,7 +1593,7 @@ mod flash_and_sticky_headers {
         let label_before = rect_of(&h, "g7g-grp-label-wide-center");
         assert!(label_before[0] > vp[0] + 70.0, "initial centered label: {label_before:?}");
 
-        h.update_state(|_, tx| tx.scroll_to_x("g7g-viewport", 300.0));
+        h.update_state(|_, tx| tx.scroll_to_x("g7g-h-viewport", 300.0));
         h.pump_frames(3, 1.0 / 60.0);
         let cell_after = rect_of(&h, "g7g-grp-wide");
         let label_after = rect_of(&h, "g7g-grp-label-wide-center");
@@ -1746,7 +1746,10 @@ mod flash_and_sticky_headers {
             h.step(1.0 / 60.0);
         }
         assert!(h.presented("gperf-pin-shadow-top").unwrap().1 > 0.95, "top shadow visible after vscroll");
-        h.update_state(|_, tx| tx.scroll_to_instant_f64("gperf-viewport", 500.0, 120.0));
+        h.update_state(|_, tx| {
+            tx.scroll_to_instant_f64("gperf-h-viewport", 500.0, 0.0);
+            tx.scroll_to_instant_f64("gperf-viewport", 0.0, 120.0);
+        });
         h.pump_frames(3, 1.0 / 60.0);
         assert!(h.presented("gperf-pin-shadow-left").unwrap().1 > 0.95, "left shadow visible after hscroll");
         assert!(h.presented("gperf-pin-shadow-right").unwrap().1 < 0.05, "right shadow hidden at max scroll_x");
@@ -1771,7 +1774,7 @@ mod geometry_and_cache_audit {
     use antd_tokens::locale::AntLocale;
     use antd_tokens::theme::ThemeConfig;
 
-    use crate::data_grid::ranges::{clamped_normalized_ranges, unique_cell_count};
+    use crate::data_grid::interact::ranges::{clamped_normalized_ranges, unique_cell_count};
     use crate::data_grid::{
         GridColumn, GridColumnGroup, GridColumnState, GridFilterCondition, GridInfiniteResponse,
         GridPinnedRow, GridRows, GridSortOrder, GridSortState, VirtualDataGrid, infinite_stats,
@@ -1983,7 +1986,7 @@ mod geometry_and_cache_audit {
         h.update_state(|_, tx| tx.scroll_to_instant_f64("g18h-viewport", 0.0, 120.0));
         h.pump_frames(3, 1.0 / 60.0);
         let stack = rect_of(&h, "g18h-header-stack");
-        let prow = rect_of(&h, "g18h-prow-0");
+        let prow = rect_of(&h, "g18h-prow-top-0");
         assert!(
             prow[1] >= stack[1] + stack[3] - 1.0,
             "pinned top summary must stick below the full grouped header stack: stack={stack:?} prow={prow:?}"
@@ -2467,9 +2470,9 @@ mod range_unicode_tree_audit {
     use antd_tokens::locale::AntLocale;
     use antd_tokens::theme::ThemeConfig;
 
-    use crate::data_grid::charts::GridChartModel;
-    use crate::data_grid::ranges::{export_sections, rects_mergeable, union_rows_cols};
-    use crate::data_grid::row_model::GridFilterCondition;
+    use crate::data_grid::view::charts::GridChartModel;
+    use crate::data_grid::interact::ranges::{export_sections, rects_mergeable, union_rows_cols};
+    use crate::data_grid::model::row_model::GridFilterCondition;
     use crate::data_grid::state::CellChangeTracker;
     use crate::data_grid::{
         GridAggFunc, GridColumn, GridPivotSpec, GridPivotValue, GridRows, VirtualDataGrid,

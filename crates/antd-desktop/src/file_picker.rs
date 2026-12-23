@@ -13,8 +13,8 @@ use rune::{
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::host::{FileDialogOptions, FileFilter, HostState};
-use antd_primitives::icons::{AntIcon, CLOSE_CIRCLE_FILLED, FOLDER_OPEN, INBOX, PAPER_CLIP, UPLOAD};
-use antd_primitives::primitives::FieldChrome;
+use antd_primitives::icons::{AntIcon, FOLDER_OPEN, INBOX, PAPER_CLIP, UPLOAD};
+use antd_primitives::primitives::{FieldChrome, FieldClearButton};
 use antd_primitives::store::WidgetStore;
 use antd_tokens::types::{ComponentSize, ValidateStatus, Variant};
 
@@ -118,8 +118,13 @@ fn build_drop_hover(store: &WidgetStore, scope: &str, key: &str, kind: DropHover
 
 fn render_clear_icon_btn(cx: &UiCtx, key: String, radius: f32, on_press: TxHandler) -> El {
     let theme = cx.theme();
-    el().key(key).padding(2.0).radius(radius).hover_fill(theme.color_bg_text_hover).preserve_focus_on_press(true).keyboard_focus_only()
-        .on_press(on_press).child(AntIcon::new(&CLOSE_CIRCLE_FILLED).size(14.0).color(theme.color_text_tertiary).build(cx))
+    FieldClearButton::new(key, "Clear")
+        .padded(2.0, radius)
+        .icon_size(14.0)
+        .color(theme.color_text_tertiary)
+        .hover_fill(theme.color_bg_text_hover)
+        .on_press(on_press)
+        .build(cx)
 }
 
 #[allow(clippy::too_many_arguments)]

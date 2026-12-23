@@ -1,7 +1,7 @@
 use rune::{Color, Cursor, El, TxHandler, el, row, text};
 
 use antd_primitives::context::UiCtx;
-use antd_primitives::icons::{AntIcon, CHECK};
+use antd_primitives::primitives::{CheckIndicator, CheckIndicatorHover, CheckIndicatorState};
 
 /// Tri-state visual state for [`build_inline_checkbox`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -23,57 +23,21 @@ pub(crate) struct InlineCheckboxSpec {
 /// Renders a high-density Ant Design checkbox supporting `Unchecked`, `Checked`, and
 /// `Indeterminate` (mixed) states with zero sticky mouse focus.
 pub(crate) fn build_inline_checkbox(cx: &UiCtx, spec: InlineCheckboxSpec) -> El {
-    let theme = cx.theme();
-    let sz = if spec.dense { 14.0 } else { 16.0 };
-    let active = spec.state != InlineCheckState::Unchecked;
-    let (bg, border_c) = if spec.disabled {
-        (theme.color_bg_container_disabled, theme.color_border)
-    } else if active {
-        (theme.primary.base, theme.primary.base)
-    } else {
-        (theme.color_bg_container, theme.color_border)
+    let state = match spec.state {
+        InlineCheckState::Unchecked => CheckIndicatorState::Unchecked,
+        InlineCheckState::Checked => CheckIndicatorState::Checked,
+        InlineCheckState::Indeterminate => CheckIndicatorState::Indeterminate,
     };
-    let mark_color = if spec.disabled {
-        theme.color_text_disabled
-    } else {
-        Color::WHITE
-    };
-
-    let key_base = spec.key.clone();
-    let mut box_el = el()
+    let mut box_el = CheckIndicator::new(state)
+        .compact(spec.dense)
+        .disabled(spec.disabled)
+        .hover(CheckIndicatorHover::Direct)
+        .mark_key_prefix(spec.key.clone())
+        .build(cx)
         .key(spec.key)
         .role("checkbox")
         .label(spec.label)
-        .checked(spec.state == InlineCheckState::Checked)
-        .size(sz, sz)
-        .shrink_by(0.0)
-        .center()
-        .radius(theme.border_radius_xs)
-        .fill(bg)
-        .border(1.0, border_c)
-        .border_layout();
-
-    match spec.state {
-        InlineCheckState::Checked => {
-            box_el = box_el.child(
-                AntIcon::new(&CHECK)
-                    .size(if spec.dense { 9.0 } else { 10.5 })
-                    .color(mark_color)
-                    .build(cx)
-                    .key(format!("{key_base}-check")),
-            );
-        }
-        InlineCheckState::Indeterminate => {
-            box_el = box_el.child(
-                el().key(format!("{key_base}-mixed"))
-                    .w(if spec.dense { 7.0 } else { 8.0 })
-                    .h(2.0)
-                    .radius(1.0)
-                    .fill(mark_color),
-            );
-        }
-        InlineCheckState::Unchecked => {}
-    }
+        .checked(spec.state == InlineCheckState::Checked);
 
     if spec.disabled {
         box_el.disabled(true).cursor(Cursor::NotAllowed)
@@ -83,13 +47,6 @@ pub(crate) fn build_inline_checkbox(cx: &UiCtx, spec: InlineCheckboxSpec) -> El 
             .focusable(true)
             .keyboard_focus_only()
             .press_on_return();
-        if active {
-            box_el = box_el
-                .hover_fill(theme.primary.hover)
-                .hover_border(theme.primary.hover);
-        } else {
-            box_el = box_el.hover_border(theme.primary.hover);
-        }
         if let Some(h) = spec.on_press {
             box_el = box_el.on_press(h);
         }
@@ -255,9 +212,24 @@ mod tests {
         );
         h.pump_frames(2, 1.0 / 60.0);
         assert_eq!(*h.state(), InlineCheckState::Indeterminate);
+        let theme = antd_tokens::AntTheme::light();
+        let cb_info = h
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("icb"))
+            .expect("checkbox root");
+        assert_eq!(cb_info.fill, theme.color_bg_container);
+        let mixed = h
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("icb-mixed"))
+            .expect("indeterminate square");
+        assert_eq!(mixed.rect[2], mixed.rect[3], "indeterminate mark must be a square");
+        assert_eq!(mixed.fill, theme.primary.base);
         h.click_key("icb");
         h.pump_frames(2, 1.0 / 60.0);
         assert_eq!(*h.state(), InlineCheckState::Checked);
+        assert!(h.elements().iter().any(|e| e.key.as_deref() == Some("icb-check")));
         h.click_key("icb");
         h.pump_frames(2, 1.0 / 60.0);
         assert_eq!(*h.state(), InlineCheckState::Unchecked);

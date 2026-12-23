@@ -3,7 +3,9 @@ use rune::{Color, Cursor, El, StateAccess, Tx, TxHandler, col, el, row, text};
 use antd_primitives::context::UiCtx;
 use antd_primitives::core_icons::CARET_DOWN;
 use antd_primitives::icons::AntIcon;
-use antd_primitives::primitives::{PartModifiers, PopupFrame, PopupWidthMode};
+use antd_primitives::primitives::{
+    MenuRow, MenuRowPalette, PartModifiers, PopupFrame, PopupWidthMode,
+};
 use antd_primitives::WidgetStore;
 use antd_tokens::theme::AntTheme;
 use antd_tokens::types::Placement;
@@ -101,18 +103,7 @@ fn render_split_menu(
     let menu_items: Vec<El> = items
         .iter()
         .map(|item| {
-            let mut line = row()
-                .key(format!("{}/menu-item-{}", rb.key, item.key))
-                .w_full()
-                .px(10.0)
-                .py(6.0)
-                .gap(8.0)
-                .items_center()
-                .justify_between()
-                .radius(theme.border_radius_sm)
-                .focusable(!item.disabled)
-                .keyboard_focus_only()
-                .cursor(if item.disabled { Cursor::NotAllowed } else { Cursor::Pointer });
+            let pal = MenuRowPalette::dropdown(theme, false, false, item.disabled);
             let mut left = row().gap(8.0).items_center();
             if let Some(ic) = &item.icon {
                 left = left.child(
@@ -127,16 +118,24 @@ fn render_split_menu(
                     .font(theme.font_sm())
                     .color(if item.disabled { theme.color_text_disabled } else { theme.color_text }),
             );
-            line = line.child(left);
+            let mut line_b = MenuRow::new(format!("{}/menu-item-{}", rb.key, item.key), pal)
+                .px(10.0)
+                .gap(8.0)
+                .min_height(26.0)
+                .radius(theme.border_radius_sm)
+                .disabled(item.disabled)
+                .focusable(!item.disabled)
+                .focus_ring_width(0.0)
+                .child(el().grow(1.0).min_w(0.0).child(left));
             if let Some(sc) = &item.shortcut {
-                line = line.child(
+                line_b = line_b.child(
                     text(sc)
                         .font(theme.font_tabular((theme.font_size_sm - 1.0).max(10.0)))
                         .color(theme.color_text_tertiary),
                 );
             }
+            let mut line = line_b.build(theme);
             if !item.disabled {
-                line = line.hover_fill(theme.color_fill_tertiary);
                 let (st_i, sc_i, sk_i, cb_i) = (
                     store.clone(),
                     scope.clone(),

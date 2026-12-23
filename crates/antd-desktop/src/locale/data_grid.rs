@@ -122,7 +122,25 @@ pub struct DataGridLocale {
     pub chart_stacked_bar: String,
     pub chart_line: String,
     pub chart_pie: String,
+    pub chart_area: String,
+    pub chart_scatter: String,
     pub close_chart: String,
+    pub filter_builder_title: String,
+    pub filter_builder_add_rule: String,
+    pub pivot_mode: String,
+    pub panel_tab_pivot: String,
+    pub pivot_columns_title: String,
+    pub pivot_values_title: String,
+    pub pivot_columns_truncated_template: String,
+    pub pin_row_top: String,
+    pub pin_row_bottom: String,
+    pub unpin_row: String,
+    pub find_whole_word: String,
+    pub find_regex: String,
+    pub status_total_rows: String,
+    pub status_filtered_rows: String,
+    pub status_selected_rows: String,
+    pub formula_error_prefix: String,
 }
 
 impl Default for DataGridLocale {
@@ -250,7 +268,25 @@ impl DataGridLocale {
             chart_stacked_bar: "Stacked".into(),
             chart_line: "Line".into(),
             chart_pie: "Pie".into(),
+            chart_area: "Area".into(),
+            chart_scatter: "Scatter".into(),
             close_chart: "Close chart".into(),
+            filter_builder_title: "Query Builder".into(),
+            filter_builder_add_rule: "+ Rule".into(),
+            pivot_mode: "Pivot Mode".into(),
+            panel_tab_pivot: "Pivot".into(),
+            pivot_columns_title: "Column Labels".into(),
+            pivot_values_title: "Values".into(),
+            pivot_columns_truncated_template: "Pivot columns capped at {max} ({omitted} values omitted) — select a lower-cardinality column or filter rows".into(),
+            pin_row_top: "Pin Row Top".into(),
+            pin_row_bottom: "Pin Row Bottom".into(),
+            unpin_row: "Unpin Row".into(),
+            find_whole_word: "Match whole word".into(),
+            find_regex: "Use regular expression".into(),
+            status_total_rows: "Rows".into(),
+            status_filtered_rows: "Filtered".into(),
+            status_selected_rows: "Selected".into(),
+            formula_error_prefix: "Formula error".into(),
         }
     }
 
@@ -372,7 +408,25 @@ impl DataGridLocale {
             chart_stacked_bar: "堆叠".into(),
             chart_line: "折线".into(),
             chart_pie: "饼图".into(),
+            chart_area: "面积".into(),
+            chart_scatter: "散点".into(),
             close_chart: "关闭图表".into(),
+            filter_builder_title: "查询构建器".into(),
+            filter_builder_add_rule: "+ 条件".into(),
+            pivot_mode: "透视模式".into(),
+            panel_tab_pivot: "透视".into(),
+            pivot_columns_title: "列标签".into(),
+            pivot_values_title: "值字段".into(),
+            pivot_columns_truncated_template: "透视列已达上限（最多 {max} 列），已省略其余 {omitted} 个列值 — 建议改选低基数列或先筛选数据".into(),
+            pin_row_top: "固定到顶部".into(),
+            pin_row_bottom: "固定到底部".into(),
+            unpin_row: "取消固定行".into(),
+            find_whole_word: "全词匹配".into(),
+            find_regex: "正则表达式".into(),
+            status_total_rows: "总行数".into(),
+            status_filtered_rows: "筛选后".into(),
+            status_selected_rows: "已选".into(),
+            formula_error_prefix: "公式错误".into(),
         }
     }
 
@@ -392,5 +446,17 @@ impl DataGridLocale {
             &self.selected_cells_many_template,
             count,
         )
+    }
+
+    /// Formats the pivot column truncation warning banner.
+    pub fn format_pivot_columns_truncated(&self, max: usize, omitted: usize, capped: bool) -> String {
+        let omitted_str = if capped {
+            format!("{omitted}+")
+        } else {
+            omitted.to_string()
+        };
+        self.pivot_columns_truncated_template
+            .replace("{max}", &max.to_string())
+            .replace("{omitted}", &omitted_str)
     }
 }

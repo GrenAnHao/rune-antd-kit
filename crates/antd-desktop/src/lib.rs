@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 mod action_button;
+pub mod audio_waveform;
 pub mod command_palette;
 pub mod compare_slider;
 pub mod confetti_cannon;
@@ -25,6 +26,7 @@ pub mod floating_block;
 pub(crate) mod inline_controls;
 pub mod locale;
 pub mod magnifier;
+pub mod mermaid;
 pub mod prelude;
 pub mod preview_slider;
 pub mod property_grid;
@@ -34,6 +36,11 @@ pub mod shortcuts;
 pub mod time_bar;
 pub mod window_chrome;
 
+pub use audio_waveform::{
+    AudioPlayToggleFn, AudioSeekFn, AudioSelectionFn, AudioViewportFn, AudioWaveform,
+    AudioWaveformChannelLayout, AudioWaveformMode, AudioWaveformPart, AudioWaveformRegion,
+    AudioWaveformSource,
+};
 pub use command_palette::{CommandPalette, CommandSpec, FuzzyMatch, fuzzy_match_score};
 pub use compare_slider::{CompareChangeFn, CompareOrientation, CompareSlider, CompareSliderPart};
 pub use confetti_cannon::{
@@ -45,45 +52,70 @@ pub use context_menu::{
     ContextMenuItem, ContextMenuOpenFn, ContextMenuPart, ContextMenuSelectFn, StandardEditAction,
 };
 pub use data_grid::{
-    DataGridPart, GridAggFunc, GridAggregation, GridAlign, GridCellChangeFn, GridCellEditorKind,
-    GridCellRange, GridCellRender, GridCellStyle, GridCellStyleFn, GridCellValidator, GridColumn,
-    GridColumnGroup, GridColumnGroupShow, GridColumnReorderFn, GridColumnResizeFn, GridColumnState,
-    GridColumnStateEntry, GridCopyFn, GridDateEditorSpec, GridDetailRenderFn, GridEditType,
-    GridEditorOption, GridExportCsvFn, GridExportExcelFn, GridExportPdfFn,
-    GridFillHandleDirection, GridFilterChangeFn, GridFilterCondition, GridFilterFn,
-    GridFilterLogic, GridFilterOption, GridFindMatch,
-    GridFindOptions, GridFindState, GridGrandTotalPosition, GridGroupConfig, GridGroupDisplayType,
-    GridInfiniteFetchFn, GridInfiniteFilterModel, GridInfiniteRequest, GridInfiniteResponse,
-    GridInfiniteStats, GridInfiniteGroup, GridInfiniteGroupedResponse, GridInfiniteEntry,
-    GridInfiniteGroupedFetchFn, GridLargeTextEditorSpec, GridActiveChart, GridCellChange,
-    GridPaginationChangeFn, GridRowGroupChangeFn, GridRowGroupPanelShow, GridTotalRowPosition,
-    GridUndoAction, ActiveRowEdit,
-    server_group_keys, set_server_group_keys,
-    GridMultiFilter, GridNote,
-    GridNoteChangeFn, GridToolbarAlign, GridToolbarBuiltin, GridToolbarButton, GridToolbarItem,
-    GridFormula, GridFormulaColumn, GridFormulaValue, evaluate_formula, validate_formula,
-    GridBatchEdit, batch_edits, cancel_batch_edit, commit_batch_edit, is_batch_editing,
-    start_batch_edit,
-    GridPivotField, GridPivotResult, GridPivotRow, GridPivotSpec, GridPivotValue, build_pivot,
-    GridChartKind, GridChartModel, GridChartSeries, render_grid_chart,
-    GridNumericFn,
-    GridNumberEditorSpec, GridPanelTab, GridPin, GridPinChangeFn, GridPinnedRow,
-    GridRowDisabledFn, GridRowKeyFn, GridRowReorderFn, GridRowStyleFn, GridRows,
-    GridSelectionChangeFn, GridSelectionUpdate, GridSortChangeFn, GridSortOrder, GridSortState,
-    GridSorter, GridTextFn, GridTreeParentFn, GridVisualCell, SelectionAgg, VirtualDataGrid,
-    add_cell_range, advanced_filter_matches, build_sparkline_bars_shader, cell_ranges,
-    clear_range_selection,
-    clear_undo_redo_stacks, close_grid_chart, compute_auto_fit_width,
-    copy_selection_to_host, create_range_chart, estimate_text_width, find_active_match,
-    find_clear_active, find_go_to, find_next, find_previous, find_refresh, find_set_options,
-    find_set_search_value, find_state, find_total_matches, get_advanced_filter, get_note,
-    infinite_refresh, infinite_stats, is_column_group_opened, is_copy_shortcut,
-    pagination_current_page, pagination_go_to_next_page, pagination_go_to_page,
-    pagination_go_to_previous_page, pagination_page_size, pagination_set_page_size,
-    pagination_total_pages, redo_cell_editing, redo_stack_size, refresh_notes, row_group_columns,
-    serialize_selection_tsv, set_advanced_filter, set_cell_ranges, set_column_group_opened,
-    set_note, set_row_group_columns, snapshot_column_state, undo_cell_editing, undo_stack_size,
-    validate_advanced_filter,
+    A1Coord, ActiveRowEdit, CheckTriState, DataGridPart, FilterBuilderNode, FilterBuilderOp,
+    FormulaError, FormulaSuggestion, GridActiveChart, GridAggEditDistributeFn,
+    GridAggEditStrategy, GridAggFunc, GridAggregation, GridAlign, GridAsyncFlushedFn,
+    GridAutoGroupColumnDef, GridAutoSizeStrategy, GridBatchEdit, GridBatchLifecycleFn,
+    GridBlankFilterPolicy, GridBodyScrollFn, GridCellChange, GridCellChangeFn,
+    GridCellClickEvent, GridCellClickFn, GridCellDataType, GridCellEditEvent, GridCellEditEventFn,
+    GridCellEditRequest, GridCellEditRequestFn, GridCellEditorKind, GridCellRange, GridCellRender,
+    GridCellSelectionChangeFn, GridCellStyle, GridCellStyleFn, GridCellValidator, GridCellValue,
+    GridChartEvent, GridChartEventFn, GridChartEventKind, GridChartKind, GridChartModel,
+    GridChartSeries, GridClipboardCellHook, GridColSpanFn, GridColumn, GridColumnEditorSelector,
+    GridColumnGroup, GridColumnGroupInfo, GridColumnGroupShow, GridColumnInfo,
+    GridColumnReorderFn, GridColumnResizeFn, GridColumnSchema, GridColumnState,
+    GridColumnStateEntry, GridColumnVisibleFn, GridContextMenuItemsFn, GridCopyFn, GridCustomAggFn,
+    GridCustomSortFn, GridDataTypeDef, GridDateEditorSpec, GridDefaultColDef,
+    GridDefaultColGroupDef, GridDetailGridInfo, GridDetailHeightFn, GridDetailRenderFn,
+    GridEditSource, GridEditType, GridEditableFn, GridEditorOption, GridExcelExportOptions,
+    GridExcelSheet, GridExportCsvFn, GridExportExcelFn, GridExportPdfFn,
+    GridExternalFilterPassFn, GridExternalFilterPresentFn, GridFillHandleDirection,
+    GridFilterChangeFn, GridFilterCondition, GridFilterFn, GridFilterLogic, GridFilterOption,
+    GridFilterType, GridFindChangeFn, GridFindMatch, GridFindOptions, GridFindState,
+    GridFindTextFn, GridFormula, GridFormulaColumn, GridFormulaValue, GridFullWidthPredicate,
+    GridGrandTotalPosition, GridGroupConfig, GridGroupDisplayType, GridGroupOpenedFn,
+    GridGroupSelects, GridHandle, GridHeaderValueGetter, GridInfiniteEntry, GridInfiniteFetchFn,
+    GridInfiniteFilterModel, GridInfiniteGroup, GridInfiniteGroupedFetchFn,
+    GridInfiniteGroupedResponse, GridInfiniteRequest, GridInfiniteResponse, GridInfiniteStats,
+    GridKeyCreator, GridLargeTextEditorSpec, GridLoseFocusPolicy, GridMainMenuItemsFn,
+    GridMultiFilter, GridMutableRows, GridNavDecision, GridNavigateCellFn, GridNavigateCellParams,
+    GridNote, GridNoteChangeFn, GridNoteTrigger, GridNullsOrder, GridNumberEditorSpec,
+    GridNumericFn, GridPaginationChangeFn, GridPanelTab, GridPasteError, GridPasteErrorsFn,
+    GridPdfExportOptions, GridPdfExportResult, GridPdfFont, GridPin, GridPinChangeFn,
+    GridPinnedRow, GridPinnedRowChangeFn, GridPivotField, GridPivotResult, GridPivotRow,
+    GridPivotSpec, GridPivotValue, GridPostSortFn, GridQuickFilterTextFn, GridRowClickEvent,
+    GridRowClickFn, GridRowDisabledFn, GridRowDropZone, GridRowEditEventFn, GridRowGroupChangeFn,
+    GridRowGroupPanelShow, GridRowHeightFn, GridRowKeyFn, GridRowMasterFn, GridRowNode,
+    GridRowPin, GridRowPinFn, GridRowReorderFn, GridRowSelection, GridRowSpanFn, GridRowStyleFn,
+    GridRows, GridSchema, GridScrollAlign, GridScrollTarget, GridSelectAllScope,
+    GridSelectionChangeFn, GridSelectionSnapshot, GridSelectionUpdate, GridServerFindFn,
+    GridSideBarPanel, GridSortChangeFn, GridSortOrder, GridSortState, GridSorter, GridState,
+    GridStateUpdatedFn, GridStatusBarItem, GridStoreRefreshedFn, GridStoreState,
+    GridSuppressKeyboardFn, GridTextFn, GridToolbarAlign, GridToolbarBuiltin, GridToolbarButton,
+    GridToolbarItem, GridTotalRowPosition, GridTransaction, GridTransactionResult,
+    GridTreeFilterMode, GridTreeMode, GridTreeMoveFn, GridTreeParentFn, GridUndoAction,
+    GridValueEquals, GridValueFormatter, GridValueGetter, GridValueParser, GridValueSetter,
+    GridViewportFeed, GridVisualCell, SafeRegex, SelectionAgg, VirtualDataGrid, add_cell_range,
+    advanced_filter_matches, apply_grid_state, apply_server_side_transaction, batch_edits,
+    build_pivot, build_sparkline_bars_live, build_sparkline_bars_shader, cancel_batch_edit,
+    cell_ranges, clear_range_selection, clear_undo_redo_stacks, close_grid_chart,
+    commit_batch_edit, compute_auto_fit_width, copy_selection_to_host, create_range_chart,
+    data_grid_has_active_projection, default_parse_value, dispatch_row_drop_to_zone,
+    ensure_column_visible, ensure_row_visible, estimate_text_width, estimate_wrapped_row_height,
+    evaluate_formula, evaluate_formula_dag, export_excel_multi_sheet, extract_referenced_ranges,
+    find_active_match, find_clear_active, find_go_to, find_next, find_previous, find_refresh,
+    find_set_options, find_set_search_value, find_state, find_total_matches,
+    flash_transaction_cells, flatten_nested_tree, get_advanced_filter, get_note, infer_data_type,
+    infinite_refresh, infinite_stats, is_batch_editing, is_column_group_opened, is_copy_shortcut,
+    is_formula_text, is_pivot_mode, notify_rows_changed, pagination_current_page,
+    pagination_go_to_next_page, pagination_go_to_page, pagination_go_to_previous_page,
+    pagination_page_size, pagination_set_page_size, pagination_total_pages, parse_iso_date,
+    redo_cell_editing, redo_stack_size, refresh_notes, refresh_server_side, render_grid_chart,
+    retry_server_side_loads, revert_batch_edit, row_group_columns, serialize_selection_tsv,
+    set_advanced_filter, set_cell_ranges, set_column_group_opened, set_note, set_pivot_columns,
+    set_pivot_mode, set_row_group_columns, set_value_columns, snapshot_column_state,
+    snapshot_grid_state, start_batch_edit, suggest_formula_completions, undo_cell_editing,
+    undo_stack_size, validate_advanced_filter, validate_formula,
 };
 pub use dock::{
     DockPanel, DockPanelPart, DockTab, DockTabState, SashDragStep, SplitAxis, SplitWorkspace,
@@ -98,11 +130,19 @@ pub use floating_block::{
     FloatingBlock, FloatingBlockArea, FloatingBlockExt, FloatingBlockPart, FloatingEasing,
 };
 pub use locale::{
-    CommandPaletteLocale, CompareSliderLocale, ContextMenuLocale, DataGridLocale, DesktopLocale,
-    DockWorkspaceLocale, FilePickerLocale, MagnifierLocale, PropertyGridLocale, RibbonLocale,
-    ScreenshotLocale, ShortcutLocale, TimeBarLocale, WindowChromeLocale,
+    AudioWaveformLocale, CommandPaletteLocale, CompareSliderLocale, ContextMenuLocale,
+    DataGridLocale, DesktopLocale, DockWorkspaceLocale, FilePickerLocale, MagnifierLocale,
+    MermaidLocale, PropertyGridLocale, RibbonLocale, ScreenshotLocale, ShortcutLocale,
+    TimeBarLocale, WindowChromeLocale,
 };
 pub use magnifier::{Magnifier, MagnifierPart, MagnifierSample, MagnifierSampleFn, MagnifierShape};
+pub use mermaid::{
+    Mermaid, MermaidActionCtx, MermaidActionsRenderFn, MermaidBodyCtx, MermaidBodyRenderFn,
+    MermaidCopyFn, MermaidError, MermaidExpandChangeFn, MermaidExportSvgFn, MermaidHover,
+    MermaidPart, MermaidPreviewChangeFn, MermaidTheme, MermaidThemeMeta, MermaidVariant,
+    SyntaxMermaid, is_mermaid_supported, mermaid_themes, render_mermaid_svg,
+    render_mermaid_svg_bare,
+};
 pub use preview_slider::{
     PreviewHoverChangeFn, PreviewSlider, PreviewSliderPart, PreviewSlotFn, PreviewValueChangeFn,
 };

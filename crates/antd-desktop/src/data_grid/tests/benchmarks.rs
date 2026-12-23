@@ -15,8 +15,8 @@ use antd_primitives::testing::RuneTestHarness;
 use antd_tokens::locale::AntLocale;
 use antd_tokens::theme::ThemeConfig;
 
-use crate::data_grid::ranges::unique_cell_count;
-use crate::data_grid::row_model::contains_ascii_ci;
+use crate::data_grid::interact::ranges::unique_cell_count;
+use crate::data_grid::model::row_model::contains_ascii_ci;
 use crate::data_grid::{
     GridColumn, GridColumnGroup, GridInfiniteResponse, GridPin, GridRows, GridSortOrder,
     GridSortState, GridVisualCell, VirtualDataGrid, find_set_search_value, find_total_matches,
@@ -466,6 +466,7 @@ fn bench_100k_full_chain_exports_tsv_csv_xlsx_pdf() {
         Rc::clone(&pdf_bytes),
     );
     let data = Rc::new(make_rows(100_000));
+    let sel_ids: Rc<[String]> = Rc::from((0..100_000).map(|i| format!("r{i}")).collect::<Vec<_>>());
     let mut h = RuneTestHarness::with_config(
         data,
         move |s, cx| {
@@ -480,7 +481,7 @@ fn bench_100k_full_chain_exports_tsv_csv_xlsx_pdf() {
                     .numeric(true),
             ];
             VirtualDataGrid::new("benchexp", cols, GridRows::from(Rc::clone(s)), |r| r.id.clone())
-                .selected_indices(0..100_000)
+                .selected_row_ids_shared(Rc::clone(&sel_ids))
                 .width(520.0)
                 .height(260.0)
                 .row_height(24.0)
@@ -613,4 +614,150 @@ fn bench_100k_grouped_grid_projection() {
     assert!(grouped_ms < 4000.0);
     assert!(regroup_sort_ms < 2500.0);
     let _ = GridSortState::new("qps", GridSortOrder::Ascend);
+}
+
+#[test]
+#[ignore = "nested outer-scroll multi-grid zero-spill benchmark (run with --ignored --nocapture)"]
+fn bench_nested_outer_scroll_multi_grid_zero_spill() {
+    use std::cell::Cell;
+    use rune::{ScrollSpec, col, el, text};
+
+    struct OuterSt {
+        big: Rc<Vec<BenchRow>>,
+        med: Rc<Vec<BenchRow>>,
+        spy_rect: Rc<Cell<[f32; 4]>>,
+    }
+    let big = Rc::new(make_rows(100_000));
+    let med = Rc::new(make_rows(2_000));
+    let spy_rect = Rc::new(Cell::new([0.0f32; 4]));
+    let sel_two: Rc<[String]> = Rc::from(["r0".to_owned(), "r1".to_owned()]);
+    let mut h = RuneTestHarness::with_config(
+        OuterSt { big, med, spy_rect },
+        move |s, cx| {
+            let outer_spy = Rc::clone(&s.spy_rect);
+            let mut page = col().key("outer-page").w_full().gap(20.0).px(16.0).py(16.0);
+            for gi in 0..7usize {
+                let mut cols = bench_cols();
+                cols.push(GridColumn::text("note", "Note", |r: &BenchRow| format!("note-{}", r.group)).width(160.0));
+                cols.push(GridColumn::text("region", "Region", |r: &BenchRow| if r.qps > 500.0 { "East".into() } else { "West".into() }).width(110.0).fixed(GridPin::Right));
+                let rows = if gi == 0 { GridRows::from(Rc::clone(&s.big)) } else { GridRows::from(Rc::clone(&s.med)) };
+                let mut grid = VirtualDataGrid::new(format!("gstack-{gi}"), cols, rows, |r| r.id.clone())
+                    .show_checkbox_col(true)
+                    .show_row_numbers(true)
+                    .striped(true)
+                    .cell_selection(true)
+                    .width(640.0)
+                    .height(340.0)
+                    .row_height(28.0);
+                if gi == 0 {
+                    grid = grid
+                        .selected_row_ids_shared(Rc::clone(&sel_two))
+                        .is_row_disabled(|_, i| i % 10 == 9);
+                } else if gi == 2 {
+                    grid = grid.floating_filters(true);
+                } else if gi == 4 {
+                    grid = grid.group_by(
+                        crate::data_grid::GridGroupConfig::new(["group"]).aggregations([
+                            crate::data_grid::GridAggregation::new("qps", crate::data_grid::GridAggFunc::Sum),
+                        ]),
+                    );
+                }
+                // CodeBox-like wrapper without clip_x on stage (matches Step 1.1 fix).
+                let card = col()
+                    .key(format!("card-{gi}"))
+                    .w_full()
+                    .gap(8.0)
+                    .px(12.0)
+                    .py(12.0)
+                    .radius(8.0)
+                    .border(1.0, cx.theme().color_border_secondary)
+                    .fill(cx.theme().color_bg_container)
+                    .child(text(format!("Grid Demo #{gi}")).font(cx.theme().font_strong()).color(cx.theme().color_text))
+                    .child(el().key(format!("stage-{gi}")).w_full().child(grid.build(cx)));
+                page = page.child(card);
+            }
+            // Simulate Anchor viewport spy pattern (`Rc<Cell<[f32; 4]>>` + `on_layout_any` + `tx.live_only()`).
+            col()
+                .key("outer-scroll")
+                .w_full()
+                .h_full()
+                .scroll(ScrollSpec { stick_bottom: false })
+                .on_layout_any(move |rect, tx| {
+                    outer_spy.set(rect);
+                    tx.live_only();
+                })
+                .child(page)
+        },
+        (1280.0, 800.0),
+        ThemeConfig::default(),
+        AntLocale::en_us(),
+    );
+    h.pump_frames(4, 1.0 / 60.0);
+    h.settle_all();
+    let vp = rect_of(&h, "outer-scroll");
+    // Place wheel near left margin (outside inner grid viewport) so the outer scroll container moves rapidly across all 7 grids.
+    let (ox, oy) = (vp[0] + 8.0, vp[1] + vp[3] * 0.5);
+    h.runtime_mut().pointer_move(ox, oy);
+    h.step(1.0 / 60.0);
+    let rebuilds0 = h.runtime().stats.rebuilds;
+    let frames = 60usize;
+    let mut max_spills = 0usize;
+    let mut max_spatial_nodes = 0usize;
+    let spill_keys_of = |rt: &rune::Runtime<OuterSt>| -> Vec<String> {
+        let core = rt.core();
+        let sp = &core.paint.spatial;
+        sp.spilled_nodes
+            .iter()
+            .map(|s| {
+                core.tree
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == s.id)
+                    .map(|n| format!("{:?}", n.key))
+                    .unwrap_or_else(|| format!("id:{:?}", s.id))
+            })
+            .collect()
+    };
+    let mut first_spill_frame: Option<usize> = None;
+    let mut first_spill_keys: Vec<String> = Vec::new();
+    let pre_keys = spill_keys_of(h.runtime());
+    if !pre_keys.is_empty() {
+        first_spill_frame = Some(0);
+        first_spill_keys = pre_keys;
+    }
+    let start = Instant::now();
+    for frame in 1..=frames {
+        h.runtime_mut().wheel(ox, oy, -180.0);
+        h.step(1.0 / 60.0);
+        let sp = &h.runtime().core().paint.spatial;
+        if first_spill_frame.is_none() && !sp.spilled_nodes.is_empty() {
+            first_spill_frame = Some(frame);
+            first_spill_keys = spill_keys_of(h.runtime());
+        }
+        max_spills = max_spills.max(sp.spilled_nodes.len());
+        max_spatial_nodes = max_spatial_nodes.max(sp.nodes.len());
+    }
+    let total_ms = ms(start.elapsed());
+    let per_frame_ms = total_ms / frames as f64;
+    let rebuilds = h.runtime().stats.rebuilds.saturating_sub(rebuilds0);
+    h.assert_no_duplicate_keys();
+    println!(
+        "[bench] 7-grid outer scroll = {per_frame_ms:.3} ms/frame over {frames} frames (spills={max_spills}, spatial_nodes={max_spatial_nodes}, rebuilds={rebuilds}, first_spill_frame={first_spill_frame:?}, first_spill_keys={first_spill_keys:?})"
+    );
+    let budget = std::env::var("RUNE_BENCH_OUTER_SCROLL_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4.0);
+    assert_eq!(
+        max_spills, 0,
+        "outer scroll over 7 stacked grids must have 0 SpatialTree spills (first_spill_frame={first_spill_frame:?}, first_spill_keys={first_spill_keys:?})"
+    );
+    assert!(
+        max_spatial_nodes > 0,
+        "outer scroll over 7 stacked grids should keep active SpatialTree nodes"
+    );
+    assert!(
+        per_frame_ms < budget,
+        "outer scroll frame time {per_frame_ms:.3} ms exceeded {budget:.1} ms budget"
+    );
 }

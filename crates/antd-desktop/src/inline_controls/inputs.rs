@@ -1,11 +1,13 @@
 use rune::{
-    Align, Color, Cursor, El, InputPressHandler, KeyHandler, TextEdit, TextStyle, TxHandler, el,
-    row, text, text_input,
+    Align, Cursor, El, InputPressHandler, KeyHandler, TextEdit, TextStyle, TxHandler, row,
+    text, text_input,
 };
 
 use antd_primitives::context::UiCtx;
-use antd_primitives::icons::{AntIcon, CARET_DOWN, CARET_UP, CHECK, CLOSE_CIRCLE_FILLED, SEARCH};
-use antd_primitives::primitives::{FieldChrome, PopupFrame, PopupWidthMode};
+use antd_primitives::icons::{AntIcon, CARET_DOWN, CARET_UP, CHECK, SEARCH};
+use antd_primitives::primitives::{
+    FieldChrome, FieldClearButton, MenuRow, MenuRowPalette, PopupFrame, PopupWidthMode,
+};
 use antd_tokens::types::{ComponentSize, Placement, ValidateStatus, Variant};
 
 pub(crate) struct InlineChromeSpec {
@@ -129,25 +131,16 @@ pub(crate) fn build_inline_search_box(cx: &UiCtx, spec: InlineSearchSpec<'_>) ->
 
     if !spec.draft.text.is_empty() {
         inner = inner.child(
-            el().key(spec.clear_key)
-                .role("button")
-                .label(spec.clear_label.clone())
-                .help(spec.clear_label)
-                .padding(2.0)
-                .radius(theme.border_radius_xs)
+            FieldClearButton::new(spec.clear_key, spec.clear_label.clone())
+                .padded(2.0, theme.border_radius_xs)
+                .icon_size(12.5)
+                .color(theme.color_text_tertiary)
                 .hover_fill(theme.color_bg_text_hover)
-                .cursor(Cursor::Pointer)
                 .focusable(true)
-                .keyboard_focus_only()
-                .preserve_focus_on_press(true)
-                .press_on_return()
+                .press_on_return(true)
                 .on_press(spec.on_clear)
-                .child(
-                    AntIcon::new(&CLOSE_CIRCLE_FILLED)
-                        .size(12.5)
-                        .color(theme.color_text_tertiary)
-                        .build(cx),
-                ),
+                .build(cx)
+                .help(spec.clear_label),
         );
     }
 
@@ -186,7 +179,7 @@ pub(crate) struct InlineSelectTriggerSpec {
 pub(crate) fn build_inline_select_trigger(cx: &UiCtx, spec: InlineSelectTriggerSpec) -> El {
     let theme = cx.theme();
     let trig_key = spec.key;
-    let mut trig = row()
+    let trig = row()
         .key(trig_key.clone())
         .role("combobox")
         .label(spec.aria_label)
@@ -197,19 +190,6 @@ pub(crate) fn build_inline_select_trigger(cx: &UiCtx, spec: InlineSelectTriggerS
         .center_y()
         .justify_between()
         .radius(theme.border_radius_sm)
-        .fill(if spec.locked {
-            theme.color_bg_container_disabled
-        } else {
-            theme.color_bg_container
-        })
-        .border(
-            1.0,
-            if spec.is_open {
-                theme.primary.base
-            } else {
-                theme.color_border
-            },
-        )
         .child(
             text(spec.display)
                 .font(if spec.dense {
@@ -233,18 +213,23 @@ pub(crate) fn build_inline_select_trigger(cx: &UiCtx, spec: InlineSelectTriggerS
                 .build(cx),
         );
 
+    let mut trig = FieldChrome::new(&trig_key)
+        .variant(Variant::Outlined)
+        .size(ComponentSize::Small)
+        .disabled(spec.locked)
+        .focused(spec.is_open)
+        .track_focus_within(false)
+        .apply(trig, cx);
+
     if !spec.locked {
         trig = trig
             .cursor(Cursor::Pointer)
-            .hover_border(theme.primary.hover)
             .focusable(true)
             .keyboard_focus_only()
             .press_on_return();
         if let Some(h) = spec.on_press {
             trig = trig.on_press(h);
         }
-    } else {
-        trig = trig.cursor(Cursor::NotAllowed);
     }
 
     PopupFrame::attach_trigger_width_observer(trig, cx, trig_key, spec.is_open)
@@ -283,54 +268,44 @@ pub(crate) fn push_inline_select_popup(
 
     for opt in options {
         let selected = opt.value == spec.selected_value;
-        let mut opt_row = row()
-            .key(format!("{}{}", spec.opt_key_prefix, opt.value))
+        let base_pal = MenuRowPalette::option(theme, selected, false);
+        let pal = if selected {
+            base_pal
+        } else {
+            MenuRowPalette {
+                active_bg: theme.color_bg_text_hover,
+                ..base_pal
+            }
+        };
+        let mut row_b = MenuRow::new(format!("{}{}", spec.opt_key_prefix, opt.value), pal)
             .role("option")
             .label(opt.label.clone())
-            .w_full()
-            .h(26.0)
+            .height(26.0)
             .px(8.0)
             .gap(6.0)
-            .center_y()
-            .justify_between()
+            .justify_between(true)
             .radius(theme.border_radius_xs)
-            .fill(if selected {
-                theme.primary.bg
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover_fill(if selected {
-                theme.primary.bg_hover
-            } else {
-                theme.color_bg_text_hover
-            })
-            .cursor(Cursor::Pointer)
             .focusable(true)
-            .keyboard_focus_only()
             .preserve_focus_on_press(true)
-            .press_on_return()
-            .on_press(make_on_pick(opt))
+            .press_on_return(true)
+            .focus_ring_width(0.0)
             .child(
                 text(opt.label.clone())
                     .font(theme.font_sm())
-                    .color(if selected {
-                        theme.primary.base
-                    } else {
-                        theme.color_text
-                    })
+                    .color(pal.fg)
                     .truncate()
                     .grow(1.0)
                     .min_w(0.0),
             );
         if selected {
-            opt_row = opt_row.child(
+            row_b = row_b.child(
                 AntIcon::new(&CHECK)
                     .size(11.0)
                     .color(theme.primary.base)
                     .build(cx),
             );
         }
-        frame = frame.child(opt_row);
+        frame = frame.child(row_b.build(theme).on_press(make_on_pick(opt)));
     }
     frame.push(cx);
 }

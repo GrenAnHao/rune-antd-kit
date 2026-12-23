@@ -1192,7 +1192,7 @@ mod pagination {
     use antd_tokens::locale::AntLocale;
     use antd_tokens::theme::ThemeConfig;
 
-    use crate::data_grid::pagination::{
+    use crate::data_grid::view::pagination::{
         pagination_current_page, pagination_go_to_next_page, pagination_go_to_page,
         pagination_go_to_previous_page, pagination_page_size, pagination_set_page_size,
         pagination_total_pages,

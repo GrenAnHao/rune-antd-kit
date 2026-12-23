@@ -726,7 +726,7 @@ mod formulas {
                 let cb = Rc::clone(&copied_cb);
                 VirtualDataGrid::new("g17g", base_cols(), GridRows::from(rows()), |r| r.id.clone())
                     .formula_columns(formulas())
-                    .selected_indices([0, 1, 2])
+                    .selected_row_ids(["a", "b", "c"])
                     .floating_filters(true)
                     .row_height(28.0)
                     .width(560.0)
@@ -1190,7 +1190,7 @@ mod context_menu_and_tooltips {
                     .cell_selection(true)
                     .width(420.0)
                     .height(220.0)
-                    .on_sort::<()>(move |_, sort, _| sorts.borrow_mut().push(sort.cloned()))
+                    .on_sort::<()>(move |_, sort, _| sorts.borrow_mut().push(sort.first().cloned()))
                     .on_pin_change::<()>(move |_, id, pin, _| pins.borrow_mut().push((id.to_owned(), pin)))
                     .build(cx)
             },
@@ -1335,8 +1335,8 @@ mod range_charts_and_sidebar {
     use antd_tokens::theme::ThemeConfig;
     use rune::Color;
 
-    use crate::data_grid::charts::GridChartKind;
-    use crate::data_grid::range_chart::{close_grid_chart, create_range_chart};
+    use crate::data_grid::view::charts::GridChartKind;
+    use crate::data_grid::view::range_chart::{close_grid_chart, create_range_chart};
     use crate::data_grid::{
         GridColumn, GridPanelTab, GridRows, GridStoreState, GridToolbarItem, GridVisualCell,
         VirtualDataGrid,
