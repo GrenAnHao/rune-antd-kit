@@ -10,6 +10,7 @@ dependencies = [
  "antd-tokens",
  "rune",
  "rune-headless",
+ "rune-mermaid",
  "serde",
  "serde_json",
 ]
@@ -542,6 +543,19 @@ dependencies = [
  "rune-staging",
  "rune-wgsl-gpu",
  "rune-win32",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "rune-mermaid"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=2f12e32251a2828fcb62d2ac955e03d8eb1ee891#2f12e32251a2828fcb62d2ac955e03d8eb1ee891"
+dependencies = [
+ "js-sys",
+ "procwatch",
+ "rune",
+ "rune-core",
  "wasm-bindgen",
  "web-sys",
 ]
