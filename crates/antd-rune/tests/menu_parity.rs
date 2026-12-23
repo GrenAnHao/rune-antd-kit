@@ -508,3 +508,84 @@ fn menu_noop_hover_uses_live_only_zero_commits() {
         "moving into already-open Menu popup must not trigger spurious view commits"
     );
 }
+
+#[test]
+fn menu_popup_fast_sweep_zero_ghosting() {
+    #[derive(Default)]
+    struct State {
+        store: WidgetStore,
+    }
+
+    fn view(s: &State, cx: &mut Cx<State>) -> El {
+        let theme = ConfigProvider::new().motion(true).resolve();
+        configure_cx(cx, &theme);
+        let ui_cx = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(HeadlessHost::new()),
+        );
+        let menu = Menu::new(
+            "mp-sweep",
+            vec![MenuItem::submenu(
+                "sub",
+                "Submenu",
+                vec![
+                    MenuItem::new("p0", "Option 0"),
+                    MenuItem::new("p1", "Option 1"),
+                    MenuItem::new("p2", "Option 2"),
+                    MenuItem::new("p3", "Option 3"),
+                ],
+            )],
+        )
+        .width(220.0)
+        .mode(MenuMode::Vertical)
+        .build(&ui_cx);
+        AntApp::new(col().padding(20.0).child(menu)).build(&ui_cx)
+    }
+
+    let lit_popup_rows = |rt: &Runtime<State>| -> Vec<String> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.key.as_deref().is_some_and(|k| k.starts_with("mp-sweep/item-p"))
+                    && e.effective_fill.is_some_and(|c| c.a > 0.001)
+            })
+            .filter_map(|e| e.key)
+            .collect()
+    };
+
+    let mut rt = Runtime::new(State::default(), view, (720.0, 420.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let (sx, sy) = center_of(rect_of(&rt, "mp-sweep/item-sub"));
+    rt.pointer_move(sx, sy);
+    step_time(&mut rt, 0.25);
+    assert!(has_key(&rt, "mp-sweep/popup-sub"));
+    rt.check_live_only(false);
+    let commits_opened = rt.stats.commits;
+
+    for key in [
+        "mp-sweep/item-p0",
+        "mp-sweep/item-p1",
+        "mp-sweep/item-p2",
+        "mp-sweep/item-p3",
+        "mp-sweep/item-p1",
+        "mp-sweep/item-p0",
+    ] {
+        let (x, y) = center_of(rect_of(&rt, key));
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        let lit = lit_popup_rows(&rt);
+        assert_eq!(lit, vec![key.to_owned()], "Menu popup fast sweep must leave only {key} lit, got {lit:?}");
+    }
+    assert_eq!(
+        rt.stats.commits, commits_opened,
+        "sweeping Menu popup rows must stay 0-commit"
+    );
+    rt.check_live_only(true);
+
+    rt.pointer_move(680.0, 380.0);
+    rt.frame(1.0 / 60.0);
+    assert!(lit_popup_rows(&rt).is_empty(), "leaving Menu popup must clear highlight immediately");
+}

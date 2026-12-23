@@ -36,7 +36,7 @@ pub use antd_widgets::navigation;
 #[cfg(feature = "other")]
 pub use antd_widgets::other;
 
-pub use antd_primitives::{context, dnd, host, motion, overlay, primitives, store, wave};
+pub use antd_primitives::{context, dnd, host, motion, overlay, plot, primitives, store, wave};
 #[cfg(any(test, feature = "testing"))]
 pub use antd_primitives::testing;
 pub use antd_tokens::{breakpoint, calendar, locale, types};
@@ -91,12 +91,28 @@ pub use navigation::*;
 #[cfg(feature = "other")]
 pub use other::*;
 pub use overlay::{OverlayCollector, OverlayLayer, OverlaySink, OverlaySlice, OverlayTier};
+pub use plot::{
+    AxisConfig, AxisRange, AxisScale, AxisTick, AxisUnit, ChannelLane, CursorOverlayLayer,
+    CursorsChangeFn, CurveInterpolation, GridLayer, GridStyle, HoverChangeFn, LayerChannel,
+    MipmapSeries, MultiChannelRing, PlayheadChangeFn, PlotBounds, PlotCanvas, PlotController,
+    PlotCursorPair, PlotDragMode, PlotInteraction, PlotLayer, PlotLayerEntry, PlotPaintCtx,
+    PlotPart, PlotRegion, PlotTheme, PlotTransform, PlotViewport, PlotVisualPreset, RegionLayer,
+    SampleBin, SelectionChangeFn, SignalRingBuffer, TraceLayer, TraceSource, TriggerChangeFn,
+    TriggerConfig, TriggerEdge, TriggerMode, TriggerResult, ViewportChangeFn,
+    WaveformEnvelopeLayer, WaveformSource, WaveformStyle, decimate_lttb, decimate_minmax_slice,
+    format_axis_value, format_timecode, generate_division_ticks, generate_linear_ticks, nice_step,
+};
 pub use primitives::{
-    CircularArc, CircularArcCap, ConcentricRing, DragAxis, DragOutcome, DragSession,
-    DrawerEdge, DrawerTransition, FieldChrome, FieldChromePalette, IconSource, ModalTransition,
-    MotionPrimitives, OpenChangeFn, PartModifierFn, PartModifiers, PopupDismiss, PopupFrame,
-    PopupSurface, PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode,
-    SelectionKeyOutcome, SelectionMode, SelectionModel, Slot,
+    CheckIndicator, CheckIndicatorHover, CheckIndicatorState, CircularArc, CircularArcCap,
+    CloseIconButton, ConcentricRing, DragAxis, DragOutcome, DragSession, DrawerEdge,
+    DrawerTransition, FieldChrome, FieldChromePalette, FieldClearButton, IconSource,
+    MenuFocusState, MenuKeyOutcome, MenuNavItem, MenuNavKind, MenuRow, MenuRowPalette,
+    MenuSurfaceCard, ModalTransition, MotionPrimitives, OpenChangeFn, PartModifierFn,
+    PartModifiers, PopupDismiss, PopupFrame, PopupSearchBox, PopupSurface, PopupTriggerController,
+    PopupTriggerMode, PopupTriggerState, PopupWidthMode, SelectionKeyOutcome, SelectionMode,
+    SelectionModel, SelectionOverflowTag, SelectionTag, Slot, attach_menu_kb_pointer_exit,
+    find_interactive_item, first_enabled_id, handle_menu_key, items_at_path, menu_divider,
+    menu_group_header, step_active_id,
 };
 #[cfg(feature = "pro")]
 pub use pro::{
@@ -159,12 +175,27 @@ pub mod prelude {
     pub use crate::overlay::{
         OverlayCollector, OverlayLayer, OverlaySink, OverlaySlice, OverlayTier,
     };
+    pub use crate::plot::{
+        AxisConfig, AxisRange, AxisScale, AxisTick, AxisUnit, ChannelLane, CursorOverlayLayer,
+        CurveInterpolation, GridLayer, GridStyle, LayerChannel, MipmapSeries, MultiChannelRing,
+        PlotBounds, PlotCanvas, PlotController, PlotCursorPair, PlotDragMode, PlotInteraction,
+        PlotLayer, PlotLayerEntry, PlotPaintCtx, PlotPart, PlotRegion, PlotTheme, PlotTransform,
+        PlotViewport, PlotVisualPreset, RegionLayer, SampleBin, SignalRingBuffer, TraceLayer,
+        TraceSource, TriggerConfig, TriggerEdge, TriggerMode, TriggerResult, WaveformEnvelopeLayer,
+        WaveformSource, WaveformStyle, decimate_lttb, decimate_minmax_slice, format_axis_value,
+        format_timecode, generate_division_ticks, generate_linear_ticks, nice_step,
+    };
     pub use crate::primitives::{
-        CircularArc, CircularArcCap, ConcentricRing, DragAxis, DragOutcome, DragSession,
-        DrawerEdge, DrawerTransition, FieldChrome, FieldChromePalette, IconSource, ModalTransition,
-        MotionPrimitives, OpenChangeFn, PartModifierFn, PartModifiers, PopupDismiss, PopupFrame,
-        PopupSurface, PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode,
-        SelectionKeyOutcome, SelectionMode, SelectionModel, Slot,
+        CheckIndicator, CheckIndicatorHover, CheckIndicatorState, CircularArc, CircularArcCap,
+        CloseIconButton, ConcentricRing, DragAxis, DragOutcome, DragSession, DrawerEdge,
+        DrawerTransition, FieldChrome, FieldChromePalette, FieldClearButton, IconSource,
+        MenuFocusState, MenuKeyOutcome, MenuNavItem, MenuNavKind, MenuRow, MenuRowPalette,
+        MenuSurfaceCard, ModalTransition, MotionPrimitives, OpenChangeFn, PartModifierFn,
+        PartModifiers, PopupDismiss, PopupFrame, PopupSearchBox, PopupSurface,
+        PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode,
+        SelectionKeyOutcome, SelectionMode, SelectionModel, SelectionOverflowTag, SelectionTag,
+        Slot, attach_menu_kb_pointer_exit, find_interactive_item, first_enabled_id,
+        handle_menu_key, items_at_path, menu_divider, menu_group_header, step_active_id,
     };
     #[cfg(feature = "pro")]
     pub use crate::pro::{

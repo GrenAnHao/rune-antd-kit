@@ -359,12 +359,12 @@ fn data_grid_100k_virtual_scroll_resize_escape_rollback_and_tsv_copy() {
                 GridColumn::text("lat", "Latency", |r: &RowItem| format!("{}ms", r.latency)).width(100.0).numeric(true),
             ];
             VirtualDataGrid::new("e2e-grid", cols, rows, |r| r.id.clone())
-                .selected_indices(s.selected.iter().copied())
+                .selected_row_ids(s.selected.iter().map(|i| format!("row-{i:06}")))
                 .column_widths(s.widths.clone())
                 .height(320.0)
                 .row_height(28.0)
                 .copy_enabled(true)
-                .on_selection_change::<GridState>(|st, sel, _| st.selected = sel.to_vec())
+                .on_selection_change::<GridState>(|st, sel, _| st.selected = sel.selected_indices.clone())
                 .on_column_resize::<GridState>(|st, col, w, _| { st.widths.insert(col.to_owned(), w); })
                 .on_copy::<GridState>(|st, tsv, _| st.last_tsv = tsv.to_owned())
                 .build(cx)

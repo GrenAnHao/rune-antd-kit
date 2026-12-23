@@ -470,3 +470,135 @@ fn dropdown_hover_noop_inside_menu_uses_live_only_zero_commits() {
         "hovering items inside an open hover Dropdown must stay zero-commit via tx.live_only()"
     );
 }
+
+#[test]
+fn dropdown_fast_sweep_zero_ghosting_and_keyboard_focus_sync() {
+    #[derive(Default)]
+    struct S {
+        store: WidgetStore,
+        picked: Option<String>,
+    }
+
+    fn view(s: &S, cx: &mut Cx<S>) -> El {
+        let theme = ConfigProvider::new().motion(true).resolve();
+        configure_cx(cx, &theme);
+        let ui_cx = UiCtx::new(
+            theme.clone(),
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(HeadlessHost::new()),
+        );
+        let dd = Dropdown::new(
+            "sweep-dd",
+            Button::new("Actions").key("sweep-btn").build(&ui_cx),
+            vec![
+                DropdownItem::new("i0", "Item One"),
+                DropdownItem::new("i1", "Item Two"),
+                DropdownItem::new("i2", "Item Three"),
+                DropdownItem::submenu(
+                    "sub",
+                    "More",
+                    vec![
+                        DropdownItem::new("s0", "Sub One"),
+                        DropdownItem::new("s1", "Sub Two"),
+                    ],
+                ),
+                DropdownItem::new("del", "Danger Item").danger(true),
+            ],
+        )
+        .trigger(DropdownTrigger::Click)
+        .on_select(|st: &mut S, k, _| st.picked = Some(k.to_owned()))
+        .build(&ui_cx);
+        AntApp::new(col().w_full().h_full().padding(24.0).child(dd)).build(&ui_cx)
+    }
+
+    let lit_rows = |rt: &Runtime<S>| -> Vec<String> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.role == "menuitem"
+                    && e.effective_fill.is_some_and(|c| c.a > 0.001)
+            })
+            .filter_map(|e| e.key)
+            .collect()
+    };
+
+    let mut rt = Runtime::new(S::default(), view, (720.0, 480.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.click("sweep-btn");
+    step_time(&mut rt, 0.25);
+    assert!(has_key(&rt, "sweep-dd/menu"));
+    rt.check_live_only(false);
+    let commits_open = rt.stats.commits;
+
+    // Rapid 1-frame sweep across leaf rows including danger item -> strictly 1 lit row & 0 commits.
+    for key in [
+        "sweep-dd/item-0",
+        "sweep-dd/item-1",
+        "sweep-dd/item-2",
+        "sweep-dd/item-4",
+        "sweep-dd/item-1",
+        "sweep-dd/item-4",
+    ] {
+        let (x, y) = center_of(rect_of(&rt, key));
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        let lit = lit_rows(&rt);
+        assert_eq!(lit, vec![key.to_owned()], "fast sweep must leave only {key} lit, got {lit:?}");
+    }
+    assert_eq!(
+        rt.stats.commits, commits_open,
+        "sweeping Dropdown leaf rows must stay 0-commit via tx.live_only()"
+    );
+    rt.check_live_only(true);
+    let (wx, wy) = center_of(rect_of(&rt, "sweep-dd/item-0"));
+    rt.pointer_move(wx, wy);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.live_only_warnings().is_empty(),
+        "live-only Dropdown hover emitted stale-view warnings: {:?}",
+        rt.live_only_warnings()
+    );
+
+    // Exiting menu clears highlight immediately (zero lingering red/gray afterimage).
+    rt.pointer_move(680.0, 440.0);
+    rt.frame(1.0 / 60.0);
+    assert!(lit_rows(&rt).is_empty(), "leaving Dropdown must clear highlight immediately");
+
+    // Park pointer on item-0, press Down -> only item-1 is lit (no double highlight).
+    let (x0, y0) = center_of(rect_of(&rt, "sweep-dd/item-0"));
+    rt.pointer_move(x0, y0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(lit_rows(&rt), vec!["sweep-dd/item-0".to_owned()]);
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(lit_rows(&rt), vec!["sweep-dd/item-1".to_owned()]);
+
+    // Keyboard traversal into submenu (Down -> Down -> Right) and Enter selects Sub One.
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent::from(Key::Right));
+    step_time(&mut rt, 0.25);
+    assert!(has_key(&rt, "sweep-dd/submenu-sub"));
+    rt.key(KeyEvent::from(Key::Left));
+    step_time(&mut rt, 0.25);
+    assert!(!has_key(&rt, "sweep-dd/submenu-sub"));
+    rt.key(KeyEvent::from(Key::Right));
+    step_time(&mut rt, 0.25);
+    rt.key(KeyEvent::from(Key::Enter));
+    step_time(&mut rt, 0.08);
+    assert_eq!(rt.state.picked.as_deref(), Some("s0"));
+    assert!(!has_key(&rt, "sweep-dd/menu"));
+
+    // Reopen, move to item-2, press Escape -> closes cleanly.
+    rt.click("sweep-btn");
+    step_time(&mut rt, 0.25);
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent::from(Key::Escape));
+    step_time(&mut rt, 0.08);
+    assert!(!has_key(&rt, "sweep-dd/menu"));
+}

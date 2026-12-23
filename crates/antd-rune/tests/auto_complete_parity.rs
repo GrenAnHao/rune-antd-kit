@@ -526,10 +526,21 @@ fn ac_real_human_hold_click_fills_certain_nocase_and_no_blue_exact_highlight() {
     let (hx, hy) = rt.find("basic/opt-2").unwrap();
     rt.pointer_move(hx, hy);
     rt.frame(0.35);
-    assert_eq!(find_el(&rt, "basic/opt-2").fill, theme.color_fill_tertiary);
+    assert_eq!(
+        find_el(&rt, "basic/opt-2")
+            .effective_fill
+            .unwrap_or(Color::TRANSPARENT),
+        theme.color_fill_tertiary
+    );
     rt.pointer_move(600.0, 500.0);
     rt.frame(0.35);
-    assert_eq!(find_el(&rt, "basic/opt-2").fill, Color::TRANSPARENT, "hover clears on leave");
+    assert_eq!(
+        find_el(&rt, "basic/opt-2")
+            .effective_fill
+            .unwrap_or(Color::TRANSPARENT),
+        Color::TRANSPARENT,
+        "hover clears on leave"
+    );
 }
 
 #[test]
@@ -640,4 +651,151 @@ fn ac_uncertain_long_text_truncates_without_overlapping_results_and_textarea_scr
     rt.frame(0.016);
     type_str(&mut rt, "b");
     assert_eq!(find_el(&rt, "ta-comp").text.as_deref(), Some("a\nb"));
+}
+
+#[test]
+fn ac_and_select_fast_sweep_zero_ghosting_and_zero_commits() {
+    #[derive(Default)]
+    struct S {
+        store: WidgetStore,
+    }
+
+    fn view(s: &S, cx: &mut Cx<S>) -> El {
+        let theme = ConfigProvider::new().motion(true).resolve();
+        configure_cx(cx, &theme);
+        let ui_cx = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(antd_rune::HeadlessHost::new()),
+        );
+        let seed = TextEdit::default();
+        let ac = AutoComplete::new(
+            "ac-sweep",
+            &seed,
+            vec!["Alpha".into(), "Beta".into(), "Gamma".into(), "Delta".into(), "Epsilon".into()],
+        )
+        .width(200.0)
+        .filter_option(false)
+        .build(&ui_cx);
+        let sel = Select::new(
+            "sel-sweep",
+            vec![
+                SelectOption::new("a", "Alpha"),
+                SelectOption::new("b", "Beta"),
+                SelectOption::new("c", "Gamma"),
+                SelectOption::new("d", "Delta"),
+                SelectOption::new("e", "Epsilon"),
+            ],
+        )
+        .width(200.0)
+        .build(&ui_cx);
+        AntApp::new(row().padding(24.0).gap(48.0).items_start().child(ac).child(sel)).build(&ui_cx)
+    }
+
+    let lit_opts = |rt: &Runtime<S>, prefix: &str| -> Vec<String> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.role == "option"
+                    && e.key.as_deref().is_some_and(|k| k.starts_with(prefix))
+                    && e.effective_fill.is_some_and(|c| c.a > 0.001)
+            })
+            .filter_map(|e| e.key)
+            .collect()
+    };
+
+    let mut rt = Runtime::new(S::default(), view, (720.0, 520.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+
+    // 1. AutoComplete fast 1-frame sweep: strictly 1 lit row, 0 commits, instant leave clear.
+    hold_click_key(&mut rt, "ac-sweep");
+    rt.frame(0.25);
+    assert!(has_live_key(&rt, "ac-sweep/popup"));
+    rt.check_live_only(false);
+    let ac_base_commits = rt.stats.commits;
+    for i in [0, 1, 2, 3, 4, 2, 0] {
+        let key = format!("ac-sweep/opt-{i}");
+        let (x, y) = rt.find(&key).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(lit_opts(&rt, "ac-sweep/opt-"), vec![key.clone()], "only {key} lit");
+    }
+    assert_eq!(rt.stats.commits, ac_base_commits, "AutoComplete sweep must stay 0-commit");
+    rt.check_live_only(true);
+    let (ax, ay) = rt.find("ac-sweep/opt-1").unwrap();
+    rt.pointer_move(ax, ay);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.live_only_warnings().is_empty(),
+        "AutoComplete live-only hover warnings: {:?}",
+        rt.live_only_warnings()
+    );
+    rt.pointer_move(680.0, 480.0);
+    rt.frame(1.0 / 60.0);
+    assert!(lit_opts(&rt, "ac-sweep/opt-").is_empty(), "leaving AutoComplete clears highlight");
+    rt.pointer_move(ax, ay);
+    rt.frame(1.0 / 60.0);
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        lit_opts(&rt, "ac-sweep/opt-"),
+        vec!["ac-sweep/opt-2".to_owned()],
+        "ArrowDown from hovered AutoComplete row avoids double highlight"
+    );
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(0.25);
+
+    // 2. Select fast 1-frame sweep: strictly 1 lit row, 0 commits, instant leave clear.
+    hold_click_key(&mut rt, "sel-sweep/trigger");
+    rt.frame(0.25);
+    assert!(has_live_key(&rt, "sel-sweep/popup"));
+    rt.check_live_only(false);
+    let sel_base_commits = rt.stats.commits;
+    for i in [0, 1, 2, 3, 4, 2, 0] {
+        let key = format!("sel-sweep/opt-{i}");
+        let (x, y) = rt.find(&key).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(lit_opts(&rt, "sel-sweep/opt-"), vec![key.clone()], "only {key} lit");
+    }
+    assert_eq!(rt.stats.commits, sel_base_commits, "Select sweep must stay 0-commit");
+    rt.check_live_only(true);
+    let (sx, sy) = rt.find("sel-sweep/opt-1").unwrap();
+    rt.pointer_move(sx, sy);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.live_only_warnings().is_empty(),
+        "Select live-only hover warnings: {:?}",
+        rt.live_only_warnings()
+    );
+    rt.pointer_move(680.0, 480.0);
+    rt.frame(1.0 / 60.0);
+    assert!(lit_opts(&rt, "sel-sweep/opt-").is_empty(), "leaving Select clears highlight");
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(0.25);
+
+    for _ in 0..16 {
+        if rt.presented_focus_key() == Some("sel-sweep/trigger") {
+            break;
+        }
+        rt.key(KeyEvent::from(Key::Tab));
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.presented_focus_key(), Some("sel-sweep/trigger"));
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(0.25);
+    assert!(has_live_key(&rt, "sel-sweep/popup"));
+    let (sx, sy) = rt.find("sel-sweep/opt-1").unwrap();
+    rt.pointer_move(sx, sy);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(lit_opts(&rt, "sel-sweep/opt-"), vec!["sel-sweep/opt-1".to_owned()]);
+    rt.key(KeyEvent::from(Key::Down));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        lit_opts(&rt, "sel-sweep/opt-"),
+        vec!["sel-sweep/opt-2".to_owned()],
+        "ArrowDown from hovered Select row avoids double highlight"
+    );
 }

@@ -375,3 +375,109 @@ fn anchor_nested_scroll_is_immune_to_outer_scroll() {
         "offscreen-culled inner scroll container must keep its active state"
     );
 }
+
+#[test]
+fn anchor_live_scroll_spy_updates_with_zero_rebuilds_and_glides_on_click() {
+    #[derive(Default)]
+    struct LiveState {
+        store: WidgetStore,
+    }
+
+    fn view(s: &LiveState, cx: &mut Cx<LiveState>) -> El {
+        let theme = AntTheme::light();
+        configure_cx(cx, &theme);
+        let ui_cx = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(HeadlessHost::new()),
+        );
+
+        let scroller = Anchor::bind_viewport(
+            &ui_cx,
+            "live-anc",
+            col()
+                .key("live-scroll")
+                .w(320.0)
+                .h(220.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(Anchor::bind_target_live(&ui_cx, "live-anc", "ls-1", el().key("ls-1").w_full().h(200.0).child(text("L1"))))
+                .child(Anchor::bind_target_live(&ui_cx, "live-anc", "ls-2", el().key("ls-2").w_full().h(200.0).child(text("L2"))))
+                .child(Anchor::bind_target_live(&ui_cx, "live-anc", "ls-3", el().key("ls-3").w_full().h(180.0).child(text("L3")))),
+        );
+
+        let anchor = el().w(140.0).child(
+            Anchor::new(
+                "live-anc",
+                "l1",
+                vec![
+                    AnchorLink::new("l1", "Live 1", "ls-1"),
+                    AnchorLink::new("l2", "Live 2", "ls-2"),
+                    AnchorLink::new("l3", "Live 3", "ls-3"),
+                ],
+            )
+            .affix(false)
+            .show_ink_in_fixed(true)
+            .live_scroll_spy(true)
+            .target_offset(12.0)
+            .build(&ui_cx),
+        );
+
+        let _ = ui_cx.finish_frame();
+        row().w_full().h_full().px(16.0).py(16.0).gap(16.0).child(scroller).child(anchor)
+    }
+
+    let mut rt = rune::App::new(AppSpec::new("anc-live", (540.0, 300.0), LiveState::default, view))
+        .headless_runtime((540.0, 300.0), Env::new(false, 1.0));
+    rt.check_live_only(false);
+    let check_cx = UiCtx::new(
+        AntTheme::light(),
+        AntLocale::en_us(),
+        rt.state.store.clone(),
+        Rc::new(HeadlessHost::new()),
+    );
+    rt.frame(0.0);
+    settle_frames(&mut rt, 4);
+    assert_eq!(Anchor::active_key(&check_cx, "live-anc").as_deref(), Some("l1"));
+    let ink_y1 = rect_of(&rt, "live-anc/ink")[1];
+    let vp = rect_of(&rt, "live-scroll");
+    let rebuilds0 = rt.stats.rebuilds;
+
+    // Wheel scrolling across all 3 sections updates active key + persistent ink bar with 0 rebuilds.
+    rt.wheel(vp[0] + 60.0, vp[1] + 60.0, -220.0);
+    settle_frames(&mut rt, 6);
+    assert_eq!(Anchor::active_key(&check_cx, "live-anc").as_deref(), Some("l2"));
+    let ink_y2 = rect_of(&rt, "live-anc/ink")[1];
+    assert!(ink_y2 > ink_y1 + 4.0, "persistent ink bar must move down to l2: y1={ink_y1}, y2={ink_y2}");
+
+    rt.wheel(vp[0] + 60.0, vp[1] + 60.0, -400.0);
+    settle_frames(&mut rt, 6);
+    assert_eq!(Anchor::active_key(&check_cx, "live-anc").as_deref(), Some("l3"));
+    let ink_y3 = rect_of(&rt, "live-anc/ink")[1];
+    assert!(ink_y3 > ink_y2 + 4.0, "persistent ink bar must move down to l3: y2={ink_y2}, y3={ink_y3}");
+    assert_eq!(
+        rt.stats.rebuilds, rebuilds0,
+        "live_scroll_spy wheel scrolling across all sections must cause 0 view rebuilds"
+    );
+
+    // Click l1 -> smoothly glides scroll & persistent ink bar back up, then settles to 0-FPS idle.
+    let ls1_before = rect_of(&rt, "ls-1")[1];
+    rt.click("live-anc/l1");
+    rt.frame(0.016);
+    rt.frame(0.05);
+    assert_eq!(Anchor::active_key(&check_cx, "live-anc").as_deref(), Some("l1"));
+    let ls1_mid = rect_of(&rt, "ls-1")[1];
+    let ink_mid = rt.presented("live-anc/ink").expect("live-anc/ink").0[1];
+    assert!(
+        ls1_mid > ls1_before + 5.0 && ls1_mid < vp[1] - 10.0,
+        "click must smoothly glide scroll back to l1: before={ls1_before}, mid={ls1_mid}, vp_top={}",
+        vp[1]
+    );
+    assert!(
+        ink_mid < ink_y3 - 0.5 && ink_mid > ink_y1 + 0.5,
+        "click must smoothly glide persistent ink bar: y1={ink_y1}, mid={ink_mid}, y3={ink_y3}"
+    );
+    settle_frames(&mut rt, 24);
+    assert!((rect_of(&rt, "live-anc/ink")[1] - ink_y1).abs() <= 1.0);
+    assert!(rt.next_wake().is_none(), "live anchor must settle back to 0-FPS idle");
+}
