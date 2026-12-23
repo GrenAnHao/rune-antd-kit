@@ -120,6 +120,24 @@ impl Placement {
             Self::RightBottom => (Side::Right, Align::End),
         }
     }
+
+    /// Converts Rune's `(Side, Align)` anchor pair back to the matching Ant Design [`Placement`].
+    pub const fn from_side_align(side: Side, align: Align) -> Self {
+        match (side, align) {
+            (Side::Top, Align::Start) => Self::TopLeft,
+            (Side::Top, Align::End) => Self::TopRight,
+            (Side::Top, _) => Self::Top,
+            (Side::Bottom, Align::Start) => Self::BottomLeft,
+            (Side::Bottom, Align::End) => Self::BottomRight,
+            (Side::Bottom, _) => Self::Bottom,
+            (Side::Left, Align::Start) => Self::LeftTop,
+            (Side::Left, Align::End) => Self::LeftBottom,
+            (Side::Left, _) => Self::Left,
+            (Side::Right, Align::Start) => Self::RightTop,
+            (Side::Right, Align::End) => Self::RightBottom,
+            (Side::Right, _) => Self::Right,
+        }
+    }
 }
 
 /// Exact IEC 61966-2-1 sRGB `u8` (`0..=255`) -> linear-light `[0.0, 1.0]` lookup table,
@@ -328,5 +346,27 @@ mod tests {
         assert!((relative_luminance(hex(0xFFFFFF)) - 1.0).abs() < 1e-6);
         let lum_blue = relative_luminance(hex(0x1677FF));
         assert!((lum_blue - 0.2058).abs() < 0.002, "unexpected #1677FF luminance {lum_blue}");
+    }
+
+    #[test]
+    fn placement_side_align_round_trips_all_12_variants() {
+        let all = [
+            Placement::Top,
+            Placement::TopLeft,
+            Placement::TopRight,
+            Placement::Bottom,
+            Placement::BottomLeft,
+            Placement::BottomRight,
+            Placement::Left,
+            Placement::LeftTop,
+            Placement::LeftBottom,
+            Placement::Right,
+            Placement::RightTop,
+            Placement::RightBottom,
+        ];
+        for p in all {
+            let (side, align) = p.to_side_align();
+            assert_eq!(Placement::from_side_align(side, align), p);
+        }
     }
 }
