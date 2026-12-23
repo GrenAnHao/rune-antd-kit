@@ -26,6 +26,36 @@ pub enum PopupWidthMode {
     Fixed(f32),
 }
 
+enum PopupMotionMode {
+    Default,
+    Enabled,
+    Disabled,
+    PickerSlide(Option<rune::Tween<f32>>),
+}
+
+/// Applies shared Ant Design elevated card chrome (`color_bg_elevated`, border with dark-mode
+/// hairline fallback, `box_shadow_secondary`, or custom [`PopupSurface`] arrow canvas).
+pub(crate) fn apply_elevated_chrome(
+    mut card: El,
+    bg: Color,
+    border: Option<(f32, Color)>,
+    surface: Option<PopupSurface>,
+    theme: &AntTheme,
+) -> El {
+    if let Some(surf) = surface {
+        card.hit().child(surf.build_canvas())
+    } else {
+        let eff_border = border
+            .filter(|(bw, _)| *bw > 0.0)
+            .or_else(|| theme.dark.then_some((1.0, theme.color_border_secondary)));
+        card = card.fill(bg);
+        if let Some((bw, bc)) = eff_border {
+            card = card.border(bw, bc);
+        }
+        theme.apply_shadow(card, &theme.box_shadow_secondary)
+    }
+}
+
 /// Ant Design elevated popup card primitive (`color_bg_elevated`, `border_radius_lg`,
 /// `box_shadow_secondary`, dark-mode hairline border, anchored placement, directional transition,
 /// optional 8x8 rotated diamond arrow, and `WidgetStore`-backed trigger-width synchronization).
@@ -49,7 +79,9 @@ pub struct PopupFrame {
     arrow: bool,
     focus_return: Option<String>,
     preserve_focus_on_press: bool,
-    apply_motion: Option<bool>,
+    instant_hover: Option<bool>,
+    swallow_press: bool,
+    motion_mode: PopupMotionMode,
     anchored: bool,
     on_close: Option<TxHandler>,
     children: Vec<El>,
@@ -79,7 +111,9 @@ impl PopupFrame {
             arrow: false,
             focus_return: Some(anchor),
             preserve_focus_on_press: false,
-            apply_motion: None,
+            instant_hover: None,
+            swallow_press: false,
+            motion_mode: PopupMotionMode::Default,
             anchored: true,
             on_close: None,
             children: Vec::new(),
@@ -122,8 +156,26 @@ impl PopupFrame {
     pub fn no_focus_return(mut self) -> Self { self.focus_return = None; self }
     /// Preserves focus on the current field when pressing inside this popup (comboboxes/pickers).
     pub fn preserve_focus_on_press(mut self, preserve: bool) -> Self { self.preserve_focus_on_press = preserve; self }
+    /// Overrides instant hover propagation inside the popup (defaults to `true` for `"menu"`,
+    /// `"listbox"`, and `"tree"` roles to eliminate fast-movement hover ghosting).
+    pub fn instant_hover(mut self, enabled: bool) -> Self { self.instant_hover = Some(enabled); self }
+    /// Swallows presses landing on popup padding or disabled rows so they never fall through.
+    pub fn swallow_press(mut self, swallow: bool) -> Self { self.swallow_press = swallow; self }
     /// Overrides whether directional popup transition is applied (defaults to `theme.motion`).
-    pub fn motion(mut self, enabled: bool) -> Self { self.apply_motion = Some(enabled); self }
+    pub fn motion(mut self, enabled: bool) -> Self {
+        self.motion_mode = if enabled {
+            PopupMotionMode::Enabled
+        } else {
+            PopupMotionMode::Disabled
+        };
+        self
+    }
+    /// Uses Ant Design's vertical `ant-slide-up` / `ant-slide-down` unfold + reveal exit transition
+    /// (for `DatePicker`, `RangePicker`, and `TimePicker` popups) instead of standard scale+offset.
+    pub fn picker_slide_motion(mut self, enter_tween: Option<rune::Tween<f32>>) -> Self {
+        self.motion_mode = PopupMotionMode::PickerSlide(enter_tween);
+        self
+    }
     /// Controls whether [`Self::build`] attaches `.anchored_fit(...)` directly (set `false` when
     /// wrapping the card inside [`PopupTriggerController::wrap_popup_hover_bridge`]).
     pub fn anchored(mut self, anchored: bool) -> Self { self.anchored = anchored; self }
@@ -199,18 +251,44 @@ impl PopupFrame {
         }
     }
 
+    /// Returns `Some(rect)` when all 4 components are finite and `width`/`height` exceed `0.5pt`.
+    #[inline]
+    pub fn valid_rect(rect: [f32; 4]) -> Option<[f32; 4]> {
+        (rect[0].is_finite()
+            && rect[1].is_finite()
+            && rect[2].is_finite()
+            && rect[3].is_finite()
+            && rect[2] > 0.5
+            && rect[3] > 0.5)
+            .then_some(rect)
+    }
+
+    /// Returns `true` when `prev` is `None` or any component of `next` differs by more than `0.5pt`.
+    #[inline]
+    pub fn rect_changed(prev: Option<[f32; 4]>, next: [f32; 4]) -> bool {
+        prev.is_none_or(|p| {
+            (p[0] - next[0]).abs() > 0.5
+                || (p[1] - next[1]).abs() > 0.5
+                || (p[2] - next[2]).abs() > 0.5
+                || (p[3] - next[3]).abs() > 0.5
+        })
+    }
+
     /// Builds an Ant Design tangent-continuous S-curve popup pointer arrow aligned to `placement`.
     pub fn aligned_arrow(placement: Placement, theme: &AntTheme) -> El {
         PopupArrow::elevated(placement, theme).build()
     }
 
-    /// Builds the elevated popup card `El` styled from `cx.theme()` and trigger width from `cx.store()`.
-    pub fn build(self, cx: &UiCtx) -> El {
+    /// Applies elevated popup chrome, anchoring, focus return, Escape handling, and motion
+    /// transitions directly onto an existing container `card` without wrapping it or overwriting
+    /// its existing `key`, `role`, `padding`, or `gap`.
+    pub fn apply(self, mut card: El, cx: &UiCtx) -> El {
         let theme = cx.theme();
         let (side, align) = self.placement.to_side_align();
+        let resolved_key = card.key_ref().unwrap_or(&self.popup_key);
         let (resolved_side, resolved_align) = self
             .anchored
-            .then(|| rune::memo::anchor_placement(&self.popup_key))
+            .then(|| rune::memo::anchor_placement(resolved_key))
             .flatten()
             .unwrap_or((side, align));
         let radius = self.radius.unwrap_or(theme.border_radius_lg);
@@ -220,26 +298,25 @@ impl PopupFrame {
             .filter(|(bw, _)| *bw > 0.0)
             .or_else(|| theme.dark.then_some((1.0, theme.color_border_secondary)));
 
-        let mut card = col()
-            .key(self.popup_key)
-            .role(self.role)
-            .padding(self.padding)
-            .gap(self.child_gap)
-            .radius(radius);
-
-        if self.arrow {
-            let surface = PopupSurface::new(resolved_side, bg)
+        card = card.radius(radius);
+        let surface = self.arrow.then(|| {
+            PopupSurface::new(resolved_side, bg)
                 .align(resolved_align)
                 .radius(radius)
                 .border_opt(eff_border)
-                .shadow_alpha(if theme.dark { 0.34 } else { 0.14 });
-            card = card.hit().child(surface.build_canvas());
-        } else {
-            card = card.fill(bg);
-            if let Some((bw, bc)) = eff_border {
-                card = card.border(bw, bc);
-            }
-            card = theme.apply_shadow(card, &theme.box_shadow_secondary);
+                .shadow_alpha(if theme.dark { 0.34 } else { 0.14 })
+        });
+        card = apply_elevated_chrome(card, bg, eff_border, surface, theme);
+        if self
+            .instant_hover
+            .unwrap_or(matches!(self.role, "menu" | "listbox" | "tree"))
+        {
+            card = card.hover_motion_within(Anim::INSTANT, Anim::INSTANT);
+        }
+        if self.swallow_press {
+            card = card
+                .hit()
+                .on_press(TxHandler::from_erased(|_, tx| tx.live_only()));
         }
 
         if let Some(lbl) = self.label {
@@ -266,14 +343,40 @@ impl PopupFrame {
         if self.preserve_focus_on_press { card = card.preserve_focus_on_press(true); }
         if let Some(ch) = self.on_close { card = card.on_escape_handler(ch); }
 
-        card = if self.apply_motion.unwrap_or(theme.motion) {
-            MotionPrimitives::popup_transition(card, self.placement, theme)
-        } else {
-            card.transition(Transition::none())
+        card = match self.motion_mode {
+            PopupMotionMode::Default if theme.motion => {
+                MotionPrimitives::popup_transition(card, self.placement, theme)
+            }
+            PopupMotionMode::Enabled => {
+                MotionPrimitives::popup_transition(card, self.placement, theme)
+            }
+            PopupMotionMode::PickerSlide(ref tw) => {
+                MotionPrimitives::apply_picker_slide_transition(
+                    card,
+                    self.placement,
+                    theme,
+                    tw.as_ref(),
+                )
+            }
+            PopupMotionMode::Default | PopupMotionMode::Disabled => card
+                .transition(Transition::none())
                 .transition_motion(Anim::INSTANT, Anim::INSTANT)
-                .instant_changes()
+                .instant_changes(),
         };
-        card.children(self.children)
+        if !self.children.is_empty() {
+            card = card.children(self.children);
+        }
+        card
+    }
+
+    /// Builds the elevated popup card `El` styled from `cx.theme()` and trigger width from `cx.store()`.
+    pub fn build(self, cx: &UiCtx) -> El {
+        let card = col()
+            .key(self.popup_key.clone())
+            .role(self.role)
+            .padding(self.padding)
+            .gap(self.child_gap);
+        self.apply(card, cx)
     }
 
     /// Builds this popup card and pushes it into [`UiCtx::push_popup`].
@@ -477,5 +580,110 @@ mod tests {
         rt_a.pointer_move(360.0, 260.0);
         step_time(&mut rt_a, 0.16);
         assert!(!has_key(&rt_a, "hov-card/card"));
+    }
+
+    #[test]
+    fn popup_frame_listbox_fast_sweep_has_zero_ghosting() {
+        use crate::primitives::{MenuRow, MenuRowPalette};
+
+        #[derive(Default)]
+        struct State {
+            store: WidgetStore,
+        }
+
+        fn view(s: &State, cx: &mut Cx<State>) -> El {
+            let theme = ConfigProvider::new().motion(true).resolve();
+            configure_cx(cx, &theme);
+            let ui_cx = UiCtx::new(
+                theme.clone(),
+                AntLocale::en_us(),
+                s.store.clone(),
+                Rc::new(HeadlessHost::new()),
+            );
+            let trig = el().key("lb-trig").w(160.0).h(32.0).child(text("Open"));
+            let mut pop = PopupFrame::new("lb-pop", "lb-trig")
+                .role("listbox")
+                .width_mode(PopupWidthMode::Fixed(180.0))
+                .padding(4.0)
+                .child_gap(2.0);
+            for i in 0..5 {
+                let pal = MenuRowPalette::option(&theme, false, false);
+                pop = pop.child(
+                    MenuRow::new(format!("lb-opt-{i}"), pal)
+                        .role("option")
+                        .height(28.0)
+                        .px(8.0)
+                        .focusable(false)
+                        .focus_ring_width(0.0)
+                        .child(text(format!("Option {i}")).font(theme.font_base()).color(pal.fg))
+                        .build(&theme),
+                );
+            }
+            ui_cx.push_popup(pop.build(&ui_cx));
+            AntApp::new(col().padding(20.0).child(trig)).build(&ui_cx)
+        }
+
+        let lit_opts = |rt: &Runtime<State>| -> Vec<String> {
+            rt.elements()
+                .into_iter()
+                .filter(|e| {
+                    !e.exiting
+                        && e.role == "option"
+                        && e.effective_fill.is_some_and(|c| c.a > 0.001)
+                })
+                .filter_map(|e| e.key)
+                .collect()
+        };
+
+        let mut rt = Runtime::new(State::default(), view, (400.0, 320.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        step_time(&mut rt, 0.25);
+        for i in [0, 1, 2, 3, 4, 2, 0] {
+            let key = format!("lb-opt-{i}");
+            let (x, y) = center_of(rect_of(&rt, &key));
+            rt.pointer_move(x, y);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(lit_opts(&rt), vec![key.clone()], "only {key} must be lit");
+        }
+        rt.pointer_move(360.0, 280.0);
+        rt.frame(1.0 / 60.0);
+        assert!(lit_opts(&rt).is_empty(), "leaving listbox must clear highlight immediately");
+    }
+
+    #[test]
+    fn popup_frame_apply_preserves_existing_key_and_applies_dark_chrome() {
+        #[derive(Default)]
+        struct State {
+            store: WidgetStore,
+        }
+
+        fn view(s: &State, cx: &mut Cx<State>) -> El {
+            let theme = ConfigProvider::new().dark(true).motion(true).resolve();
+            configure_cx(cx, &theme);
+            let ui_cx = UiCtx::new(
+                theme.clone(),
+                AntLocale::en_us(),
+                s.store.clone(),
+                Rc::new(HeadlessHost::new()),
+            );
+            let trig = el().key("pf-trig").w(120.0).h(32.0);
+            let panel = PopupFrame::new("ignored-key", "pf-trig")
+                .picker_slide_motion(None)
+                .swallow_press(true)
+                .apply(col().key("my-panel").w(180.0).h(90.0), &ui_cx);
+            ui_cx.push_popup(panel);
+            AntApp::new(col().padding(20.0).child(trig)).build(&ui_cx)
+        }
+
+        let dark = ConfigProvider::new().dark(true).motion(true).resolve();
+        let mut rt = Runtime::new(State::default(), view, (360.0, 240.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let el_info = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("my-panel"))
+            .expect("apply must preserve existing panel key");
+        assert_eq!(el_info.fill, dark.color_bg_elevated);
+        assert_eq!(el_info.border_color, Some(dark.color_border_secondary));
     }
 }

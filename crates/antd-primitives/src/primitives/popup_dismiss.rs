@@ -221,6 +221,36 @@ impl PopupDismiss {
             cx.push_popup(p);
         }
     }
+
+    /// Returns whether window coordinates `(wx, wy)` lie inside `rect` (`[x, y, w, h]`).
+    #[inline]
+    pub fn rect_contains(rect: [f32; 4], wx: f32, wy: f32) -> bool {
+        rect[2] > 0.0
+            && rect[3] > 0.0
+            && wx >= rect[0]
+            && wx <= rect[0] + rect[2]
+            && wy >= rect[1]
+            && wy <= rect[1] + rect[3]
+    }
+
+    /// Attaches a passive outside-press handler onto `popup_el` that invokes `on_close` when a
+    /// press lands outside both `popup_el` and the optional window-space `protected_rect` (such as
+    /// a combobox input or range-picker trigger).
+    pub fn attach_outside_press<F>(popup_el: El, protected_rect: F, on_close: TxHandler) -> El
+    where
+        F: Fn() -> Option<[f32; 4]> + 'static,
+    {
+        popup_el.on_any_press_handler(AnyPressHandler::from_erased(move |s, _btn, ev, tx| {
+            let in_popup = ev.x >= 0.0 && ev.y >= 0.0 && ev.x <= ev.w && ev.y <= ev.h;
+            let in_protected =
+                protected_rect().is_some_and(|r| Self::rect_contains(r, ev.window_x, ev.window_y));
+            if !in_popup && !in_protected {
+                on_close.call(s, tx);
+            } else {
+                tx.live_only();
+            }
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -352,5 +382,123 @@ mod tests {
         rt.frame(0.016);
         assert!(!rt.state.open, "popup must close on outside nav click");
         assert_eq!(rt.state.nav_clicks, 1, "sidebar nav action must fire in 1 click");
+    }
+
+    #[test]
+    fn attach_outside_press_protects_popup_and_trigger_rect() {
+        struct State {
+            open: bool,
+            trigger_rect: Live<[f32; 4]>,
+            outside_clicks: usize,
+            inside_clicks: usize,
+            store: WidgetStore,
+        }
+
+        impl Default for State {
+            fn default() -> Self {
+                Self {
+                    open: false,
+                    trigger_rect: Live::new([0.0; 4]),
+                    outside_clicks: 0,
+                    inside_clicks: 0,
+                    store: WidgetStore::default(),
+                }
+            }
+        }
+
+        fn view(s: &State, cx: &mut Cx<State>) -> El {
+            let mut theme = ConfigProvider::new().resolve();
+            theme.motion = false;
+            configure_cx(cx, &theme);
+            let ui_cx = UiCtx::new(
+                theme,
+                AntLocale::en_us(),
+                s.store.clone(),
+                Rc::new(HeadlessHost::new()),
+            );
+
+            let out_btn = el()
+                .key("ext-btn")
+                .role("button")
+                .w(100.0)
+                .h(32.0)
+                .on_press(|st: &mut State| st.outside_clicks += 1);
+            let trig_rect_obs = s.trigger_rect.clone();
+            let trig = el()
+                .key("cb-trig")
+                .role("button")
+                .w(120.0)
+                .h(32.0)
+                .on_layout_any(move |rect, tx| {
+                    trig_rect_obs.set(rect);
+                    tx.live_only();
+                })
+                .on_press(|st: &mut State| st.open = true);
+
+            if s.open {
+                let trig_rect_chk = s.trigger_rect.clone();
+                let card = PopupDismiss::attach_outside_press(
+                    col()
+                        .key("cb-pop")
+                        .w(140.0)
+                        .h(60.0)
+                        .fill(Color::WHITE)
+                        .frame_motion(Anim::INSTANT)
+                        .transition(Transition::none())
+                        .instant_changes()
+                        .anchored_fit("cb-trig", Side::Bottom, Align::Start, 4.0)
+                        .child(
+                            el().key("cb-item")
+                                .w(100.0)
+                                .h(24.0)
+                                .on_press(|st: &mut State| st.inside_clicks += 1),
+                        ),
+                    move || {
+                        let r = trig_rect_chk.get();
+                        (r[2] > 0.0 && r[3] > 0.0).then_some(r)
+                    },
+                    TxHandler::new(|st: &mut State, _| st.open = false),
+                );
+                ui_cx.push_popup(card);
+            }
+
+            AntApp::new(row().padding(16.0).gap(24.0).child(out_btn).child(trig)).build(&ui_cx)
+        }
+
+        let mut rt = Runtime::new(
+            State::default(),
+            view,
+            (480.0, 320.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+
+        let (tx, ty) = rt.find("cb-trig").unwrap();
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        rt.frame(0.016);
+        assert!(rt.state.open);
+
+        // Press inside popup does not close it.
+        let (ix, iy) = rt.find("cb-item").unwrap();
+        rt.pointer_down(ix, iy);
+        rt.pointer_up(ix, iy);
+        rt.frame(0.016);
+        assert!(rt.state.open);
+        assert_eq!(rt.state.inside_clicks, 1);
+
+        // Press inside protected trigger rect does not close it.
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        rt.frame(0.016);
+        assert!(rt.state.open);
+
+        // Press on outside button closes popup and activates button in 1 click.
+        let (ox, oy) = rt.find("ext-btn").unwrap();
+        rt.pointer_down(ox, oy);
+        rt.pointer_up(ox, oy);
+        rt.frame(0.016);
+        assert!(!rt.state.open);
+        assert_eq!(rt.state.outside_clicks, 1);
     }
 }

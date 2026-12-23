@@ -20,16 +20,31 @@ pub use crate::host::{
 pub use crate::icons::{self, AntIcon};
 pub use crate::motion::{SLIDE_DURATION, SLIDE_EASING, slide_anim};
 pub use crate::overlay::{OverlayCollector, OverlayLayer, OverlaySink, OverlaySlice, OverlayTier};
+pub use crate::plot::{
+    AxisConfig, AxisRange, AxisScale, AxisTick, AxisUnit, ChannelLane, CursorOverlayLayer,
+    CurveInterpolation, GridLayer, GridStyle, LayerChannel, MipmapSeries, MultiChannelRing,
+    PlotBounds, PlotCanvas, PlotController, PlotCursorPair, PlotDragMode, PlotInteraction,
+    PlotLayer, PlotLayerEntry, PlotPaintCtx, PlotPart, PlotRegion, PlotTheme, PlotTransform,
+    PlotViewport, PlotVisualPreset, RegionLayer, SampleBin, SignalRingBuffer, TraceLayer,
+    TraceSource, TriggerConfig, TriggerEdge, TriggerMode, TriggerResult, WaveformEnvelopeLayer,
+    WaveformSource, WaveformStyle, decimate_lttb, decimate_minmax_slice, format_axis_value,
+    format_timecode, generate_division_ticks, generate_linear_ticks, nice_step,
+};
 pub use crate::primitives::{
-    CircularArc, CircularArcCap, ConcentricRing, DragAxis, DragOutcome, DragSession,
-    DrawerEdge, DrawerTransition, FieldChrome, FieldChromePalette, IconSource, ModalTransition,
-    MotionPrimitives, OVERLAY_SCROLLBAR_SIZE, OpenChangeFn, OverlayScrollBarHandles,
-    OverlayScrollBarInsets, OverlayScrollBarStyle, POPUP_ARROW_ALONG_PT, POPUP_ARROW_OUT_EXT_PT,
-    POPUP_SURFACE_APRON_PT, PartModifierFn, PartModifiers, PopupArrow, PopupDismiss, PopupFrame,
-    PopupSurface, PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode,
-    ScrollBarConfig, ScrollBarVisibility, SelectionKeyOutcome, SelectionMode, SelectionModel, Slot,
-    build_overlay_scrollbar_track, get_or_init_overlay_scrollbar_handles,
-    resolve_popup_arrow_cross_offset,
+    CheckIndicator, CheckIndicatorHover, CheckIndicatorState, CircularArc, CircularArcCap,
+    CloseIconButton, ConcentricRing, DragAxis, DragOutcome, DragSession, DrawerEdge,
+    DrawerTransition, FieldChrome, FieldChromePalette, FieldClearButton, IconSource,
+    MenuFocusState, MenuKeyOutcome, MenuNavItem, MenuNavKind, MenuRow, MenuRowPalette,
+    MenuSurfaceCard, ModalTransition, MotionPrimitives, OVERLAY_SCROLLBAR_SIZE, OpenChangeFn,
+    OverlayScrollBarHandles, OverlayScrollBarInsets, OverlayScrollBarStyle,
+    POPUP_ARROW_ALONG_PT, POPUP_ARROW_OUT_EXT_PT, POPUP_SURFACE_APRON_PT, PartModifierFn,
+    PartModifiers, PopupArrow, PopupDismiss, PopupFrame, PopupSearchBox, PopupSurface,
+    PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode, ScrollBarConfig,
+    ScrollBarVisibility, SelectionKeyOutcome, SelectionMode, SelectionModel, SelectionOverflowTag,
+    SelectionTag, Slot, attach_menu_kb_pointer_exit, build_overlay_scrollbar_track,
+    find_interactive_item, first_enabled_id, get_or_init_overlay_scrollbar_handles,
+    handle_menu_key, items_at_path, menu_divider, menu_group_header,
+    resolve_popup_arrow_cross_offset, step_active_id,
 };
 pub use crate::store::WidgetStore;
 pub use crate::theme_ext::{AntThemeExt, ConfigProviderCtxExt, RenderEmptyHook};

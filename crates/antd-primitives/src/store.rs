@@ -660,8 +660,11 @@ impl WidgetStore {
         let scope_str = scope.as_ref();
         let key_str = key.as_ref();
         let prev = self.get::<TriggerWidth>(scope_str, key_str);
-        self.set(scope_str, key_str, TriggerWidth(width));
-        prev.is_none_or(|p| (p.0 - width).abs() > 0.5)
+        let changed = prev.is_none_or(|p| (p.0 - width).abs() > 0.5);
+        if changed {
+            self.set(scope_str, key_str, TriggerWidth(width));
+        }
+        changed
     }
 }
 

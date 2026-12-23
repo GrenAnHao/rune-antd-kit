@@ -320,6 +320,14 @@ impl CircularArc {
         self
     }
 
+    /// Optional form of [`Self::gradient_stops`]; ignores `None` or stop lists shorter than 2.
+    pub fn gradient_stops_opt(mut self, stops: Option<Vec<(f32, Color)>>) -> Self {
+        if let Some(s) = stops.filter(|s| s.len() >= 2) {
+            self.gradient_stops = Some(s);
+        }
+        self
+    }
+
     /// Builds the 4x RGSS WGSL circular arc element (`clock = false`) styled from `theme`.
     pub fn build(self, theme: &AntTheme) -> El {
         let mut el = build_circular_arc(CircularArcSpec {

@@ -29,3 +29,7 @@ required-features = ["testing"]
 [[test]]
 name = "dnd_kit_contract"
 required-features = ["testing"]
+
+[[test]]
+name = "plot_extension_contract"
+required-features = ["testing"]

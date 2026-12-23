@@ -65,6 +65,7 @@ pub struct FieldChrome {
     border_color_override: Option<Color>,
     bg_override: Option<Color>,
     border_width_override: Option<f32>,
+    active_border_color_override: Option<Color>,
 }
 
 impl FieldChrome {
@@ -87,6 +88,7 @@ impl FieldChrome {
             border_color_override: None,
             bg_override: None,
             border_width_override: None,
+            active_border_color_override: None,
         }
     }
 
@@ -166,6 +168,12 @@ impl FieldChrome {
     /// Overrides resting border color.
     pub fn border_color(mut self, color: Color) -> Self {
         self.border_color_override = Some(color);
+        self
+    }
+
+    /// Overrides border color when the field is active/focused (including hover while active).
+    pub fn active_border_color(mut self, color: Color) -> Self {
+        self.active_border_color_override = Some(color);
         self
     }
 
@@ -402,17 +410,16 @@ impl FieldChrome {
         box_el = box_el.fill(fill_color);
 
         if bw > 0.0
-            && (self.variant != Variant::Borderless || self.border_color_override.is_some())
+            && (self.variant != Variant::Borderless
+                || self.border_color_override.is_some()
+                || self.active_border_color_override.is_some())
         {
-            let base_border = if active {
-                pal.active_border.unwrap_or(theme.primary.base)
-            } else {
-                pal.border.unwrap_or(theme.color_border)
-            };
             let eff_border = if active {
-                base_border
+                self.active_border_color_override
+                    .unwrap_or_else(|| pal.active_border.unwrap_or(theme.primary.base))
             } else {
-                self.border_color_override.unwrap_or(base_border)
+                self.border_color_override
+                    .unwrap_or_else(|| pal.border.unwrap_or(theme.color_border))
             };
             box_el = match (self.variant, self.border_sides_override) {
                 (Variant::Underlined, _) => box_el
@@ -438,7 +445,9 @@ impl FieldChrome {
         match self.variant {
             Variant::Outlined => {
                 let hb = if active {
-                    pal.active_border.unwrap_or(theme.primary.base)
+                    self.active_border_color_override
+                        .or(pal.active_border)
+                        .unwrap_or(theme.primary.base)
                 } else {
                     self.border_color_override
                         .or(pal.hover_border)
@@ -455,7 +464,9 @@ impl FieldChrome {
             }
             Variant::Filled => {
                 let hb = if active {
-                    pal.active_border.unwrap_or(theme.primary.base)
+                    self.active_border_color_override
+                        .or(pal.active_border)
+                        .unwrap_or(theme.primary.base)
                 } else {
                     self.border_color_override.unwrap_or(Color::TRANSPARENT)
                 };
@@ -463,7 +474,9 @@ impl FieldChrome {
             }
             Variant::Underlined => {
                 let hb = if active {
-                    pal.active_border.unwrap_or(theme.primary.base)
+                    self.active_border_color_override
+                        .or(pal.active_border)
+                        .unwrap_or(theme.primary.base)
                 } else {
                     self.border_color_override
                         .or(pal.hover_border)
@@ -472,7 +485,12 @@ impl FieldChrome {
                 box_el = box_el.hover_border(hb);
             }
             Variant::Borderless => {
-                if let Some(bc) = self.border_color_override {
+                if let Some(bc) = if active {
+                    self.active_border_color_override
+                        .or(self.border_color_override)
+                } else {
+                    self.border_color_override
+                } {
                     box_el = box_el.hover_border(bc);
                 }
             }
@@ -726,5 +744,51 @@ mod tests {
             FieldChrome::palette(&theme, Variant::Outlined, Some(ValidateStatus::Success), false);
         assert_eq!(ok_out.border, Some(theme.color_border));
         assert_eq!(ok_out.active_border, Some(theme.primary.base));
+    }
+
+    #[test]
+    fn active_border_color_override_persists_when_focused() {
+        struct State {
+            focused: bool,
+            store: WidgetStore,
+        }
+
+        fn view(s: &State, cx: &mut Cx<State>) -> El {
+            let mut theme = ConfigProvider::new().resolve();
+            theme.motion = false;
+            configure_cx(cx, &theme);
+            let ui_cx = UiCtx::new(
+                theme,
+                AntLocale::en_us(),
+                s.store.clone(),
+                Rc::new(HeadlessHost::new()),
+            );
+            let purple = antd_tokens::hex(0x722ED1);
+            let body = FieldChrome::new("ovr")
+                .variant(Variant::Outlined)
+                .focused(s.focused)
+                .track_focus_within(false)
+                .border_color(purple)
+                .active_border_color(purple)
+                .apply(el().key("ovr-box").w(120.0).h(32.0), &ui_cx);
+            AntApp::new(body).build(&ui_cx)
+        }
+
+        let purple = antd_tokens::hex(0x722ED1);
+        let mut rt = Runtime::new(
+            State {
+                focused: false,
+                store: WidgetStore::new(),
+            },
+            view,
+            (200.0, 100.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert_eq!(el_by_key(&rt, "ovr-box").border_color, Some(purple));
+
+        rt.update(|s, _| s.focused = true);
+        rt.frame(0.016);
+        assert_eq!(el_by_key(&rt, "ovr-box").border_color, Some(purple));
     }
 }

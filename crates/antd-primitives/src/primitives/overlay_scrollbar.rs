@@ -15,7 +15,7 @@ use rune::{
     el,
 };
 use rune_headless::scroll_bar::{
-    TrackPressAction, classify_track_press, offset_along, thumb_along, track_length,
+    ThumbGeometry, TrackPressAction, classify_track_press, thumb_along, track_length,
 };
 
 use crate::store::WidgetStore;
@@ -177,6 +177,7 @@ pub struct OverlayScrollBarHandles {
     v_thumb: Live<[f32; 4]>,
     v_op: Live<f32>,
     v_thumb_fill: Live<Color>,
+    v_track_fill: Live<Color>,
     last_v_track: Cell<[f32; 4]>,
     last_v_thumb: Cell<[f32; 4]>,
     last_v_op: Cell<Option<f32>>,
@@ -191,6 +192,7 @@ pub struct OverlayScrollBarHandles {
     h_thumb: Live<[f32; 4]>,
     h_op: Live<f32>,
     h_thumb_fill: Live<Color>,
+    h_track_fill: Live<Color>,
     last_h_track: Cell<[f32; 4]>,
     last_h_thumb: Cell<[f32; 4]>,
     last_h_op: Cell<Option<f32>>,
@@ -226,6 +228,7 @@ impl Default for OverlayScrollBarStore {
             v_thumb: Live::new([0.0; 4]),
             v_op: Live::new(0.0),
             v_thumb_fill: Live::new(Color::TRANSPARENT),
+            v_track_fill: Live::new(Color::TRANSPARENT),
             last_v_track: Cell::new([0.0; 4]),
             last_v_thumb: Cell::new([0.0; 4]),
             last_v_op: Cell::new(Some(0.0)),
@@ -240,6 +243,7 @@ impl Default for OverlayScrollBarStore {
             h_thumb: Live::new([0.0; 4]),
             h_op: Live::new(0.0),
             h_thumb_fill: Live::new(Color::TRANSPARENT),
+            h_track_fill: Live::new(Color::TRANSPARENT),
             last_h_track: Cell::new([0.0; 4]),
             last_h_thumb: Cell::new([0.0; 4]),
             last_h_op: Cell::new(Some(0.0)),
@@ -276,21 +280,33 @@ fn thumb_target(style: OverlayScrollBarStyle, hovered: bool, dragging: bool) -> 
     }
 }
 
+fn track_target(style: OverlayScrollBarStyle, hovered: bool) -> Color {
+    if hovered { style.track_hover } else { Color::TRANSPARENT }
+}
+
+fn color_changed(a: Color, b: Color) -> bool {
+    (a.r - b.r).abs() > 1e-4
+        || (a.g - b.g).abs() > 1e-4
+        || (a.b - b.b).abs() > 1e-4
+        || (a.a - b.a).abs() > 1e-4
+}
+
 impl OverlayScrollBarHandles {
     /// Updates scrollbar configuration and recomputes `Live` track/thumb geometries.
     pub fn configure(&self, cfg: ScrollBarConfig) {
         let prev = self.cfg.replace(cfg);
         let first = !self.configured.replace(true);
-        if first
-            || (prev.style.thumb_fill.r - cfg.style.thumb_fill.r).abs() > 1e-4
-            || (prev.style.thumb_fill.g - cfg.style.thumb_fill.g).abs() > 1e-4
-            || (prev.style.thumb_fill.b - cfg.style.thumb_fill.b).abs() > 1e-4
-            || (prev.style.thumb_fill.a - cfg.style.thumb_fill.a).abs() > 1e-4
-        {
+        if first || color_changed(prev.style.thumb_fill, cfg.style.thumb_fill) {
             self.v_thumb_fill
                 .snap(thumb_target(cfg.style, self.v_hovered.get(), self.v_dragging.get()));
             self.h_thumb_fill
                 .snap(thumb_target(cfg.style, self.h_hovered.get(), self.h_dragging.get()));
+        }
+        if first || color_changed(prev.style.track_hover, cfg.style.track_hover) {
+            self.v_track_fill
+                .snap(track_target(cfg.style, self.v_hovered.get()));
+            self.h_track_fill
+                .snap(track_target(cfg.style, self.h_hovered.get()));
         }
         if prev.visibility != cfg.visibility
             && cfg.visibility == ScrollBarVisibility::Optional
@@ -391,6 +407,9 @@ impl OverlayScrollBarHandles {
 
     /// Updates outer scroll-area bounds for split-axis layouts.
     pub fn set_area_rect(&self, rect: [f32; 4]) {
+        if !self.cfg.get().split_axes {
+            return;
+        }
         let prev = self.area_rect.replace(rect);
         if (0..4).any(|i| (prev[i] - rect[i]).abs() > 0.1) {
             self.recompute(false, false);
@@ -399,6 +418,9 @@ impl OverlayScrollBarHandles {
 
     /// Updates inner vertical body bounds for split-axis layouts.
     pub fn set_body_rect(&self, rect: [f32; 4]) {
+        if !self.cfg.get().split_axes {
+            return;
+        }
         let prev = self.body_rect.replace(rect);
         if (0..4).any(|i| (prev[i] - rect[i]).abs() > 0.1) {
             self.recompute(false, false);
@@ -446,6 +468,8 @@ impl OverlayScrollBarHandles {
         let (hov_cell, drag_cell, fill_live, op_live, op_cache, ok_cell, pw, pt) = self.axis_refs(axis);
         hov_cell.set(hovered);
         fill_live.set(thumb_target(cfg.style, hovered, drag_cell.get()));
+        let track_fill_live = if axis == 1 { &self.v_track_fill } else { &self.h_track_fill };
+        track_fill_live.set(track_target(cfg.style, hovered));
         if cfg.visibility == ScrollBarVisibility::Optional && ok_cell.get() {
             op_cache.set(None);
             pw.set(None);
@@ -602,7 +626,7 @@ impl OverlayScrollBarHandles {
                 top_ins,
                 vp_w,
                 vp_h,
-                false,
+                cfg.gutter_h && cfg.allow_h,
             )
         };
 
@@ -626,10 +650,10 @@ impl OverlayScrollBarHandles {
         let (v_len, v_ok) = track_length(v_avail, pos_v.max[1], 0.0, 0.0, v_corner, 0.0, MIN_THUMB);
         self.v_ok.set(cfg.allow_v && v_ok);
         if cfg.allow_v && v_ok {
-            let g = thumb_along(pos_v, v_len, MIN_THUMB, 1, 0.0);
+            let (thumb_off, thumb_len) = snap_thumb_geometry(pos_v, v_len, 1);
             let x = if rtl_v { 0.0 } else { (area_w - BAR_SIZE).max(0.0) };
             Self::snap_rect(&self.v_track, &self.last_v_track, [x, body_top, BAR_SIZE, v_len]);
-            Self::snap_rect(&self.v_thumb, &self.last_v_thumb, [0.0, g.offset, BAR_SIZE, g.length]);
+            Self::snap_rect(&self.v_thumb, &self.last_v_thumb, [0.0, thumb_off, BAR_SIZE, thumb_len]);
             self.apply_op(
                 &self.v_op,
                 &self.last_v_op,
@@ -652,7 +676,7 @@ impl OverlayScrollBarHandles {
             let (h_len, h_ok) = track_length(h_avail, pos_h.max[0], 0.0, 0.0, h_corner, 0.0, MIN_THUMB);
             self.h_ok.set(h_ok);
             if h_ok {
-                let g = thumb_along(pos_h, h_len, MIN_THUMB, 0, 0.0);
+                let (thumb_off, thumb_len) = snap_thumb_geometry(pos_h, h_len, 0);
                 let left = if rtl_h { right_ins + h_corner } else { left_ins };
                 let y = if gutter_h {
                     0.0
@@ -660,12 +684,12 @@ impl OverlayScrollBarHandles {
                     (area_h - bot_ins - BAR_SIZE).max(body_top)
                 };
                 let thumb_x = if rtl_h {
-                    (h_len - g.offset - g.length).max(0.0)
+                    (h_len - thumb_off - thumb_len).max(0.0)
                 } else {
-                    g.offset
+                    thumb_off
                 };
                 Self::snap_rect(&self.h_track, &self.last_h_track, [left, y, h_len, BAR_SIZE]);
-                Self::snap_rect(&self.h_thumb, &self.last_h_thumb, [thumb_x, 0.0, g.length, BAR_SIZE]);
+                Self::snap_rect(&self.h_thumb, &self.last_h_thumb, [thumb_x, 0.0, thumb_len, BAR_SIZE]);
                 Self::snap_scalar(&self.h_gutter_h, &self.last_h_gutter_h, if gutter_h { BAR_SIZE } else { 0.0 });
                 self.apply_op(
                     &self.h_op,
@@ -758,6 +782,36 @@ pub fn get_or_init_handles(
         .0
 }
 
+/// Snaps thumb length to a multiple of `4.0` logical points (`>= MIN_THUMB`) whenever the
+/// track has headroom, so `len * scale` is an exact integer at `1.0x`, `1.25x`, `1.5x`,
+/// `1.75x`, `2.0x`, `2.5x`, and `3.0x` DPI. This keeps Rune's `SpatialKind::LiveRect`
+/// `snap_box_px` extent invariant across all thumb offsets so `try_spatial_pure_scroll` hits.
+fn snap_thumb_geometry(pos: ScrollPos, track_len: f32, axis: usize) -> (f32, f32) {
+    let g = thumb_along(pos, track_len, MIN_THUMB, axis, 0.0);
+    let max_q = (track_len / 4.0).floor() * 4.0;
+    let len = if max_q >= MIN_THUMB {
+        ((g.length / 4.0).round() * 4.0).clamp(MIN_THUMB, max_q)
+    } else {
+        g.length.min(track_len).max(0.0)
+    };
+    let travel = (track_len - len).max(0.0);
+    let offset = if pos.max[axis] > 0.0 && travel > 0.0 {
+        travel * (pos.offset[axis] / pos.max[axis]).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (offset, len)
+}
+
+fn snap_scroll_offset(pos: ScrollPos, track_len: f32, thumb_offset: f32, axis: usize) -> f32 {
+    let (_, len) = snap_thumb_geometry(pos, track_len, axis);
+    let travel = (track_len - len).max(0.0);
+    if travel <= 0.0 || !thumb_offset.is_finite() {
+        return pos.offset[axis].clamp(0.0, pos.max[axis].max(0.0));
+    }
+    ((thumb_offset / travel) * pos.max[axis]).clamp(0.0, pos.max[axis].max(0.0))
+}
+
 fn scroll_axis_to(tx: &mut Tx, vp_key: &str, axis: usize, val: f32, other: f32) {
     if axis == 0 {
         tx.scroll_bar_to(vp_key, val, other);
@@ -773,27 +827,30 @@ pub fn build_scrollbar_track(
     bar_prefix: &str,
     vp_key: String,
     visibility: ScrollBarVisibility,
-    style: OverlayScrollBarStyle,
+    _style: OverlayScrollBarStyle,
 ) -> El {
-    let (track_key, thumb_key, track_live, thumb_live, op_live, fill_live) = if axis == 1 {
-        (
-            format!("{bar_prefix}/v-scrollbar"),
-            format!("{bar_prefix}/v-scrollbar-thumb"),
-            &handles.v_track,
-            &handles.v_thumb,
-            &handles.v_op,
-            &handles.v_thumb_fill,
-        )
-    } else {
-        (
-            format!("{bar_prefix}/h-scrollbar"),
-            format!("{bar_prefix}/h-scrollbar-thumb"),
-            &handles.h_track,
-            &handles.h_thumb,
-            &handles.h_op,
-            &handles.h_thumb_fill,
-        )
-    };
+    let (track_key, thumb_key, track_live, thumb_live, op_live, fill_live, track_fill_live) =
+        if axis == 1 {
+            (
+                format!("{bar_prefix}/v-scrollbar"),
+                format!("{bar_prefix}/v-scrollbar-thumb"),
+                &handles.v_track,
+                &handles.v_thumb,
+                &handles.v_op,
+                &handles.v_thumb_fill,
+                &handles.v_track_fill,
+            )
+        } else {
+            (
+                format!("{bar_prefix}/h-scrollbar"),
+                format!("{bar_prefix}/h-scrollbar-thumb"),
+                &handles.h_track,
+                &handles.h_thumb,
+                &handles.h_op,
+                &handles.h_thumb_fill,
+                &handles.h_track_fill,
+            )
+        };
 
     let thumb = el()
         .key(thumb_key)
@@ -820,7 +877,7 @@ pub fn build_scrollbar_track(
         .a11y_hidden()
         .wheel_scrolls(vp_key)
         .cursor(Cursor::Pointer)
-        .hover_fill(style.track_hover)
+        .live_fill(track_fill_live.smooth_with(Curve::tween(0.15, Easing::EASE_OUT)))
         .on_hover_change_any(move |hovered: bool, tx: &mut Tx| {
             tx.live_only();
             h_hov.set_track_hovered(axis, hovered);
@@ -844,9 +901,10 @@ pub fn build_scrollbar_track(
             };
             match d.phase {
                 Phase::Down => {
-                    let g = thumb_along(at, track_len, MIN_THUMB, axis, 0.0);
+                    let (offset, length) = snap_thumb_geometry(at, track_len, axis);
+                    let g = ThumbGeometry { offset, length };
                     let action = classify_track_press(local_pos, g, true, |off| {
-                        offset_along(at, track_len, off, MIN_THUMB, axis, 0.0)
+                        snap_scroll_offset(at, track_len, off, axis)
                     });
                     match action {
                         TrackPressAction::GrabThumb { grab, .. } => {
@@ -875,7 +933,7 @@ pub fn build_scrollbar_track(
                         return;
                     }
                     let [_, grab, saved_len, _] = d.data_rect();
-                    let next = offset_along(at, saved_len, local_pos - grab, MIN_THUMB, axis, 0.0);
+                    let next = snap_scroll_offset(at, saved_len, local_pos - grab, axis);
                     scroll_axis_to(tx, &vpk, axis, next, at.offset[1 - axis]);
                 }
                 Phase::Up => {
@@ -996,5 +1054,29 @@ mod tests {
         assert!(handles.scroll_pos(1).offset[1].abs() < 1.0, "Escape must restore original scroll offset");
         assert_eq!(h.runtime().stats.rebuilds, rebuilds0, "Escape rollback must cause 0 view rebuilds");
         assert!(h.next_wake().is_none(), "scrollbar must settle to 0-FPS idle");
+    }
+
+    #[test]
+    fn snap_thumb_geometry_preserves_device_pixel_extent_across_dpi_and_offsets() {
+        use super::snap_thumb_geometry;
+        let max = 6200.0_f32;
+        let track_len = 836.0_f32;
+        for step in 0..=50 {
+            let mut pos = ScrollPos::default();
+            pos.viewport = [1200.0, 836.0];
+            pos.max = [0.0, max];
+            pos.offset = [0.0, max * (step as f32 / 50.0)];
+            let (off, len) = snap_thumb_geometry(pos, track_len, 1);
+            assert!((len % 4.0).abs() < 1e-4, "thumb len {len} must be a multiple of 4.0 pt");
+            assert!(off >= -1e-4 && off + len <= track_len + 1e-4, "out of bounds: off={off}, len={len}");
+            for s in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+                let want = (len * s).round();
+                let got = ((off + len) * s).round() - (off * s).round();
+                assert!(
+                    (got - want).abs() < 1e-4,
+                    "DPI extent drift at scale={s} step={step}: off={off}, len={len}, got={got}, want={want}"
+                );
+            }
+        }
     }
 }
