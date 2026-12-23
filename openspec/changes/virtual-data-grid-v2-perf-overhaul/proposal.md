@@ -1,0 +1,24 @@
+# Proposal: VirtualDataGrid v2 Performance, Correctness & 50% Consolidation Overhaul
+
+## Why
+
+Rapidly scrolling the `antd-gallery` `desktop-data-grid` page past its 7 stacked `VirtualDataGrid` instances drops frame pacing from `60 FPS · 3.3 ms` to `16 FPS · 56.1–101.0 ms` (recorded in `SnowShot_Video_2026-12-22_16-57-10.mp4`). Root-cause inspection of Rune (`2f12e32`), `VirtualDataGrid`, `CodeBox`, and `Anchor` uncovered four compounding failure modes:
+
+1. **SpatialTree Spill & Exile**: `VirtualDataGrid` (`mod.rs:1084`) applies `.clip_rounded(theme.border_radius)` on its outer `frame`, `CodeBox` (`code_box.rs:98`) wraps demos in `.clip_x()`, and `cell_render.rs:404,504` / `cell_rows.rs:374,410,518` attach `.sticky_left(0.0)` / `.sticky_right(0.0)` to every mounted row. When entering `gal-scroll`'s cull band, `viewport.clip != frame.rounded` prevents `try_open_scroll_spatial_scope` from opening an inner scope, leaving `gal-scroll` on `active_stack` with `pcold.rounded = Some(..)` and `pinh_clips.1 != NO_CLIP`. Row 0's sticky calls `spill_active_spatial()`, aborting Pass 0 mid-paint for a 2× CPU repaint and exiling `gal-scroll` from GPU pure-scroll for `60 → 120 → 240` frames.
+2. **`MAX_SPATIAL_NODES = 256` Overflow**: Per-row sticky emits ~50–60 `SpatialNode`s per grid; 7 stacked grids blow past Rune's 256-node cap, also spilling.
+3. **`Anchor` Scroll-Spy Blocks Pure-Scroll**: `Anchor::bind_viewport` (`anchor.rs:211`) uses `.drawn_rect_into(&vp_rect)` (setting `drawn_rect_wrote = true` every paint, blocking `pure_scroll_stamp`), and passive `Anchor::bind_target_tx` fires `tx.animated()` on each card crossing.
+4. **Hidden 100k `O(N)` Traps & Code Duplication**: Header tri-state (`header.rs:450`) calls `selectable_candidate_ids(All)` allocating 100,000 `String`s on every build when any row is selected; per-cell pointer handlers allocate ~900 boxed closures per screen; `SafeRegex` recompiles once per cell; `data_grid/` has grown to **33,032 pure production LOC** across 70 files with 2×–7× structural duplication and **17 verified P0 bugs** (UTF-8 panics, `||` unlexable, broken `SingleColumn`/`MultipleColumns` grouping, unpopulated `row_id_to_display`, disconnected `col_window.live_x`, broken `FullRow` `RichSelect`/`Switch`/`Select`, non-contiguous Delete bug, stale `cell_formulas`, `.xlsx` corruption, etc.).
+
+## What Changes
+
+- **Zero-Spill 3-Pane Body**: Replace per-row `.sticky_left/.sticky_right` with Rune's native axis-split viewport (`Left | Center(.scroll_x()) | Right` inside one vertical `.scroll()`), using `OverlayScrollBar` `split_axes: true` (`sync_v`/`sync_h`), and remove `.clip_rounded` over `viewport` (apply corner radii directly to top/bottom bands).
+- **`Anchor` & `CodeBox` Outer-Scroll Parity**: Replace `Anchor::bind_viewport`'s `.drawn_rect_into` with `chain_on_layout_any` + `tx.live_only()`, switch passive `bind_target`/`bind_target_tx` to `tx.instant()` (retaining `tx.animated()` on link click), and remove redundant `.clip_x()` from `CodeBox::stage`.
+- **10×–1000× Hot-Path Speedups**: Cache `(selectable_count, disabled_bitvec)` for `O(1)`/`O(S)` header tri-state, skip 100k `disabled_row_ids` on single checkbox click, precompute tree descendant ranges, cache `RowHeightLayout` / `formula_eval` / `pinned_data_rows` / Set filter options / sticky group intervals (`O(log G)`), compile `SafeRegex` once with linear-time Thompson NFA scanning, move cell click/double-click/drag to row-level delegation, add Schwartzian columnar sort + zero-alloc `write_text`.
+- **Fix All 17 P0 (and Key P1) Bugs**: UTF-8 safe filter builder & formula DAG, Range OOM cap, `||` lexing, `SingleColumn`/`MultipleColumns` grouping over `all_columns`, `ensure_row_visible(RowId)` & `col_window.live_x`, `FullRow` editing with `RichSelect`/`Switch`/`Select`, permission/disabled/validation guards, exact non-contiguous row Clear/Cut, `MutableRows` Undo/Redo & Batch Commit, `cell_formulas` sync, `group_row_sticky` + `virtual_columns`, group header alignment under `virtual_columns`, pagination cache invalidation, valid `.xlsx`/`.pdf` output, `parse_leading_f64` & `format_number` fixes, duplicate element key elimination.
+- **~50% Production LOC Consolidation (`33,032 → ≤17,000` prod LOC)**: Consolidate 13 duplication clusters (`GridConfig<T>`, macro-generated column inheritance, unified `EditSession`, single `apply_cell_mutations`, unified formula engine over `GridCellValue` + `expr_lexer`, single `build_row_bands`, AST-driven `FilterBuilder`, streaming unified Excel/PDF writers, unified `PlotFrame` + sparklines, reusable panel/menu helpers) while keeping 100% of public APIs and features.
+
+## Out of Scope
+
+- Changing Rune upstream (`rune` git checkout stays untouched).
+- Breaking any public re-exported symbol in `antd-desktop` or `antd-rune`.
+- Modifying pre-existing unrelated dirty files (`README*`, `docs/assets/*`, `tools/capture_readme_snaps.py`).

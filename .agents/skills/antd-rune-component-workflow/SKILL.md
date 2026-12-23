@@ -28,7 +28,8 @@ Inspect `reports/parity/<latest>/backlog.json`, `summary.md`, and `index.html` f
 
 ## Step 2: Implement or Refactor in `crates/antd-rune`
 1. Place or modularize component code under the appropriate workspace crate (`crates/antd-widgets/src/<category>/`, `crates/antd-desktop/src/`, etc.), organizing by cohesive Rust module boundaries (~800–1200 lines as a soft guideline, never a hard line-count cap; keep private state, `impl` blocks, and inline `#[cfg(test)] mod tests` cohesive rather than inflating `pub(super)` visibility or creating `*_extra`/`*_part` fragments).
-2. Apply Rune interaction invariants:
+2. **Audit `crates/antd-primitives/src/primitives/` before coding (No Reinventing the Wheel)**: Reuse or extend `FieldChrome`, `FieldClearButton`, `PopupFrame` (`build`/`apply`/`picker_slide_motion`), `PopupDismiss` (`push`/`attach_outside_press`), `MenuRow`/`MenuRowPalette`/`MenuFocusState`, `CheckIndicator`, `MotionPrimitives`, `ConcentricRing`/`CircularArc`, `SelectionModel`, and `DragSession` instead of duplicating chrome, buttons, overlays, or indicators. Sink new cross-crate building blocks shared by `antd-widgets` & `antd-desktop` into `antd-primitives` (and re-export via `antd-primitives` + `antd-rune`).
+3. Apply Rune interaction invariants:
    - Clickable triggers/items: `.keyboard_focus_only()` (never leave sticky focus on mouse click).
    - Overlays: `.w_fit()` trigger + `.anchored_fit(...)` + `rune_headless::scrim_handler` + `.on_escape_handler(...)` + `.focus_return(...)`.
    - Draggable parts: store start state on `Phase::Down` (`set_data` / `set_data_rect`), compute absolute targets, revert on `d.cancelled()` without closing the enclosing popup.
@@ -37,6 +38,7 @@ Inspect `reports/parity/<latest>/backlog.json`, `summary.md`, and `index.html` f
    - Fixed-topology motion & anti-bounce: never swap tree depth on state toggles (`Spin`, swatches, indicators); keep keyed concentric/overlay layers (`.pin(0,0,0,0)`) animated on synchronized `Curve::tween(...)`, put `.frame_motion(Anim::INSTANT)` on inner resizing wrappers, and clip collapsed panels on both axes.
    - Anti-aliased circles & 0-FPS idle: use concentric borderless circles matching the enclosing surface token (no circular `.border(...)`), reuse `feedback::circular_arc::build_circular_arc` (`clock = false`) for arcs, memoize heavy static trees (`memo`), and keep idle pages at 0 FPS.
    - Handlers & focus retention: use `*_any`/`from_erased` callbacks, keep `EditLens` for controlled clear/count, apply `.preserve_focus_on_press(true)` only on popup rows / clear / search buttons (never on standalone focus-clearing icon toggles), and inherit affix colors via wrapper elements.
+   - Menus & listboxes: build floating menus/listboxes on `PopupFrame` (`role("menu" | "listbox" | "tree")` automatically applies `Anim::INSTANT` hover) and `MenuRow` / `MenuRowPalette` / `MenuFocusState` (`antd-primitives`) instead of hand-rolling popup containers or row hover states; clear pointer hover on `!inside` and keep keyboard highlight mutually exclusive with hover via `update_in_place_silent` + `tx.live_only()`.
 
 ## Step 3: Wire Interactive Gallery Demos & Scene Hook
 1. Implement cohesive component doc page module(s) under `examples/antd-gallery/src/docs/` (no artificial line cap — organize by component/feature rather than `*_extra`/`*_more`/`*_partN` overflow splits) mapping **every** official non-debug demo 1:1 in `tools/parity/mapping.toml` (avoid double-mapping combined demos), ensuring every instance is genuinely interactive and documented in API & Token tables.
@@ -47,6 +49,11 @@ Add or extend integration tests in `crates/antd-rune/tests/` covering:
 1. Real pointer interactions (`pointer_down`, frame stepping while held, `pointer_move`, `pointer_up`) and keyboard events (`Key::Escape`, text entry, arrows, backspace, paste).
 2. Geometry assertions (trigger `.w_fit()` width, popup alignment with zero drift, responsive reflow at `480px` / `720px` / `1024px`).
 3. Motion & edge cases: sample mid-transition frames (`dt = 0.03s..0.09s`) and settle windows (`~0.5s`) to verify constant node count (zero exiting ghosts), `< 0.1px` center stability, monotonic non-overshooting interpolation, rapid mid-flight toggle convergence, Escape mid-drag rollback without dismissing popups, zero sticky focus, and return to 0-FPS idle after settling.
+4. Fast-sweep zero-ghosting & test ergonomics:
+   - Run iterative tests with `--profile test-quick` (faster builds than `profile.test`, especially for `antd-desktop`).
+   - When asserting strict 0-commit hover sweeps over `tx.live_only()` rows, call `rt.check_live_only(false)` during the sweep (debug builds force 1 check commit after `LIVE_ONLY_CHECK = 0.25s`), then re-enable `rt.check_live_only(true)`, trigger one hover, and assert `rt.live_only_warnings().is_empty()`.
+   - Assert hover colors on `effective_fill` (not resting `fill`).
+   - Attach `.items_start()` on outer test `row()` containers so triggers (`Select`) do not stretch vertically and push popups offscreen; Tab-focus triggers via `presented_focus_key()` before sending `Key::Down` (`Runtime<S>` has no `.focus(...)` method).
 
 ## Step 5: Capture & Visually Inspect Real DX12 Snapshots
 Headless DOM tests do not catch GPU shader, gradient gamma, clipping, or CJK wrap issues. Always capture and visually inspect a real GPU screenshot:
@@ -67,6 +74,7 @@ if ($LASTEXITCODE -eq 0) {
 ```
 
    Scale cropped strips/regions 2×–4× with `Image.NEAREST` (Pillow via `uv run --project tools/parity python -`) and inspect with `read_file` to catch sub-pixel aliasing, gap tinting, or ghosting.
+   For popup sweep strips (using `"secondary-click"` to open `ContextMenu` and `"move"` across row keys), capture a full-frame base `--snap` first to verify `--crop` coordinates cover the entire open menu/listbox before interpreting sweep frames.
 4. When diagnosing a user-recorded `.mp4` bug without `ffmpeg` installed, extract high-FPS cropped contact sheets via `uv run --project tools/parity python -` using Playwright `chromium.launch(channel="msedge")` + `<video>` + `<canvas>` + Pillow (guarding `abs(v.currentTime - t) < 0.001` so seeking to `t = 0` never hangs `onseeked`).
 
 ## Step 6: Final Workspace Verification Gate
