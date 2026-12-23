@@ -20,7 +20,7 @@
   ],
   "official_total": 1132,
   "official_visible": 912,
-  "rune_total": 718,
+  "rune_total": 731,
   "official": [
     {
       "component": "affix",
@@ -12562,6 +12562,21 @@
     },
     {
       "slug": "desktop-data-grid",
+      "id": "ddg-finance-live",
+      "title": "高频实时行情看板（AG Grid Finance 风格）：24 柱走势图 / 涨跌闪烁胶囊 / 实时聚合"
+    },
+    {
+      "slug": "desktop-data-grid",
+      "id": "ddg-hr-org",
+      "title": "人力资源与组织架构（AG Grid HR 风格）：4 层 Tree Data / 头像与部门标签 / 行内 RichSelect"
+    },
+    {
+      "slug": "desktop-data-grid",
+      "id": "ddg-inventory",
+      "title": "商品库存与规格管理（AG Grid Inventory 风格）：状态分栏 / 低库存预警 / 嵌套 SKU 子表"
+    },
+    {
+      "slug": "desktop-data-grid",
       "id": "ddg-range-edit",
       "title": "Undo/Redo + 整行编辑 + RichSelect/Date/LargeText + 2D 智能填充 + SparklineLine"
     },
@@ -12669,6 +12684,56 @@
       "slug": "desktop-ribbon",
       "id": "drb-collapse-keytips",
       "title": "折叠浮层模态、TitleBar 融合与 KeyTips"
+    },
+    {
+      "slug": "desktop-mermaid",
+      "id": "dmm-playground",
+      "title": "17 类原生图表与 16 套 Lobe UI 主题"
+    },
+    {
+      "slug": "desktop-mermaid",
+      "id": "dmm-full-featured",
+      "title": "FullFeatured 折叠头栏、源码切换与自定义操作"
+    },
+    {
+      "slug": "desktop-mermaid",
+      "id": "dmm-streaming",
+      "title": "流式增量渲染（零闪烁保持上一帧）"
+    },
+    {
+      "slug": "desktop-mermaid",
+      "id": "dmm-gallery-fallback",
+      "title": "多主题并排与 Fallback 降级回显"
+    },
+    {
+      "slug": "signal-plot-canvas",
+      "id": "spc-multi-layer",
+      "title": "分层可扩展绘图引擎（PlotLayer + PlotController）"
+    },
+    {
+      "slug": "signal-plot-canvas",
+      "id": "spc-mipmap-lttb",
+      "title": "混合管线（Pixels 热力图 + WGSL Shader + 矢量叠加）"
+    },
+    {
+      "slug": "signal-audio-waveform",
+      "id": "daw-audio-editor",
+      "title": "百万采样立体声音频波形编辑器"
+    },
+    {
+      "slug": "signal-audio-waveform",
+      "id": "daw-live-stream",
+      "title": "高刷实时流音频监视器（LiveRev 零重建）"
+    },
+    {
+      "slug": "signal-oscilloscope",
+      "id": "osc-dual-channel",
+      "title": "双通道触发锁相示波器"
+    },
+    {
+      "slug": "signal-oscilloscope",
+      "id": "osc-stacked-lanes",
+      "title": "分轨多通道工控监测视图"
     }
   ]
 }

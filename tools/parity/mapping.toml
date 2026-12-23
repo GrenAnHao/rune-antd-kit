@@ -1114,7 +1114,25 @@
 "drb-command-bar" = { rune = "drb-command-bar", gallery_slug = "desktop-ribbon", verify = "headless+dx12", reason = "Multi-tab Ribbon command bar with QAT, large/compact/split/Slot commands, and zero-overshoot sliding indicator" }
 "drb-collapse-keytips" = { rune = "drb-collapse-keytips", gallery_slug = "desktop-ribbon", verify = "headless+dx12", reason = "Double-click collapsed PopupFrame Ribbon mode, TitleBar slot fusion, and F10/Alt KeyTips navigation" }
 
+[tier2-desktop.signal-plot-canvas]
+"spc-multi-layer" = { rune = "spc-multi-layer", gallery_slug = "signal-plot-canvas", verify = "headless+dx12", reason = "Composable PlotCanvas base with PlotLayer trait, independent LiveRev channels, preset switching, wheel zoom, and draggable A/B cursors" }
+"spc-mipmap-lttb" = { rune = "spc-mipmap-lttb", gallery_slug = "signal-plot-canvas", verify = "headless+dx12", reason = "Hybrid GPU composition layering Pixels spectrogram heatmap, static WGSL vignette/scanline shader (clock=false), and MipmapSeries vector trace" }
+
+[tier2-desktop.signal-audio-waveform]
+"daw-audio-editor" = { rune = "daw-audio-editor", gallery_slug = "signal-audio-waveform", verify = "headless+dx12", reason = "1M-sample stereo AudioWaveform with 8-ary Min-Max-RMS mipmap pyramid, Mirror/Bars/Line modes, Stacked/Overlay layouts, regions, playhead scrubbing, Shift+Drag selection, and Escape rollback" }
+"daw-live-stream" = { rune = "daw-live-stream", gallery_slug = "signal-audio-waveform", verify = "headless+dx12", reason = "Real-time MultiChannelRing streaming AudioWaveform driven by LiveRev with zero view() rebuilds and strict 0-FPS idle when paused" }
+
+[tier2-desktop.signal-oscilloscope]
+"osc-dual-channel" = { rune = "osc-dual-channel", gallery_slug = "signal-oscilloscope", verify = "headless+dx12", reason = "Dual-channel triggered industrial oscilloscope built on PlotCanvas with 10x8 graticule, custom AlarmBandLayer, phosphor glow, and draggable A/B delta cursors" }
+"osc-stacked-lanes" = { rune = "osc-stacked-lanes", gallery_slug = "signal-oscilloscope", verify = "headless+dx12", reason = "Multi-lane stacked industrial trace monitor using ChannelLane::split with independent vertical ranges and zero baselines" }
+
 [tier2-desktop.desktop-notification]
 "ntf-desktop-modes" = { rune = "ntf-desktop-modes", gallery_slug = "notification", verify = "headless+dx12", reason = "Notification extended modes (Fatal/Ask), Prepend/Append ordering, 9 transitions, yyyy/MM/dd HH:mm:ss timestamps, hover close button, and ActionBeforeClose veto" }
 "ntf-desktop-overlay" = { rune = "ntf-desktop-overlay", gallery_slug = "notification", verify = "headless+dx12", reason = "OS-level floating transparent topmost Desktop Overlay anchored to display work_area with click-through regions and GPU release when empty" }
 "ntf-canvas-window" = { rune = "ntf-canvas-window", gallery_slug = "notification", verify = "headless+dx12", reason = "Token-isolated clipped NotificationContainer canvases and designated multi-window routing via UiCtx::window_key() and SharedWindowSpec" }
+
+[tier2-desktop.desktop-mermaid]
+"dmm-playground" = { rune = "dmm-playground", gallery_slug = "desktop-mermaid", verify = "headless+dx12", reason = "17 native Rust Mermaid diagram types x 16 Lobe UI themes x 3 variants with shadow, hover modes, and lightbox preview" }
+"dmm-full-featured" = { rune = "dmm-full-featured", gallery_slug = "desktop-mermaid", verify = "headless+dx12", reason = "FullFeatured collapsible header with source/diagram toggle, custom actions_render, copy, and SVG export" }
+"dmm-streaming" = { rune = "dmm-streaming", gallery_slug = "desktop-mermaid", verify = "headless+dx12", reason = "Incremental streaming Mermaid fence preserving last valid diagram with zero flicker and 0-FPS idle settle" }
+"dmm-gallery-fallback" = { rune = "dmm-gallery-fallback", gallery_slug = "desktop-mermaid", verify = "headless+dx12", reason = "Responsive multi-diagram grid and graceful MermaidFallback alert for unsupported/invalid diagrams" }

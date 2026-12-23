@@ -102,7 +102,7 @@
 
 ## Tier-2 Desktop Extensions (`tier2-desktop`)
 
-- **Tier-2 Desktop Entries (`31`)**: Exempt from Web Playwright comparison (verified via headless `Runtime` + DX12 snapshots; excluded from Tier-1 official coverage metrics above).
+- **Tier-2 Desktop Entries (`41`)**: Exempt from Web Playwright comparison (verified via headless `Runtime` + DX12 snapshots; excluded from Tier-1 official coverage metrics above).
 
 | Suite | Demo | Rune Demo | Gallery Slug | Verification | Reason |
 |---|---|---|---|---|---|
@@ -134,6 +134,16 @@
 | `desktop-magnifier-screenshot` | `dms-screenshot` | `dms-screenshot` | `desktop-magnifier-screenshot` | `headless+dx12` | Modal 4-rect dimmed ScreenshotOverlay with 8 1:1 DragSession handles, W x H HUD, DesktopHost clipboard copy, Enter confirm, and Escape rollback |
 | `desktop-ribbon` | `drb-command-bar` | `drb-command-bar` | `desktop-ribbon` | `headless+dx12` | Multi-tab Ribbon command bar with QAT, large/compact/split/Slot commands, and zero-overshoot sliding indicator |
 | `desktop-ribbon` | `drb-collapse-keytips` | `drb-collapse-keytips` | `desktop-ribbon` | `headless+dx12` | Double-click collapsed PopupFrame Ribbon mode, TitleBar slot fusion, and F10/Alt KeyTips navigation |
+| `signal-plot-canvas` | `spc-multi-layer` | `spc-multi-layer` | `signal-plot-canvas` | `headless+dx12` | Composable PlotCanvas base with PlotLayer trait, independent LiveRev channels, preset switching, wheel zoom, and draggable A/B cursors |
+| `signal-plot-canvas` | `spc-mipmap-lttb` | `spc-mipmap-lttb` | `signal-plot-canvas` | `headless+dx12` | Hybrid GPU composition layering Pixels spectrogram heatmap, static WGSL vignette/scanline shader (clock=false), and MipmapSeries vector trace |
+| `signal-audio-waveform` | `daw-audio-editor` | `daw-audio-editor` | `signal-audio-waveform` | `headless+dx12` | 1M-sample stereo AudioWaveform with 8-ary Min-Max-RMS mipmap pyramid, Mirror/Bars/Line modes, Stacked/Overlay layouts, regions, playhead scrubbing, Shift+Drag selection, and Escape rollback |
+| `signal-audio-waveform` | `daw-live-stream` | `daw-live-stream` | `signal-audio-waveform` | `headless+dx12` | Real-time MultiChannelRing streaming AudioWaveform driven by LiveRev with zero view() rebuilds and strict 0-FPS idle when paused |
+| `signal-oscilloscope` | `osc-dual-channel` | `osc-dual-channel` | `signal-oscilloscope` | `headless+dx12` | Dual-channel triggered industrial oscilloscope built on PlotCanvas with 10x8 graticule, custom AlarmBandLayer, phosphor glow, and draggable A/B delta cursors |
+| `signal-oscilloscope` | `osc-stacked-lanes` | `osc-stacked-lanes` | `signal-oscilloscope` | `headless+dx12` | Multi-lane stacked industrial trace monitor using ChannelLane::split with independent vertical ranges and zero baselines |
 | `desktop-notification` | `ntf-desktop-modes` | `ntf-desktop-modes` | `notification` | `headless+dx12` | Notification extended modes (Fatal/Ask), Prepend/Append ordering, 9 transitions, yyyy/MM/dd HH:mm:ss timestamps, hover close button, and ActionBeforeClose veto |
 | `desktop-notification` | `ntf-desktop-overlay` | `ntf-desktop-overlay` | `notification` | `headless+dx12` | OS-level floating transparent topmost Desktop Overlay anchored to display work_area with click-through regions and GPU release when empty |
 | `desktop-notification` | `ntf-canvas-window` | `ntf-canvas-window` | `notification` | `headless+dx12` | Token-isolated clipped NotificationContainer canvases and designated multi-window routing via UiCtx::window_key() and SharedWindowSpec |
+| `desktop-mermaid` | `dmm-playground` | `dmm-playground` | `desktop-mermaid` | `headless+dx12` | 17 native Rust Mermaid diagram types x 16 Lobe UI themes x 3 variants with shadow, hover modes, and lightbox preview |
+| `desktop-mermaid` | `dmm-full-featured` | `dmm-full-featured` | `desktop-mermaid` | `headless+dx12` | FullFeatured collapsible header with source/diagram toggle, custom actions_render, copy, and SVG export |
+| `desktop-mermaid` | `dmm-streaming` | `dmm-streaming` | `desktop-mermaid` | `headless+dx12` | Incremental streaming Mermaid fence preserving last valid diagram with zero flicker and 0-FPS idle settle |
+| `desktop-mermaid` | `dmm-gallery-fallback` | `dmm-gallery-fallback` | `desktop-mermaid` | `headless+dx12` | Responsive multi-diagram grid and graceful MermaidFallback alert for unsupported/invalid diagrams |

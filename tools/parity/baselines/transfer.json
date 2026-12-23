@@ -7,9 +7,9 @@
   "total_findings": 1741,
   "findings_by_category": {
     "layout-major": 467,
-    "layout-minor": 106,
+    "layout-minor": 117,
     "missing-element": 379,
     "extra-element": 701,
-    "color": 88
+    "color": 77
   }
 }
