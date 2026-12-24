@@ -258,6 +258,18 @@ pub enum WindowAction {
     StartDrag,
 }
 
+impl WindowAction {
+    /// Dispatches this window-control request directly to Rune's transaction handle `tx`.
+    pub fn dispatch_tx(self, tx: &mut Tx) {
+        match self {
+            Self::Minimize => tx.minimize(),
+            Self::ToggleMaximize => tx.toggle_maximized(),
+            Self::Close => tx.close_window(),
+            Self::StartDrag => tx.drag_window(),
+        }
+    }
+}
+
 /// Pure-Rust capability for dispatching structured window-control actions to the host shell.
 pub trait WindowControlProvider {
     fn window_action(&self, action: WindowAction);

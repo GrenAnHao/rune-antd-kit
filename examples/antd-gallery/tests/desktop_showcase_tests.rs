@@ -28,7 +28,7 @@ fn rect_of(rt: &rune::Runtime<GalleryState>, key: &str) -> [f32; 4] {
 #[test]
 fn tier1_catalog_stays_at_71_and_desktop_demos_collect_cleanly() {
     assert_eq!(ALL_COMPONENTS.len(), 71, "Tier-1 catalog count must remain strictly 71");
-    assert_eq!(DESKTOP_SUITES.len(), 13, "Expected 13 extension component documentation routes");
+    assert_eq!(DESKTOP_SUITES.len(), 14, "Expected 14 extension component documentation routes");
     assert_eq!(SIGNAL_SUITES.len(), 3, "Expected 3 signal & plot documentation routes");
     assert!(
         DESKTOP_SUITES.iter().all(|s| s.slug != "desktop-growl"),
@@ -247,7 +247,7 @@ fn gallery_open_page_and_locale_methods_route_cleanly() {
 
 #[test]
 fn floating_block_and_confetti_cannon_work_inside_gallery() {
-    let mut rt = build_app().headless_runtime((1280.0, 900.0), Env::new(false, 1.0));
+    let mut rt = build_app().headless_runtime((1280.0, 960.0), Env::new(false, 1.0));
     rt.state.open_desktop("desktop-floating-block");
     rt.frame(0.0);
 
@@ -1086,4 +1086,69 @@ fn data_grid_inventory_tabs_actions_master_detail_and_idle() {
     assert_no_duplicate_keys(&rt);
     assert_no_sticky_mouse_focus(&rt);
     assert!(rt.next_wake().is_none(), "Inventory demo must return to 0 FPS idle");
+}
+
+#[test]
+fn gallery_frameless_titlebar_native_drag_mock_isolation_and_isolate_mode() {
+    let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(false, 1.0));
+    let mut insets = rune::ChromeInsets::default();
+    insets.trailing = 138.0;
+    insets.height = antd_gallery::GAL_TITLEBAR_H;
+    rt.set_chrome_insets(insets);
+    rt.window_focus(true);
+    rt.frame(0.0);
+
+    let els = rt.elements();
+    fn find<'a>(els: &'a [rune::ElementInfo], k: &str) -> &'a rune::ElementInfo {
+        els.iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(k))
+            .unwrap_or_else(|| panic!("expected live element `{k}`"))
+    }
+    assert!((find(&els, "gal-titlebar").rect[3] - antd_gallery::GAL_TITLEBAR_H).abs() < 0.5);
+    assert!((find(&els, "gal-titlebar/chrome-trailing-inset").rect[2] - 138.0).abs() < 0.5);
+    assert!(rt.find("gal-titlebar/close").is_none());
+    assert_eq!(find(&els, "gal-window").border_color, None);
+
+    let spacer_r = find(&els, "gal-titlebar/drag-spacer").rect;
+    let (sx, sy) = (spacer_r[0] + spacer_r[2] * 0.5, spacer_r[1] + spacer_r[3] * 0.5);
+    rt.pointer_down(sx, sy);
+    let drag_act = rt.take_titlebar_action().or_else(|| {
+        rt.pointer_move(sx + 12.0, sy);
+        rt.take_titlebar_action()
+    });
+    assert_eq!(drag_act, Some(rune::TitlebarAction::Drag));
+    rt.pointer_up(sx + 12.0, sy);
+
+    rt.frame(0.6);
+    rt.pointer_down(sx, sy);
+    let _ = rt.take_titlebar_action();
+    rt.pointer_up(sx, sy);
+    rt.frame(0.05);
+    rt.pointer_down(sx, sy);
+    assert_eq!(rt.take_titlebar_action(), Some(rune::TitlebarAction::DoubleClick));
+    rt.pointer_up(sx, sy);
+
+    let active_bg = find(&rt.elements(), "gal-titlebar").fill;
+    rt.window_focus(false);
+    rt.frame(0.0);
+    let inactive_bg = find(&rt.elements(), "gal-titlebar").fill;
+    assert_ne!(active_bg, inactive_bg);
+
+    // Embedded mock TitleBar inside docs must stay in HostAction mode (no OS drag action).
+    rt.state.open_desktop("desktop-window-chrome");
+    rt.invalidate();
+    rt.frame(0.0);
+    assert!(rt.find("dw-main-bar/close").is_some());
+    let (mx, my) = key_center(&rt, "dw-main-bar/drag-spacer");
+    rt.pointer_down(mx, my);
+    rt.pointer_move(mx + 24.0, my);
+    assert_eq!(rt.take_titlebar_action(), None);
+    rt.pointer_up(mx + 24.0, my);
+
+    // Isolate mode omits the gallery frameless shell completely.
+    rt.state.isolate_demo = Some("dw-titlebar".into());
+    rt.invalidate();
+    rt.frame(0.0);
+    assert!(rt.find("gal-titlebar").is_none());
+    assert!(rt.find("gal-window").is_none());
 }

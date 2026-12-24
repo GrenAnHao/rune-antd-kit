@@ -337,3 +337,65 @@ fn pro_command_palette_context_menu_and_live_data_grid_work() {
     assert_no_sticky_mouse_focus(&rt);
     assert_no_duplicate_keys(&rt);
 }
+
+#[test]
+fn pro_frameless_titlebar_native_drag_focus_and_locale_labels() {
+    use antd_rune::testing::drivers::click_key;
+
+    let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(false, 1.0));
+    let mut insets = rune::ChromeInsets::default();
+    insets.trailing = 138.0;
+    insets.height = antd_pro::PRO_TITLEBAR_H;
+    rt.set_chrome_insets(insets);
+    rt.window_focus(true);
+    rt.frame(0.0);
+
+    let els = rt.elements();
+    fn find<'a>(els: &'a [rune::ElementInfo], k: &str) -> &'a rune::ElementInfo {
+        els.iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(k))
+            .unwrap_or_else(|| panic!("expected live element `{k}`"))
+    }
+    assert!((find(&els, "pro-titlebar").rect[3] - antd_pro::PRO_TITLEBAR_H).abs() < 0.5);
+    assert!((find(&els, "pro-titlebar/chrome-trailing-inset").rect[2] - 138.0).abs() < 0.5);
+    assert!(rt.find("pro-titlebar/close").is_none());
+    assert_eq!(find(&els, "pro-window").border_color, None);
+
+    let spacer_r = find(&els, "pro-titlebar/drag-spacer").rect;
+    let (sx, sy) = (spacer_r[0] + spacer_r[2] * 0.5, spacer_r[1] + spacer_r[3] * 0.5);
+    rt.pointer_down(sx, sy);
+    let drag_act = rt.take_titlebar_action().or_else(|| {
+        rt.pointer_move(sx + 12.0, sy);
+        rt.take_titlebar_action()
+    });
+    assert_eq!(drag_act, Some(rune::TitlebarAction::Drag));
+    rt.pointer_up(sx + 12.0, sy);
+
+    rt.frame(0.6);
+    rt.pointer_down(sx, sy);
+    let _ = rt.take_titlebar_action();
+    rt.pointer_up(sx, sy);
+    rt.frame(0.05);
+    rt.pointer_down(sx, sy);
+    assert_eq!(rt.take_titlebar_action(), Some(rune::TitlebarAction::DoubleClick));
+    rt.pointer_up(sx, sy);
+
+    let active_bg = find(&rt.elements(), "pro-titlebar").fill;
+    rt.window_focus(false);
+    rt.frame(0.0);
+    let inactive_bg = find(&rt.elements(), "pro-titlebar").fill;
+    assert_ne!(active_bg, inactive_bg);
+
+    click_key(&mut rt, "pro-locale-btn");
+    assert_eq!(
+        find(&rt.elements(), "pro-titlebar/title").text.as_deref(),
+        Some("Ant Design Pro — 企业级控制台")
+    );
+
+    // Restore English locale (avoid asserting process-global rune::labels under parallel tests).
+    click_key(&mut rt, "pro-locale-btn");
+    assert_eq!(
+        find(&rt.elements(), "pro-titlebar/title").text.as_deref(),
+        Some("Ant Design Pro — Enterprise Console")
+    );
+}

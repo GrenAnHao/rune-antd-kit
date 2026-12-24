@@ -99,6 +99,58 @@ fn touch_nested_memo_entries(store: &WidgetStore, root_nested: &[(Rc<str>, Strin
     }
 }
 
+/// Snapshot of Rune's live window-chrome metrics synced from [`rune::Cx`] via
+/// [`UiCtx::with_rune_window`] or [`UiCtx::with_window_chrome`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowChromeState {
+    pub insets: rune::ChromeInsets,
+    pub focused: bool,
+    pub maximized: bool,
+    pub full_screen: bool,
+    pub decoration_mode: rune::DecorationMode,
+    pub tiled_edges: Option<rune::TiledEdges>,
+    pub window_actions: rune::WindowActions,
+}
+
+impl Default for WindowChromeState {
+    fn default() -> Self {
+        Self {
+            insets: rune::ChromeInsets::default(),
+            focused: true,
+            maximized: false,
+            full_screen: false,
+            decoration_mode: rune::DecorationMode::default(),
+            tiled_edges: None,
+            window_actions: rune::WindowActions::default(),
+        }
+    }
+}
+
+impl WindowChromeState {
+    /// Captures live window-chrome metrics and WM state from Rune's view context `cx`.
+    pub fn from_cx<S: 'static>(cx: &rune::Cx<S>) -> Self {
+        Self {
+            insets: cx.chrome_insets(),
+            focused: cx.window_focused(),
+            maximized: cx.is_maximized(),
+            full_screen: cx.is_full_screen(),
+            decoration_mode: cx.decoration_mode(),
+            tiled_edges: cx.tiled_edges(),
+            window_actions: cx.window_actions(),
+        }
+    }
+
+    /// Returns `true` when the OS/Rune draws leading or trailing caption controls in the titlebar.
+    pub fn has_native_controls(&self) -> bool {
+        self.insets.leading > 0.0 || self.insets.trailing > 0.0
+    }
+
+    /// Returns `true` when Rune (`App::titlebar`) or the window manager owns the outer frame.
+    pub fn has_os_managed_frame(&self) -> bool {
+        self.insets.height > 0.0 || self.decoration_mode == rune::DecorationMode::Server
+    }
+}
+
 /// Lightweight, single-thread render context shared across every component build call.
 ///
 /// Cloning or deriving scoped sub-contexts via [`Self::with_theme`], [`Self::with_locale`],
@@ -115,6 +167,7 @@ pub struct UiCtx {
     host: Rc<dyn DesktopHost>,
     scope: Rc<str>,
     window_key: Option<Rc<str>>,
+    window_chrome: Option<WindowChromeState>,
     field_scope: FieldScope,
 }
 
@@ -123,6 +176,7 @@ impl fmt::Debug for UiCtx {
         f.debug_struct("UiCtx")
             .field("scope", &self.scope)
             .field("window_key", &self.window_key)
+            .field("window_chrome", &self.window_chrome)
             .field("dark", &self.theme.dark)
             .field("density", &self.theme.density)
             .field("lang_tag", &self.locale.lang_tag())
@@ -156,6 +210,7 @@ impl UiCtx {
             host,
             scope: Rc::from(""),
             window_key: None,
+            window_chrome: None,
             field_scope: FieldScope::default(),
         }
     }
@@ -178,6 +233,7 @@ impl UiCtx {
             host,
             scope: scope.into(),
             window_key: None,
+            window_chrome: None,
             field_scope: FieldScope::default(),
         }
     }
@@ -280,6 +336,7 @@ impl UiCtx {
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: self.window_key.clone(),
+            window_chrome: self.window_chrome,
             field_scope: self.field_scope,
         }
     }
@@ -300,6 +357,7 @@ impl UiCtx {
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: self.window_key.clone(),
+            window_chrome: self.window_chrome,
             field_scope: self.field_scope,
         }
     }
@@ -315,6 +373,7 @@ impl UiCtx {
             host,
             scope: Rc::clone(&self.scope),
             window_key: self.window_key.clone(),
+            window_chrome: self.window_chrome,
             field_scope: self.field_scope,
         }
     }
@@ -340,6 +399,7 @@ impl UiCtx {
             host: Rc::clone(&self.host),
             scope: next_scope,
             window_key: self.window_key.clone(),
+            window_chrome: self.window_chrome,
             field_scope: self.field_scope,
         }
     }
@@ -361,6 +421,7 @@ impl UiCtx {
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: Some(key.into()),
+            window_chrome: self.window_chrome,
             field_scope: self.field_scope,
         }
     }
@@ -376,8 +437,83 @@ impl UiCtx {
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: key.map(Rc::from),
+            window_chrome: self.window_chrome,
             field_scope: self.field_scope,
         }
+    }
+
+    /// Active Rune window-chrome metrics when synced via [`Self::with_rune_window`] or
+    /// [`Self::with_window_chrome`].
+    pub fn window_chrome(&self) -> Option<WindowChromeState> {
+        self.window_chrome
+    }
+
+    /// Derives a child [`UiCtx`] carrying an explicit [`WindowChromeState`].
+    pub fn with_window_chrome(&self, chrome: WindowChromeState) -> Self {
+        Self {
+            theme: Rc::clone(&self.theme),
+            locale: Rc::clone(&self.locale),
+            overlays: Rc::clone(&self.overlays),
+            paste_handlers: Rc::clone(&self.paste_handlers),
+            store: self.store.clone(),
+            host: Rc::clone(&self.host),
+            scope: Rc::clone(&self.scope),
+            window_key: self.window_key.clone(),
+            window_chrome: Some(chrome),
+            field_scope: self.field_scope,
+        }
+    }
+
+    /// Derives a child [`UiCtx`] with `window_chrome` cleared, for embedded mock window previews
+    /// rendered inside a native-chrome host window.
+    pub fn without_window_chrome(&self) -> Self {
+        Self {
+            theme: Rc::clone(&self.theme),
+            locale: Rc::clone(&self.locale),
+            overlays: Rc::clone(&self.overlays),
+            paste_handlers: Rc::clone(&self.paste_handlers),
+            store: self.store.clone(),
+            host: Rc::clone(&self.host),
+            scope: Rc::clone(&self.scope),
+            window_key: self.window_key.clone(),
+            window_chrome: None,
+            field_scope: self.field_scope,
+        }
+    }
+
+    /// Syncs caption symbol colour, `window_key`, and live [`WindowChromeState`] from Rune's `cx`.
+    pub fn with_rune_window<S: 'static>(&self, cx: &mut rune::Cx<S>) -> Self {
+        cx.caption_color(self.theme.color_text);
+        let chrome = WindowChromeState::from_cx(cx);
+        let window_key = cx
+            .window_key()
+            .map(Rc::from)
+            .or_else(|| self.window_key.clone());
+        Self {
+            theme: Rc::clone(&self.theme),
+            locale: Rc::clone(&self.locale),
+            overlays: Rc::clone(&self.overlays),
+            paste_handlers: Rc::clone(&self.paste_handlers),
+            store: self.store.clone(),
+            host: Rc::clone(&self.host),
+            scope: Rc::clone(&self.scope),
+            window_key,
+            window_chrome: Some(chrome),
+            field_scope: self.field_scope,
+        }
+    }
+
+    /// Syncs Rune's custom titlebar height (when finite and positive) and delegates to
+    /// [`Self::with_rune_window`].
+    pub fn with_rune_window_titlebar_height<S: 'static>(
+        &self,
+        cx: &mut rune::Cx<S>,
+        height: f32,
+    ) -> Self {
+        if height.is_finite() && height > 0.0 {
+            cx.titlebar_height(height);
+        }
+        self.with_rune_window(cx)
     }
 
     /// Derives a child [`UiCtx`] merging inherited form/field constraints (`status`, `disabled`,
@@ -392,6 +528,7 @@ impl UiCtx {
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: self.window_key.clone(),
+            window_chrome: self.window_chrome,
             field_scope: FieldScope::merge(self.field_scope, scope),
         }
     }
@@ -923,5 +1060,80 @@ mod tests {
         let cleared = derived.with_window_key_opt(None);
         assert_eq!(cleared.window_key(), None);
         assert_eq!(derived.window_key(), Some("win-2"));
+    }
+
+    #[test]
+    fn with_rune_window_captures_chrome_state_propagates_and_clears() {
+        #[derive(Default)]
+        struct CaptureState {
+            captured: Rc<RefCell<Option<WindowChromeState>>>,
+            derived_key: Rc<RefCell<Option<String>>>,
+            cleared_is_none: Rc<Cell<bool>>,
+            derived_kept: Rc<Cell<bool>>,
+        }
+
+        fn capture_view(s: &CaptureState, cx: &mut Cx<CaptureState>) -> El {
+            let base = UiCtx::new(
+                AntTheme::dark(),
+                AntLocale::en_us(),
+                WidgetStore::new(),
+                Rc::new(HeadlessHost::new()),
+            );
+            let synced = base.with_rune_window_titlebar_height(cx, 44.0);
+            let derived = synced
+                .with_scope("shell")
+                .with_theme(AntTheme::light())
+                .with_locale(AntLocale::zh_cn());
+            let cleared = derived.without_window_chrome();
+
+            *s.captured.borrow_mut() = derived.window_chrome();
+            *s.derived_key.borrow_mut() = derived.window_key().map(str::to_owned);
+            s.derived_kept.set(derived.window_chrome() == synced.window_chrome());
+            s.cleared_is_none.set(cleared.window_chrome().is_none());
+            el().key("root").size(100.0, 40.0)
+        }
+
+        let mut rt = Runtime::new(
+            CaptureState::default(),
+            capture_view,
+            (640.0, 360.0),
+            Env::new(true, 1.0),
+        );
+        rt.set_window_key(Some("workspace-main"));
+        let mut insets = rune::ChromeInsets::default();
+        insets.leading = 78.0;
+        insets.trailing = 138.0;
+        insets.height = 44.0;
+        insets = insets.with_top(24.0);
+        rt.set_chrome_insets(insets);
+        rt.window_focus(true);
+        rt.set_maximized(true);
+        rt.set_full_screen(true);
+        rt.set_window_manager_state(
+            rune::WindowManagerState::default()
+                .with_decoration_mode(rune::DecorationMode::Server)
+                .with_tiled_edges(Some(rune::TiledEdges::new(true, false, false, true)))
+                .with_actions(rune::WindowActions::default().with_maximize(Some(false))),
+        );
+        rt.invalidate();
+        rt.frame(0.0);
+
+        let got = rt
+            .state
+            .captured
+            .borrow()
+            .expect("with_rune_window must populate window_chrome");
+        assert_eq!(got.insets, insets);
+        assert!(got.focused);
+        assert!(got.maximized);
+        assert!(got.full_screen);
+        assert_eq!(got.decoration_mode, rune::DecorationMode::Server);
+        assert_eq!(got.tiled_edges, Some(rune::TiledEdges::new(true, false, false, true)));
+        assert_eq!(got.window_actions.maximize, Some(false));
+        assert!(got.has_native_controls());
+        assert!(got.has_os_managed_frame());
+        assert_eq!(rt.state.derived_key.borrow().as_deref(), Some("workspace-main"));
+        assert!(rt.state.derived_kept.get());
+        assert!(rt.state.cleared_is_none.get());
     }
 }

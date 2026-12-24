@@ -35,6 +35,7 @@ use state::{GalleryShellLocale, GalleryState, TopNavMode, SCENES, base_state, in
 pub const APP_BRAND: &str = "Ant Design Rune";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const APP_VERSION_TAG: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+pub const GAL_TITLEBAR_H: f32 = 36.0;
 
 /// Collects `(slug, id, title)` for every `CodeBoxSpec` demo across all 71 component pages.
 pub fn collect_all_demos() -> Vec<(String, String, String)> {
@@ -65,7 +66,7 @@ pub fn collect_all_demos() -> Vec<(String, String, String)> {
 pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
     let win_sz = cx.window_size();
     let page_w = (win_sz.0 - s.knobs.side_room()).max(320.0);
-    let page_h = win_sz.1.max(240.0);
+    let page_h = (win_sz.1 - if s.isolate_demo.is_some() { 0.0 } else { GAL_TITLEBAR_H }).max(240.0);
     let theme = s.theme().with_viewport_size(page_w, page_h);
     let scr = theme.screens();
     let is_mobile = scr.is_mobile();
@@ -90,6 +91,7 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
     antd_rune::desktop::ConfettiCannon::mount_global(ui);
 
     if s.isolate_demo.is_some() {
+        cx.set_titlebar(rune::Titlebar::new(GAL_TITLEBAR_H).controls(false));
         let iso_slug = s.active_doc.as_str();
         let doc_cx = ui.with_scope(&format!("doc/{iso_slug}"));
         let stage = docs::render_component_doc(iso_slug, s, &doc_cx);
@@ -394,7 +396,45 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         .child(body_layout)
         .build(ui);
 
-    let root = AntApp::new(shell).transparent().build(ui);
+    let win_ui = ui_ctx.with_rune_window_titlebar_height(cx, GAL_TITLEBAR_H);
+    let is_zh = antd_rune::locale::is_zh_cn_tag(win_ui.locale().lang_tag());
+    let title_ink = if win_ui.window_chrome().is_none_or(|w| w.focused) {
+        theme.color_text
+    } else {
+        theme.color_text_tertiary
+    };
+    let title_label = if is_mobile {
+        format!("{APP_BRAND} {APP_VERSION_TAG}")
+    } else if is_zh {
+        format!("{APP_BRAND} {APP_VERSION_TAG} — 设计规范与组件总览")
+    } else {
+        format!("{APP_BRAND} {APP_VERSION_TAG} — Design & Components")
+    };
+    let title_brand = rune::row()
+        .gap(8.0)
+        .center_y()
+        .child(
+            rune::el()
+                .w(16.0)
+                .h(16.0)
+                .center()
+                .child(rune::icon(&antd_rune::icons::ANT_LOGO, 16.0)),
+        )
+        .child(
+            rune::text(title_label)
+                .font(rune::TextStyle::new(12.5, 500.0).lh(18.0))
+                .color(title_ink)
+                .truncate(),
+        );
+    let gal_titlebar = TitleBar::new("gal-titlebar")
+        .title(title_brand)
+        .height(GAL_TITLEBAR_H);
+    let frame = WindowFrame::new("gal-window")
+        .title_bar(gal_titlebar)
+        .body(shell)
+        .build(&win_ui);
+
+    let root = AntApp::new(frame).transparent().build(&win_ui);
     #[cfg(feature = "dev-knobs")]
     let root = dev_knobs::wrap_side(root, &s.knobs, theme.dark, |st: &mut GalleryState| {
         &mut st.knobs.inner
@@ -404,6 +444,19 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
 
 pub fn build_app() -> rune::App<GalleryState> {
     rune::text::set_language(Some("zh-CN"));
+    antd_rune::desktop::sync_rune_caption_labels(&AntLocale::zh_cn());
+    let mut is_isolate_cli = false;
+    let mut cli_args = std::env::args().skip(1);
+    while let Some(arg) = cli_args.next() {
+        if arg == "--demo" || arg.starts_with("--demo=") || arg == "--scene=isolate" {
+            is_isolate_cli = true;
+            break;
+        }
+        if arg == "--scene" && cli_args.next().as_deref() == Some("isolate") {
+            is_isolate_cli = true;
+            break;
+        }
+    }
     let app = rune::App::new(AppSpec {
         scenes: SCENES,
         families: default_font_families(),
@@ -535,14 +588,20 @@ pub fn build_app() -> rune::App<GalleryState> {
         )
     });
     let app_handle = app.handle();
-    app.init(move || {
-        let mut s = init_state();
-        s.feedback
-            .notification
-            .attach_desktop_host(DesktopNotificationHost::from_app_handle(app_handle));
-        s
-    })
-    .ambient_fps(165.0)
-    .font_smoothing(default_font_smoothing())
-    .script_fallback(*b"Hani", "Microsoft YaHei, PingFang SC, Noto Sans CJK SC")
+    let app = app
+        .init(move || {
+            let mut s = init_state();
+            s.feedback
+                .notification
+                .attach_desktop_host(DesktopNotificationHost::from_app_handle(app_handle));
+            s
+        })
+        .ambient_fps(165.0)
+        .font_smoothing(default_font_smoothing())
+        .script_fallback(*b"Hani", "Microsoft YaHei, PingFang SC, Noto Sans CJK SC");
+    if is_isolate_cli {
+        app
+    } else {
+        app.titlebar(rune::Titlebar::new(GAL_TITLEBAR_H))
+    }
 }

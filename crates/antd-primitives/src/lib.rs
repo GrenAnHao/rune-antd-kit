@@ -235,7 +235,7 @@ pub use antd_tokens::{
     relative_luminance, rgba, to_hex,
 };
 pub use app_root::{AntApp, configure_cx, default_font_families, default_font_smoothing};
-pub use context::{FieldScope, UiCtx};
+pub use context::{FieldScope, UiCtx, WindowChromeState};
 pub use dnd::{
     ActiveDrag, CollisionArgs, CollisionDetection, CollisionDetectorFn, DndContext, DndData,
     DndHandle, DndId, DndItemRef, DragCancelEvent, DragEndEvent, DragModifier, DragModifierFn,

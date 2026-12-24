@@ -3,7 +3,7 @@
 pub use antd_tokens::prelude::*;
 
 pub use crate::app_root::{AntApp, configure_cx, default_font_families, default_font_smoothing};
-pub use crate::context::{FieldScope, UiCtx};
+pub use crate::context::{FieldScope, UiCtx, WindowChromeState};
 pub use crate::dnd::{
     ActiveDrag, CollisionArgs, CollisionDetection, CollisionDetectorFn, DndContext, DndData,
     DndHandle, DndId, DndItemRef, DragCancelEvent, DragEndEvent, DragModifier, DragModifierFn,

@@ -165,5 +165,6 @@ pub use time_bar::{
     TimeBar, TimeBarPart, TimeChangeFn, TimeHotspot, TimeHotspotClickFn, TimeWindowChangeFn,
 };
 pub use window_chrome::{
-    CaptionStyle, TitleBar, WindowActionFn, WindowChromePart, WindowFrame,
+    CaptionStyle, TitleBar, TitleBarDragMode, WindowActionFn, WindowChromePart, WindowFrame,
+    sync_rune_caption_labels,
 };

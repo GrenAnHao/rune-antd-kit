@@ -298,6 +298,7 @@ impl GalleryState {
             self.locale = AntLocale::zh_cn();
             rune::text::set_language(Some("zh-CN"));
         }
+        antd_rune::desktop::sync_rune_caption_labels(&self.locale);
         self.fps.reset_idle_readout_for(&self.locale);
     }
 
@@ -319,6 +320,7 @@ impl GalleryState {
             self.locale = AntLocale::en_us();
             rune::text::set_language(Some("en-US"));
         }
+        antd_rune::desktop::sync_rune_caption_labels(&self.locale);
         self.fps.reset_idle_readout_for(&self.locale);
     }
 
@@ -635,6 +637,7 @@ pub fn init_state() -> GalleryState {
             }
         }
     }
+    antd_rune::desktop::sync_rune_caption_labels(&s.locale);
     s
 }
 

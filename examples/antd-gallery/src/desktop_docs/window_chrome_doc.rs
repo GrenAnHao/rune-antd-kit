@@ -18,6 +18,7 @@ pub fn doc_window_chrome(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> 
 
     let style_str = match ds.caption_style {
         CaptionStyle::Auto => "auto",
+        CaptionStyle::Native => "native",
         CaptionStyle::Windows => "windows",
         CaptionStyle::MacOs => "macos",
         CaptionStyle::None => "none",
@@ -34,6 +35,7 @@ pub fn doc_window_chrome(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> 
                 "dw-caption-seg",
                 vec![
                     SegmentedOption::new("auto", if is_zh { "自动" } else { "Auto" }),
+                    SegmentedOption::new("native", if is_zh { "Rune 原生" } else { "Native" }),
                     SegmentedOption::new("windows", "Windows"),
                     SegmentedOption::new("macos", "macOS"),
                 ],
@@ -41,6 +43,7 @@ pub fn doc_window_chrome(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> 
             )
             .on_change(|st: &mut GalleryState, val, _| {
                 st.desktop.caption_style = match val {
+                    "native" => CaptionStyle::Native,
                     "windows" => CaptionStyle::Windows,
                     "macos" => CaptionStyle::MacOs,
                     _ => CaptionStyle::Auto,
@@ -136,7 +139,7 @@ pub fn doc_window_chrome(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> 
             .build(scx)
     });
 
-    let main_tb = TitleBar::new("dw-main-bar")
+    let mut main_tb = TitleBar::new("dw-main-bar")
         .title(if is_zh { "Ant Design Rune Desktop 编辑器" } else { "Ant Design Rune Desktop Studio" })
         .icon(&icons::DESKTOP)
         .caption_style(ds.caption_style)
@@ -151,6 +154,16 @@ pub fn doc_window_chrome(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> 
             }
             st.desktop.push_window_log(format!("{act:?}"));
         });
+    if ds.caption_style == CaptionStyle::Native {
+        let mut sim_insets = rune::ChromeInsets::default();
+        if cfg!(target_os = "macos") {
+            sim_insets.leading = 78.0;
+        } else {
+            sim_insets.trailing = 138.0;
+        }
+        sim_insets.height = 40.0;
+        main_tb = main_tb.chrome_insets(sim_insets);
+    }
 
     let frame_body = col()
         .w_full()
@@ -269,18 +282,16 @@ pub fn doc_window_chrome(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> 
             "dw-titlebar",
             if is_zh { "桌面窗口框架与平台标题栏" } else { "TitleBar & WindowFrame" },
             if is_zh {
-                "通过独立拖拽空白 spacer 与交互槽位隔离避免误拖拽；支持 Windows 标题栏按钮、macOS 交通灯与 DesktopHost 动作回放。"
+                "接入 App::titlebar 与 UiCtx::with_rune_window(cx) 后自动启用 Rune 原生 window_drag（HTCAPTION / Aero Snap / 系统菜单）、ChromeInsets 留白、真实焦点与最大化态同步，以及纯 borderless 窗口 8 向缩放热区；未绑定真实窗口时自动回退至内嵌模拟模式。"
             } else {
-                "Isolates sibling drag spacer from interactive leading/center/trailing slots and routes minimize/maximize/restore/close through DesktopHost."
+                "Syncs with App::titlebar via UiCtx::with_rune_window(cx) for native window_drag (HTCAPTION, Aero Snap, system menu), ChromeInsets clearance, live focus/maximize state, and borderless 8-way resize edges; falls back automatically to HostAction mode in embedded previews."
             },
-            r#"let bar = TitleBar::new("main-tb")
+            r#"// App setup: rune::App::new(spec).titlebar(rune::Titlebar::new(44.0))
+let ui = UiCtx::new(theme, locale, store, host).with_rune_window(cx);
+let bar = TitleBar::new("main-tb")
     .title("Ant Design Rune Studio")
-    .caption_style(CaptionStyle::Auto)
-    .focused(focused)
-    .maximized(maximized)
-    .double_click_maximize(true)
-    .on_action::<AppState>(|s, act, _| s.handle_window(act));
-WindowFrame::new("win").title_bar(bar).body(content).build(cx)"#,
+    .trailing(actions); // Auto -> CaptionStyle::Native + native window_drag
+WindowFrame::new("win").title_bar(bar).body(content).build(&ui)"#,
             d_titlebar,
         ),
         CodeBoxSpec::new(
@@ -300,10 +311,14 @@ WindowFrame::new("win").title_bar(bar).body(content).build(cx)"#,
     ];
 
     let api_rows = vec![
-        ApiRow::new("caption_style", if is_zh { "标题栏控制按钮样式" } else { "Caption button style" }, "CaptionStyle", "Auto"),
+        ApiRow::new("caption_style", if is_zh { "标题栏控制按钮样式（含 Rune Native）" } else { "Caption button style (incl. Rune Native)" }, "CaptionStyle", "Auto"),
+        ApiRow::new("drag_mode", if is_zh { "拖拽模式（Native / NativeDragOnly / Thresholded / HostAction）" } else { "Titlebar drag mode" }, "TitleBarDragMode", "Auto"),
+        ApiRow::new("chrome_insets", if is_zh { "覆盖 CaptionStyle::Native 留白指标" } else { "Override ChromeInsets clearance" }, "Option<ChromeInsets>", "None"),
+        ApiRow::new("native_window", if is_zh { "覆盖是否绑定真实 Rune 窗口行为" } else { "Override native Rune window mode" }, "Option<bool>", "None"),
+        ApiRow::new("resizable_edges", if is_zh { "纯 borderless 窗口 8 向 .window_resize 边缘热区" } else { "Borderless 8-way resize edges" }, "Option<bool>", "None"),
         ApiRow::new("focused", if is_zh { "控制激活/失焦标题栏对比度" } else { "Active vs unfocused contrast" }, "Option<bool>", "None"),
         ApiRow::new("maximized", if is_zh { "最大化/还原按钮受控态" } else { "Maximized/Restore controlled state" }, "Option<bool>", "None"),
-        ApiRow::new("double_click_maximize", if is_zh { "双击拖拽区切换最大化" } else { "Double-click spacer toggles maximize" }, "bool", "false"),
+        ApiRow::new("double_click_maximize", if is_zh { "双击拖拽区切换最大化" } else { "Double-click spacer toggles maximize" }, "Option<bool>", "None"),
         ApiRow::new("on_action::<S>", if is_zh { "窗口动作回调（含 StartDrag）" } else { "WindowAction callback" }, "Fn(&mut S, WindowAction, &mut Tx)", "-"),
     ];
 

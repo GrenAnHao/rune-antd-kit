@@ -59,6 +59,7 @@ pub const fn default_font_smoothing() -> rune::FontSmoothing {
 /// - Pointer/NotAllowed cursors and `colorText` default ink
 pub fn configure_cx<S: 'static>(cx: &mut Cx<S>, theme: &AntTheme) {
     cx.foreground(theme.color_text);
+    cx.caption_color(theme.color_text);
     cx.keyboard_focus_only();
     cx.focus_ring(3.0, 1.0, theme.primary.border);
     cx.press_cursor(Cursor::Pointer);

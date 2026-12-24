@@ -21,6 +21,8 @@ use rune::{AppSpec, Color, Cursor, Cx, El, ScrollSpec, TextEdit, col, el, row, t
 
 use locale::ProAppLocale;
 
+pub const PRO_TITLEBAR_H: f32 = 38.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProRoute {
     Dashboard,
@@ -128,6 +130,7 @@ impl ProState {
             self.locale = AntLocale::zh_cn();
             rune::text::set_language(Some("zh-CN"));
         }
+        antd_rune::desktop::sync_rune_caption_labels(&self.locale);
     }
 
     pub fn cycle_density(&mut self) {
@@ -305,6 +308,7 @@ pub fn init_state() -> ProState {
         i += 1;
     }
     rune::text::set_language(Some(s.locale.lang_tag()));
+    antd_rune::desktop::sync_rune_caption_labels(&s.locale);
     s
 }
 
@@ -327,7 +331,8 @@ pub fn view(s: &ProState, cx: &mut Cx<ProState>) -> El {
         s.locale.clone(),
         s.store.clone(),
         Rc::clone(&s.host),
-    );
+    )
+    .with_rune_window_titlebar_height(cx, PRO_TITLEBAR_H);
     let ui = &ui_ctx;
     let theme = ui.theme();
     let loc = ui.locale_ext::<ProAppLocale>();
@@ -607,7 +612,23 @@ pub fn view(s: &ProState, cx: &mut Cx<ProState>) -> El {
         )
         .build(ui);
 
-    AntApp::new(main_shell).build(ui)
+    let pro_title = if scr.is_mobile() {
+        "Ant Design Pro"
+    } else if is_zh {
+        "Ant Design Pro — 企业级控制台"
+    } else {
+        "Ant Design Pro — Enterprise Console"
+    };
+    let pro_titlebar = TitleBar::new("pro-titlebar")
+        .icon(&icons::DASHBOARD)
+        .title(pro_title)
+        .height(PRO_TITLEBAR_H);
+    let frame = WindowFrame::new("pro-window")
+        .title_bar(pro_titlebar)
+        .body(main_shell)
+        .build(ui);
+
+    AntApp::new(frame).build(ui)
 }
 
 pub static SCENES: &[(&str, fn(&mut ProState))] = &[
@@ -627,12 +648,14 @@ pub static SCENES: &[(&str, fn(&mut ProState))] = &[
 
 pub fn build_app() -> rune::App<ProState> {
     rune::text::set_language(Some("en-US"));
+    antd_rune::desktop::sync_rune_caption_labels(&AntLocale::en_us());
     rune::App::new(AppSpec {
         scenes: SCENES,
         families: default_font_families(),
         poll: Some(|st, now, tx| st.messages.tick(now, tx) | st.notifications.tick(now, tx)),
         ..AppSpec::new("Ant Design Pro — Enterprise Console", (1280.0, 820.0), init_state, view)
     })
+    .titlebar(rune::Titlebar::new(PRO_TITLEBAR_H))
     .font_smoothing(default_font_smoothing())
     .script_fallback(*b"Hani", "Microsoft YaHei, PingFang SC, Noto Sans CJK SC")
 }

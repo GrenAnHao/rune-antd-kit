@@ -55,7 +55,7 @@ pub use antd_tokens::{
 pub use app_root::{AntApp, configure_cx, default_font_families, default_font_smoothing};
 #[cfg(feature = "feedback")]
 pub use app_root::{AppFeedback, AppModalDialog};
-pub use context::{FieldScope, UiCtx};
+pub use context::{FieldScope, UiCtx, WindowChromeState};
 #[cfg(feature = "data-display")]
 pub use data_display::*;
 #[cfg(feature = "data-entry")]
@@ -138,7 +138,7 @@ pub mod prelude {
     };
     #[cfg(feature = "feedback")]
     pub use crate::app_root::AppFeedback;
-    pub use crate::context::{FieldScope, UiCtx};
+    pub use crate::context::{FieldScope, UiCtx, WindowChromeState};
     #[cfg(feature = "data-display")]
     pub use crate::data_display::*;
     #[cfg(feature = "data-entry")]
