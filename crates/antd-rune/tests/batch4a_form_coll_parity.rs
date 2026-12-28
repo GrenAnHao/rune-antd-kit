@@ -391,7 +391,7 @@ fn listy_drag_handle_escape_rollback_and_virtual_sticky_reorder() {
             |i| format!("c-{i}").into(),
             move |i, rcx| {
                 let th = rcx.theme();
-                text(cards[i].clone()).font(th.font_base()).color(th.color_text).into()
+                text(cards[i].clone()).font(th.font_base()).color(th.color_text)
             },
         )
         .drag_handle(true)
@@ -410,7 +410,6 @@ fn listy_drag_handle_escape_rollback_and_virtual_sticky_reorder() {
                     .px(12.0)
                     .center_y()
                     .child(text(format!("Row {i}")).font(th.font_base()).color(th.color_text))
-                    .into()
             },
         )
         .virtual_scroll(true)

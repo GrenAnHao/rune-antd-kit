@@ -67,9 +67,9 @@ fn mermaid_multiple_instances_have_zero_duplicate_keys() {
                 .w_full()
                 .gap(12.0)
                 .padding(16.0)
-                .child(Mermaid::new("mm-1", FLOW_SRC).theme(MermaidTheme::LobeTheme).build(cx))
+                .child(Mermaid::new("mm-1", FLOW_SRC).theme(MermaidTheme::Default).build(cx))
                 .child(Mermaid::new("mm-2", SEQ_SRC).theme(MermaidTheme::TokyoNight).build(cx))
-                .child(Mermaid::new("mm-3", PIE_SRC).theme(MermaidTheme::GithubLight).build(cx))
+                .child(Mermaid::new("mm-3", PIE_SRC).theme(MermaidTheme::ClassicLight).build(cx))
         },
         (1024.0, 900.0),
     );
@@ -277,17 +277,20 @@ fn mermaid_streaming_holds_valid_frame_and_settles_to_idle() {
     struct StreamState {
         src: String,
         animated: bool,
+        max_items: usize,
     }
 
     let mut h = RuneTestHarness::new(
         StreamState {
-            src: "flowchart TD\n  A[Sta".into(),
+            src: "flo".into(),
             animated: true,
+            max_items: 400,
         },
         |st, cx| {
             col().w_full().padding(16.0).child(
                 SyntaxMermaid::new("mm-str", st.src.clone())
                     .variant(MermaidVariant::Outlined)
+                    .max_items(st.max_items)
                     .animated(st.animated)
                     .build(cx),
             )
@@ -296,18 +299,34 @@ fn mermaid_streaming_holds_valid_frame_and_settles_to_idle() {
     );
     h.step(1.0 / 60.0);
     h.pump_until_idle(1.0 / 60.0, 90);
-    // Pending before first valid line: no error fallback.
+    // Partial header without newline (`"flo"`): quiet holder, no error fallback and no status box.
+    assert!(h.runtime().presented("mm-str/diagram-host").is_some());
+    assert!(h.runtime().presented("mm-str/card").is_none());
+    assert!(h.runtime().presented("mm-str/status").is_none());
     assert!(h.runtime().presented("mm-str/fallback").is_none());
-    assert!(h.runtime().presented("mm-str/status").is_some());
 
-    // First valid complete line renders diagram.
+    // Header line complete but no nodes yet: still quiet holder with no error fallback.
+    h.update_state(|st, tx| {
+        st.src = "flowchart TD\n  A[Sta".into();
+        tx.animated();
+    });
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 90);
+    assert!(h.runtime().presented("mm-str/diagram-host").is_some());
+    assert!(h.runtime().presented("mm-str/card").is_none());
+    assert!(h.runtime().presented("mm-str/status").is_none());
+    assert!(h.runtime().presented("mm-str/fallback").is_none());
+
+    // First valid complete line renders card via `try_render_streaming_fence`.
     h.update_state(|st, tx| {
         st.src = "flowchart TD\n  A[Start] --> B[End]\n".into();
         tx.animated();
     });
     h.step(1.0 / 60.0);
     h.pump_until_idle(1.0 / 60.0, 90);
-    assert!(h.runtime().presented("mm-str/diagram-host").is_some());
+    assert!(h.runtime().presented("mm-str/card").is_some());
+    assert!(h.runtime().presented("n:A").is_some());
+    assert!(h.runtime().presented("n:B").is_some());
     assert!(h.runtime().presented("mm-str/fallback").is_none());
 
     // Incomplete trailing chunk holds last good diagram without flashing fallback.
@@ -317,24 +336,29 @@ fn mermaid_streaming_holds_valid_frame_and_settles_to_idle() {
     });
     h.step(1.0 / 60.0);
     h.pump_until_idle(1.0 / 60.0, 90);
-    assert!(h.runtime().presented("mm-str/diagram-host").is_some());
+    assert!(h.runtime().presented("mm-str/card").is_some());
+    assert!(h.runtime().presented("n:A").is_some());
+    assert!(h.runtime().presented("n:B").is_some());
+    assert!(h.runtime().presented("n:C").is_none());
     assert!(h.runtime().presented("mm-str/fallback").is_none());
 
-    // Reduced motion while streaming settles immediately in 1 frame with 0-FPS idle.
+    // Reduced motion while streaming still uses `try_render_streaming_fence` with instant changes
+    // and settles immediately in 1 frame with 0-FPS idle.
     h.set_motion(false);
     h.update_state(|st, tx| {
         st.src = "flowchart TD\n  A[Start] --> B[End]\n  B --> C[Done]\n".into();
         tx.animated();
     });
     h.step(1.0 / 60.0);
-    assert!(h.runtime().presented("mm-str/diagram-host").is_some());
+    assert!(h.runtime().presented("mm-str/card").is_some());
+    assert!(h.runtime().presented("n:C").is_some());
     assert!(h.runtime().presented("mm-str/fallback").is_none());
     assert!(
         h.next_wake().is_none(),
         "reduced-motion streaming update must settle immediately to 0-FPS idle"
     );
 
-    // Finalizing (`animated = false`) settles cleanly to 0-FPS idle.
+    // Finalizing (`animated = false`) forgets fence and settles via `render_streamed` to 0-FPS idle.
     h.set_motion(true);
     h.update_state(|st, tx| {
         st.src = "flowchart TD\n  A[Start] --> B[End]\n  B --> C[Done]\n".into();
@@ -343,8 +367,45 @@ fn mermaid_streaming_holds_valid_frame_and_settles_to_idle() {
     });
     h.step(1.0 / 60.0);
     h.pump_until_idle(1.0 / 60.0, 90);
-    assert!(h.runtime().presented("mm-str/diagram-host").is_some());
+    assert!(h.runtime().presented("mm-str/card").is_some());
+    assert!(h.runtime().presented("n:C").is_some());
     assert!(h.next_wake().is_none());
+
+    // Recoverable `max_items` overflow mid-stream is held directly by `rune-mermaid`'s `FenceId` cache.
+    h.update_state(|st, tx| {
+        st.max_items = 3;
+        st.animated = true;
+        st.src = "flowchart TD\r\n  A --> B\r\n".into();
+        tx.animated();
+    });
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 90);
+    assert!(h.runtime().presented("n:A").is_some());
+    assert!(h.runtime().presented("n:B").is_some());
+    assert!(h.runtime().presented("mm-str/fallback").is_none());
+
+    h.update_state(|st, tx| {
+        st.src = "flowchart TD\r\n  A --> B\r\n  B --> C\r\n".into();
+        tx.animated();
+    });
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 90);
+    assert!(h.runtime().presented("mm-str/card").is_some());
+    assert!(h.runtime().presented("n:A").is_some());
+    assert!(h.runtime().presented("n:B").is_some());
+    assert!(h.runtime().presented("n:C").is_none());
+    assert!(h.runtime().presented("mm-str/fallback").is_none());
+
+    // Once unsupported header line completes, `may_draw(prefix)` is false and fallback renders.
+    h.update_state(|st, tx| {
+        st.max_items = 400;
+        st.src = "kanban\n  todo[Task]\n".into();
+        tx.animated();
+    });
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 90);
+    assert!(h.runtime().presented("mm-str/fallback").is_some());
+    assert!(h.runtime().presented("mm-str/card").is_none());
 }
 
 #[test]
@@ -384,4 +445,203 @@ fn mermaid_fallback_and_store_gc_clean() {
     h.state_mut().mounted = false;
     h.pump_grace_epochs(1.0 / 60.0);
     h.assert_store_gc_clean(baseline);
+}
+
+#[test]
+fn mermaid_pause_collapse_code_toggle_lightbox_reset_and_theme_invalidation() {
+    #[derive(Clone)]
+    struct LifecycleState {
+        src: String,
+        animated: bool,
+        expanded: bool,
+        theme: MermaidTheme,
+    }
+
+    let mut h = RuneTestHarness::new(
+        LifecycleState {
+            src: "flowchart TD\n  A[Start] --> B[End]\n  B --> C{Half".into(),
+            animated: true,
+            expanded: true,
+            theme: MermaidTheme::Default,
+        },
+        |st, cx| {
+            col().w_full().padding(16.0).child(
+                Mermaid::new("mm-lc", st.src.clone())
+                    .full_featured(true)
+                    .show_code_toggle(true)
+                    .expanded(st.expanded)
+                    .theme(st.theme)
+                    .variant(MermaidVariant::Outlined)
+                    .animated(st.animated)
+                    .actions_render(|act, _| {
+                        // Record SVG presence via key marker: none while streaming, present once settled.
+                        let marker = if act.svg.is_some() {
+                            "mm-lc/has-svg"
+                        } else {
+                            "mm-lc/no-svg"
+                        };
+                        row()
+                            .gap(2.0)
+                            .child(act.original_node.clone())
+                            .child(el().key(marker).size(1.0, 1.0))
+                    })
+                    .build(cx),
+            )
+        },
+        (900.0, 700.0),
+    );
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 90);
+    // 1. Paused mid-stream (`animated = true` on partial line): holds valid diagram at 0-FPS idle.
+    assert!(h.runtime().presented("mm-lc/card").is_some());
+    assert!(h.runtime().presented("mm-lc/diagram-scroll").is_some());
+    assert!(h.runtime().presented("n:A").is_some());
+    assert!(h.runtime().presented("n:B").is_some());
+    assert!(h.runtime().presented("n:C").is_none());
+    assert!(h.runtime().presented("mm-lc/fallback").is_none());
+    assert!(h.runtime().presented("mm-lc/no-svg").is_some());
+    assert!(h.runtime().presented("mm-lc/preview-btn").is_none());
+    assert!(h.next_wake().is_none(), "paused mid-stream must idle at 0 FPS");
+
+    // 2. Collapse while stream completes: forgets fence cleanly; re-expanding shows settled diagram.
+    h.update_state(|st, tx| {
+        st.expanded = false;
+        st.animated = false;
+        st.src = FLOW_SRC.into();
+        tx.settle();
+    });
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 60);
+    assert!(h.runtime().presented("mm-lc/body").is_none());
+    assert!(h.runtime().presented("mm-lc/card").is_none());
+
+    h.update_state(|st, tx| {
+        st.expanded = true;
+        tx.settle();
+    });
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 60);
+    assert!(h.runtime().presented("mm-lc/card").is_some());
+    assert!(h.runtime().presented("mm-lc/has-svg").is_some());
+    assert!(h.runtime().presented("mm-lc/preview-btn").is_some());
+    assert!(h.next_wake().is_none());
+
+    // Show code while streaming ends, then switch back to diagram cleanly.
+    h.update_state(|st, tx| {
+        st.animated = true;
+        st.src = "flowchart TD\n  A[One] --> B[Two]\n".into();
+        tx.animated();
+    });
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 60);
+    h.click_key("mm-lc/code-toggle");
+    h.pump_until_idle(1.0 / 60.0, 60);
+    assert!(h.runtime().presented("mm-lc/source").is_some());
+
+    h.update_state(|st, tx| {
+        st.animated = false;
+        st.src = FLOW_SRC.into();
+        tx.settle();
+    });
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 60);
+    assert!(h.runtime().presented("mm-lc/source").is_some());
+
+    h.click_key("mm-lc/code-toggle");
+    h.pump_until_idle(1.0 / 60.0, 60);
+    assert!(h.runtime().presented("mm-lc/card").is_some());
+    assert!(h.runtime().presented("mm-lc/fallback").is_none());
+    assert!(h.next_wake().is_none());
+
+    // 3. Lightbox open -> restart streaming -> finish streaming: lightbox must NOT auto-reopen.
+    h.click_key("mm-lc/diagram-trigger");
+    h.pump_until_idle(1.0 / 60.0, 60);
+    assert!(h.runtime().presented("mm-lc/lightbox").is_some());
+
+    h.update_state(|st, tx| {
+        st.animated = true;
+        st.src = "flowchart TD\n  A[Start] --> B[End]\n".into();
+        tx.animated();
+    });
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 60);
+    assert!(h.runtime().presented("mm-lc/lightbox").is_none());
+
+    h.update_state(|st, tx| {
+        st.animated = false;
+        st.src = "flowchart TD\n  A[Start] --> B[End]\n".into();
+        tx.settle();
+    });
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 60);
+    assert!(
+        h.runtime().presented("mm-lc/lightbox").is_none(),
+        "stale lightbox must not reopen automatically after streaming finishes"
+    );
+
+    // 4. Theme switch after streaming settles invalidates `settled_sig` cleanly and idles at 0 FPS.
+    h.update_state(|st, tx| {
+        st.theme = MermaidTheme::TokyoNight;
+        tx.settle();
+    });
+    h.step(1.0 / 60.0);
+    h.pump_until_idle(1.0 / 60.0, 60);
+    assert!(h.runtime().presented("mm-lc/card").is_some());
+    assert!(h.runtime().presented("mm-lc/fallback").is_none());
+    assert!(h.next_wake().is_none());
+}
+
+#[test]
+fn mermaid_borderless_is_transparent_and_wide_flowchart_uses_diagram_scroll() {
+    const WIDE_FLOW: &str = "flowchart LR\n  N1[Step One] --> N2[Step Two] --> N3[Step Three] --> N4[Step Four] --> N5[Step Five] --> N6[Step Six] --> N7[Step Seven] --> N8[Step Eight]\n";
+
+    let mut h = RuneTestHarness::new(
+        (),
+        |_, cx| {
+            col()
+                .w_full()
+                .padding(16.0)
+                .gap(16.0)
+                .child(
+                    Mermaid::new("mm-bl", FLOW_SRC)
+                        .variant(MermaidVariant::Borderless)
+                        .previewable(false)
+                        .build(cx),
+                )
+                .child(
+                    el().w(420.0).child(
+                        Mermaid::new("mm-wide", WIDE_FLOW)
+                            .variant(MermaidVariant::Outlined)
+                            .max_width(420.0)
+                            .previewable(false)
+                            .build(cx),
+                    ),
+                )
+        },
+        (900.0, 700.0),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    h.assert_no_duplicate_keys();
+
+    // 5. Static `Borderless` keeps truly transparent card background with diagram nodes rendered.
+    let bl_card = h
+        .runtime()
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("mm-bl/card"))
+        .expect("mm-bl/card element must exist");
+    assert_eq!(
+        bl_card.fill.a, 0.0,
+        "static Borderless card fill must stay transparent, got {:?}",
+        bl_card.fill
+    );
+    assert!(h.runtime().presented("mm-bl/diagram-scroll").is_some());
+    assert!(h.runtime().presented("n:A").is_some());
+    assert!(h.runtime().presented("n:B").is_some());
+
+    // 6. Wide flowchart inside narrow container mounts `diagram-scroll` and idles at 0 FPS.
+    assert!(h.runtime().presented("mm-wide/diagram-scroll").is_some());
+    assert!(h.runtime().presented("mm-wide/card").is_some());
+    assert!(h.runtime().presented("mm-wide/fallback").is_none());
+    assert!(h.next_wake().is_none());
 }

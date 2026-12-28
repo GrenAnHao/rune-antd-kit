@@ -345,7 +345,7 @@ fn parity_image_listy_table() {
                     "listy-virt",
                     5_000,
                     |i| format!("lv-{i}").into(),
-                    |i, rcx| text(format!("Row {i}")).color(rcx.theme().color_text).into(),
+                    |i, rcx| text(format!("Row {i}")).color(rcx.theme().color_text),
                 )
                 .virtual_scroll(true)
                 .height(96.0)

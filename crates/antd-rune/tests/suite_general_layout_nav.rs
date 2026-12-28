@@ -366,6 +366,7 @@ fn view_app(s: &GenNavState, cx: &mut Cx<GenNavState>) -> El {
     let main_body = Content::new()
         .key("app-content")
         .padding(0.0)
+        .min_h(0.0)
         .child(scroll_col)
         .build(&ui_cx);
 
@@ -427,7 +428,7 @@ fn gate2_general_layout_and_navigation_real_headless_interactions() {
     }
     assert!(rt.state.sider_collapsed);
     let sider_w_closed = rt.presented("app-sider").unwrap().0[2];
-    assert!((sider_w_closed - 64.0).abs() < 2.0);
+    assert!((sider_w_closed - 80.0).abs() < 2.0);
     rt.click("app-sider/trigger");
     for _ in 0..20 {
         rt.frame(0.016);

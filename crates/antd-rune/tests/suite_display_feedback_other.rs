@@ -205,7 +205,7 @@ fn view_df(s: &DisplayFeedbackState, _cx: &mut Cx<DisplayFeedbackState>) -> El {
                 "d-listy",
                 50,
                 |i| std::borrow::Cow::Owned(format!("vr-{i}")),
-                |i, rcx| text(format!("Virtual row {i}")).color(rcx.theme().color_text).into(),
+                |i, rcx| text(format!("Virtual row {i}")).color(rcx.theme().color_text),
             )
             .virtual_scroll(true)
             .height(90.0)

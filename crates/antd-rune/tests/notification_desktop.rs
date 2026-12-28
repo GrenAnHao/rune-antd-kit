@@ -1,4 +1,4 @@
-//! Headless `RuneTestHarness` / `Runtime` integration tests for HandyControl `Growl`-parity
+//! Headless `RuneTestHarness` / `Runtime` integration tests for desktop notification
 //! extensions to `NotificationState`:
 //! - Designated clipped `NotificationContainer` Canvas panels
 //! - Multi-window routing via `UiCtx::window_key()` & `NotificationTarget::WindowKey`
@@ -454,12 +454,14 @@ fn desktop_host_headless_lifecycle_and_overlay_runtime_ask_veto_and_hover_pause(
 }
 
 #[test]
-fn growl_semantics_datetime_close_on_hover_locale_and_dark_mode() {
+fn desktop_semantics_datetime_close_on_hover_locale_and_dark_mode() {
     assert_eq!(format_utc_offset_timestamp(0, 0), "1970/01/01 00:00:00");
     assert_eq!(format_utc_offset_timestamp(0, 8 * 3600), "1970/01/01 08:00:00");
 
-    let mut st = CanvasSuiteState::default();
-    st.zh = false;
+    let st = CanvasSuiteState {
+        zh: false,
+        ..CanvasSuiteState::default()
+    };
     let mut rt = Runtime::new(st, canvas_suite_view, (860.0, 520.0), Env::new(true, 1.0));
     rt.frame(0.0);
 
@@ -472,7 +474,7 @@ fn growl_semantics_datetime_close_on_hover_locale_and_dark_mode() {
             .open_in_canvas("canvas-a", NotificationSpec::ask("Deploy?", "Lazy locale"), tx);
         hov_id = s.ntf.open_in_canvas(
             "canvas-a",
-            NotificationSpec::growl(NoticeKind::Info, "Hover Close", "Reveals on hover")
+            NotificationSpec::timestamped(NoticeKind::Info, "Hover Close", "Reveals on hover")
                 .timestamp_text("2026/12/17 09:00:00")
                 .stays_open(true),
             tx,
@@ -522,4 +524,103 @@ fn growl_semantics_datetime_close_on_hover_locale_and_dark_mode() {
     assert_no_duplicate_keys(&rt);
     assert_no_sticky_mouse_focus(&rt);
     let _ = ask_id;
+}
+
+#[test]
+fn notification_message_and_tooltip_keep_opaque_surfaces() {
+    #[derive(Clone, Default)]
+    struct OpaqueState {
+        ntf: NotificationState,
+        msg: MessageState,
+        dark: bool,
+    }
+
+    fn view_opaque(s: &OpaqueState, cx: &mut Cx<OpaqueState>) -> El {
+        let theme = if s.dark { AntTheme::dark() } else { AntTheme::light() };
+        configure_cx(cx, &theme);
+        let ui = UiCtx::standalone(&theme);
+        s.ntf.render(&ui, |st: &mut OpaqueState, id| st.ntf.dismiss(id));
+        s.msg.render(&ui, |st: &mut OpaqueState, id| st.msg.dismiss(id));
+        let tip = Tooltip::new("tip-opaque", "Always visible tip", el().key("tip-anchor").w(80.0).h(28.0))
+            .open(true)
+            .build(&ui);
+        AntApp::new(col().padding(40.0).child(tip)).build(&ui)
+    }
+
+    let mut rt = Runtime::new(
+        OpaqueState::default(),
+        view_opaque,
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    let mut n1 = 0u64;
+    let mut n2 = 0u64;
+    rt.update(|s, tx| {
+        s.ntf.set_stack(true, 2);
+        let _n0 = s.ntf.open_entry(
+            NotificationSpec::info("Oldest Notice", "Hidden beneath stack count.")
+                .placement(NotificationPlacement::TopRight)
+                .duration(0.0),
+            tx,
+        );
+        n1 = s.ntf.open_entry(
+            NotificationSpec::info("First Notice", "Underlying prose must never bleed through.")
+                .placement(NotificationPlacement::TopRight)
+                .duration(0.0),
+            tx,
+        );
+        n2 = s.ntf.open_entry(
+            NotificationSpec::success("Top Notice", "Opaque elevated card.")
+                .placement(NotificationPlacement::TopRight)
+                .duration(0.0),
+            tx,
+        );
+        s.msg.push_timed(NoticeKind::Info, "Opaque toast", tx);
+    });
+    // Mid-entrance slide AND settled frames must stay fully opaque (alpha == 1.0, opacity == 1.0).
+    for dt in [0.05, 0.45] {
+        rt.frame(dt);
+        for dark in [false, true] {
+            if rt.state.dark != dark {
+                rt.update(|s, _| s.dark = dark);
+                rt.frame(0.016);
+            }
+            let expected_theme = if dark { AntTheme::dark() } else { AntTheme::light() };
+            let card_top = find_el(&rt, &format!("antd-notif-{n2}")).expect("top card");
+            assert!(
+                (card_top.opacity - 1.0).abs() < 1e-3 && (card_top.fill.a - 1.0).abs() < 1e-3,
+                "dark={dark} dt={dt} top card must be opaque: op={} fill={:?}",
+                card_top.opacity,
+                card_top.fill
+            );
+            if dt >= 0.45 && !dark {
+                assert_eq!(card_top.fill, expected_theme.color_bg_elevated);
+            }
+            if dt >= 0.45 && dark {
+                rt.frame(0.6);
+                let settled = find_el(&rt, &format!("antd-notif-{n2}")).expect("settled top card");
+                assert_eq!(settled.fill, expected_theme.color_bg_elevated);
+            }
+
+            let card_back = find_el(&rt, &format!("antd-notif-{n1}")).expect("stacked card");
+            assert!(
+                (card_back.opacity - 1.0).abs() < 1e-3 && (card_back.fill.a - 1.0).abs() < 1e-3,
+                "dark={dark} dt={dt} stacked card must be opaque: op={} fill={:?}",
+                card_back.opacity,
+                card_back.fill
+            );
+
+            let msg_pill = find_el(&rt, "antd-msg-1").expect("message pill");
+            assert!(
+                (msg_pill.opacity - 1.0).abs() < 1e-3 && (msg_pill.fill.a - 1.0).abs() < 1e-3,
+                "dark={dark} dt={dt} message pill must be opaque: op={} fill={:?}",
+                msg_pill.opacity,
+                msg_pill.fill
+            );
+        }
+        rt.update(|s, _| s.dark = false);
+        rt.frame(0.016);
+    }
 }

@@ -504,7 +504,7 @@ fn splitter_collapsed_panel_clips_text_on_both_axes_and_gpu_pixels() {
     renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut gpu_rt);
     let rgba = target.read(&gpu.device);
     let red_leaks = rgba
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .filter(|px| px[0] > px[1].saturating_add(30) && px[0] > px[2].saturating_add(30))
         .count();
     assert_eq!(red_leaks, 0, "collapsed panel leaked {red_leaks} red pixels onto GPU canvas!");

@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use antd_rune::prelude::*;
-use rune::{Color, Cx, El, Env, Key, KeyEvent, Runtime, col, row};
+use rune::{Color, Cx, El, Env, Key, KeyEvent, Runtime, col, el, row};
 
 fn has_key<S: 'static>(rt: &Runtime<S>, key: &str) -> bool {
     rt.elements().into_iter().any(|e| e.key.as_deref() == Some(key))
@@ -182,6 +182,8 @@ fn show_time_disabled_time_and_need_confirm() {
         let ui_cx = UiCtx::new(theme, AntLocale::en_us(), s.store.clone(), Rc::new(antd_rune::HeadlessHost::new()));
         let body = col().w(340.0).padding(24.0).child(
             DatePicker::new("dt-dp", None, CalendarDate::new(2026, 12, 1))
+                .today(CalendarDate::new(2026, 12, 12))
+                .now(TimeValue::new(12, 0, 0))
                 .show_time(true)
                 .disabled_time(|_| DisabledTime {
                     hours: vec![1],
@@ -407,4 +409,190 @@ fn variants_placements_buddhist_custom_mask_and_semantic_styles() {
     rt.frame(0.35);
     click_key(&mut rt, "b-era/year-btn");
     assert!(all_text(&rt).contains("2567"), "Buddhist year panel must render 2567");
+}
+
+fn secs_of_day(tv: TimeValue) -> u32 {
+    u32::from(tv.hour) * 3_600 + u32::from(tv.minute) * 60 + u32::from(tv.second)
+}
+
+fn time_in_window(actual: TimeValue, before: TimeValue, after: TimeValue) -> bool {
+    let (a, lo, hi) = (secs_of_day(actual), secs_of_day(before), secs_of_day(after));
+    if lo <= hi {
+        lo <= a && a <= hi
+    } else {
+        a >= lo || a <= hi
+    }
+}
+
+#[test]
+fn default_today_and_now_read_local_system_clock() {
+    #[derive(Default)]
+    struct State {
+        store: WidgetStore,
+        dp_val: Option<CalendarDate>,
+        dp_view: Option<CalendarDate>,
+        dp_dt_val: Option<(CalendarDate, TimeValue)>,
+        panel_val: Option<CalendarDate>,
+        cal_val: Option<CalendarDate>,
+        tp_val: Option<TimeValue>,
+        pinned_dp: Option<CalendarDate>,
+        pinned_tp: Option<TimeValue>,
+    }
+
+    fn view(s: &State, cx: &mut Cx<State>) -> El {
+        let theme = ConfigProvider::new().resolve();
+        configure_cx(cx, &theme);
+        let ui_cx = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(antd_rune::HeadlessHost::new()),
+        );
+        let far_past = CalendarDate::new(2020, 1, 1);
+        let body = col()
+            .w(760.0)
+            .padding(24.0)
+            .gap(16.0)
+            .child(
+                DatePicker::new("live-dp", s.dp_val, s.dp_view.unwrap_or(far_past))
+                    .on_change(|st: &mut State, d, _| st.dp_val = d)
+                    .on_view_change(|st: &mut State, v, _| st.dp_view = Some(v))
+                    .build(&ui_cx),
+            )
+            .child({
+                let mut dp = DatePicker::new("live-dt", s.dp_dt_val.map(|p| p.0), far_past)
+                    .show_time(true)
+                    .on_change_datetime(|st: &mut State, d, t, _| {
+                        st.dp_dt_val = d.zip(t);
+                    });
+                if let Some((_, t)) = s.dp_dt_val {
+                    dp = dp.time(t);
+                }
+                dp.build(&ui_cx)
+            })
+            .child(
+                DatePanel::new("live-panel", s.panel_val)
+                    .on_select(|st: &mut State, d, _| st.panel_val = Some(d))
+                    .build(&ui_cx),
+            )
+            .child(
+                el().w(300.0).child(
+                    Calendar::new("live-cal", s.cal_val.unwrap_or(far_past))
+                        .fullscreen(false)
+                        .on_select(|st: &mut State, d, _| st.cal_val = Some(d))
+                        .build(&ui_cx),
+                ),
+            )
+            .child(
+                // 2026-12-01 appears in 2026-11's trailing week as an out-of-month cell (`adj-2026-12-1`).
+                el().w(300.0).child(
+                    Calendar::new("adj-cal", CalendarDate::new(2026, 11, 15))
+                        .today(CalendarDate::new(2026, 12, 1))
+                        .fullscreen(false)
+                        .build(&ui_cx),
+                ),
+            )
+            .child(
+                TimePicker::new("live-tp", s.tp_val)
+                    .on_change(|st: &mut State, t, _| st.tp_val = Some(t))
+                    .build(&ui_cx),
+            )
+            .child(
+                DatePicker::new("pin-dp", s.pinned_dp, far_past)
+                    .today(CalendarDate::new(2025, 6, 15))
+                    .on_change(|st: &mut State, d, _| st.pinned_dp = d)
+                    .build(&ui_cx),
+            )
+            .child(
+                TimePicker::new("pin-tp", s.pinned_tp)
+                    .now(TimeValue::new(9, 8, 7))
+                    .on_change(|st: &mut State, t, _| st.pinned_tp = Some(t))
+                    .build(&ui_cx),
+            );
+        AntApp::new(body).build(&ui_cx)
+    }
+
+    let mut rt = Runtime::new(State::default(), view, (1080.0, 1400.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let theme = ConfigProvider::new().resolve();
+
+    // 1. DatePicker default Today jumps view_month and commits live local date.
+    click_key(&mut rt, "live-dp/trigger");
+    rt.frame(0.35);
+    let d0 = CalendarDate::today();
+    click_key(&mut rt, "live-dp/today");
+    let d1 = CalendarDate::today();
+    rt.frame(0.35);
+    let dp_picked = rt.state.dp_val.expect("live DatePicker Today commits a date");
+    assert!(dp_picked == d0 || dp_picked == d1, "got {dp_picked:?}, expected {d0:?}..={d1:?}");
+    assert_eq!(rt.state.dp_view, Some(dp_picked.first_of_month()));
+
+    // 2. DatePicker show_time default Now commits live local (date, time).
+    click_key(&mut rt, "live-dt/trigger");
+    rt.frame(0.35);
+    let (dt_d0, dt_t0) = CalendarDate::now_local();
+    click_key(&mut rt, "live-dt/now");
+    let (dt_d1, dt_t1) = CalendarDate::now_local();
+    rt.frame(0.35);
+    let (dt_d, dt_t) = rt.state.dp_dt_val.expect("live DatePicker Now commits datetime");
+    assert!(dt_d == dt_d0 || dt_d == dt_d1, "got {dt_d:?}, expected {dt_d0:?}..={dt_d1:?}");
+    assert!(
+        time_in_window(dt_t, dt_t0, dt_t1),
+        "got {dt_t:?}, expected {dt_t0:?}..={dt_t1:?}"
+    );
+    let all_txt = all_text(&rt);
+    let expected_dt = format!("{} {}", dt_d.format_iso(), dt_t.format_hms());
+    assert!(
+        all_txt.split(" | ").any(|seg| seg == expected_dt),
+        "live DatePicker Now trigger text must show `{expected_dt}`; text={all_txt}"
+    );
+
+    // 3. DatePanel default displays live current month and commits live Today.
+    let p_d0 = CalendarDate::today();
+    assert!(
+        all_text(&rt).contains(&p_d0.year.to_string()),
+        "live DatePanel must default to current year {}",
+        p_d0.year
+    );
+    click_key(&mut rt, "live-panel/today");
+    let p_d1 = CalendarDate::today();
+    rt.frame(0.2);
+    let panel_picked = rt.state.panel_val.expect("live DatePanel Today commits a date");
+    assert!(panel_picked == p_d0 || panel_picked == p_d1);
+
+    // 4. Calendar default Today jumps to live local date, and card mode omits out-of-month today border.
+    let adj_bc = border_color_of(&rt, "adj-cal/adj-2026-12-1");
+    assert!(
+        adj_bc.a < 0.01 || (adj_bc.r - theme.primary.base.r).abs() > 0.05,
+        "card Calendar must not draw primary today border on out-of-month cell: {adj_bc:?}"
+    );
+    let c0 = CalendarDate::today();
+    click_key(&mut rt, "live-cal/today");
+    let c1 = CalendarDate::today();
+    rt.frame(0.2);
+    let cal_picked = rt.state.cal_val.expect("live Calendar Today commits a date");
+    assert!(cal_picked == c0 || cal_picked == c1);
+
+    // 5. TimePicker default Now commits live local time.
+    click_key(&mut rt, "live-tp/trigger");
+    rt.frame(0.35);
+    let t0 = TimeValue::now();
+    click_key(&mut rt, "live-tp/now");
+    let t1 = TimeValue::now();
+    rt.frame(0.35);
+    let tp_picked = rt.state.tp_val.expect("live TimePicker Now commits a time");
+    assert!(time_in_window(tp_picked, t0, t1), "got {tp_picked:?}, expected {t0:?}..={t1:?}");
+
+    // 6. Explicit .today(...) and .now(...) overrides stay authoritative.
+    click_key(&mut rt, "pin-dp/trigger");
+    rt.frame(0.35);
+    click_key(&mut rt, "pin-dp/today");
+    rt.frame(0.35);
+    assert_eq!(rt.state.pinned_dp, Some(CalendarDate::new(2025, 6, 15)));
+
+    click_key(&mut rt, "pin-tp/trigger");
+    rt.frame(0.35);
+    click_key(&mut rt, "pin-tp/now");
+    rt.frame(0.35);
+    assert_eq!(rt.state.pinned_tp, Some(TimeValue::new(9, 8, 7)));
 }

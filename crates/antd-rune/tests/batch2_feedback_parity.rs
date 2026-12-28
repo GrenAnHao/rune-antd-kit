@@ -786,3 +786,40 @@ fn task23_alert_spin_delay_progress_result_skeleton_watermark_parity() {
     h.pump_secs(0.05, 0.016);
     assert!(!h.animating(), "reduced motion must settle shimmer/loop animations to 0-FPS idle");
 }
+
+#[test]
+fn drawer_long_title_truncates_cleanly_before_extra_actions() {
+    let mut h = RuneTestHarness::new(
+        (),
+        |_, ui_cx| {
+            Drawer::new(
+                "drw-trunc",
+                true,
+                "Basic Drawer · 侧滑详情抽屉超长标题防碰撞验证",
+                text("Body").key("drw-trunc-body"),
+            )
+            .size(378.0)
+            .extra(
+                row()
+                    .key("drw-trunc-extra")
+                    .gap(8.0)
+                    .child(Button::new("Cancel").key("drw-trunc-cancel").size(ComponentSize::Small).build(ui_cx))
+                    .child(Button::new("OK").key("drw-trunc-ok").primary().size(ComponentSize::Small).build(ui_cx)),
+            )
+            .build(ui_cx)
+        },
+        (800.0, 600.0),
+    );
+    h.pump_secs(0.35, 0.016);
+    let panel = rect_of_info(&h.elements(), "drw-trunc");
+    let title = rect_of_info(&h.elements(), "drw-trunc/title");
+    let extra = rect_of_info(&h.elements(), "drw-trunc-extra");
+    assert!(
+        title[0] + title[2] + 10.0 <= extra[0],
+        "Drawer title must leave standard gap before extra: title={title:?}, extra={extra:?}"
+    );
+    assert!(
+        extra[0] + extra[2] <= panel[0] + panel[2] - 20.0,
+        "Drawer extra must stay within panel padding: extra={extra:?}, panel={panel:?}"
+    );
+}

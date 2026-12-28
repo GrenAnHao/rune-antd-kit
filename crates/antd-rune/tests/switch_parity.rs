@@ -171,7 +171,7 @@ fn switch_wave_lifecycle_controlled_uncontrolled_and_skip_disabled_loading_nowav
 }
 
 /// 2. Official geometry (`44x22` / `28x16`), intrinsic dual-slot width stability across toggles,
-/// and strictly monotonic `0.2s ease-in-out` handle glide with zero overshoot.
+///    and strictly monotonic `0.2s ease-in-out` handle glide with zero overshoot.
 #[test]
 fn switch_knob_glides_monotonically_and_sizes_match_official_specs() {
     #[derive(Default)]
@@ -267,8 +267,8 @@ fn switch_knob_glides_monotonically_and_sizes_match_official_specs() {
 }
 
 /// 3. Real DX12 GPU pixel readback verifying `Switch` emits a softly diffusing `<Wave />` halo
-/// strictly outside the pill on both check (blue `#1677FF`) and uncheck (neutral gray), and
-/// dissolves back to clean white without residual halos.
+///    strictly outside the pill on both check (blue `#1677FF`) and uncheck (neutral gray), and
+///    dissolves back to clean white without residual halos.
 #[test]
 fn switch_diffused_wave_halo_verified_on_gpu_pixels() {
     let Some(gpu) = Gpu::test_headless() else {

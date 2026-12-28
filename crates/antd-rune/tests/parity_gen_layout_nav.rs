@@ -154,7 +154,7 @@ fn parity_general_button_float_icon_typography() {
                             .key("ty-para-exp")
                             .ellipsis_lines(1)
                             .expandable(true)
-                            .suffix("— Ant UED")
+                            .suffix("— Ant Design")
                             .build(&ui_cx),
                     )
                     .child(
@@ -357,7 +357,7 @@ fn parity_layout_divider_flex_grid_layout_masonry_space_splitter() {
     click_key(&mut rt, "u-sider/trigger");
     for _ in 0..30 { rt.frame(0.016); }
     let sw_closed = rect_of(&rt, "u-sider")[2];
-    assert!((sw_closed - 64.0).abs() < 2.0, "uncontrolled Sider must collapse to 64px, got {sw_closed}");
+    assert!((sw_closed - 80.0).abs() < 2.0, "uncontrolled Sider must collapse to 80px, got {sw_closed}");
 
     // Uncontrolled Splitter drags 1:1, cancels on Escape, and collapses via button
     let a_start = rect_of(&rt, "u-split/a")[2];

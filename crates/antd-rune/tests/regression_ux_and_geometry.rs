@@ -40,7 +40,7 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 /// 1. Guard: zero erroneous `.hover(color)` calls in `crates/*/src` or `examples/`
-/// (in Rune `.hover(c)` paints an opaque overlay rect over text instead of changing ink color).
+///    (in Rune `.hover(c)` paints an opaque overlay rect over text instead of changing ink color).
 #[test]
 fn static_guard_no_erroneous_hover_overlay_on_text() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
@@ -55,8 +55,16 @@ fn static_guard_no_erroneous_hover_overlay_on_text() {
     for path in files {
         let src = std::fs::read_to_string(&path).unwrap();
         for (idx, line) in src.lines().enumerate() {
-            if line.contains(".hover(") {
-                violations.push(format!("{}:{}: {}", path.display(), idx + 1, line.trim()));
+            let mut rest = line;
+            while let Some(pos) = rest.find(".hover(") {
+                let after = rest[pos + ".hover(".len()..].trim_start();
+                let is_typed_builder_enum = after.starts_with("CheckIndicatorHover::")
+                    || after.starts_with("MermaidHover::")
+                    || after.starts_with("ds.mermaid_hover");
+                if !is_typed_builder_enum {
+                    violations.push(format!("{}:{}: {}", path.display(), idx + 1, line.trim()));
+                }
+                rest = after;
             }
         }
     }
@@ -93,7 +101,7 @@ fn official_antd_svg_assets_loaded_and_valid() {
 }
 
 /// 3. Mouse-click focus policy: clicking Button/Tab/Switch under `configure_cx` never leaves sticky focus,
-/// while keyboard `Tab` focuses them cleanly.
+///    while keyboard `Tab` focuses them cleanly.
 #[test]
 fn mouse_click_does_not_sticky_focus_controls_under_configure_cx() {
     #[derive(Default)]
@@ -378,7 +386,7 @@ fn splitter_tracks_mouse_one_to_one_without_drift_and_cancels_on_escape() {
 }
 
 /// 6. GPU loading animations (`Button::loading`, `Spin`, `Skeleton`, `Progress::Active`)
-/// AND `MessageState` / `NotificationState` automatic expiry via `poll`.
+///    AND `MessageState` / `NotificationState` automatic expiry via `poll`.
 #[test]
 fn loading_animations_active_and_toasts_auto_dismiss() {
     #[derive(Default)]
@@ -457,7 +465,7 @@ fn loading_animations_active_and_toasts_auto_dismiss() {
 }
 
 /// 7. Platform-native font smoothing (`ClearType` on Windows) AND native drag-selection across
-/// `Table` (API checklist) and `Typography` (`Title`/`Text`/`Paragraph`).
+///    `Table` (API checklist) and `Typography` (`Title`/`Text`/`Paragraph`).
 #[test]
 fn cleartype_font_smoothing_and_api_table_text_selection() {
     #[cfg(target_os = "windows")]

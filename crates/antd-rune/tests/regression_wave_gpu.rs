@@ -153,9 +153,9 @@ fn button_click_triggers_ant_wave_halo_and_skips_text_link_disabled() {
 }
 
 /// 9. Real DX12 GPU pixel readback verifying the full Ant Design React Button interaction
-/// lifecycle on both Primary (solid) and Default (outlined) buttons:
-/// rest -> hover (`#4096FF`) -> pointer-down `:active` (`#0958D9`) -> click release `<Wave />`
-/// expanding `#1677FF` hollow outer ring -> clean settle back to pure white (no stuck ring).
+///    lifecycle on both Primary (solid) and Default (outlined) buttons:
+///    rest -> hover (`#4096FF`) -> pointer-down `:active` (`#0958D9`) -> click release `<Wave />`
+///    expanding `#1677FF` hollow outer ring -> clean settle back to pure white (no stuck ring).
 #[test]
 fn button_hover_press_and_wave_halo_verified_on_gpu_pixels() {
     let Some(gpu) = Gpu::test_headless() else {

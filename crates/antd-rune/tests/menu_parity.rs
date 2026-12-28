@@ -57,7 +57,7 @@ fn step_time<S: 'static>(rt: &mut Runtime<S>, total_secs: f32) {
 }
 
 /// 1. Horizontal Menu: 46px height, floating submenu on hover, leaf click closes popup + selects,
-/// narrow container collapses trailing items into `...` overflow submenu, zero sticky focus.
+///    narrow container collapses trailing items into `...` overflow submenu, zero sticky focus.
 #[test]
 fn menu_horizontal_inset_bar_submenu_popup_and_responsive_overflow() {
     #[derive(Default)]
@@ -91,7 +91,7 @@ fn menu_horizontal_inset_bar_submenu_popup_and_responsive_overflow() {
                     )],
                 )
                 .icon(&icons::SETTING),
-                MenuItem::new("alipay", "Navigation Four - Link").href("https://ant.design"),
+                MenuItem::new("ext-link", "Navigation Four - Link").href("https://ant.design"),
             ],
         )
         .mode(MenuMode::Horizontal)
@@ -119,7 +119,7 @@ fn menu_horizontal_inset_bar_submenu_popup_and_responsive_overflow() {
 
     let bar_r = rect_of(&rt, "mp-horiz");
     assert!((bar_r[3] - 46.0).abs() <= 0.5, "Horizontal bar must be 46px high, got {bar_r:?}");
-    assert!(has_key(&rt, "mp-horiz/h-alipay"), "Wide horizontal bar must show all items");
+    assert!(has_key(&rt, "mp-horiz/h-ext-link"), "Wide horizontal bar must show all items");
     assert!(!has_key(&rt, "mp-horiz/overflow"));
 
     // Hover SubMenu trigger -> respects official subMenuOpenDelay (0.1s), stays closed at 0.05s, opens by 0.13s
@@ -159,13 +159,13 @@ fn menu_horizontal_inset_bar_submenu_popup_and_responsive_overflow() {
     rt.frame(0.016);
     rt.frame(0.016);
     assert!(has_key(&rt, "mp-horiz/overflow"), "Narrow horizontal bar must mount `...` overflow trigger");
-    assert!(!has_key(&rt, "mp-horiz/h-alipay"), "Overflowed trailing item must move into overflow popup");
+    assert!(!has_key(&rt, "mp-horiz/h-ext-link"), "Overflowed trailing item must move into overflow popup");
 
     let (ovx, ovy) = center_of(rect_of(&rt, "mp-horiz/overflow"));
     rt.pointer_move(ovx, ovy);
     step_time(&mut rt, 0.13);
     assert!(has_key(&rt, "mp-horiz/popup-__antd_menu_overflow"));
-    assert!(has_key(&rt, "mp-horiz/item-alipay"), "Overflow popup must expose hidden item");
+    assert!(has_key(&rt, "mp-horiz/item-ext-link"), "Overflow popup must expose hidden item");
 }
 
 /// 2. Inline Menu geometry, full-bleed submenu container, and multi-level same-level accordion (`sider-current`).

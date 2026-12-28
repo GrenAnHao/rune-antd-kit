@@ -196,3 +196,66 @@ fn dual_month_out_of_view_isolation_and_bottom_viewport_arrow_flip() {
     let dist_bot = (arr_cy - (pop[1] + pop[3])).abs();
     assert!(dist_bot < dist_top, "flipped arrow must sit on bottom edge of popup: arr={arr:?}, pop={pop:?}");
 }
+
+#[test]
+fn range_picker_show_time_stays_strictly_inside_narrow_card() {
+    struct NarrowState {
+        store: WidgetStore,
+    }
+    fn view(s: &NarrowState, cx: &mut Cx<NarrowState>) -> El {
+        let theme = AntTheme::light();
+        configure_cx(cx, &theme);
+        let ui = UiCtx::new(
+            theme,
+            AntLocale::zh_cn(),
+            s.store.clone(),
+            Rc::new(antd_rune::HeadlessHost::new()),
+        );
+        let body = col()
+            .padding(24.0)
+            .gap(16.0)
+            .child(
+                col().key("card-260").w(260.0).min_w(0.0).padding(16.0).child(
+                    RangePicker::new("rp-n260", None, None, CalendarDate::new(2026, 12, 1))
+                        .show_time(true)
+                        .build(&ui),
+                ),
+            )
+            .child(
+                col().key("card-300").w(300.0).min_w(0.0).padding(16.0).child(
+                    RangePicker::new(
+                        "rp-n300",
+                        Some(CalendarDate::new(2026, 12, 1)),
+                        Some(CalendarDate::new(2026, 12, 26)),
+                        CalendarDate::new(2026, 12, 1),
+                    )
+                    .show_time(true)
+                    .build(&ui),
+                ),
+            );
+        AntApp::new(body).build(&ui)
+    }
+    let mut rt = Runtime::new(
+        NarrowState { store: WidgetStore::new() },
+        view,
+        (640.0, 480.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    for (card_key, trig_key, end_key) in [
+        ("card-260", "rp-n260/trigger", "rp-n260/end"),
+        ("card-300", "rp-n300/trigger", "rp-n300/end"),
+    ] {
+        let card = rect_of(&rt, card_key);
+        let trig = rect_of(&rt, trig_key);
+        let end = rect_of(&rt, end_key);
+        assert!(
+            trig[0] + trig[2] <= card[0] + card[2] - 15.0,
+            "{trig_key} overflowed {card_key}: trig={trig:?}, card={card:?}"
+        );
+        assert!(
+            end[0] + end[2] <= trig[0] + trig[2],
+            "{end_key} overflowed {trig_key}: end={end:?}, trig={trig:?}"
+        );
+    }
+}

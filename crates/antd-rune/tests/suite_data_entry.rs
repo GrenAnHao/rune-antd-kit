@@ -523,9 +523,15 @@ fn gate2_all_18_data_entry_components_headless_interactions() {
     assert_eq!(rt.state.dp_val, Some(CalendarDate::new(2026, 6, 10)));
     rt.click("e-dp/trigger");
     rt.frame(0.016);
+    let before_today = CalendarDate::today();
     rt.click("e-dp/today");
+    let after_today = CalendarDate::today();
     rt.frame(0.016);
-    assert_eq!(rt.state.dp_val, Some(CalendarDate::new(2026, 12, 12)));
+    assert!(
+        rt.state.dp_val == Some(before_today) || rt.state.dp_val == Some(after_today),
+        "expected live today {before_today:?}..={after_today:?}, got {:?}",
+        rt.state.dp_val
+    );
 
     rt.click("e-rp/trigger");
     rt.frame(0.016);

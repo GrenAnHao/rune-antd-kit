@@ -186,7 +186,7 @@ fn color_picker_sv_hue_alpha_hex_clear_and_presets() {
     rt.frame(0.016);
     click_key(&mut rt, "cp-it/hex-input");
     for ch in "#722ED1".chars() {
-        rt.key(KeyEvent::from(Key::Text(ch.to_string().into())));
+        rt.key(KeyEvent::from(Key::Text(ch.to_string())));
     }
     rt.frame(0.016);
     assert_eq!(to_hex(rt.state.color), "#722ED1", "typing HEX must update color live");

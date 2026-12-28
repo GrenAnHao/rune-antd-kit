@@ -9,7 +9,7 @@ use std::rc::Rc;
 use antd_rune::app_root::AppFeedback;
 use antd_rune::icons;
 use antd_rune::prelude::*;
-use rune::{App, AppSpec, Cx, El, Env, Key, KeyEvent, Runtime, col, el, row};
+use rune::{App, AppSpec, Cx, El, Env, Key, KeyEvent, Runtime, col, el, row, text};
 
 fn has_key<S: 'static>(rt: &Runtime<S>, key: &str) -> bool {
     rt.elements().into_iter().any(|e| e.key.as_deref() == Some(key))
@@ -385,4 +385,173 @@ fn circular_progress_and_spin_emit_static_element_shaders_at_zero_fps() {
         !rt.frame(0.1),
         "static circular ElementShaders must rest idle at 0 FPS when unchanged"
     );
+}
+
+#[test]
+fn overlays_respect_window_titlebar_top_inset() {
+    const TB_H: f32 = 56.0;
+
+    fn chrome_ctx(theme: &AntTheme, store: &WidgetStore) -> UiCtx {
+        let mut insets = rune::ChromeInsets::default();
+        insets.trailing = 138.0;
+        insets.height = TB_H;
+        UiCtx::new(
+            theme.clone(),
+            AntLocale::en_us(),
+            store.clone(),
+            Rc::new(antd_rune::HeadlessHost::new()),
+        )
+        .with_window_chrome(WindowChromeState {
+            insets,
+            ..WindowChromeState::default()
+        })
+    }
+
+    struct S {
+        store: WidgetStore,
+        case: u8,
+    }
+
+    fn view(s: &S, cx: &mut Cx<S>) -> El {
+        let theme = ConfigProvider::new().resolve().with_viewport(cx.window_size().0);
+        configure_cx(cx, &theme);
+        let ui = chrome_ctx(&theme, &s.store);
+        let body = match s.case {
+            0 => col()
+                .w_full()
+                .child(
+                    Drawer::new("drw-r-mask", true, "Right Masked", text("Body"))
+                        .placement(DrawerPlacement::Right)
+                        .mask(true)
+                        .build(&ui),
+                )
+                .child(
+                    Drawer::new("drw-l-nomask", true, "Left No Mask", text("Body"))
+                        .placement(DrawerPlacement::Left)
+                        .mask(false)
+                        .build(&ui),
+                )
+                .child(
+                    Drawer::new("drw-t-mask", true, "Top Masked", text("Body"))
+                        .placement(DrawerPlacement::Top)
+                        .mask(true)
+                        .build(&ui),
+                )
+                .child(
+                    Drawer::new("drw-t-nomask", true, "Top No Mask", text("Body"))
+                        .placement(DrawerPlacement::Top)
+                        .mask(false)
+                        .build(&ui),
+                ),
+            1 => col().w_full().pt(120.0).child(
+                el().key("local-box").w(420.0).h(260.0).child(
+                    Drawer::new("drw-local", true, "Local", text("Body"))
+                        .placement(DrawerPlacement::Top)
+                        .mask(true)
+                        .render_in_current(true)
+                        .build(&ui),
+                ),
+            ),
+            2 => col().w_full().child(
+                Modal::new("mod-top", true, "Top Modal", text("Body"))
+                    .top(0.0)
+                    .build(&ui),
+            ),
+            3 => col().w_full().child(
+                Modal::new("mod-ctr", true, "Centered Modal", text("Body"))
+                    .centered(true)
+                    .build(&ui),
+            ),
+            4 => col().w_full().child(
+                Modal::new("mod-drag", true, "Draggable Modal", text("Body"))
+                    .top(0.0)
+                    .draggable(true)
+                    .build(&ui),
+            ),
+            5 => col().w_full().child(
+                Spin::new()
+                    .key("sp-fs-inset")
+                    .spinning(true)
+                    .fullscreen(true)
+                    .build(&ui),
+            ),
+            _ => col().w_full().child(
+                AntImage::new("img-prev-inset", "Preview")
+                    .preview(true)
+                    .preview_open(true, 1.0)
+                    .build(&ui),
+            ),
+        };
+        AntApp::new(body).build(&ui)
+    }
+
+    let mut rt = Runtime::new(
+        S { store: WidgetStore::new(), case: 0 },
+        view,
+        (1024.0, 720.0),
+        Env::new(true, 1.0),
+    );
+
+    // Case 0: Drawer Right/Left/Top with mask(true) and mask(false) clear top_inset.
+    rt.frame(0.0);
+    for (k, has_mask) in [
+        ("drw-r-mask", true),
+        ("drw-l-nomask", false),
+        ("drw-t-mask", true),
+        ("drw-t-nomask", false),
+    ] {
+        let p = rect_of(&rt, k);
+        assert!(p[1] >= TB_H - 0.5, "Drawer `{k}` panel must clear top_inset ({TB_H}): {p:?}");
+        if has_mask {
+            let m = rect_of(&rt, &format!("{k}/mask"));
+            assert!(m[1] >= TB_H - 0.5, "Drawer `{k}/mask` must clear top_inset ({TB_H}): {m:?}");
+        }
+    }
+
+    // Case 1: Drawer render_in_current(true) ignores window top_inset and aligns to local box.
+    rt.state.case = 1;
+    rt.invalidate();
+    for _ in 0..45 {
+        rt.frame(1.0 / 60.0);
+    }
+    let box_r = rect_of(&rt, "local-box");
+    let local_m = rect_of(&rt, "drw-local/mask");
+    let local_p = rect_of(&rt, "drw-local");
+    assert!(
+        (local_m[1] - box_r[1]).abs() < 0.5,
+        "render_in_current Drawer mask must align to container top ({}): {local_m:?}",
+        box_r[1]
+    );
+    assert!(
+        (local_p[1] - box_r[1]).abs() < 0.5,
+        "render_in_current Drawer panel must align to container top ({}): {local_p:?}",
+        box_r[1]
+    );
+
+    // Case 2..4: Modal default top, centered, and draggable clear top_inset.
+    for (case_id, key) in [(2, "mod-top"), (3, "mod-ctr"), (4, "mod-drag")] {
+        rt.state.case = case_id;
+        rt.invalidate();
+        rt.frame(0.016);
+        let m = rect_of(&rt, &format!("{key}/mask"));
+        let d = rect_of(&rt, key);
+        assert!(m[1] >= TB_H - 0.5, "Modal `{key}/mask` must clear top_inset ({TB_H}): {m:?}");
+        assert!(d[1] >= TB_H - 0.5, "Modal `{key}` dialog must clear top_inset ({TB_H}): {d:?}");
+    }
+
+    // Case 5: Spin fullscreen veil clears top_inset.
+    rt.state.case = 5;
+    rt.invalidate();
+    rt.frame(0.016);
+    let sp = rect_of(&rt, "sp-fs-inset");
+    assert!(sp[1] >= TB_H - 0.5, "Spin fullscreen veil must clear top_inset ({TB_H}): {sp:?}");
+
+    // Case 6: AntImage preview modal and close button clear top_inset.
+    rt.state.case = 6;
+    rt.invalidate();
+    rt.frame(0.016);
+    let im = rect_of(&rt, "img-prev-inset/modal");
+    let ic = rect_of(&rt, "img-prev-inset/close");
+    assert!(im[1] >= TB_H - 0.5, "AntImage modal must clear top_inset ({TB_H}): {im:?}");
+    assert!(ic[1] >= TB_H + 10.0, "AntImage close button must clear titlebar ({TB_H}): {ic:?}");
 }

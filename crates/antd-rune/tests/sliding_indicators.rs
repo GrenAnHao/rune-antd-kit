@@ -650,3 +650,82 @@ fn reduced_motion_snaps_all_indicators_immediately() {
     assert!((rt.presented("rm-seg/thumb").unwrap().0[0] - seg_y_r[0]).abs() <= 1.0);
     assert!((rt.presented("rm-menu/dark-pill").unwrap().0[0] - menu_2_r[0]).abs() <= 1.0);
 }
+
+#[test]
+fn segmented_inside_scroll_emits_zero_commits_during_scroll() {
+    struct State {
+        val: String,
+        store: WidgetStore,
+    }
+
+    fn view(s: &State, cx: &mut Cx<State>) -> El {
+        let theme = ConfigProvider::new().resolve();
+        configure_cx(cx, &theme);
+        let ui_cx = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(antd_rune::HeadlessHost::new()),
+        );
+        let seg = Segmented::new(
+            "scroll-seg",
+            vec![
+                SegmentedOption::new("auto", "Auto"),
+                SegmentedOption::new("win", "Windows"),
+                SegmentedOption::new("mac", "macOS"),
+            ],
+            &s.val,
+        )
+        .on_change(|st: &mut State, v, _| st.val = v.to_owned())
+        .build(&ui_cx);
+        let content = col()
+            .w_full()
+            .gap(16.0)
+            .padding(16.0)
+            .child(seg)
+            .child(el().w_full().h(1200.0));
+        AntApp::new(
+            col()
+                .key("scroll-vp")
+                .w(400.0)
+                .h(300.0)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .child(content),
+        )
+        .build(&ui_cx)
+    }
+
+    let mut rt = Runtime::new(
+        State {
+            val: "auto".into(),
+            store: WidgetStore::new(),
+        },
+        view,
+        (400.0, 300.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt.check_live_only(false);
+    let commits_before = rt.present_view_commits();
+    for _ in 0..20 {
+        rt.wheel(200.0, 150.0, -24.0);
+        rt.frame(1.0 / 60.0);
+    }
+    let commits_after = rt.present_view_commits();
+    assert_eq!(
+        commits_after, commits_before,
+        "Segmented must not commit view during pure scroll frames (before={commits_before}, after={commits_after}, thumb_mounted={})",
+        rt.find("scroll-seg/thumb").is_some()
+    );
+    rt.check_live_only(true);
+    rt.wheel(200.0, 150.0, -24.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.live_only_warnings().is_empty(),
+        "unexpected live_only warnings: {:?}",
+        rt.live_only_warnings()
+    );
+}

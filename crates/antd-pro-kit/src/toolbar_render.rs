@@ -33,11 +33,12 @@ pub(crate) trait ToolbarWidgetBinder {
     ) -> SearchInput<'a>;
     fn segmented_change(&self, seg: Segmented, cb: AnyStrTxCb) -> Segmented;
     fn select_hooks<'a>(&self, sel: Select<'a>, choose: AnyStrTxCb, clear: AnyTxCb) -> Select<'a>;
-    fn tag_change(&self, tag: CheckableTag, cb: Rc<dyn Fn(&mut dyn Any)>) -> CheckableTag;
+    fn tag_change(&self, tag: CheckableTag, cb: AnyCb) -> CheckableTag;
     fn dropdown_select(&self, dd: Dropdown, cb: AnyStrTxCb) -> Dropdown;
     fn button_press(&self, btn: Button, cb: AnyTxCb) -> Button;
 }
 
+pub(crate) type AnyCb = Rc<dyn Fn(&mut dyn Any)>;
 pub(crate) struct TypedToolbarBinder<S: 'static>(pub(crate) PhantomData<fn(&mut S)>);
 
 impl<S: 'static> ToolbarWidgetBinder for TypedToolbarBinder<S> {

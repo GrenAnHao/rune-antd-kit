@@ -40,7 +40,7 @@ fn listy_non_virtual_auto_height_exact_row_metrics_and_tokens() {
                 } else {
                     "Short item"
                 };
-                text(label).font(th.font_base()).color(th.color_text).wrap().into()
+                text(label).font(th.font_base()).color(th.color_text).wrap()
             },
         )
         .group_text(|i| if i < 2 { "G0".into() } else { "G1".into() }, |gk| gk.to_owned())
@@ -57,7 +57,7 @@ fn listy_non_virtual_auto_height_exact_row_metrics_and_tokens() {
             "tok",
             2,
             |i| format!("{i}").into(),
-            |i, rcx| text(format!("Tok {i}")).font(rcx.theme().font_base()).into(),
+            |i, rcx| text(format!("Tok {i}")).font(rcx.theme().font_base()),
         )
         .build(&custom_cx);
 
@@ -96,7 +96,7 @@ fn listy_virtual_10k_bounded_nodes_and_non_adjacent_sticky_groups() {
             "v10k",
             10_000,
             |i| format!("{i}").into(),
-            |i, rcx| text(format!("Item {i}")).font(rcx.theme().font_base()).into(),
+            |i, rcx| text(format!("Item {i}")).font(rcx.theme().font_base()),
         )
         .virtual_scroll(true)
         .height(400.0)
@@ -108,7 +108,7 @@ fn listy_virtual_10k_bounded_nodes_and_non_adjacent_sticky_groups() {
             "nonadj",
             labels.len(),
             |i| format!("{i}").into(),
-            move |i, rcx| text(labels[i]).font(rcx.theme().font_base()).into(),
+            move |i, rcx| text(labels[i]).font(rcx.theme().font_base()),
         )
         .height(140.0)
         .sticky(true)
@@ -157,7 +157,7 @@ fn listy_scroll_to_all_modes_repeated_seq_and_scroll_width() {
             "sc",
             120,
             |i| format!("{i}").into(),
-            |i, rcx| text(format!("Item {i}")).font(rcx.theme().font_base()).into(),
+            |i, rcx| text(format!("Item {i}")).font(rcx.theme().font_base()),
         )
         .virtual_scroll(true)
         .height(220.0)
@@ -181,7 +181,7 @@ fn listy_scroll_to_all_modes_repeated_seq_and_scroll_width() {
             "honly",
             3,
             |i| format!("{i}").into(),
-            |i, rcx| text(format!("Wide {i}")).font(rcx.theme().font_base()).into(),
+            |i, rcx| text(format!("Wide {i}")).font(rcx.theme().font_base()),
         )
         .scroll_width(820.0)
         .build(cx);
@@ -291,7 +291,7 @@ fn listy_drag_handle_rollback_commit_hoverable_parts_and_empty_i18n() {
             move |i| items[i].clone().into(),
             {
                 let items = st.items.clone();
-                move |i, rcx| text(items[i].clone()).font(rcx.theme().font_base()).into()
+                move |i, rcx| text(items[i].clone()).font(rcx.theme().font_base())
             },
         )
         .drag_handle(true)
@@ -303,7 +303,7 @@ fn listy_drag_handle_rollback_commit_hoverable_parts_and_empty_i18n() {
             "sty",
             2,
             |i| format!("{i}").into(),
-            |i, rcx| text(format!("Member {i}")).font(rcx.theme().font_base()).into(),
+            |i, rcx| text(format!("Member {i}")).font(rcx.theme().font_base()),
         )
         .group(
             |_| "Team".into(),
@@ -311,7 +311,6 @@ fn listy_drag_handle_rollback_commit_hoverable_parts_and_empty_i18n() {
                 text(gk.to_owned())
                     .font(rcx.theme().font_strong())
                     .color(hex(0x1677FF))
-                    .into()
             },
         )
         .map_part(ListyPart::Root, |el_in, _| el_in.border(1.0, hex(0x91CAFF)).border_layout())
@@ -324,7 +323,6 @@ fn listy_drag_handle_rollback_commit_hoverable_parts_and_empty_i18n() {
                 text("Custom Listy Empty")
                     .key("custom-empty")
                     .color(rcx.theme().color_text)
-                    .into()
             })
             .apply_to_ctx(cx);
         let empty_l = Listy::new(
@@ -417,7 +415,7 @@ fn listy_drag_handle_rollback_commit_hoverable_parts_and_empty_i18n() {
                 "mx",
                 6,
                 |i| format!("{i}").into(),
-                |i, rcx| text(format!("Row {i}")).font(rcx.theme().font_base()).into(),
+                |i, rcx| text(format!("Row {i}")).font(rcx.theme().font_base()),
             )
             .sticky(true)
             .group_text(|i| format!("G{}", i / 3), |gk| gk.to_owned())
@@ -445,7 +443,7 @@ fn listy_overlay_scrollbars_drag_track_click_escape_and_corner_clearance() {
             "sb",
             40,
             |i| format!("{i}").into(),
-            |i, rcx| text(format!("Row {i}")).font(rcx.theme().font_base()).into(),
+            |i, rcx| text(format!("Row {i}")).font(rcx.theme().font_base()),
         )
         .virtual_scroll(true)
         .height(200.0)
@@ -459,7 +457,7 @@ fn listy_overlay_scrollbars_drag_track_click_escape_and_corner_clearance() {
             "nof",
             2,
             |i| format!("{i}").into(),
-            |i, rcx| text(format!("Short {i}")).font(rcx.theme().font_base()).into(),
+            |i, rcx| text(format!("Short {i}")).font(rcx.theme().font_base()),
         )
         .height(200.0)
         .build(cx);
@@ -468,7 +466,7 @@ fn listy_overlay_scrollbars_drag_track_click_escape_and_corner_clearance() {
             "hid",
             20,
             |i| format!("{i}").into(),
-            |i, rcx| text(format!("Hid {i}")).font(rcx.theme().font_base()).into(),
+            |i, rcx| text(format!("Hid {i}")).font(rcx.theme().font_base()),
         )
         .height(160.0)
         .show_scroll_bar(false)
@@ -478,7 +476,7 @@ fn listy_overlay_scrollbars_drag_track_click_escape_and_corner_clearance() {
             "brd",
             12,
             |i| format!("{i}").into(),
-            |i, rcx| text(format!("Brd {i}")).font(rcx.theme().font_base()).into(),
+            |i, rcx| text(format!("Brd {i}")).font(rcx.theme().font_base()),
         )
         .height(160.0)
         .bordered(true)
@@ -628,7 +626,6 @@ fn listy_whole_row_drag_sorting_cursor_animation_rollback_and_commit() {
                     text(items[i].clone())
                         .font(rcx.theme().font_base())
                         .selectable(true)
-                        .into()
                 }
             },
         )

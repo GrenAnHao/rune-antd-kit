@@ -174,6 +174,79 @@ fn icon_static_two_tone_custom_and_zero_fps_idle() {
 }
 
 #[test]
+fn loading_icon_auto_spins_across_ant_icon_tag_steps_and_color_icon_rotates() {
+    #[derive(Clone, Copy)]
+    enum Case {
+        AntIconLoading,
+        AntIconLoading3Q,
+        TagLoading,
+        TagLoadingOff,
+        StepsLoading,
+        TwoToneSpin,
+    }
+
+    let view = |case: &Case, cx: &UiCtx| match case {
+        Case::AntIconLoading => row()
+            .padding(16.0)
+            .child(AntIcon::new(&icons::LOADING).size(18.0).build(cx).key("ic-ld")),
+        Case::AntIconLoading3Q => row()
+            .padding(16.0)
+            .child(
+                AntIcon::new(&icons::LOADING_3_QUARTERS)
+                    .size(18.0)
+                    .build(cx)
+                    .key("ic-3q"),
+            ),
+        Case::TagLoading => row()
+            .padding(16.0)
+            .child(Tag::new("Loading").icon(&icons::LOADING).build(cx)),
+        Case::TagLoadingOff => row().padding(16.0).child(
+            Tag::new("Static")
+                .icon(&icons::LOADING)
+                .icon_spin(false)
+                .build(cx),
+        ),
+        Case::StepsLoading => Steps::new(
+            "steps-ld",
+            0,
+            vec![StepItem::new("Pay").icon(&icons::LOADING).status(StepStatus::Process)],
+        )
+        .build(cx),
+        Case::TwoToneSpin => row().padding(16.0).child(
+            AntIcon::two_tone(&icons::SMILE_TWO_TONE)
+                .size(20.0)
+                .spin(true)
+                .build(cx)
+                .key("ic-tt-spin"),
+        ),
+    };
+
+    let mut h_ld = RuneTestHarness::new(Case::AntIconLoading, view, (240.0, 80.0));
+    h_ld.pump_rendered_frames(1, 1.0 / 60.0);
+    assert!(h_ld.animating(), "icons::LOADING must auto-spin in AntIcon");
+
+    let mut h_3q = RuneTestHarness::new(Case::AntIconLoading3Q, view, (240.0, 80.0));
+    h_3q.pump_rendered_frames(1, 1.0 / 60.0);
+    assert!(!h_3q.animating(), "icons::LOADING_3_QUARTERS must not auto-spin");
+
+    let mut h_tag = RuneTestHarness::new(Case::TagLoading, view, (240.0, 80.0));
+    h_tag.pump_rendered_frames(1, 1.0 / 60.0);
+    assert!(h_tag.animating(), "Tag with icons::LOADING must auto-spin");
+
+    let mut h_tag_off = RuneTestHarness::new(Case::TagLoadingOff, view, (240.0, 80.0));
+    h_tag_off.pump_rendered_frames(1, 1.0 / 60.0);
+    assert!(!h_tag_off.animating(), "Tag icon_spin(false) must override auto-spin");
+
+    let mut h_steps = RuneTestHarness::new(Case::StepsLoading, view, (320.0, 80.0));
+    h_steps.pump_rendered_frames(1, 1.0 / 60.0);
+    assert!(h_steps.animating(), "StepItem with icons::LOADING must auto-spin");
+
+    let mut h_tt = RuneTestHarness::new(Case::TwoToneSpin, view, (240.0, 80.0));
+    h_tt.pump_rendered_frames(1, 1.0 / 60.0);
+    assert!(h_tt.animating(), "AntIcon::two_tone with spin(true) must animate");
+}
+
+#[test]
 fn typography_colors_inline_edit_copy_expand_and_shimmer_reduced_motion() {
     #[derive(Clone)]
     struct St {
@@ -416,7 +489,7 @@ fn layout_sider_collapse_responsive_zero_width_no_overflow_and_space_compact() {
                         .has_sider(true)
                         .child(
                             Sider::new("lay-zero")
-                                .width(150.0)
+                                .width(200.0)
                                 .collapsed_width(0.0)
                                 .collapsible(true)
                                 .breakpoint(Breakpoint::Lg)
@@ -483,6 +556,172 @@ fn layout_sider_collapse_responsive_zero_width_no_overflow_and_space_compact() {
     assert_eq!(SpaceCompact::horizontal_corners(2, 3, 6.0), [0.0, 6.0, 6.0, 0.0]);
     assert_eq!(SpaceCompact::vertical_corners(0, 3, 6.0), [6.0, 6.0, 0.0, 0.0]);
     assert_eq!(SpaceCompact::vertical_border_sides(1, 3), [0.0, 1.0, 1.0, 1.0]);
+}
+
+#[test]
+fn layout_sider_zero_separation_lockstep_and_responsive_crossing() {
+    let view_inflow = |_: &(), cx: &UiCtx| {
+        el().w(640.0).h(220.0).child(
+            Layout::new()
+                .key("inflow-lay")
+                .has_sider(true)
+                .child(
+                    Sider::new("inflow-sider")
+                        .width(200.0)
+                        .collapsed_width(80.0)
+                        .collapsible(true)
+                        .child(text("Nav item").color(Color::WHITE))
+                        .build(cx),
+                )
+                .child(
+                    Layout::new()
+                        .key("inflow-right")
+                        .child(Header::new().height(48.0).build(cx))
+                        .child(Content::new().child(text("Main")).build(cx))
+                        .build(cx),
+                )
+                .build(cx),
+        )
+    };
+
+    let mut h_in = RuneTestHarness::new((), view_inflow, (640.0, 220.0));
+    h_in.pump_until_idle(1.0 / 60.0, 60);
+    assert!((find_el(h_in.runtime(), "inflow-sider").rect[2] - 200.0).abs() < 0.5);
+
+    // Collapse 200 -> 80 and assert zero gap/overlap + centered trigger icon every frame.
+    click_key(h_in.runtime_mut(), "inflow-sider/trigger");
+    let mut saw_mid = false;
+    for frame in 0..40 {
+        let _ = h_in.step(1.0 / 60.0);
+        let sr = find_el(h_in.runtime(), "inflow-sider").rect;
+        let rr = find_el(h_in.runtime(), "inflow-right").rect;
+        let ir = find_el(h_in.runtime(), "inflow-sider/trigger-icon").rect;
+        assert!(
+            ((sr[0] + sr[2]) - rr[0]).abs() < 0.25,
+            "collapse frame {frame}: gap/overlap between sider ({sr:?}) and right pane ({rr:?})"
+        );
+        let s_cx = sr[0] + sr[2] * 0.5;
+        let i_cx = ir[0] + ir[2] * 0.5;
+        assert!(
+            (s_cx - i_cx).abs() < 1.5,
+            "collapse frame {frame}: trigger icon drifted (s_cx={s_cx}, i_cx={i_cx})"
+        );
+        if sr[2] > 90.0 && sr[2] < 190.0 {
+            saw_mid = true;
+        }
+    }
+    assert!(saw_mid, "expected smooth mid-flight collapse width between 80 and 200");
+    h_in.pump_until_idle(1.0 / 60.0, 60);
+    assert!((find_el(h_in.runtime(), "inflow-sider").rect[2] - 80.0).abs() < 0.5);
+    assert_no_sticky_mouse_focus(h_in.runtime());
+    assert!(!h_in.animating());
+
+    // Expand 80 -> 200 and verify lockstep right edge.
+    click_key(h_in.runtime_mut(), "inflow-sider/trigger");
+    for frame in 0..40 {
+        let _ = h_in.step(1.0 / 60.0);
+        let sr = find_el(h_in.runtime(), "inflow-sider").rect;
+        let rr = find_el(h_in.runtime(), "inflow-right").rect;
+        assert!(
+            ((sr[0] + sr[2]) - rr[0]).abs() < 0.25,
+            "expand frame {frame}: gap/overlap between sider ({sr:?}) and right pane ({rr:?})"
+        );
+    }
+    h_in.pump_until_idle(1.0 / 60.0, 60);
+    assert!((find_el(h_in.runtime(), "inflow-sider").rect[2] - 200.0).abs() < 0.5);
+    assert!(!h_in.animating());
+
+    // Zero-width & overlay mode: trigger must stay locked to sider right edge on every frame,
+    // Content width must stay constant under overlay, and sider height must match layout height.
+    let view_overlay = |_: &(), cx: &UiCtx| {
+        el().w(640.0).h(260.0).child(
+            Layout::new()
+                .key("ov-lay")
+                .has_sider(true)
+                .clipped(true)
+                .child(
+                    Sider::new("ov-sider")
+                        .width(200.0)
+                        .collapsed_width(0.0)
+                        .collapsible(true)
+                        .overlay(true)
+                        .child(text("Overlay navigation label").color(Color::WHITE))
+                        .build(cx),
+                )
+                .child(
+                    Layout::new()
+                        .key("ov-right")
+                        .child(Header::new().height(64.0).build(cx))
+                        .child(Content::new().key("ov-content").child(text("Full width body")).build(cx))
+                        .build(cx),
+                )
+                .build(cx),
+        )
+    };
+    let mut h_ov = RuneTestHarness::new((), view_overlay, (640.0, 260.0));
+    h_ov.pump_until_idle(1.0 / 60.0, 60);
+    let content_w0 = find_el(h_ov.runtime(), "ov-content").rect[2];
+    let lay_h0 = find_el(h_ov.runtime(), "ov-lay").rect[3];
+    let zt0 = find_el(h_ov.runtime(), "ov-sider/zero-trigger").rect;
+    assert!((zt0[1] - 64.0).abs() < 0.5, "zero-trigger top should match headerHeight (64), got {}", zt0[1]);
+    assert!((find_el(h_ov.runtime(), "ov-sider").rect[3] - lay_h0).abs() < 0.5);
+
+    click_key(h_ov.runtime_mut(), "ov-sider/zero-trigger");
+    let mut ov_mid = false;
+    for frame in 0..40 {
+        let _ = h_ov.step(1.0 / 60.0);
+        let sr = find_el(h_ov.runtime(), "ov-sider").rect;
+        let zr = find_el(h_ov.runtime(), "ov-sider/zero-trigger").rect;
+        let cw = find_el(h_ov.runtime(), "ov-content").rect[2];
+        assert!(
+            ((sr[0] + sr[2]) - zr[0]).abs() < 0.25,
+            "overlay frame {frame}: detached zero-trigger ({zr:?}) from sider ({sr:?})"
+        );
+        assert!((cw - content_w0).abs() < 0.5, "overlay must not shift Content width");
+        assert!((sr[3] - lay_h0).abs() < 0.5, "overlay sider height must equal layout height");
+        if sr[2] > 20.0 && sr[2] < 180.0 {
+            ov_mid = true;
+        }
+    }
+    assert!(ov_mid, "expected smooth mid-flight overlay collapse");
+    h_ov.pump_until_idle(1.0 / 60.0, 60);
+    assert!(find_el(h_ov.runtime(), "ov-sider").rect[2] <= 0.5);
+    assert!(h_ov.overflow_warnings().is_empty(), "overlay collapsed overflow: {:?}", h_ov.overflow_warnings());
+    assert!(!h_ov.animating());
+
+    // Live responsive breakpoint crossing: 1200 -> 720 -> 1200 (collapsible=false).
+    let view_resp = |_: &(), cx: &UiCtx| {
+        el().w_full().h(240.0).child(
+            Layout::new()
+                .key("bp-lay")
+                .has_sider(true)
+                .child(
+                    Sider::new("bp-sider")
+                        .width(200.0)
+                        .collapsed_width(0.0)
+                        .breakpoint(Breakpoint::Lg)
+                        .child(text("Responsive item").color(Color::WHITE))
+                        .build(cx),
+                )
+                .child(Content::new().child(text("Main")).build(cx))
+                .build(cx),
+        )
+    };
+    let mut h_bp = RuneTestHarness::new((), view_resp, (1200.0, 240.0));
+    h_bp.pump_until_idle(1.0 / 60.0, 60);
+    assert!((find_el(h_bp.runtime(), "bp-sider").rect[2] - 200.0).abs() < 0.5);
+    assert!(!has_key(h_bp.runtime(), "bp-sider/zero-trigger"), "above Lg with collapsible=false must hide zero-trigger");
+
+    h_bp.set_viewport(720.0, 240.0);
+    h_bp.pump_until_idle(1.0 / 60.0, 60);
+    assert!(find_el(h_bp.runtime(), "bp-sider").rect[2] <= 0.5);
+    assert!(has_key(h_bp.runtime(), "bp-sider/zero-trigger"), "below Lg must mount zero-trigger");
+    assert!((find_el(h_bp.runtime(), "bp-sider/zero-trigger").rect[1] - 64.0).abs() < 0.5);
+
+    h_bp.set_viewport(1200.0, 240.0);
+    h_bp.pump_until_idle(1.0 / 60.0, 60);
+    assert!((find_el(h_bp.runtime(), "bp-sider").rect[2] - 200.0).abs() < 0.5);
+    assert!(!has_key(h_bp.runtime(), "bp-sider/zero-trigger"), "crossing back above Lg must expand and hide zero-trigger");
 }
 
 #[test]

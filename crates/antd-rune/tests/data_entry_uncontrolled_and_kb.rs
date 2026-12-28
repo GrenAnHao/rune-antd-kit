@@ -130,12 +130,25 @@ fn uncontrolled_date_range_and_time_pickers_with_clear() {
     click_key(&mut rt, "u-dp/nm");
     let hdr_txt = all_text(&rt);
     assert!(hdr_txt.contains("Jan") && hdr_txt.contains("2027"), "uncontrolled DatePicker must flip month: {hdr_txt}");
+    let before_today = CalendarDate::today();
     click_key(&mut rt, "u-dp/today");
+    let after_today = CalendarDate::today();
     rt.frame(0.4);
     assert!(!has_key(&rt, "u-dp/panel"));
-    assert!(all_text(&rt).contains("2026-12-12"));
+    let dp_txt = all_text(&rt);
+    assert!(
+        dp_txt.contains(&before_today.format_iso()) || dp_txt.contains(&after_today.format_iso()),
+        "uncontrolled DatePicker Today must commit live local date ({}..={}): {dp_txt}",
+        before_today.format_iso(),
+        after_today.format_iso(),
+    );
     click_key(&mut rt, "u-dp/clear");
-    assert!(!all_text(&rt).contains("2026-12-12"));
+    let cleared_txt = all_text(&rt);
+    assert!(
+        !cleared_txt.contains(&before_today.format_iso())
+            && !cleared_txt.contains(&after_today.format_iso()),
+        "uncontrolled DatePicker clear must reset live date: {cleared_txt}",
+    );
 
     // 2. Uncontrolled RangePicker: open -> pick 15 then 5 (auto-sorts to 05..15) -> clear
     click_key(&mut rt, "u-rp/trigger");

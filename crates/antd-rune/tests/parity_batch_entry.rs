@@ -498,6 +498,660 @@ mod entry_a {
     }
 
     #[test]
+    fn form_shared_grid_auto_label_width_and_label_col_wrapper_col() {
+        use antd_rune::data_entry::form::{FormItemPart, RequiredMark};
+
+        let view = |_: &(), cx: &UiCtx| {
+            let long_lbl = "Cluster Replication Endpoint URL";
+            let lbl_key_parts = |k: &'static str| {
+                PartModifiers::new().map_part(FormItemPart::Label, move |lbl, _| lbl.key(k))
+            };
+            col()
+                .w(680.0)
+                .padding(20.0)
+                .gap(24.0)
+                .child(
+                    Form::new()
+                        .key("fm-auto")
+                        .layout(FormLayout::Horizontal)
+                        .required_mark(RequiredMark::Optional)
+                        .add_item(
+                            FormItem::render("fm-auto-id", |fcx| {
+                                let ed = TextEdit::default();
+                                Input::new("fm-auto-id-in", &ed).build(fcx)
+                            })
+                            .label("ID")
+                            .required(true)
+                            .parts(lbl_key_parts("fm-auto-id-lbl")),
+                        )
+                        .add_item(
+                            FormItem::render("fm-auto-url", |fcx| {
+                                let ed = TextEdit::default();
+                                Input::new("fm-auto-url-in", &ed).build(fcx)
+                            })
+                            .label(long_lbl)
+                            .required(true)
+                            .parts(lbl_key_parts("fm-auto-url-lbl")),
+                        )
+                        .add_item(
+                            FormItem::render("fm-auto-opt", |fcx| {
+                                let ed = TextEdit::default();
+                                Input::new("fm-auto-opt-in", &ed).build(fcx)
+                            })
+                            .label("Optional Tag")
+                            .parts(lbl_key_parts("fm-auto-opt-lbl")),
+                        )
+                        .build(cx),
+                )
+                .child(
+                    Form::new()
+                        .key("fm-col")
+                        .layout(FormLayout::Horizontal)
+                        .label_col(6)
+                        .wrapper_col(18)
+                        .add_item(
+                            FormItem::render("fm-col-0", |fcx| {
+                                let ed = TextEdit::default();
+                                Input::new("fm-col-0-in", &ed).build(fcx)
+                            })
+                            .label("Host")
+                            .parts(lbl_key_parts("fm-col-0-lbl")),
+                        )
+                        .add_item(
+                            FormItem::render("fm-col-1", |fcx| {
+                                let ed = TextEdit::default();
+                                Input::new("fm-col-1-in", &ed).build(fcx)
+                            })
+                            .label("Description")
+                            .parts(lbl_key_parts("fm-col-1-lbl")),
+                        )
+                        .build(cx),
+                )
+        };
+
+        let mut h = RuneTestHarness::new((), view, (760.0, 520.0));
+        h.pump_until_idle(1.0 / 60.0, 60);
+        assert_no_duplicate_keys(h.runtime());
+
+        // Auto-sized horizontal Form aligns all control left-X edges within < 0.05px.
+        let id_ctrl = find_el(h.runtime(), "fm-auto-id");
+        let url_ctrl = find_el(h.runtime(), "fm-auto-url");
+        let opt_ctrl = find_el(h.runtime(), "fm-auto-opt");
+        for (name, r) in [("url", url_ctrl.rect), ("opt", opt_ctrl.rect)] {
+            assert!(
+                (r[0] - id_ctrl.rect[0]).abs() < 0.05,
+                "auto Form control `{name}` left-X {:.3} != ID left-X {:.3}",
+                r[0],
+                id_ctrl.rect[0]
+            );
+        }
+
+        // Widest label must exceed old 110.0px cap and render unclipped on a single line.
+        let url_lbl = find_el(h.runtime(), "fm-auto-url-lbl");
+        assert!(
+            url_lbl.rect[2] > 110.0,
+            "widest auto label box must exceed old 110.0px cap, got {:.2}",
+            url_lbl.rect[2]
+        );
+        let url_txt = h
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some("Cluster Replication Endpoint URL"))
+            .expect("missing long label text element");
+        assert!(
+            url_txt.rect[2] > 110.0 && url_txt.rect[2] <= url_lbl.rect[2] + 0.5,
+            "long label text must be unclipped (> 110px and inside label box): txt={:?}, box={:?}",
+            url_txt.rect,
+            url_lbl.rect
+        );
+        assert!(
+            url_txt.rect[3] < 28.0,
+            "long label should stay on 1 line, got height {:.2}",
+            url_txt.rect[3]
+        );
+
+        // Explicit 24-grid label_col(6) / wrapper_col(18) keeps controls aligned and 1:3 ratio.
+        let c0_ctrl = find_el(h.runtime(), "fm-col-0");
+        let c1_ctrl = find_el(h.runtime(), "fm-col-1");
+        let c0_lbl = find_el(h.runtime(), "fm-col-0-lbl");
+        assert!(
+            (c0_ctrl.rect[0] - c1_ctrl.rect[0]).abs() < 0.05,
+            "label_col/wrapper_col control left-X misaligned: {:.3} vs {:.3}",
+            c0_ctrl.rect[0],
+            c1_ctrl.rect[0]
+        );
+        let ratio = c1_ctrl.rect[2] / c0_lbl.rect[2].max(1.0);
+        assert!(
+            (ratio - 3.0).abs() < 0.15,
+            "expected label_col(6)/wrapper_col(18) width ratio ~3.0, got {:.3} (lbl={:.2}, ctrl={:.2})",
+            ratio,
+            c0_lbl.rect[2],
+            c1_ctrl.rect[2]
+        );
+        assert!(!h.runtime().animating());
+    }
+
+    #[test]
+    fn form_inline_width_true_24col_label_null_and_variant_cascade() {
+        use antd_rune::data_entry::form::FormItemPart;
+
+        let view = |_: &(), cx: &UiCtx| {
+            let lbl_key_parts = |k: &'static str| {
+                PartModifiers::new().map_part(FormItemPart::Label, move |lbl, _| lbl.key(k))
+            };
+            col()
+                .w(1040.0)
+                .padding(20.0)
+                .gap(24.0)
+                .child(
+                    el().w(1000.0).child(
+                        Form::new()
+                            .key("fm-inl")
+                            .layout(FormLayout::Inline)
+                            .add_item(
+                                FormItem::render("fm-inl-mode", |fcx| {
+                                    RadioGroup::new(
+                                        "fm-inl-rg",
+                                        vec![
+                                            ChoiceOption::new("H", "Horizontal"),
+                                            ChoiceOption::new("V", "Vertical"),
+                                            ChoiceOption::new("I", "Inline"),
+                                        ],
+                                        "I",
+                                    )
+                                    .option_type(RadioOptionType::Button)
+                        .button_style(RadioButtonStyle::Outline)
+                                    .build(fcx)
+                                })
+                                .label("Form Layout"),
+                            )
+                            .add_item(
+                                FormItem::render("fm-inl-a", |fcx| {
+                                    let ed = TextEdit::default();
+                                    Input::new("fm-inl-a-in", &ed)
+                                        .placeholder("input placeholder")
+                                        .build(fcx)
+                                })
+                                .label("Field A"),
+                            )
+                            .add_item(
+                                FormItem::render("fm-inl-b", |fcx| {
+                                    let ed = TextEdit::default();
+                                    Input::new("fm-inl-b-in", &ed)
+                                        .placeholder("input placeholder")
+                                        .build(fcx)
+                                })
+                                .label("Field B"),
+                            )
+                            .add_item(FormItem::render("fm-inl-sub", |fcx| {
+                                Button::new("Submit").key("fm-inl-btn").primary().build(fcx)
+                            }))
+                            .build(cx),
+                    ),
+                )
+                .child(
+                    el().w(600.0).child(
+                        Form::new()
+                            .key("fm-24")
+                            .layout(FormLayout::Horizontal)
+                            .label_col(4)
+                            .wrapper_col(14)
+                            .add_item(
+                                FormItem::render("fm-24-a", |fcx| {
+                                    let ed = TextEdit::default();
+                                    Input::new("fm-24-a-in", &ed).build(fcx)
+                                })
+                                .label("Name")
+                                .parts(lbl_key_parts("fm-24-a-lbl")),
+                            )
+                            .add_item(
+                                FormItem::render("fm-24-null", |fcx| {
+                                    Button::new("Save").key("fm-24-btn").build(fcx)
+                                })
+                                .label_null(),
+                            )
+                            .build(cx),
+                    ),
+                )
+                .child(
+                    el().w(600.0).child(
+                        Form::new()
+                            .key("fm-mix-h")
+                            .layout(FormLayout::Horizontal)
+                            .add_item(
+                                FormItem::render("fm-mix-h-item", |fcx| {
+                                    let ed = TextEdit::default();
+                                    Input::new("fm-mix-h-in", &ed).build(fcx)
+                                })
+                                .label("horizontal")
+                                .required(true)
+                                .label_col(4)
+                                .wrapper_col(20),
+                            )
+                            .build(cx),
+                    ),
+                )
+                .child(
+                    el().w(600.0).child(
+                        Form::new()
+                            .key("fm-mix-v")
+                            .layout(FormLayout::Vertical)
+                            .add_item(
+                                FormItem::render("fm-mix-v-item", |fcx| {
+                                    let ed = TextEdit::default();
+                                    Input::new("fm-mix-v-in", &ed).build(fcx)
+                                })
+                                .layout(FormLayout::Horizontal)
+                                .label("horizontal")
+                                .required(true)
+                                .label_col(4)
+                                .wrapper_col(20),
+                            )
+                            .build(cx),
+                    ),
+                )
+                .child(
+                    el().w(480.0).child(
+                        Form::new()
+                            .key("fm-fill")
+                            .layout(FormLayout::Horizontal)
+                            .variant(Variant::Filled)
+                            .label_col(6)
+                            .wrapper_col(18)
+                            .add_item(
+                                FormItem::render("fm-fill-i", |fcx| {
+                                    let ed = TextEdit::default();
+                                    Input::new("fm-fill-in", &ed).build(fcx)
+                                })
+                                .label("Input"),
+                            )
+                            .add_item(
+                                FormItem::render("fm-fill-s", |fcx| {
+                                    Select::new(
+                                        "fm-fill-sel",
+                                        vec![SelectOption::new("a", "Alpha")],
+                                    )
+                                    .build(fcx)
+                                })
+                                .label("Select"),
+                            )
+                            .build(cx),
+                    ),
+                )
+        };
+
+        let mut h = RuneTestHarness::new((), view, (1120.0, 760.0));
+        h.pump_until_idle(1.0 / 60.0, 60);
+        assert_no_duplicate_keys(h.runtime());
+
+        // 1. Inline Form keeps Inputs >= 170px wide and all 4 items on one horizontal row at 1000px.
+        let in_a = find_el(h.runtime(), "fm-inl-a-in/box");
+        let in_b = find_el(h.runtime(), "fm-inl-b-in/box");
+        assert!(in_a.rect[2] >= 170.0, "Inline Input A collapsed to {:.2}px", in_a.rect[2]);
+        assert!(in_b.rect[2] >= 170.0, "Inline Input B collapsed to {:.2}px", in_b.rect[2]);
+        let r_mode = find_el(h.runtime(), "fm-inl-mode");
+        let r_a = find_el(h.runtime(), "fm-inl-a");
+        let r_b = find_el(h.runtime(), "fm-inl-b");
+        let r_sub = find_el(h.runtime(), "fm-inl-sub");
+        for (name, r) in [("Field A", r_a.rect), ("Field B", r_b.rect), ("Submit", r_sub.rect)] {
+            assert!(
+                (r[1] - r_mode.rect[1]).abs() < 4.0,
+                "Inline item `{name}` wrapped off row 0: y={:.2} vs mode y={:.2}",
+                r[1],
+                r_mode.rect[1]
+            );
+        }
+        assert!(
+            r_mode.rect[0] < r_a.rect[0] && r_a.rect[0] < r_b.rect[0] && r_b.rect[0] < r_sub.rect[0],
+            "Inline items must flow left-to-right: mode={:.1}, a={:.1}, b={:.1}, sub={:.1}",
+            r_mode.rect[0],
+            r_a.rect[0],
+            r_b.rect[0],
+            r_sub.rect[0]
+        );
+
+        // 2. True 24-col grid: label_col(4)=100px, wrapper_col(14)=350px (leaving 150px=6/24 trailing).
+        let lbl24 = find_el(h.runtime(), "fm-24-a-lbl");
+        let ctrl24 = find_el(h.runtime(), "fm-24-a");
+        let null24 = find_el(h.runtime(), "fm-24-null");
+        assert!(
+            (lbl24.rect[2] - 100.0).abs() < 0.5,
+            "expected 4/24 of 600px = 100px label, got {:.2}",
+            lbl24.rect[2]
+        );
+        assert!(
+            (ctrl24.rect[2] - 350.0).abs() < 0.5,
+            "expected 14/24 of 600px = 350px control, got {:.2}",
+            ctrl24.rect[2]
+        );
+        assert!(
+            (null24.rect[0] - ctrl24.rect[0]).abs() < 0.05,
+            "label_null control X {:.3} != labelled control X {:.3}",
+            null24.rect[0],
+            ctrl24.rect[0]
+        );
+
+        // Standalone horizontal FormItem with label_col(4)/wrapper_col(20) inside Vertical Form matches Horizontal Form.
+        let mix_h_in = find_el(h.runtime(), "fm-mix-h-in/box");
+        let mix_v_in = find_el(h.runtime(), "fm-mix-v-in/box");
+        assert!(
+            (mix_h_in.rect[0] - mix_v_in.rect[0]).abs() < 0.05,
+            "Vertical Form standalone horizontal item X {:.3} != Horizontal Form item X {:.3}",
+            mix_v_in.rect[0],
+            mix_h_in.rect[0]
+        );
+
+        // 3. Form::variant(Variant::Filled) cascades Filled resting chrome to Input & Select.
+        let fill_bg = h.theme().color_fill_tertiary;
+        let fill_in = find_el(h.runtime(), "fm-fill-in/box");
+        let fill_sel = find_el(h.runtime(), "fm-fill-sel/trigger");
+        assert_eq!(fill_in.fill, fill_bg, "Form::variant(Filled) must cascade to Input");
+        assert_eq!(fill_sel.fill, fill_bg, "Form::variant(Filled) must cascade to Select");
+        assert!(!h.runtime().animating());
+    }
+
+    #[test]
+    fn form_layout_switch_zero_ghost_and_single_frame_snap() {
+        struct St {
+            layout: FormLayout,
+            sync_radio: bool,
+            err: Option<&'static str>,
+        }
+        let view = |st: &St, cx: &UiCtx| {
+            let cur_lay_k = if st.sync_radio {
+                match st.layout {
+                    FormLayout::Horizontal => "horizontal",
+                    FormLayout::Vertical => "vertical",
+                    FormLayout::Inline => "inline",
+                }
+            } else {
+                "horizontal"
+            };
+            let mut f = Form::new().key("f-zg-layout").layout(st.layout);
+            if st.layout != FormLayout::Inline {
+                f = f.max_width(600.0);
+            }
+            el().w(1040.0).padding(20.0).child(
+                f.add_item(
+                    FormItem::render("f-zg-mode", move |fcx| {
+                        RadioGroup::new(
+                            "f-lay-rg",
+                            vec![
+                                ChoiceOption::new("horizontal", "Horizontal"),
+                                ChoiceOption::new("vertical", "Vertical"),
+                                ChoiceOption::new("inline", "Inline"),
+                            ],
+                            cur_lay_k,
+                        )
+                        .option_type(RadioOptionType::Button)
+                        .button_style(RadioButtonStyle::Outline)
+                        .on_change(|s: &mut St, v, _| {
+                            s.layout = match v {
+                                "vertical" => FormLayout::Vertical,
+                                "inline" => FormLayout::Inline,
+                                _ => FormLayout::Horizontal,
+                            };
+                        })
+                        .build(fcx)
+                    })
+                    .label("Form Layout"),
+                )
+                .add_item(
+                    FormItem::render("f-zg-a", |fcx| {
+                        let ed = TextEdit::default();
+                        Input::new("f-fa-in", &ed)
+                            .placeholder("input placeholder")
+                            .build(fcx)
+                    })
+                    .label("Field A")
+                    .error(st.err),
+                )
+                .add_item(
+                    FormItem::render("f-zg-b", |fcx| {
+                        let ed = TextEdit::default();
+                        Input::new("f-fb-in", &ed)
+                            .placeholder("input placeholder")
+                            .build(fcx)
+                    })
+                    .label("Field B"),
+                )
+                .add_item(FormItem::render("f-zg-sub", |fcx| {
+                    Button::new("Submit").key("f-sub").primary().build(fcx)
+                }))
+                .build(cx),
+            )
+        };
+
+        let mut h = RuneTestHarness::new(
+            St {
+                layout: FormLayout::Horizontal,
+                sync_radio: true,
+                err: None,
+            },
+            view,
+            (1120.0, 480.0),
+        );
+        h.pump_until_idle(1.0 / 60.0, 60);
+        assert_no_duplicate_keys(h.runtime());
+
+        let count_key = |rt: &Runtime<St>, k: &str| {
+            rt.elements()
+                .into_iter()
+                .filter(|e| !e.exiting && e.key.as_deref() == Some(k))
+                .count()
+        };
+        let count_text = |rt: &Runtime<St>, t: &str| {
+            rt.elements()
+                .into_iter()
+                .filter(|e| !e.exiting && e.text.as_deref() == Some(t))
+                .count()
+        };
+        let assert_no_ghosts_or_dups = |h: &RuneTestHarness<St>, label: &str| {
+            for k in ["f-lay-rg", "f-fa-in", "f-fb-in", "f-sub"] {
+                let n = count_key(h.runtime(), k);
+                assert_eq!(n, 1, "after `{label}`, expected 1 live `{k}`, got {n}");
+            }
+            let any_exiting_dup = h
+                .runtime()
+                .elements()
+                .into_iter()
+                .filter(|e| e.exiting)
+                .count();
+            assert_eq!(
+                any_exiting_dup, 0,
+                "after `{label}`, found {any_exiting_dup} exiting ghost elements!"
+            );
+            assert_eq!(count_text(h.runtime(), "Field A"), 1, "{label}: Field A dup");
+            assert_eq!(count_text(h.runtime(), "Field B"), 1, "{label}: Field B dup");
+            assert_eq!(count_text(h.runtime(), "Submit"), 1, "{label}: Submit dup");
+            assert_eq!(count_text(h.runtime(), "Horizontal"), 1, "{label}: Horizontal dup");
+            assert_eq!(count_text(h.runtime(), "Vertical"), 1, "{label}: Vertical dup");
+            assert_eq!(count_text(h.runtime(), "Inline"), 1, "{label}: Inline dup");
+        };
+
+        let seq = [
+            ("H->V", FormLayout::Vertical),
+            ("V->I", FormLayout::Inline),
+            ("I->V", FormLayout::Vertical),
+            ("V->H", FormLayout::Horizontal),
+        ];
+
+        // Pass 1: sync_radio=true (matches real user clicking RadioGroup buttons):
+        // zero exiting ghosts, zero duplicate keys/text, zero rect/opacity drift between frame 1 & frame 2.
+        for (label, target) in seq {
+            h.state_mut().layout = target;
+            let _ = h.step(1.0 / 60.0);
+            assert_no_ghosts_or_dups(&h, label);
+            let box_w = find_el(h.runtime(), "f-fa-in/box").rect[2];
+            if label == "V->I" {
+                assert!(
+                    (179.0..=181.0).contains(&box_w),
+                    "after V->I frame 1, expected Input width ~180px, got {box_w:.2}"
+                );
+            } else if label == "I->V" {
+                assert!(
+                    box_w >= 550.0,
+                    "after I->V frame 1, expected full Input width >= 550px, got {box_w:.2}"
+                );
+            }
+            let f1: Vec<_> = h
+                .runtime()
+                .elements()
+                .into_iter()
+                .map(|e| (e.key, e.rect, e.opacity))
+                .collect();
+            let _ = h.step(1.0 / 60.0);
+            let f2: Vec<_> = h
+                .runtime()
+                .elements()
+                .into_iter()
+                .map(|e| (e.key, e.rect, e.opacity))
+                .collect();
+            assert_eq!(f1.len(), f2.len(), "{label}: element count changed frame 1 -> 2");
+            for (a, b) in f1.iter().zip(f2.iter()) {
+                assert!(
+                    (0..4).all(|i| (a.1[i] - b.1[i]).abs() < 0.01) && (a.2 - b.2).abs() < 0.001,
+                    "{label}: element {:?} drifted/faded frame 1 -> 2: {:?}/{:.3} vs {:?}/{:.3}",
+                    a.0,
+                    a.1,
+                    a.2,
+                    b.1,
+                    b.2
+                );
+            }
+            h.pump_until_idle(1.0 / 60.0, 60);
+        }
+
+        // Pass 2: isolate Form layout switching from RadioButton border/fill color fade:
+        // !h.animating() must hold on frame 1 of every layout transition!
+        h.state_mut().sync_radio = false;
+        h.pump_until_idle(1.0 / 60.0, 60);
+        for (label, target) in seq {
+            h.state_mut().layout = target;
+            let _ = h.step(1.0 / 60.0);
+            assert_no_ghosts_or_dups(&h, label);
+            let box_w = find_el(h.runtime(), "f-fa-in/box").rect[2];
+            if label == "V->I" {
+                assert!(
+                    (179.0..=181.0).contains(&box_w),
+                    "after V->I frame 1, expected Input width ~180px, got {box_w:.2}"
+                );
+            } else if label == "I->V" {
+                assert!(
+                    box_w >= 550.0,
+                    "after I->V frame 1, expected full Input width >= 550px, got {box_w:.2}"
+                );
+            }
+            if h.animating() {
+                // Allow at most 1 extra settle tick for instant layout commit, with zero pixel/color/opacity drift.
+                let f1: Vec<_> = h
+                    .runtime()
+                    .elements()
+                    .into_iter()
+                    .map(|e| (e.key, e.rect, e.opacity, e.fill, e.border_color, e.text_color))
+                    .collect();
+                let _ = h.step(1.0 / 60.0);
+                let f2: Vec<_> = h
+                    .runtime()
+                    .elements()
+                    .into_iter()
+                    .map(|e| (e.key, e.rect, e.opacity, e.fill, e.border_color, e.text_color))
+                    .collect();
+                assert_eq!(f1, f2, "{label}: unexpected visual drift across instant commit tick");
+                assert!(
+                    !h.animating(),
+                    "after `{label}` (no RadioGroup change), lingering animation persisted past frame 2!"
+                );
+            }
+        }
+
+        // Toggling help/error within the same non-inline layout must still animate smoothly.
+        assert!(h.theme().motion);
+        h.state_mut().err = Some("Required!");
+        let _ = h.step(1.0 / 60.0);
+        assert!(
+            h.animating(),
+            "toggling FormItem error within Horizontal layout must animate help-box disclosure"
+        );
+        h.pump_until_idle(1.0 / 60.0, 90);
+        assert!(!h.animating());
+    }
+
+    #[test]
+    fn form_disabled_transfer_never_wraps_and_truncates_description() {
+        let items: Vec<TransferItem> = (1..=6)
+            .map(|i| {
+                TransferItem::new(i.to_string(), format!("Content {i}"))
+                    .description(format!("Description of content {i} that is very long and must truncate cleanly"))
+            })
+            .collect();
+        let tr_state = TransferState {
+            target_keys: vec!["2".into(), "4".into()],
+            ..Default::default()
+        };
+        let view = move |_: &(), cx: &UiCtx| {
+            let items = items.clone();
+            let tr_state = tr_state.clone();
+            el().w(720.0).padding(20.0).child(
+                Form::new()
+                    .key("f-tr")
+                    .layout(FormLayout::Horizontal)
+                    .label_col(4)
+                    .wrapper_col(14)
+                    .max_width(600.0)
+                    .disabled(true)
+                    .add_item(
+                        FormItem::render("f-tr-item", move |fcx| {
+                            Transfer::new("f-tr-ctrl", items.clone())
+                                .build(&tr_state, fcx)
+                        })
+                        .label("Transfer"),
+                    )
+                    .build(cx),
+            )
+        };
+
+        let mut h = RuneTestHarness::new((), view, (800.0, 420.0));
+        h.pump_until_idle(1.0 / 60.0, 60);
+        assert_no_duplicate_keys(h.runtime());
+
+        let left = find_el(h.runtime(), "f-tr-ctrl/left");
+        let right = find_el(h.runtime(), "f-tr-ctrl/right");
+        let to_right = find_el(h.runtime(), "f-tr-ctrl/to-right");
+
+        assert!(
+            (left.rect[2] - 180.0).abs() < 0.5,
+            "left panel width should remain 180.0px, got {:.2}",
+            left.rect[2]
+        );
+        assert!(
+            (right.rect[2] - 180.0).abs() < 0.5,
+            "right panel width should remain 180.0px, got {:.2}",
+            right.rect[2]
+        );
+        assert!(
+            (left.rect[1] - right.rect[1]).abs() < 0.5,
+            "left and right Transfer panels must share Y: left_y={:.2}, right_y={:.2}",
+            left.rect[1],
+            right.rect[1]
+        );
+        assert!(
+            right.rect[0] >= left.rect[0] + 204.0,
+            "right panel wrapped or collided with left: left_x={:.2}, right_x={:.2}",
+            left.rect[0],
+            right.rect[0]
+        );
+        let op_cx = to_right.rect[0] + to_right.rect[2] * 0.5;
+        assert!(
+            op_cx > left.rect[0] + left.rect[2] && op_cx < right.rect[0],
+            "to-right button ({op_cx:.2}) must sit between left right-edge ({:.2}) and right left-edge ({:.2})",
+            left.rect[0] + left.rect[2],
+            right.rect[0]
+        );
+        assert!(!h.runtime().animating());
+    }
+
+    #[test]
     fn data_entry_a_eight_way_matrix_smoke() {
         run_matrix(
             (520.0, 480.0),

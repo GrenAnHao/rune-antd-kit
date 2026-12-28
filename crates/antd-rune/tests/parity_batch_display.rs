@@ -7,12 +7,12 @@ mod display_a {
     // `Avatar`, `Badge`, `Calendar`, `Carousel`, `Collapse`, `Descriptions`, `Empty`, `Statistic`, `Tag`.
 
     use antd_rune::data_display::collapse_desc::{
-        Countdown, DescriptionItem, DescriptionSpan, Descriptions, DescriptionsLayout, Empty,
-        Statistic, format_statistic_number,
+        Countdown, DescriptionItem, DescriptionSpan, Descriptions, DescriptionsLayout,
+        DescriptionsPart, Empty, Statistic, format_statistic_number,
     };
     use antd_rune::icons;
     use antd_rune::prelude::*;
-    use antd_rune::testing::RuneTestHarness;
+    use antd_rune::testing::{RuneTestHarness, run_matrix};
     use rune::{Color, col, el, row, text};
 
     fn rect_of<S: 'static>(h: &RuneTestHarness<S>, key: &str) -> [f32; 4] {
@@ -514,6 +514,177 @@ mod display_a {
         assert!(has_live_key(&h, "stat-val") && has_live_key(&h, "stat-load") && has_live_key(&h, "stat-cd"));
         assert!(!h.animating() && h.next_wake().is_none(), "Descriptions/Empty/Statistic must rest at 0-FPS idle");
     }
+
+    #[test]
+    fn parity_descriptions_column_alignment_and_matrix() {
+        fn assert_close(actual: f32, expected: f32, label: &str) {
+            assert!(
+                (actual - expected).abs() < 0.05,
+                "{label}: expected {expected:.2}, got {actual:.2}"
+            );
+        }
+
+        let mut h = RuneTestHarness::new(
+            (),
+            |_, ui| {
+                let t = ui.theme();
+                let mut row_parts = PartModifiers::new();
+                row_parts = row_parts.map_part(DescriptionsPart::Row, |row_el, _| row_el);
+                col()
+                    .w_full()
+                    .padding(24.0)
+                    .gap(24.0)
+                    .child(
+                        Descriptions::new(vec![
+                            DescriptionItem::text("Product", "Cloud Database", t),
+                            DescriptionItem::text("Billing", "Prepaid", t),
+                            DescriptionItem::text("Time", "18:00:00", t),
+                            DescriptionItem::text("Amount", "$80.00", t),
+                            DescriptionItem::text("Discount", "$20.00", t),
+                            DescriptionItem::text("Official", "$60.00", t),
+                            DescriptionItem::text(
+                                "Config Info",
+                                "Data disk type: MongoDB\nDatabase version: 3.4",
+                                t,
+                            ),
+                        ])
+                        .key("desc-size-align")
+                        .title("Custom Size")
+                        .column(3)
+                        .bordered(true)
+                        .parts(row_parts)
+                        .build(ui),
+                    )
+                    .child(
+                        Descriptions::new(vec![
+                            DescriptionItem::text("Product", "Cloud Database", t),
+                            DescriptionItem::text("Billing Mode", "Prepaid", t),
+                            DescriptionItem::text("Automatic Renewal", "YES", t),
+                            DescriptionItem::text("Order time", "2018-04-24 18:00:00", t),
+                            DescriptionItem::text("Usage Time", "2019-04-24 18:00:00", t).span(2),
+                            DescriptionItem::text("Status", "Running", t).span(3),
+                            DescriptionItem::text("Negotiated Amount", "$80.00", t),
+                            DescriptionItem::text("Discount", "$20.00", t),
+                            DescriptionItem::text("Official Receipts", "$60.00", t),
+                        ])
+                        .key("desc-span-align")
+                        .title("User Info")
+                        .column(3)
+                        .bordered(true)
+                        .build(ui),
+                    )
+            },
+            (1280.0, 900.0),
+        );
+        h.settle_all();
+        h.assert_no_duplicate_keys();
+
+        // `desc-size-align`: shared label & content tracks across all 3 rows.
+        let s_lbl_00 = rect_of(&h, "desc-size-align/lbl-0-0");
+        let s_lbl_10 = rect_of(&h, "desc-size-align/lbl-1-0");
+        let s_lbl_20 = rect_of(&h, "desc-size-align/lbl-2-0");
+        assert_close(s_lbl_10[0], s_lbl_00[0], "size col0 lbl-1-0.x");
+        assert_close(s_lbl_10[2], s_lbl_00[2], "size col0 lbl-1-0.w");
+        assert_close(s_lbl_20[0], s_lbl_00[0], "size col0 lbl-2-0.x");
+        assert_close(s_lbl_20[2], s_lbl_00[2], "size col0 lbl-2-0.w");
+
+        let s_val_00 = rect_of(&h, "desc-size-align/val-0-0");
+        let s_val_10 = rect_of(&h, "desc-size-align/val-1-0");
+        let s_val_20 = rect_of(&h, "desc-size-align/val-2-0");
+        let s_val_02 = rect_of(&h, "desc-size-align/val-0-2");
+        assert_close(s_val_10[0], s_val_00[0], "size col0 val-1-0.x");
+        assert_close(s_val_20[0], s_val_00[0], "size col0 val-2-0.x");
+        assert_close(
+            s_val_20[0] + s_val_20[2],
+            s_val_02[0] + s_val_02[2],
+            "size spanned val-2-0 right edge",
+        );
+
+        let s_lbl_01 = rect_of(&h, "desc-size-align/lbl-0-1");
+        let s_lbl_11 = rect_of(&h, "desc-size-align/lbl-1-1");
+        assert_close(s_lbl_11[0], s_lbl_01[0], "size col1 lbl-1-1.x");
+        assert_close(s_lbl_11[2], s_lbl_01[2], "size col1 lbl-1-1.w");
+
+        let s_lbl_02 = rect_of(&h, "desc-size-align/lbl-0-2");
+        let s_lbl_12 = rect_of(&h, "desc-size-align/lbl-1-2");
+        assert_close(s_lbl_12[0], s_lbl_02[0], "size col2 lbl-1-2.x");
+        assert_close(s_lbl_12[2], s_lbl_02[2], "size col2 lbl-1-2.w");
+
+        // `desc-span-align`: shared label tracks even with span(2) and span(3) rows.
+        let b_lbl_00 = rect_of(&h, "desc-span-align/lbl-0-0");
+        let b_lbl_10 = rect_of(&h, "desc-span-align/lbl-1-0");
+        let b_lbl_20 = rect_of(&h, "desc-span-align/lbl-2-0");
+        let b_lbl_30 = rect_of(&h, "desc-span-align/lbl-3-0");
+        for (name, r) in [
+            ("lbl-1-0", b_lbl_10),
+            ("lbl-2-0", b_lbl_20),
+            ("lbl-3-0", b_lbl_30),
+        ] {
+            assert_close(r[0], b_lbl_00[0], &format!("span col0 {name}.x"));
+            assert_close(r[2], b_lbl_00[2], &format!("span col0 {name}.w"));
+        }
+
+        let b_lbl_01 = rect_of(&h, "desc-span-align/lbl-0-1");
+        let b_lbl_11 = rect_of(&h, "desc-span-align/lbl-1-1");
+        let b_lbl_31 = rect_of(&h, "desc-span-align/lbl-3-1");
+        assert_close(b_lbl_11[0], b_lbl_01[0], "span col1 Usage Time.x");
+        assert_close(b_lbl_11[2], b_lbl_01[2], "span col1 Usage Time.w");
+        assert_close(b_lbl_31[0], b_lbl_01[0], "span col1 Discount.x");
+        assert_close(b_lbl_31[2], b_lbl_01[2], "span col1 Discount.w");
+
+        let b_val_02 = rect_of(&h, "desc-span-align/val-0-2");
+        let b_val_11 = rect_of(&h, "desc-span-align/val-1-1");
+        assert_close(
+            b_val_11[0] + b_val_11[2],
+            b_val_02[0] + b_val_02[2],
+            "span Usage Time val right edge",
+        );
+
+        assert!(!h.animating() && h.next_wake().is_none(), "Descriptions must rest at 0-FPS idle");
+
+        // 8-way Light/Dark x Standard/IdeDense x en-US/zh-CN matrix verification.
+        let report = run_matrix(
+            (1280.0, 900.0),
+            || (),
+            |_, ui| {
+                let t = ui.theme();
+                let mut row_parts = PartModifiers::new();
+                row_parts = row_parts.map_part(DescriptionsPart::Row, |row_el, _| row_el);
+                col()
+                    .w_full()
+                    .padding(24.0)
+                    .child(
+                        Descriptions::new(vec![
+                            DescriptionItem::text("Product", "Cloud Database", t),
+                            DescriptionItem::text("Billing", "Prepaid", t),
+                            DescriptionItem::text("Time", "18:00:00", t),
+                            DescriptionItem::text("Amount", "$80.00", t),
+                            DescriptionItem::text("Discount", "$20.00", t),
+                            DescriptionItem::text("Official", "$60.00", t),
+                            DescriptionItem::text("Config Info", "Region: East China 1", t),
+                        ])
+                        .key("desc-mx")
+                        .title("Custom Size")
+                        .column(3)
+                        .bordered(true)
+                        .parts(row_parts)
+                        .build(ui),
+                    )
+            },
+            |mh, variant| {
+                mh.settle_all();
+                mh.assert_no_duplicate_keys();
+                mh.assert_no_sticky_mouse_focus();
+                let l00 = rect_of(mh, "desc-mx/lbl-0-0");
+                let l10 = rect_of(mh, "desc-mx/lbl-1-0");
+                let l20 = rect_of(mh, "desc-mx/lbl-2-0");
+                assert_close(l10[2], l00[2], &format!("{variant:?} col0 lbl-1-0.w"));
+                assert_close(l20[2], l00[2], &format!("{variant:?} col0 lbl-2-0.w"));
+                assert!(!mh.animating() && mh.next_wake().is_none(), "{variant:?} must rest at 0-FPS idle");
+            },
+        );
+        assert_eq!(report.variants.len(), 8);
+    }
 }
 
 mod display_b {
@@ -630,7 +801,7 @@ mod display_b {
                 |i| format!("r-{i}").into(),
                 |i, rcx| {
                     let th = rcx.theme();
-                    text(format!("Row {i}")).font(th.font_base()).color(th.color_text).into()
+                    text(format!("Row {i}")).font(th.font_base()).color(th.color_text)
                 },
             )
             .virtual_scroll(true)
@@ -777,6 +948,63 @@ mod display_b {
     }
 
     #[test]
+    fn timeline_auto_title_span_grid_alignment_and_single_line_timestamp() {
+        use antd_rune::data_display::segmented_timeline::TimelineTitleSpan;
+
+        let ts = "2026-09-01 09:12:11";
+        let view = move |_: &(), cx: &UiCtx| {
+            col().w(560.0).padding(16.0).child(
+                Timeline::new(vec![
+                    TimelineItem::new("Create a services").label(ts),
+                    TimelineItem::new("Solve initial network problems").label("2026-09-02"),
+                    TimelineItem::new("Technical testing").label("Init"),
+                ])
+                .key("tl-auto")
+                .title_span(TimelineTitleSpan::Auto)
+                .build(cx),
+            )
+        };
+        let mut h = RuneTestHarness::new((), view, (640.0, 400.0));
+        h.pump_until_idle(1.0 / 60.0, 45);
+        assert_no_duplicate_keys(h.runtime());
+
+        // Timestamp under TimelineTitleSpan::Auto must stay on a single line (height < 28.0px).
+        let ts_el = h
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some(ts))
+            .expect("missing timestamp text element");
+        assert!(
+            ts_el.rect[3] < 28.0,
+            "Auto title_span timestamp must stay on 1 line (< 28.0px), got rect {:?}",
+            ts_el.rect
+        );
+
+        // All 3 default center dots (10x10 circles with radius 5.0) must share identical X within < 0.05px.
+        let dots: Vec<_> = h
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && (e.radius - 5.0).abs() < 0.1
+                    && (e.rect[2] - 10.0).abs() < 0.5
+                    && (e.rect[3] - 10.0).abs() < 0.5
+            })
+            .collect();
+        assert_eq!(dots.len(), 3, "expected 3 Timeline dots, found {}", dots.len());
+        let x0 = dots[0].rect[0];
+        for (idx, d) in dots.iter().enumerate() {
+            assert!(
+                (d.rect[0] - x0).abs() < 0.05,
+                "Timeline dot {idx} X {:.3} != dot 0 X {:.3}",
+                d.rect[0],
+                x0
+            );
+        }
+        assert!(!h.runtime().animating());
+    }
+
+    #[test]
     fn table_borderless_sort_selection_and_expand() {
         #[derive(Clone)]
         struct Row {
@@ -839,6 +1067,175 @@ mod display_b {
         h.pump_until_idle(1.0 / 60.0, 45);
         assert!(has_key(h.runtime(), "tbl-t/exp-row-1"));
         assert_no_sticky_mouse_focus(h.runtime());
+        assert!(!h.runtime().animating());
+    }
+
+    #[test]
+    fn table_auto_column_grid_and_row_span_dynamic_height() {
+        use antd_rune::data_display::table::TableCellSpan;
+
+        #[derive(Clone)]
+        struct Item {
+            k: &'static str,
+            code: &'static str,
+            desc: &'static str,
+        }
+        let auto_rows = vec![
+            Item { k: "1", code: "A1", desc: "Short item" },
+            Item { k: "2", code: "SKU-99881122-EXTRA", desc: "Wider auto code content" },
+            Item { k: "3", code: "B2", desc: "Another row" },
+        ];
+        let span_rows = vec![
+            Item {
+                k: "0",
+                code: "Line one of a long wrapped cell that must expand cleanly across both spanned rows without clipping or overlapping row two below it.",
+                desc: "First row",
+            },
+            Item { k: "1", code: "", desc: "Second row" },
+            Item { k: "2", code: "Single", desc: "Third row" },
+        ];
+        let view = move |_: &(), cx: &UiCtx| {
+            col()
+                .w(620.0)
+                .padding(16.0)
+                .gap(24.0)
+                .child(
+                    Table::new(
+                        "tbl-auto",
+                        vec![
+                            TableColumn::custom(
+                                "code",
+                                "Code",
+                                ColumnWidth::Auto,
+                                |r: &Item, _i, rcx| {
+                                    el().key(format!("auto-cell-{}", r.k))
+                                        .w_full()
+                                        .child(text(r.code).font(rcx.theme().font_base()))
+                                },
+                            ),
+                            TableColumn::text(
+                                "desc",
+                                "Description",
+                                ColumnWidth::Flex(1.0),
+                                |r: &Item| r.desc.into(),
+                            ),
+                        ],
+                        &auto_rows,
+                        |r| r.k.into(),
+                    )
+                    .build(cx),
+                )
+                .child(
+                    el().w(460.0).child(
+                        Table::new(
+                            "tbl-span",
+                            vec![
+                                TableColumn::custom(
+                                    "group",
+                                    "Group",
+                                    ColumnWidth::Fixed(110.0),
+                                    |r: &Item, i, rcx| {
+                                        let k = if i == 0 { "span-group-cell" } else { "span-single-cell" };
+                                        el().key(k).w_full().child(
+                                            text(r.code)
+                                                .w_full()
+                                                .font(rcx.theme().font_base())
+                                                .wrap(),
+                                        )
+                                    },
+                                )
+                                .on_cell(|_r, i| match i {
+                                    0 => TableCellSpan::new(1, 2),
+                                    1 => TableCellSpan::hidden(),
+                                    _ => TableCellSpan::default(),
+                                }),
+                                TableColumn::text(
+                                    "item",
+                                    "Item",
+                                    ColumnWidth::Flex(1.0),
+                                    |r: &Item| r.desc.into(),
+                                ),
+                            ],
+                            &span_rows,
+                            |r| r.k.into(),
+                        )
+                        .build(cx),
+                    ),
+                )
+        };
+        let mut h = RuneTestHarness::new((), view, (720.0, 680.0));
+        h.pump_until_idle(1.0 / 60.0, 45);
+        assert_no_duplicate_keys(h.runtime());
+
+        // Auto column hugs content across header and body rows (< 0.05px alignment).
+        let hdr_code = find_el(h.runtime(), "tbl-auto/col-code");
+        let hdr_desc = find_el(h.runtime(), "tbl-auto/col-desc");
+        let hdr_txt = h
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some("Code"))
+            .expect("missing Code header text");
+        assert!(
+            hdr_code.rect[2] > hdr_txt.rect[2] && hdr_code.rect[2] < hdr_desc.rect[2],
+            "Auto column should hug content (hdr_code={:.2}, hdr_txt={:.2}, hdr_desc={:.2})",
+            hdr_code.rect[2],
+            hdr_txt.rect[2],
+            hdr_desc.rect[2]
+        );
+        let c1 = find_el(h.runtime(), "auto-cell-1");
+        let c2 = find_el(h.runtime(), "auto-cell-2");
+        let c3 = find_el(h.runtime(), "auto-cell-3");
+        for (name, r) in [("2", c2.rect), ("3", c3.rect)] {
+            assert!(
+                (r[0] - c1.rect[0]).abs() < 0.05,
+                "Auto column row {name} left-X {:.3} != row 1 left-X {:.3}",
+                r[0],
+                c1.rect[0]
+            );
+            assert!(
+                (r[2] - c1.rect[2]).abs() < 0.05,
+                "Auto column row {name} width {:.3} != row 1 width {:.3}",
+                r[2],
+                c1.rect[2]
+            );
+        }
+        assert!(
+            (hdr_txt.rect[0] - c1.rect[0]).abs() < 0.05,
+            "Auto header text X {:.3} != body cell X {:.3}",
+            hdr_txt.rect[0],
+            c1.rect[0]
+        );
+        assert!(
+            (hdr_code.rect[0] + hdr_code.rect[2] - (c1.rect[0] + c1.rect[2] + (c1.rect[0] - hdr_code.rect[0]))).abs() < 0.05,
+            "Auto header right edge must match body cell track"
+        );
+
+        // row_span(2) with multi-line wrapped text expands beyond 2 * row_min_h without overlapping row 2.
+        let row_min_h = (h.theme().density.base_control_height() + 16.0).max(36.0);
+        let span_cell = find_el(h.runtime(), "span-group-cell");
+        let row_0 = find_el(h.runtime(), "tbl-span/row-0");
+        let row_1 = find_el(h.runtime(), "tbl-span/row-1");
+        let row_2 = find_el(h.runtime(), "tbl-span/row-2");
+        assert!(
+            span_cell.rect[3] > 2.0 * row_min_h,
+            "spanned cell height {:.2} must exceed 2 * row_min_h ({:.2})",
+            span_cell.rect[3],
+            2.0 * row_min_h
+        );
+        let span_bottom = span_cell.rect[1] + span_cell.rect[3];
+        assert!(
+            row_2.rect[1] >= span_bottom - 0.05,
+            "row 2 top ({:.2}) overlaps spanned cell bottom ({:.2})",
+            row_2.rect[1],
+            span_bottom
+        );
+        assert!(
+            (row_1.rect[1] + row_1.rect[3]) >= span_bottom - 0.05,
+            "row 0+1 combined bottom ({:.2}) must enclose spanned cell bottom ({:.2})",
+            row_1.rect[1] + row_1.rect[3],
+            span_bottom
+        );
+        assert!(row_1.rect[1] >= row_0.rect[1] + row_0.rect[3] - 0.05);
         assert!(!h.runtime().animating());
     }
 
@@ -951,5 +1348,145 @@ mod display_b {
         h.pump_until_idle(1.0 / 60.0, 90);
         assert_no_sticky_mouse_focus(h.runtime());
         assert!(!h.runtime().animating());
+    }
+
+    #[test]
+    fn calendar_show_week_header_and_days_grid_alignment() {
+        use antd_rune::ThemeConfig;
+
+        let locale = AntLocale::en_us();
+        let weekdays = locale.calendar.ordered_short_weekdays();
+        let date = CalendarDate::new(2026, 12, 16);
+
+        for density in [DensityProfile::Standard, DensityProfile::IdeDense] {
+            let cfg = ThemeConfig {
+                density: Some(density),
+                ..Default::default()
+            };
+            let view_fs = move |_: &(), cx: &UiCtx| {
+                el().w(900.0).padding(16.0).child(
+                    Calendar::new("cal-wk-fs", date)
+                        .fullscreen(true)
+                        .show_week(true)
+                        .build(cx),
+                )
+            };
+            let mut h = RuneTestHarness::with_config(
+                (),
+                view_fs,
+                (980.0, 900.0),
+                cfg.clone(),
+                AntLocale::en_us(),
+            );
+            h.pump_until_idle(1.0 / 60.0, 45);
+            assert_no_duplicate_keys(h.runtime());
+
+            // Collect all 42 day cells in reading order (6 week rows x 7 day columns).
+            let mut cells: Vec<_> = h
+                .elements()
+                .into_iter()
+                .filter(|e| {
+                    !e.exiting
+                        && e.key
+                            .as_deref()
+                            .is_some_and(|k| k.starts_with("cal-wk-fs/d-") || k.starts_with("cal-wk-fs/adj-"))
+                })
+                .collect();
+            assert_eq!(cells.len(), 42, "{density:?}: expected 42 calendar cells");
+            cells.sort_by(|a, b| {
+                a.rect[1]
+                    .total_cmp(&b.rect[1])
+                    .then_with(|| a.rect[0].total_cmp(&b.rect[0]))
+            });
+
+            // Header columns 0..7 share exact right edge (text right + pr 8.0) with all 6 week rows,
+            // and all 6 rows share exact X & width within < 0.05px.
+            for wd in 0..7 {
+                let hdr_txt = h
+                    .elements()
+                    .into_iter()
+                    .find(|e| !e.exiting && e.text.as_deref() == Some(weekdays[wd]))
+                    .unwrap_or_else(|| panic!("{density:?}: missing weekday header {}", weekdays[wd]));
+                let hdr_right = hdr_txt.rect[0] + hdr_txt.rect[2] + 8.0;
+                let ref_cell = &cells[wd];
+                for wk in 0..6 {
+                    let cell = &cells[wk * 7 + wd];
+                    assert!(
+                        (cell.rect[0] - ref_cell.rect[0]).abs() < 0.05,
+                        "{density:?} col {wd} row {wk} X {:.3} != row 0 X {:.3}",
+                        cell.rect[0],
+                        ref_cell.rect[0]
+                    );
+                    assert!(
+                        (cell.rect[2] - ref_cell.rect[2]).abs() < 0.05,
+                        "{density:?} col {wd} row {wk} W {:.3} != row 0 W {:.3}",
+                        cell.rect[2],
+                        ref_cell.rect[2]
+                    );
+                    let cell_right = cell.rect[0] + cell.rect[2];
+                    assert!(
+                        (hdr_right - cell_right).abs() < 0.05,
+                        "{density:?} col {wd} row {wk} header right {:.3} != cell right {:.3}",
+                        hdr_right,
+                        cell_right
+                    );
+                }
+            }
+            assert!(!h.runtime().animating());
+
+            // Also verify compact card mode keeps weekday header center-X aligned with all 6 rows' pills.
+            let view_card = move |_: &(), cx: &UiCtx| {
+                el().w(340.0).padding(16.0).child(
+                    Calendar::new("cal-wk-card", date)
+                        .fullscreen(false)
+                        .show_week(true)
+                        .build(cx),
+                )
+            };
+            let mut hc = RuneTestHarness::with_config(
+                (),
+                view_card,
+                (420.0, 380.0),
+                cfg,
+                AntLocale::en_us(),
+            );
+            hc.pump_until_idle(1.0 / 60.0, 45);
+            assert_no_duplicate_keys(hc.runtime());
+            let mut pills: Vec<_> = hc
+                .elements()
+                .into_iter()
+                .filter(|e| {
+                    !e.exiting
+                        && e.key
+                            .as_deref()
+                            .is_some_and(|k| k.starts_with("cal-wk-card/d-") || k.starts_with("cal-wk-card/adj-"))
+                })
+                .collect();
+            assert_eq!(pills.len(), 42, "{density:?} card: expected 42 calendar pills");
+            pills.sort_by(|a, b| {
+                a.rect[1]
+                    .total_cmp(&b.rect[1])
+                    .then_with(|| a.rect[0].total_cmp(&b.rect[0]))
+            });
+            for wd in 0..7 {
+                let hdr_txt = hc
+                    .elements()
+                    .into_iter()
+                    .find(|e| !e.exiting && e.text.as_deref() == Some(weekdays[wd]))
+                    .unwrap_or_else(|| panic!("{density:?} card: missing weekday header {}", weekdays[wd]));
+                let hdr_cx = hdr_txt.rect[0] + hdr_txt.rect[2] * 0.5;
+                for wk in 0..6 {
+                    let p = &pills[wk * 7 + wd];
+                    let p_cx = p.rect[0] + p.rect[2] * 0.5;
+                    assert!(
+                        (hdr_cx - p_cx).abs() < 0.5,
+                        "{density:?} card col {wd} row {wk} hdr cx {:.3} != pill cx {:.3}",
+                        hdr_cx,
+                        p_cx
+                    );
+                }
+            }
+            assert!(!hc.runtime().animating());
+        }
     }
 }

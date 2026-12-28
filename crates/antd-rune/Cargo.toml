@@ -6,7 +6,7 @@ license.workspace = true
 description = "Native GPU-rendered Ant Design (v5/v6) component library for Rune"
 
 [features]
-default = ["widgets-full", "desktop", "full-icons"]
+default = ["widgets-full", "desktop", "ai", "industrial", "charts", "devtools", "node-graph", "signal", "full-icons"]
 general = ["__widgets", "antd-widgets/general"]
 layout = ["__widgets", "antd-widgets/layout"]
 navigation = ["general", "antd-widgets/navigation"]
@@ -25,7 +25,13 @@ widgets-full = [
     "other",
     "antd-widgets/widgets-full",
 ]
-desktop = ["dep:antd-desktop"]
+desktop = ["dep:antd-desktop", "antd-desktop/brand-icons"]
+ai = ["desktop", "antd-desktop/ai"]
+industrial = ["desktop", "antd-desktop/industrial"]
+charts = ["desktop", "antd-desktop/charts"]
+devtools = ["desktop", "antd-desktop/devtools"]
+node-graph = ["desktop", "antd-desktop/node-graph"]
+signal = ["desktop", "antd-desktop/signal"]
 pro = [
     "general",
     "layout",
@@ -49,7 +55,7 @@ testing = [
 __widgets = ["dep:antd-widgets"]
 
 [dependencies]
-antd-desktop = { workspace = true, optional = true }
+antd-desktop = { workspace = true, default-features = false, optional = true }
 antd-primitives.workspace = true
 antd-pro-kit = { workspace = true, optional = true }
 antd-tokens.workspace = true

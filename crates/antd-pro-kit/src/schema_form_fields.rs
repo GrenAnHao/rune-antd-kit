@@ -395,7 +395,7 @@ pub(crate) fn build_field_control(
             let view_month = field
                 .view_month
                 .or(cur_date)
-                .unwrap_or_else(|| CalendarDate::new(2026, 12, 1));
+                .unwrap_or_else(|| CalendarDate::today().first_of_month());
             let mut dp = DatePicker::new(field_key, cur_date, view_month)
                 .picker(field.picker_mode)
                 .variant(variant)
