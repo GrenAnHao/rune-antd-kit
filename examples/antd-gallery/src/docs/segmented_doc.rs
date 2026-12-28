@@ -410,7 +410,8 @@ pub fn doc_segmented(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .child(
             text(format!("当前分组选项 (支持方向键 Left/Right/Home/End 漫游焦点): {}", local.with_name_val))
                 .font(theme.font_sm())
-                .color(theme.color_text_secondary),
+                .color(theme.color_text_secondary)
+                .wrap(),
         );
 
     render_doc_page(
@@ -419,9 +420,9 @@ pub fn doc_segmented(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         cx,
         true,
         vec![
-            CodeBoxSpec::new("seg-basic", "基本用法", "最简单的分段切换用法，支持键盘左右方向键焦点漫游。", "Segmented::new(\"seg\", options, val).on_change(...).build(cx)", d_basic),
+            CodeBoxSpec::new("seg-basic", "基本用法", "最简单的分段切换用法，支持键盘左右方向键焦点漫游。", "Segmented::new(\"seg\", options, val).on_change(...).build(cx)", d_basic).full_width(true),
             CodeBoxSpec::new("seg-block-icon", "Block 撑满容器", "设置 .block(true) 使所有选项等宽均分父容器宽度。", "Segmented::new(\"seg-b\", opts, \"Daily\").block(true).build(cx)", d_block_icon),
-            CodeBoxSpec::new("seg-disabled", "不可用 (整体与单项禁用)", "支持整组 disabled(true) 与单选项 disabled(true) 禁用。", "Segmented::new(\"seg-dis\", opts, \"Map\").disabled(true).build(cx)", d_disabled),
+            CodeBoxSpec::new("seg-disabled", "不可用 (整体与单项禁用)", "支持整组 disabled(true) 与单选项 disabled(true) 禁用。", "Segmented::new(\"seg-dis\", opts, \"Map\").disabled(true).build(cx)", d_disabled).full_width(true),
             CodeBoxSpec::new("seg-controlled", "受控模式", "受控模式下由外部状态同步驱动高亮滑块位置。", "Segmented::new(\"seg-c\", opts, val).on_change(...).build(cx)", d_controlled),
             CodeBoxSpec::new("seg-custom", "自定义多行插槽与提示 (Custom Slot)", "支持 Slot::render 自定义多行头像+副标题项并自动撑开高度，附带 option.tooltip。", "SegmentedOption::new(\"u1\", Slot::render(|cx| ...)).tooltip(\"hello\")", d_custom),
             CodeBoxSpec::new("seg-dynamic", "动态加载选项 (Dynamic)", "动态增加或删除选项时，激活滑块自适应尺寸并平滑滑动。", "Segmented::new(\"seg-dyn\", dyn_opts, \"Daily\").build(cx)", d_dynamic),

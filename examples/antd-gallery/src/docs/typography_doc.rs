@@ -57,7 +57,7 @@ pub fn doc_typography(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
     let st: TypoDocState = read_doc(cx, "state");
 
     // 1. Basic (`demo/basic.tsx`)
-    let block_content = "AntV 是蚂蚁集团全新一代数据可视化解决方案，致力于提供一套简单方便、专业可靠、不限可能的数据可视化最佳实践。";
+    let block_content = "Ant Design 致力于提供一套简单方便、专业可靠、不限可能的数据可视化与企业级界面最佳实践。";
     let bullet_link = |lbl: &str, key: &str| {
         row()
             .gap(8.0)
@@ -75,20 +75,34 @@ pub fn doc_typography(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
                 .build(cx),
         )
         .child(
-            Paragraph::new("After massive project practice and summaries, Ant Design, a design language for background applications, is refined by Ant UED Team, which aims to uniform the user interface specs for internal background projects, lower the unnecessary cost of design differences and implementation and liberate the resources of design and front-end development.")
+            Paragraph::new("After massive project practice and summaries, Ant Design, a design language for background applications, is refined by Ant Design Team, which aims to uniform the user interface specs for internal background projects, lower the unnecessary cost of design differences and implementation and liberate the resources of design and front-end development.")
                 .build(cx),
         )
         .child(Title::new("Guidelines and Resources", 2).build(cx))
         .child(
             row()
+                .w_full()
+                .min_w(0.0)
                 .flex_wrap()
                 .gap(4.0)
                 .center_y()
-                .child(Text::new("We supply a series of design principles, practical patterns and high quality design resources (").build(cx))
-                .child(Text::new("Sketch").code(true).build(cx))
+                .child(
+                    Text::new("We supply a series of design principles, practical patterns and high quality design resources (")
+                        .build(cx)
+                        .shrink()
+                        .min_w(0.0)
+                        .wrap(),
+                )
+                .child(Text::new("Design Kit").code(true).build(cx))
                 .child(Text::new("and").build(cx))
-                .child(Text::new("Axure").code(true).build(cx))
-                .child(Text::new("), to help people create their product prototypes beautifully and efficiently.").build(cx)),
+                .child(Text::new("Prototypes").code(true).build(cx))
+                .child(
+                    Text::new("), to help people create their product prototypes beautifully and efficiently.")
+                        .build(cx)
+                        .shrink()
+                        .min_w(0.0)
+                        .wrap(),
+                ),
         )
         .child(
             col()
@@ -108,7 +122,7 @@ pub fn doc_typography(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
         .child(Divider::new().build(cx))
         .child(Title::new("介绍", 1).build(cx))
         .child(
-            Paragraph::new("蚂蚁的企业级产品是一个庞大且复杂的体系。这类产品不仅量级巨大且功能复杂，而且变动和并发频繁，常常需要设计与开发能够快速的做出响应。")
+            Paragraph::new("企业级产品是一个庞大且复杂的体系。这类产品不仅量级巨大且功能复杂，而且变动和并发频繁，常常需要设计与开发能够快速的做出响应。")
                 .build(cx),
         )
         .child(Title::new("设计资源", 2).build(cx))
@@ -315,7 +329,7 @@ pub fn doc_typography(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
         );
 
     // 4. Ellipsis Controlled & Suffix (`demo/ellipsis-controlled.tsx`, `demo/suffix.tsx`)
-    let long_para = "Ant Design, a design language for background applications, is refined by Ant UED Team. ".repeat(6);
+    let long_para = "Ant Design, a design language for background applications, is refined by Ant Design Team. ".repeat(6);
     let shakespeare = "To be, or not to be, that is the question: Whether it is nobler in the mind to suffer. The slings and arrows of outrageous fortune Or to take arms against a sea of troubles, And by opposing end them? To die: to sleep; No more; and by a sleep to say we end The heart-ache and the thousand natural shocks That flesh is heir to.";
     let d_ellipsis = col()
         .w_full()

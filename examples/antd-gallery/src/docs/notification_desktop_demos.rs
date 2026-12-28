@@ -20,9 +20,9 @@ fn apply_demo_opts(
     ds: &crate::desktop_docs::state::DesktopShowcaseState,
 ) -> NotificationSpec {
     spec = spec
-        .transition(ds.growl_transition)
-        .show_date_time(ds.growl_show_datetime)
-        .close_on_hover(ds.growl_close_on_hover);
+        .transition(ds.notice_transition)
+        .show_date_time(ds.notice_show_datetime)
+        .close_on_hover(ds.notice_close_on_hover);
     spec
 }
 
@@ -78,9 +78,9 @@ pub fn notification_desktop_boxes(s: &GalleryState, cx: &UiCtx) -> Vec<CodeBoxSp
         .child(
             Tag::new(format!(
                 "Window 2 ({}): {active_win2}",
-                if ds.growl_secondary_open { "Open" } else { "Closed" }
+                if ds.notice_secondary_open { "Open" } else { "Closed" }
             ))
-            .color(if ds.growl_secondary_open {
+            .color(if ds.notice_secondary_open {
                 TagColor::Processing
             } else {
                 TagColor::Default
@@ -147,7 +147,7 @@ fn build_window_modes_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
     let theme = cx.theme();
     let ds = &s.desktop;
 
-    let trans_val = match ds.growl_transition {
+    let trans_val = match ds.notice_transition {
         NotificationTransition::Right2LeftWithFade => "r2l",
         NotificationTransition::Left2RightWithFade => "l2r",
         NotificationTransition::Bottom2TopWithFade => "b2t",
@@ -167,7 +167,7 @@ fn build_window_modes_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                     SegmentedOption::new("prepend", "Prepend"),
                     SegmentedOption::new("append", "Append"),
                 ],
-                if ds.growl_show_mode == NotificationShowMode::Prepend {
+                if ds.notice_show_mode == NotificationShowMode::Prepend {
                     "prepend"
                 } else {
                     "append"
@@ -179,7 +179,7 @@ fn build_window_modes_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                 } else {
                     NotificationShowMode::Append
                 };
-                st.desktop.growl_show_mode = m;
+                st.desktop.notice_show_mode = m;
                 st.feedback.notification.set_show_mode(m);
             })
             .build(cx),
@@ -204,7 +204,7 @@ fn build_window_modes_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                     "fade" => NotificationTransition::Fade,
                     _ => NotificationTransition::Auto,
                 };
-                st.desktop.growl_transition = tr;
+                st.desktop.notice_transition = tr;
                 st.feedback.notification.set_default_transition(tr);
             })
             .build(cx),
@@ -221,10 +221,10 @@ fn build_window_modes_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                         .gap(6.0)
                         .center_y()
                         .child(
-                            Switch::new("dgr-sw-datetime", ds.growl_show_datetime)
+                            Switch::new("dgr-sw-datetime", ds.notice_show_datetime)
                                 .label(if is_zh { "显示时间" } else { "DateTime" })
                                 .on_change(|st: &mut GalleryState| {
-                                    st.desktop.growl_show_datetime = !st.desktop.growl_show_datetime;
+                                    st.desktop.notice_show_datetime = !st.desktop.notice_show_datetime;
                                 })
                                 .build(cx),
                         )
@@ -239,11 +239,11 @@ fn build_window_modes_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                         .gap(6.0)
                         .center_y()
                         .child(
-                            Switch::new("dgr-sw-hovclose", ds.growl_close_on_hover)
+                            Switch::new("dgr-sw-hovclose", ds.notice_close_on_hover)
                                 .label(if is_zh { "悬停显示关闭" } else { "CloseOnHover" })
                                 .on_change(|st: &mut GalleryState| {
-                                    st.desktop.growl_close_on_hover =
-                                        !st.desktop.growl_close_on_hover;
+                                    st.desktop.notice_close_on_hover =
+                                        !st.desktop.notice_close_on_hover;
                                 })
                                 .build(cx),
                         )
@@ -258,14 +258,14 @@ fn build_window_modes_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                         .gap(6.0)
                         .center_y()
                         .child(
-                            Switch::new("dgr-sw-stack", ds.growl_stack_enabled)
+                            Switch::new("dgr-sw-stack", ds.notice_stack_enabled)
                                 .label(if is_zh { "折叠栈" } else { "Stack" })
                                 .on_change(|st: &mut GalleryState| {
-                                    st.desktop.growl_stack_enabled =
-                                        !st.desktop.growl_stack_enabled;
+                                    st.desktop.notice_stack_enabled =
+                                        !st.desktop.notice_stack_enabled;
                                     st.feedback
                                         .notification
-                                        .set_stack(st.desktop.growl_stack_enabled, 2);
+                                        .set_stack(st.desktop.notice_stack_enabled, 2);
                                 })
                                 .build(cx),
                         )
@@ -280,11 +280,11 @@ fn build_window_modes_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                         .gap(6.0)
                         .center_y()
                         .child(
-                            Switch::new("dgr-sw-veto", ds.growl_ask_veto_cancel)
+                            Switch::new("dgr-sw-veto", ds.notice_ask_veto_cancel)
                                 .label(if is_zh { "禁止取消Ask" } else { "Veto Cancel" })
                                 .on_change(|st: &mut GalleryState| {
-                                    st.desktop.growl_ask_veto_cancel =
-                                        !st.desktop.growl_ask_veto_cancel;
+                                    st.desktop.notice_ask_veto_cancel =
+                                        !st.desktop.notice_ask_veto_cancel;
                                 })
                                 .build(cx),
                         )
@@ -380,7 +380,7 @@ fn build_window_modes_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
             Button::new("Ask")
                 .key("dgr-win-ask")
                 .on_press_tx(move |st: &mut GalleryState, tx| {
-                    let veto = d_snap5.growl_ask_veto_cancel;
+                    let veto = d_snap5.notice_ask_veto_cancel;
                     let spec = apply_demo_opts(
                         make_veto_ask(
                             if is_zh { "确认覆盖当前工作区？" } else { "Confirm Action?" },
@@ -392,13 +392,13 @@ fn build_window_modes_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                             veto,
                         )
                         .on_confirm(|st: &mut GalleryState, tx| {
-                            st.desktop.push_growl_log("Window Ask -> Confirmed");
+                            st.desktop.push_notice_log("Window Ask -> Confirmed");
                             st.feedback
                                 .message
                                 .push_timed(NoticeKind::Success, "Window Ask Confirmed", tx);
                         })
                         .on_cancel(|st: &mut GalleryState, tx| {
-                            st.desktop.push_growl_log("Window Ask -> Cancelled");
+                            st.desktop.push_notice_log("Window Ask -> Cancelled");
                             st.feedback
                                 .message
                                 .push_timed(NoticeKind::Info, "Window Ask Cancelled", tx);
@@ -455,7 +455,7 @@ fn build_window_modes_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
 fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
     let theme = cx.theme();
     let ds = &s.desktop;
-    let active_pl = ds.growl_desktop_placement;
+    let active_pl = ds.notice_desktop_placement;
 
     let pl_btn = |key: &'static str, lbl: &'static str, pl: NotificationPlacement| {
         Button::new(lbl)
@@ -467,7 +467,7 @@ fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                 ButtonType::Default
             })
             .on_press(move |st: &mut GalleryState| {
-                st.desktop.growl_desktop_placement = pl;
+                st.desktop.notice_desktop_placement = pl;
             })
             .build(cx)
     };
@@ -489,9 +489,9 @@ fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
         .child(pl_btn("dgr-desk-b", "bottom", NotificationPlacement::Bottom))
         .child(pl_btn("dgr-desk-br", "bottomRight", NotificationPlacement::BottomRight));
 
-    let veto = ds.growl_ask_veto_cancel;
-    let show_dt = ds.growl_show_datetime;
-    let hov_close = ds.growl_close_on_hover;
+    let veto = ds.notice_ask_veto_cancel;
+    let show_dt = ds.notice_show_datetime;
+    let hov_close = ds.notice_close_on_hover;
     let desk_btn = |key: &'static str, lbl: &'static str, kind: NoticeKind, primary: bool, danger: bool| {
         let mut b = Button::new(lbl).key(key).danger(danger);
         if primary {
@@ -503,11 +503,11 @@ fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                 format!("Desktop {lbl}"),
                 "独立于主窗口的 OS 透明置顶悬浮卡片，鼠标悬停可暂停倒计时，空白区域鼠标穿透。",
             )
-            .placement(st.desktop.growl_desktop_placement)
+            .placement(st.desktop.notice_desktop_placement)
             .show_date_time(show_dt)
             .close_on_hover(hov_close);
             let id = st.feedback.notification.open_desktop(spec, tx);
-            st.desktop.push_growl_log(format!("Opened Desktop {lbl} (id={id})"));
+            st.desktop.push_notice_log(format!("Opened Desktop {lbl} (id={id})"));
         })
         .build(cx)
     };
@@ -524,7 +524,7 @@ fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
             Button::new("Desktop Ask")
                 .key("dgr-desk-ask")
                 .on_press_tx(move |st: &mut GalleryState, tx| {
-                    let pl = st.desktop.growl_desktop_placement;
+                    let pl = st.desktop.notice_desktop_placement;
                     let spec = NotificationSpec::ask(
                         if is_zh { "OS 桌面确认询问" } else { "OS Desktop Ask" },
                         if is_zh {
@@ -538,7 +538,7 @@ fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                     .show_date_time(show_dt)
                     .on_before_close(move |confirmed| !veto || confirmed);
                     let id = st.feedback.notification.open_desktop(spec, tx);
-                    st.desktop.push_growl_log(format!("Opened Desktop Ask (id={id})"));
+                    st.desktop.push_notice_log(format!("Opened Desktop Ask (id={id})"));
                 })
                 .build(cx),
         )
@@ -547,7 +547,7 @@ fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                 .key("dgr-desk-fatal")
                 .danger(true)
                 .on_press_tx(move |st: &mut GalleryState, tx| {
-                    let pl = st.desktop.growl_desktop_placement;
+                    let pl = st.desktop.notice_desktop_placement;
                     let id = st.feedback.notification.open_desktop(
                         NotificationSpec::fatal(
                             "Desktop Fatal",
@@ -557,7 +557,7 @@ fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                         .show_date_time(show_dt),
                         tx,
                     );
-                    st.desktop.push_growl_log(format!("Opened Desktop Fatal (id={id})"));
+                    st.desktop.push_notice_log(format!("Opened Desktop Fatal (id={id})"));
                 })
                 .build(cx),
         )
@@ -566,7 +566,7 @@ fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                 .key("dgr-desk-clear")
                 .on_press(|st: &mut GalleryState| {
                     st.feedback.notification.clear_desktop();
-                    st.desktop.push_growl_log("Cleared all Desktop overlays");
+                    st.desktop.push_notice_log("Cleared all Desktop overlays");
                 })
                 .build(cx),
         );
@@ -594,7 +594,7 @@ fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
             .font(theme.font_strong())
             .color(theme.color_text_secondary),
         );
-    if ds.growl_event_log.is_empty() {
+    if ds.notice_event_log.is_empty() {
         log_col = log_col.child(
             text(if is_zh {
                 "暂无事件（点击上方 Desktop 按钮或卡片上的 Confirm/Cancel/Close 按钮）"
@@ -605,7 +605,7 @@ fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
             .color(theme.color_text_tertiary),
         );
     } else {
-        for line in &ds.growl_event_log {
+        for line in &ds.notice_event_log {
             log_col = log_col.child(
                 text(line.clone())
                     .font(theme.font_tabular(theme.font_size_sm))

@@ -91,7 +91,7 @@ pub fn doc_file_picker(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El
                         .build(cx),
                 )
                 .child(
-                    text(ds.path_error.as_deref().unwrap_or_else(|| {
+                    text(ds.path_error.as_deref().unwrap_or({
                         if is_zh { "路径规则就绪（仅允许 .json / .toml）" } else { "Path valid (.json / .toml)" }
                     }))
                     .key("dfp-path-status")

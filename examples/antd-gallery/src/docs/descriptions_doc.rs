@@ -217,50 +217,45 @@ pub fn doc_descriptions(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> E
     .bordered(true)
     .build(cx);
 
-    // 6. Vertical & Vertical Border (`demo/vertical.tsx`, `demo/vertical-border.tsx`)
-    let d_vertical = col()
-        .gap(24.0)
-        .child(
-            Descriptions::new(vec![
-                DescriptionItem::text("UserName", "Zhou Maomao", theme),
-                DescriptionItem::text("Telephone", "1810000000", theme),
-                DescriptionItem::text("Live", "Hangzhou, Zhejiang", theme),
-                DescriptionItem::text(
-                    "Address",
-                    "No. 18, Wantang Road, Xihu District, Hangzhou, Zhejiang, China",
-                    theme,
-                )
-                .span(2),
-                DescriptionItem::text("Remark", "empty", theme),
-            ])
-            .key("desc-doc-vert")
-            .title("User Info")
-            .layout(DescriptionsLayout::Vertical)
-            .build(cx),
+    // 6. Vertical (`demo/vertical.tsx`) & Vertical Border (`demo/vertical-border.tsx`)
+    let d_vertical = Descriptions::new(vec![
+        DescriptionItem::text("UserName", "Zhou Maomao", theme),
+        DescriptionItem::text("Telephone", "1810000000", theme),
+        DescriptionItem::text("Live", "Hangzhou, Zhejiang", theme),
+        DescriptionItem::text(
+            "Address",
+            "No. 18, Wantang Road, Xihu District, Hangzhou, Zhejiang, China",
+            theme,
         )
-        .child(
-            Descriptions::new(vec![
-                DescriptionItem::text("Product", "Cloud Database", theme),
-                DescriptionItem::text("Billing Mode", "Prepaid", theme),
-                DescriptionItem::text("Automatic Renewal", "YES", theme),
-                DescriptionItem::text("Order time", "2018-04-24 18:00:00", theme),
-                DescriptionItem::text("Usage Time", "2019-04-24 18:00:00", theme).span(2),
-                DescriptionItem::custom(
-                    "Status",
-                    Badge::status(BadgeStatus::Processing, "Running").build(cx),
-                )
-                .span(3),
-                DescriptionItem::text("Negotiated Amount", "$80.00", theme),
-                DescriptionItem::text("Discount", "$20.00", theme),
-                DescriptionItem::text("Official Receipts", "$60.00", theme),
-                DescriptionItem::custom("Config Info", config_info()),
-            ])
-            .key("desc-doc-vert-b")
-            .title("User Info")
-            .layout(DescriptionsLayout::Vertical)
-            .bordered(true)
-            .build(cx),
-        );
+        .span(2),
+        DescriptionItem::text("Remark", "empty", theme),
+    ])
+    .key("desc-doc-vert")
+    .title("User Info")
+    .layout(DescriptionsLayout::Vertical)
+    .build(cx);
+
+    let d_vertical_border = Descriptions::new(vec![
+        DescriptionItem::text("Product", "Cloud Database", theme),
+        DescriptionItem::text("Billing Mode", "Prepaid", theme),
+        DescriptionItem::text("Automatic Renewal", "YES", theme),
+        DescriptionItem::text("Order time", "2018-04-24 18:00:00", theme),
+        DescriptionItem::text("Usage Time", "2019-04-24 18:00:00", theme).span(2),
+        DescriptionItem::custom(
+            "Status",
+            Badge::status(BadgeStatus::Processing, "Running").build(cx),
+        )
+        .span(3),
+        DescriptionItem::text("Negotiated Amount", "$80.00", theme),
+        DescriptionItem::text("Discount", "$20.00", theme),
+        DescriptionItem::text("Official Receipts", "$60.00", theme),
+        DescriptionItem::custom("Config Info", config_info()),
+    ])
+    .key("desc-doc-vert-b")
+    .title("User Info")
+    .layout(DescriptionsLayout::Vertical)
+    .bordered(true)
+    .build(cx);
 
     let demos = vec![
         CodeBoxSpec::new("desc-basic", "基本 (basic)", "简单的展示多列字段信息。", "Descriptions::new(items).title(\"User Info\").build(cx)", d_basic),
@@ -268,14 +263,15 @@ pub fn doc_descriptions(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> E
         CodeBoxSpec::new("desc-size", "自定义尺寸 (size)", "通过 Large / Middle / Small 控制单元格内边距。", "Descriptions::new(items).size(size).bordered(true).build(cx)", d_size),
         CodeBoxSpec::new("desc-responsive", "响应式 (responsive)", "随 AntTheme 视口断点变化自动调整列数与跨列宽度。", "Descriptions::new(items).column_responsive(DescriptionSpan::responsive(...)).build(cx)", d_responsive),
         CodeBoxSpec::new("desc-block", "整行占满 (block / span_filled)", "设置 DescriptionItem::span_filled() 自动占满当前行剩余列。", "DescriptionItem::text(\"Live\", \"Hangzhou\", theme).span_filled()", d_block),
-        CodeBoxSpec::new("desc-vertical", "垂直布局与垂直带边框 (vertical)", "字段名与值上下排列，支持边框和语义部件修饰。", "Descriptions::new(items).layout(DescriptionsLayout::Vertical).bordered(true).build(cx)", d_vertical),
+        CodeBoxSpec::new("desc-vertical", "垂直 (vertical)", "垂直方向的简单列表。", "Descriptions::new(items).layout(DescriptionsLayout::Vertical).build(cx)", d_vertical),
+        CodeBoxSpec::new("desc-vertical-border", "垂直带边框的 (vertical-border)", "垂直方向且带边框和背景颜色的列表。", "Descriptions::new(items).layout(DescriptionsLayout::Vertical).bordered(true).build(cx)", d_vertical_border),
     ];
 
     let apis = vec![
         ApiRow::new("column / column_responsive", "每行列数及断点响应式配置", "usize / DescriptionSpan", "3"),
         ApiRow::new("bordered", "是否展示边框与表头浅底背景", "bool", "false"),
         ApiRow::new("layout", "水平或垂直展示方向", "DescriptionsLayout (Horizontal | Vertical)", "Horizontal"),
-        ApiRow::new("size", "表格行间距尺寸（Small / Middle / Large）", "ComponentSize", "Middle"),
+        ApiRow::new("size", "表格行间距尺寸（Small / Middle / Large）", "ComponentSize", "Large"),
         ApiRow::new("DescriptionItem::span_filled / span_spec", "单行占满剩余列或响应式跨列", "DescriptionSpan", "Fixed(1)"),
         ApiRow::new("parts", "语义子部件样式注入", "PartModifiers<DescriptionsPart>", "Default"),
     ];

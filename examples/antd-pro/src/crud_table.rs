@@ -140,22 +140,31 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
     let table = Table::new(
         "pro-wo-table",
         vec![
-            TableColumn::text("id", "Order ID", ColumnWidth::Fixed(96.0), |w: &WorkOrder| {
-                w.id.clone()
-            })
+            TableColumn::text(
+                "id",
+                if is_zh { "工单编号" } else { "Order ID" },
+                ColumnWidth::Fixed(112.0),
+                |w: &WorkOrder| w.id.clone(),
+            )
             .sortable(true),
-            TableColumn::text("title", "Title", ColumnWidth::Flex(1.8), |w: &WorkOrder| {
-                w.title.clone()
-            })
+            TableColumn::text(
+                "title",
+                if is_zh { "标题" } else { "Title" },
+                ColumnWidth::Flex(1.3),
+                |w: &WorkOrder| w.title.clone(),
+            )
             .sortable(true),
-            TableColumn::text("service", "Service", ColumnWidth::Flex(1.0), |w: &WorkOrder| {
-                w.service.clone()
-            })
+            TableColumn::text(
+                "service",
+                if is_zh { "服务" } else { "Service" },
+                ColumnWidth::Flex(1.0),
+                |w: &WorkOrder| w.service.clone(),
+            )
             .sortable(true),
             TableColumn::custom(
                 "priority",
-                "Priority",
-                ColumnWidth::Fixed(90.0),
+                if is_zh { "优先级" } else { "Priority" },
+                ColumnWidth::Fixed(98.0),
                 |w: &WorkOrder, _, cell_cx| {
                     let tc = match w.priority.as_str() {
                         "P0" => TagColor::Error,
@@ -168,16 +177,16 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
             .sortable(true),
             TableColumn::custom(
                 "status",
-                "Status",
-                ColumnWidth::Fixed(116.0),
+                if is_zh { "状态" } else { "Status" },
+                ColumnWidth::Fixed(104.0),
                 |w: &WorkOrder, _, cell_cx| {
                     Badge::status(w.status, w.status_label.clone()).build(cell_cx)
                 },
             ),
             TableColumn::custom(
                 "owner",
-                "Owner",
-                ColumnWidth::Fixed(130.0),
+                if is_zh { "负责人" } else { "Owner" },
+                ColumnWidth::Fixed(104.0),
                 |w: &WorkOrder, _, cell_cx| {
                     let th = cell_cx.theme();
                     let init = w.owner.chars().next().unwrap_or('A').to_string();
@@ -193,7 +202,11 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
                         .child(text(w.owner.clone()).font(th.font_sm()).color(th.color_text))
                 },
             ),
-            TableColumn::custom("actions", "Actions", ColumnWidth::Fixed(148.0), {
+            TableColumn::custom(
+                "actions",
+                if is_zh { "操作" } else { "Actions" },
+                ColumnWidth::Fixed(156.0),
+                {
                 let confirm_id = confirm_id.clone();
                 let inspect_lbl = inspect_lbl.clone();
                 let delete_lbl = delete_lbl.clone();
@@ -259,6 +272,7 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
         &visible,
         |w| w.id.clone(),
     )
+    .size(ComponentSize::Middle)
     .bordered(true)
     .sort_opt(s.sort)
     .row_selection(&s.selected_rows)

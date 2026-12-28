@@ -63,6 +63,7 @@ fn mutate_demo(st: &mut GalleryState, f: impl FnOnce(&mut DrawerDocState)) {
 
 pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let theme = cx.theme();
+    let is_zh = antd_rune::locale::is_zh_cn_tag(cx.locale().lang_tag());
     let d = read_demo(cx);
     let (size_open, size_key, load_open, load_busy, mask_mode, end_close_open) = (
         d.drw_size_open,
@@ -106,7 +107,13 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             })
             .build(cx),
         )
-        .child(Button::new("Open Drawer 打开抽屉").key("drw-doc-open").primary().on_press(|st: &mut GalleryState| st.drawer_open = true).build(cx));
+        .child(
+            Button::new(if is_zh { "打开抽屉" } else { "Open Drawer" })
+                .key("drw-doc-open")
+                .primary()
+                .on_press(|st: &mut GalleryState| st.drawer_open = true)
+                .build(cx),
+        );
 
     let d2 = col()
         .gap(12.0)
@@ -114,8 +121,8 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             RadioGroup::new(
                 "drw-size-rg",
                 vec![
-                    ChoiceOption::new("default", "Default (378px)"),
-                    ChoiceOption::new("large", "Large (736px)"),
+                    ChoiceOption::new("default", if is_zh { "默认" } else { "Default" }),
+                    ChoiceOption::new("large", if is_zh { "大号" } else { "Large" }),
                     ChoiceOption::new("500", "500px"),
                     ChoiceOption::new("256", "256px"),
                 ],
@@ -126,20 +133,42 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             .on_change(|st: &mut GalleryState, v, _| mutate_demo(st, |d| d.drw_size_key = v.to_owned()))
             .build(cx),
         )
-        .child(row().child(Button::new("Open Preset Size Drawer").key("drw-size-open-btn").primary().on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_size_open = true)).build(cx)));
+        .child(
+            row()
+                .flex_wrap()
+                .gap(10.0)
+                .center_y()
+                .child(
+                    Button::new(if is_zh { "打开预设尺寸抽屉" } else { "Open Preset Size Drawer" })
+                        .key("drw-size-open-btn")
+                        .primary()
+                        .on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_size_open = true))
+                        .build(cx),
+                )
+                .child(
+                    text(match size_key.as_str() {
+                        "large" => if is_zh { "预设：Large (736px)" } else { "Preset: Large (736px)" },
+                        "500" => if is_zh { "自定义：500px" } else { "Custom: 500px" },
+                        "256" => if is_zh { "自定义：256px" } else { "Custom: 256px" },
+                        _ => if is_zh { "预设：Default (378px)" } else { "Preset: Default (378px)" },
+                    })
+                    .font(theme.font_sm())
+                    .color(theme.color_text_secondary),
+                ),
+        );
 
     let d3 = row()
         .flex_wrap()
         .gap(10.0)
-        .child(Button::new("Dimmed Mask").key("drw-mask-dim").on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_mask_mode = Some("dim"))).build(cx))
-        .child(Button::new("No Mask 无遮罩").key("drw-mask-none").on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_mask_mode = Some("none"))).build(cx))
+        .child(Button::new(if is_zh { "默认遮罩" } else { "Dimmed Mask" }).key("drw-mask-dim").on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_mask_mode = Some("dim"))).build(cx))
+        .child(Button::new(if is_zh { "无遮罩" } else { "No Mask" }).key("drw-mask-none").on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_mask_mode = Some("none"))).build(cx))
         .child(Button::new("maskClosable = false").key("drw-mask-locked").on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_mask_mode = Some("locked"))).build(cx))
-        .child(Button::new("Close Button at End").key("drw-close-end-btn").on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_end_close_open = true)).build(cx));
+        .child(Button::new(if is_zh { "关闭按钮置右" } else { "Close Button at End" }).key("drw-close-end-btn").on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_end_close_open = true)).build(cx));
 
     let d4 = row()
         .gap(10.0)
         .child(
-            Button::new("Open Loading Drawer")
+            Button::new(if is_zh { "打开加载态抽屉" } else { "Open Loading Drawer" })
                 .key("drw-load-open-btn")
                 .primary()
                 .on_press(|st: &mut GalleryState| mutate_demo(st, |d| { d.drw_load_open = true; d.drw_load_busy = true; }))
@@ -149,21 +178,63 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     Drawer::new(
         "drw-doc-panel",
         s.drawer_open,
-        "Basic Drawer · 侧滑详情抽屉",
+        if is_zh { "基础抽屉" } else { "Basic Drawer" },
         col()
             .gap(12.0)
-            .child(text("Some contents... 支持 Right / Left / Top / Bottom 四方向原生滑入过渡动画。").font(theme.font_base()).color(theme.color_text).selectable(true).selection_color(sel).wrap())
-            .child(text("头部为 16px 24px（左侧关闭按钮 + 标题 + 右侧 extra），底部操作栏为 10px 16px，支持 Escape 与遮罩关闭。").font(theme.font_base()).color(theme.color_text_secondary).selectable(true).selection_color(sel).wrap()),
+            .child(
+                text(if is_zh {
+                    "示例内容……支持 Right / Left / Top / Bottom 四方向原生滑入过渡动画。"
+                } else {
+                    "Some contents... Supports native Right / Left / Top / Bottom slide transitions."
+                })
+                .font(theme.font_base())
+                .color(theme.color_text)
+                .selectable(true)
+                .selection_color(sel)
+                .wrap(),
+            )
+            .child(
+                text(if is_zh {
+                    "头部为 16px 24px（左侧关闭按钮 + 标题 + 右侧 extra），底部操作栏为 10px 16px，支持 Escape 与遮罩关闭。"
+                } else {
+                    "Header padding 16px 24px (close + title + extra), footer padding 10px 16px, with Escape and mask dismissal."
+                })
+                .font(theme.font_base())
+                .color(theme.color_text_secondary)
+                .selectable(true)
+                .selection_color(sel)
+                .wrap(),
+            ),
     )
     .placement(s.drawer_placement)
     .focus_return("drw-doc-open")
     .extra(
         row()
             .gap(8.0)
-            .child(Button::new("Cancel").key("drw-doc-cancel").size(ComponentSize::Small).on_press(|st: &mut GalleryState| st.drawer_open = false).build(cx))
-            .child(Button::new("OK").key("drw-doc-ok").primary().size(ComponentSize::Small).on_press_tx(|st: &mut GalleryState, tx| { st.drawer_open = false; st.feedback.message.push_timed(NoticeKind::Success, "抽屉变更已提交", tx); }).build(cx)),
+            .child(
+                Button::new(if is_zh { "取消" } else { "Cancel" })
+                    .key("drw-doc-cancel")
+                    .size(ComponentSize::Small)
+                    .on_press(|st: &mut GalleryState| st.drawer_open = false)
+                    .build(cx),
+            )
+            .child(
+                Button::new(if is_zh { "确定" } else { "OK" })
+                    .key("drw-doc-ok")
+                    .primary()
+                    .size(ComponentSize::Small)
+                    .on_press_tx(move |st: &mut GalleryState, tx| {
+                        st.drawer_open = false;
+                        st.feedback.message.push_timed(
+                            NoticeKind::Success,
+                            if is_zh { "抽屉变更已提交" } else { "Drawer changes submitted" },
+                            tx,
+                        );
+                    })
+                    .build(cx),
+            ),
     )
-    .footer(row().w_full().justify_end().gap(8.0).child(text("Footer · 10px 16px").font(theme.font_sm()).color(theme.color_text_tertiary)))
+    .footer(row().w_full().justify_end().gap(8.0).child(text(if is_zh { "底部操作区 · 10px 16px" } else { "Footer · 10px 16px" }).font(theme.font_sm()).color(theme.color_text_tertiary)))
     .on_close(|st: &mut GalleryState, _| st.drawer_open = false)
     .build(cx);
 
@@ -176,32 +247,74 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     Drawer::new(
         "drw-size-panel",
         size_open,
-        format!("Drawer Size ({preset_px:.0}px)"),
-        text("预设宽度支持 Default (378px)、Large (736px) 或自定义像素尺寸，窄视口下自动收缩防止溢出。").font(theme.font_base()).color(theme.color_text).wrap(),
+        if is_zh { format!("抽屉尺寸 ({preset_px:.0}px)") } else { format!("Drawer Size ({preset_px:.0}px)") },
+        text(if is_zh {
+            "预设宽度支持 Default (378px)、Large (736px) 或自定义像素尺寸，窄视口下自动收缩防止溢出。"
+        } else {
+            "Preset widths support Default (378px), Large (736px), or custom pixel sizes, shrinking automatically on narrow viewports."
+        })
+        .font(theme.font_base())
+        .color(theme.color_text)
+        .wrap(),
     )
     .size(preset_px)
     .focus_return("drw-size-open-btn")
-    .extra(Button::new("Close").key("drw-size-close-extra").size(ComponentSize::Small).on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_size_open = false)).build(cx))
+    .extra(
+        Button::new(if is_zh { "关闭" } else { "Close" })
+            .key("drw-size-close-extra")
+            .size(ComponentSize::Small)
+            .on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_size_open = false))
+            .build(cx),
+    )
     .on_close(|st: &mut GalleryState, _| mutate_demo(st, |d| d.drw_size_open = false))
     .build(cx);
 
     if let Some(mode) = mask_mode {
         let (title, show_mask, mask_cl) = match mode {
-            "none" => ("No Mask Drawer · 无遮罩模式", false, false),
-            "locked" => ("maskClosable = false · 点击遮罩不关闭", true, false),
-            _ => ("Dimmed Mask Drawer · 默认遮罩", true, true),
+            "none" => (
+                if is_zh { "无遮罩抽屉" } else { "No Mask Drawer" },
+                false,
+                false,
+            ),
+            "locked" => (
+                if is_zh {
+                    "maskClosable = false（点击遮罩不关闭）"
+                } else {
+                    "maskClosable = false"
+                },
+                true,
+                false,
+            ),
+            _ => (
+                if is_zh { "默认遮罩抽屉" } else { "Dimmed Mask Drawer" },
+                true,
+                true,
+            ),
         };
         Drawer::new(
             "drw-mask-panel",
             true,
             title,
             text(if !show_mask {
-                "当前未渲染背景遮罩层，按 Escape 或点击关闭按钮退出。"
+                if is_zh {
+                    "当前未渲染背景遮罩层，按 Escape 或点击关闭按钮退出。"
+                } else {
+                    "No mask backdrop rendered; press Escape or click close to dismiss."
+                }
             } else if !mask_cl {
-                "mask_closable(false)：点击遮罩区域不会关闭抽屉，请点击关闭按钮或按 Escape。"
-            } else {
+                if is_zh {
+                    "mask_closable(false)：点击遮罩区域不会关闭抽屉，请点击关闭按钮或按 Escape。"
+                } else {
+                    "mask_closable(false): clicking the mask does not close the drawer. Use close button or Escape."
+                }
+            } else if is_zh {
                 "默认半透明遮罩，支持点击遮罩或按 Escape 关闭。"
-            }).font(theme.font_base()).color(theme.color_text).wrap(),
+            } else {
+                "Default dimmed mask; click the mask or press Escape to close."
+            })
+            .font(theme.font_base())
+            .color(theme.color_text)
+            .wrap(),
         )
         .mask(show_mask)
         .mask_closable(mask_cl)
@@ -212,8 +325,15 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     Drawer::new(
         "drw-end-close-panel",
         end_close_open,
-        "Drawer Closable Placement (End)",
-        text("Look at the top-right corner — 关闭按钮位于标题栏最右侧 (DrawerClosePlacement::End)。").font(theme.font_base()).color(theme.color_text).wrap(),
+        if is_zh { "关闭按钮置右 (End)" } else { "Drawer Closable Placement (End)" },
+        text(if is_zh {
+            "关闭按钮位于标题栏最右侧（DrawerClosePlacement::End）。"
+        } else {
+            "Look at the top-right corner — the close button is placed at DrawerClosePlacement::End."
+        })
+        .font(theme.font_base())
+        .color(theme.color_text)
+        .wrap(),
     )
     .close_placement(DrawerClosePlacement::End)
     .focus_return("drw-close-end-btn")
@@ -223,14 +343,42 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     Drawer::new(
         "drw-load-panel",
         load_open,
-        "Loading Drawer",
+        if is_zh { "加载中抽屉" } else { "Loading Drawer" },
         col()
             .gap(12.0)
-            .child(Button::new("Reload Skeleton").key("drw-load-reload").primary().size(ComponentSize::Small).on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_load_busy = true)).build(cx))
-            .child(text("数据已加载完成：Some contents...").font(theme.font_base()).color(theme.color_text).wrap()),
+            .child(
+                Button::new(if is_zh { "重新加载骨架屏" } else { "Reload Skeleton" })
+                    .key("drw-load-reload")
+                    .primary()
+                    .size(ComponentSize::Small)
+                    .on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_load_busy = true))
+                    .build(cx),
+            )
+            .child(
+                text(if is_zh {
+                    "数据已加载完成。"
+                } else {
+                    "Data loaded: Some contents..."
+                })
+                .font(theme.font_base())
+                .color(theme.color_text)
+                .wrap(),
+            ),
     )
     .loading(load_busy)
-    .extra(Button::new(if load_busy { "Finish Loading" } else { "Show Skeleton" }).key("drw-load-toggle").size(ComponentSize::Small).on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_load_busy = !d.drw_load_busy)).build(cx))
+    .extra(
+        Button::new(if is_zh {
+            if load_busy { "完成加载" } else { "显示骨架屏" }
+        } else if load_busy {
+            "Finish Loading"
+        } else {
+            "Show Skeleton"
+        })
+        .key("drw-load-toggle")
+        .size(ComponentSize::Small)
+        .on_press(|st: &mut GalleryState| mutate_demo(st, |d| d.drw_load_busy = !d.drw_load_busy))
+        .build(cx),
+    )
     .focus_return("drw-load-open-btn")
     .on_close(|st: &mut GalleryState, _| mutate_demo(st, |d| d.drw_load_open = false))
     .build(cx);
@@ -270,10 +418,11 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
 
 fn drawer_extra_boxes(cx: &UiCtx) -> Vec<CodeBoxSpec> {
     let theme = cx.theme();
+    let is_zh = antd_rune::locale::is_zh_cn_tag(cx.locale().lang_tag());
     let st = read_demo(cx);
 
     let d_basic = row().child(
-        Button::new("Open")
+        Button::new(if is_zh { "打开" } else { "Open" })
             .key("drw-basic-btn")
             .primary()
             .on_press(|g: &mut GalleryState| mutate_demo(g, |d| d.drw_basic_open = true))
@@ -281,25 +430,35 @@ fn drawer_extra_boxes(cx: &UiCtx) -> Vec<CodeBoxSpec> {
     );
 
     let d_extra_box = row()
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
         .gap(8.0)
         .center_y()
         .child(
-            Button::new("Open Drawer with Extra Actions")
+            Button::new(if is_zh { "打开带操作区抽屉" } else { "Open Drawer with Extra Actions" })
                 .key("drw-extra-btn")
                 .on_press(|g: &mut GalleryState| g.drawer_open = true)
                 .build(cx),
         )
-        .child(text("展示头部右上角 Cancel / OK 操作按钮。").font(theme.font_sm()).color(theme.color_text_secondary));
+        .child(
+            text("展示头部右上角 Cancel / OK 操作按钮。")
+                .shrink()
+                .min_w(0.0)
+                .wrap()
+                .font(theme.font_sm())
+                .color(theme.color_text_secondary),
+        );
 
     Drawer::new(
         "drw-basic-panel",
         st.drw_basic_open,
-        "Basic Drawer",
+        if is_zh { "基础抽屉" } else { "Basic Drawer" },
         col()
             .gap(12.0)
-            .child(text("Some contents...").font(theme.font_base()).color(theme.color_text))
-            .child(text("Some contents...").font(theme.font_base()).color(theme.color_text))
-            .child(text("Some contents...").font(theme.font_base()).color(theme.color_text)),
+            .child(text(if is_zh { "示例内容……" } else { "Some contents..." }).font(theme.font_base()).color(theme.color_text))
+            .child(text(if is_zh { "示例内容……" } else { "Some contents..." }).font(theme.font_base()).color(theme.color_text))
+            .child(text(if is_zh { "示例内容……" } else { "Some contents..." }).font(theme.font_base()).color(theme.color_text)),
     )
     .on_close(|g: &mut GalleryState, _| mutate_demo(g, |d| d.drw_basic_open = false))
     .build(cx);
@@ -342,23 +501,48 @@ fn drawer_extra_boxes(cx: &UiCtx) -> Vec<CodeBoxSpec> {
                     .build(cx),
                 )
                 .child(
-                    Button::new("Open Drawer")
+                    Button::new(if is_zh { "打开抽屉" } else { "Open Drawer" })
                         .key("drw-rs-open")
                         .primary()
                         .on_press(|g: &mut GalleryState| mutate_demo(g, |d| d.drw_resize_open = true))
                         .build(cx),
                 ),
         )
-        .child(text(format!("Current size: {:.0}px", st.drw_resize_px)).font(theme.font_base()).color(theme.color_text));
+        .child(
+            text(if is_zh {
+                format!("当前尺寸：{:.0}px", st.drw_resize_px)
+            } else {
+                format!("Current size: {:.0}px", st.drw_resize_px)
+            })
+            .font(theme.font_base())
+            .color(theme.color_text),
+        );
 
     Drawer::new(
         "drw-rs-panel",
         st.drw_resize_open,
-        "Resizable Drawer",
+        if is_zh { "可拖拽尺寸抽屉" } else { "Resizable Drawer" },
         col()
             .gap(12.0)
-            .child(text("Drag the edge to resize the drawer").font(theme.font_base()).color(theme.color_text).wrap())
-            .child(text(format!("Current size: {:.0}px", st.drw_resize_px)).font(theme.font_base()).color(theme.color_text)),
+            .child(
+                text(if is_zh {
+                    "拖动抽屉边缘以调整尺寸。"
+                } else {
+                    "Drag the edge to resize the drawer"
+                })
+                .font(theme.font_base())
+                .color(theme.color_text)
+                .wrap(),
+            )
+            .child(
+                text(if is_zh {
+                    format!("当前尺寸：{:.0}px", st.drw_resize_px)
+                } else {
+                    format!("Current size: {:.0}px", st.drw_resize_px)
+                })
+                .font(theme.font_base())
+                .color(theme.color_text),
+            ),
     )
     .placement(st.drw_resize_place)
     .size(st.drw_resize_px)
@@ -379,10 +563,19 @@ fn drawer_extra_boxes(cx: &UiCtx) -> Vec<CodeBoxSpec> {
         .fill(theme.color_fill_alter)
         .border(1.0, theme.color_border_secondary)
         .clip_soft(0.0)
-        .child(text("Render in this container (render_in_current = true)").font(theme.font_base()).color(theme.color_text))
+        .child(
+            text(if is_zh {
+                "在当前容器内渲染（render_in_current = true）"
+            } else {
+                "Render in this container (render_in_current = true)"
+            })
+            .font(theme.font_base())
+            .color(theme.color_text)
+            .wrap(),
+        )
         .child(
             row().child(
-                Button::new("Open Local Drawer")
+                Button::new(if is_zh { "打开局部抽屉" } else { "Open Local Drawer" })
                     .key("drw-cur-open")
                     .primary()
                     .on_press(|g: &mut GalleryState| mutate_demo(g, |d| d.drw_cur_open = true))
@@ -393,8 +586,15 @@ fn drawer_extra_boxes(cx: &UiCtx) -> Vec<CodeBoxSpec> {
             Drawer::new(
                 "drw-cur-panel",
                 st.drw_cur_open,
-                "Local Drawer",
-                text("Scoped inside drw-cur-host without blocking the outer page.").font(theme.font_base()).color(theme.color_text).wrap(),
+                if is_zh { "局部抽屉" } else { "Local Drawer" },
+                text(if is_zh {
+                    "限定渲染在 drw-cur-host 容器内部，不遮挡外层页面。"
+                } else {
+                    "Scoped inside drw-cur-host without blocking the outer page."
+                })
+                .font(theme.font_base())
+                .color(theme.color_text)
+                .wrap(),
             )
             .size(220.0)
             .container_key("drw-cur-host")
@@ -403,7 +603,7 @@ fn drawer_extra_boxes(cx: &UiCtx) -> Vec<CodeBoxSpec> {
         );
 
     let d_form = row().child(
-        Button::new("+ New account (Form in Drawer)")
+        Button::new(if is_zh { "+ 新建账号（抽屉表单）" } else { "+ New account (Form in Drawer)" })
             .key("drw-form-btn")
             .primary()
             .on_press(|g: &mut GalleryState| mutate_demo(g, |d| d.drw_form_open = true))
@@ -413,16 +613,16 @@ fn drawer_extra_boxes(cx: &UiCtx) -> Vec<CodeBoxSpec> {
     Drawer::new(
         "drw-form-panel",
         st.drw_form_open,
-        "Create a new account",
+        if is_zh { "新建账号" } else { "Create a new account" },
         col()
             .gap(12.0)
-            .child(text("Name").font(theme.font_sm()).color(theme.color_text_secondary))
+            .child(text(if is_zh { "姓名" } else { "Name" }).font(theme.font_sm()).color(theme.color_text_secondary))
             .child(
                 Input::new("drw-f-name", &st.form_name)
-                    .placeholder("Please enter user name")
+                    .placeholder(if is_zh { "请输入用户名" } else { "Please enter user name" })
                     .build(cx),
             )
-            .child(text("Url").font(theme.font_sm()).color(theme.color_text_secondary))
+            .child(text(if is_zh { "网址" } else { "Url" }).font(theme.font_sm()).color(theme.color_text_secondary))
             .child(
                 Input::new("drw-f-url", &st.form_url)
                     .placeholder("https://example.com")
@@ -433,14 +633,32 @@ fn drawer_extra_boxes(cx: &UiCtx) -> Vec<CodeBoxSpec> {
     .extra(
         row()
             .gap(8.0)
-            .child(Button::new("Cancel").key("drw-form-cancel").on_press(|g: &mut GalleryState| mutate_demo(g, |d| d.drw_form_open = false)).build(cx))
-            .child(Button::new("Submit").key("drw-form-ok").primary().on_press_tx(|g: &mut GalleryState, tx| { mutate_demo(g, |d| d.drw_form_open = false); g.feedback.message.push_timed(NoticeKind::Success, "Form submitted", tx); }).build(cx)),
+            .child(
+                Button::new(if is_zh { "取消" } else { "Cancel" })
+                    .key("drw-form-cancel")
+                    .on_press(|g: &mut GalleryState| mutate_demo(g, |d| d.drw_form_open = false))
+                    .build(cx),
+            )
+            .child(
+                Button::new(if is_zh { "提交" } else { "Submit" })
+                    .key("drw-form-ok")
+                    .primary()
+                    .on_press_tx(move |g: &mut GalleryState, tx| {
+                        mutate_demo(g, |d| d.drw_form_open = false);
+                        g.feedback.message.push_timed(
+                            NoticeKind::Success,
+                            if is_zh { "表单已提交" } else { "Form submitted" },
+                            tx,
+                        );
+                    })
+                    .build(cx),
+            ),
     )
     .on_close(|g: &mut GalleryState, _| mutate_demo(g, |d| d.drw_form_open = false))
     .build(cx);
 
     let d_multi = row().child(
-        Button::new("Open drawer")
+        Button::new(if is_zh { "打开多层抽屉" } else { "Open drawer" })
             .key("drw-ml-open")
             .primary()
             .on_press(|g: &mut GalleryState| mutate_demo(g, |d| d.drw_parent_open = true))
@@ -450,9 +668,9 @@ fn drawer_extra_boxes(cx: &UiCtx) -> Vec<CodeBoxSpec> {
     Drawer::new(
         "drw-ml-parent",
         st.drw_parent_open,
-        "Multi-level drawer",
+        if is_zh { "多层抽屉" } else { "Multi-level drawer" },
         row().child(
-            Button::new("Two-level drawer")
+            Button::new(if is_zh { "打开二级抽屉" } else { "Two-level drawer" })
                 .key("drw-ml-child-btn")
                 .primary()
                 .on_press(|g: &mut GalleryState| mutate_demo(g, |d| d.drw_child_open = true))
@@ -468,8 +686,10 @@ fn drawer_extra_boxes(cx: &UiCtx) -> Vec<CodeBoxSpec> {
     Drawer::new(
         "drw-ml-child",
         st.drw_child_open,
-        "Two-level Drawer",
-        text("This is two-level drawer").font(theme.font_base()).color(theme.color_text),
+        if is_zh { "二级抽屉" } else { "Two-level Drawer" },
+        text(if is_zh { "这是二级抽屉的内容。" } else { "This is two-level drawer" })
+            .font(theme.font_base())
+            .color(theme.color_text),
     )
     .size(320.0)
     .closable(false)

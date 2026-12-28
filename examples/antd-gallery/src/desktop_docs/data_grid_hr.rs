@@ -1,4 +1,4 @@
-//! AG Grid-inspired HR Management / Org Hierarchy showcase demo (`ddg-hr-org`).
+//! HR Management / Org Hierarchy showcase demo (`ddg-hr-org`).
 //!
 //! Features 4-level Tree Data (`tree_data_path`), left/right pinned columns, custom employee
 //! avatar + title cells, department tag pills, country/office badges, RichSelect / Date / Number
@@ -429,7 +429,7 @@ fn build_org_rows() -> Vec<HrEmployeeRow> {
             monthly_salary,
             payment_method,
             payment_status,
-            email: format!("{email_user}@acmecorp.io"),
+            email: format!("{email_user}@example.com"),
         }
     }
 
@@ -553,7 +553,7 @@ fn render_status_cell(status: HrPaymentStatus, is_zh: bool, cx: &UiCtx) -> El {
         .child(Tag::new(status.label(is_zh)).color(tag_color).build(cx))
 }
 
-/// Builds the full AG Grid-parity HR Management showcase demo.
+/// Builds the HR Management showcase demo.
 pub fn build_hr_org_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
     let theme = cx.theme();
     let hr = &s.desktop.hr;

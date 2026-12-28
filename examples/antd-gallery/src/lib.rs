@@ -2,16 +2,24 @@
 
 #![forbid(unsafe_code)]
 
+pub mod ai_docs;
 pub mod catalog;
+pub mod charts_docs;
 pub mod code_box;
 pub mod desktop_docs;
 pub mod dev_knobs;
+pub mod devtools_docs;
 pub mod docs;
 pub mod fps;
+pub mod industrial_docs;
 pub mod miniatures;
+pub mod miniatures_ai;
 pub mod miniatures_desktop;
 pub mod miniatures_display;
+pub mod miniatures_industrial;
+pub mod miniatures_sprint7;
 pub mod navbar;
+pub mod node_graph_docs;
 pub mod official_covers;
 pub mod overview_page;
 pub mod signal_docs;
@@ -21,21 +29,22 @@ pub mod state;
 use std::rc::Rc;
 
 use antd_rune::prelude::*;
-use antd_rune::primitives::overlay_scrollbar::{
-    OverlayScrollBarInsets, OverlayScrollBarStyle, ScrollBarConfig, ScrollBarVisibility,
-    build_scrollbar_track, get_or_init_handles,
-};
 use rune::{AppSpec, Cx, El, ScrollSpec, col};
 
+use ai_docs::AI_SUITES;
 use catalog::{ALL_COMPONENTS, CATEGORY_GROUPS, SPEC_PAGES};
+use charts_docs::CHART_SUITES;
 use desktop_docs::DESKTOP_SUITES;
+use devtools_docs::DEVTOOLS_SUITES;
+use industrial_docs::INDUSTRIAL_SUITES;
+use node_graph_docs::NODE_GRAPH_SUITES;
 use signal_docs::SIGNAL_SUITES;
 use state::{GalleryShellLocale, GalleryState, TopNavMode, SCENES, base_state, init_state};
 
 pub const APP_BRAND: &str = "Ant Design Rune";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const APP_VERSION_TAG: &str = concat!("v", env!("CARGO_PKG_VERSION"));
-pub const GAL_TITLEBAR_H: f32 = 36.0;
+pub const GAL_TITLEBAR_H: f32 = 56.0;
 
 /// Collects `(slug, id, title)` for every `CodeBoxSpec` demo across all 71 component pages.
 pub fn collect_all_demos() -> Vec<(String, String, String)> {
@@ -60,13 +69,33 @@ pub fn collect_all_demos() -> Vec<(String, String, String)> {
         let sig_cx = cx.with_scope(&format!("doc/{}", suite.slug));
         let _ = docs::render_component_doc(suite.slug, &s, &sig_cx);
     }
+    for suite in &AI_SUITES {
+        let ai_cx = cx.with_scope(&format!("doc/{}", suite.slug));
+        let _ = docs::render_component_doc(suite.slug, &s, &ai_cx);
+    }
+    for suite in &INDUSTRIAL_SUITES {
+        let ind_cx = cx.with_scope(&format!("doc/{}", suite.slug));
+        let _ = docs::render_component_doc(suite.slug, &s, &ind_cx);
+    }
+    for suite in &CHART_SUITES {
+        let c_cx = cx.with_scope(&format!("doc/{}", suite.slug));
+        let _ = docs::render_component_doc(suite.slug, &s, &c_cx);
+    }
+    for suite in &DEVTOOLS_SUITES {
+        let d_cx = cx.with_scope(&format!("doc/{}", suite.slug));
+        let _ = docs::render_component_doc(suite.slug, &s, &d_cx);
+    }
+    for suite in &NODE_GRAPH_SUITES {
+        let ng_cx = cx.with_scope(&format!("doc/{}", suite.slug));
+        let _ = docs::render_component_doc(suite.slug, &s, &ng_cx);
+    }
     code_box::take_demo_capture()
 }
 
 pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
     let win_sz = cx.window_size();
     let page_w = (win_sz.0 - s.knobs.side_room()).max(320.0);
-    let page_h = (win_sz.1 - if s.isolate_demo.is_some() { 0.0 } else { GAL_TITLEBAR_H }).max(240.0);
+    let page_h = win_sz.1.max(240.0);
     let theme = s.theme().with_viewport_size(page_w, page_h);
     let scr = theme.screens();
     let is_mobile = scr.is_mobile();
@@ -77,7 +106,13 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         s.store.clone(),
         Rc::clone(&s.host),
     )
-    .with_window_key_opt(cx.window_key());
+    .with_window_key_opt(cx.window_key())
+    .with_rune_shader_statuses(cx, builtin_shaders_slice());
+    let ui_ctx = if s.isolate_demo.is_none() {
+        ui_ctx.with_rune_window_titlebar_height(cx, GAL_TITLEBAR_H)
+    } else {
+        ui_ctx
+    };
     let ui = &ui_ctx;
     let theme = ui.theme();
     let shell_loc = ui.locale_ext::<GalleryShellLocale>();
@@ -107,7 +142,17 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         return root;
     }
 
-    // 1. Top 64px Official Ant Design Navbar (memoized against active_anchor & live data ticks)
+    // 1. Unified 56px Frameless Navbar + TitleBar (memoized against active_anchor & live data ticks)
+    let wc_memo_key = ui.window_chrome().map(|w| {
+        (
+            w.focused,
+            w.maximized,
+            w.full_screen,
+            w.insets.leading.to_bits(),
+            w.insets.trailing.to_bits(),
+            w.insets.height.to_bits(),
+        )
+    });
     let nav_memo_key = (
         (
             s.top_mode,
@@ -129,11 +174,26 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
             scr.lg,
             scr.md,
             is_mobile,
+            wc_memo_key,
         ),
     );
-    let top_navbar = ui.memo("gal-theme-bar", nav_memo_key, |mcx| navbar::render_navbar(s, mcx));
+    let top_navbar = ui.memo("gal-titlebar", nav_memo_key, |mcx| navbar::render_navbar(s, mcx));
 
-    let menu_indent: f32 = if scr.xl { 32.0 } else { 20.0 };
+    let focus_node_graph = s.isolate_demo.is_none()
+        && s.top_mode == TopNavMode::Components
+        && s.active_doc == "node-graph-canvas"
+        && s.node_graph.focus_mode;
+
+    let body_layout = if focus_node_graph {
+        let doc_cx = ui.with_scope("doc/node-graph-canvas");
+        Content::new()
+            .padding(0.0)
+            .min_h(0.0)
+            .child(node_graph_docs::canvas_doc::render_focus_workspace(s, &doc_cx))
+            .build(ui)
+    } else {
+        let menu_indent: f32 = if scr.xl { 32.0 } else { 20.0 };
+    let is_zh = antd_rune::locale::is_zh_cn_tag(ui.locale().lang_tag());
     // 2. Left Responsive Sidebar (`>= 768px` inline Sider; `< 768px` off-canvas Mobile Drawer per `.dumi/theme/slots/Sidebar`)
     let active_key = match s.top_mode {
         TopNavMode::Design => s.active_spec.as_str(),
@@ -159,7 +219,21 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
             TopNavMode::Design => {
                 let items: Vec<MenuItem> = SPEC_PAGES
                     .iter()
-                    .map(|&(slug, zh, _)| MenuItem::new(slug, zh))
+                    .map(|&(slug, zh, _)| {
+                        let label = if is_zh {
+                            zh
+                        } else {
+                            match slug {
+                                "introduce" => "Introduction",
+                                "values" => "Design Values",
+                                "colors" => "Colors",
+                                "typography" => "Typography",
+                                "layout" => "Layout & Grid",
+                                _ => zh,
+                            }
+                        };
+                        MenuItem::new(slug, label)
+                    })
                     .collect();
                 Menu::new("gal-spec-menu", items)
                     .menu_theme(MenuTheme::Light)
@@ -167,7 +241,9 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
                     .selected(s.active_spec.clone())
                     .on_select(|st: &mut GalleryState, k, tx| {
                         st.open_spec(k);
+                        st.pending_sider_scroll = None;
                         tx.scroll_to_y("gal-scroll", 0.0);
+                        tx.scroll_into_view_in("gal-sider-scroll", format!("gal-spec-menu/item-{k}"));
                     })
                     .build(sub_cx)
             }
@@ -182,24 +258,33 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
                         .iter()
                         .filter(|c| c.category == cat.key)
                         .map(|comp| {
-                            let mut item = MenuItem::new(comp.slug, comp.en).sub_label(comp.zh);
+                            let mut item = MenuItem::new(comp.slug, comp.en);
+                            if is_zh {
+                                item = item.sub_label(comp.zh);
+                            }
                             if let Some(ver) = comp.version_tag {
                                 item = item.tag(ver);
                             }
                             item
                         })
                         .collect();
-                    items.push(MenuItem::group(cat.key, cat.zh, children));
+                    items.push(MenuItem::group(
+                        cat.key,
+                        if is_zh { cat.zh } else { cat.en },
+                        children,
+                    ));
                 }
 
                 let mut desktop_children = vec![
                     MenuItem::new("desktop", loc.desktop_overview_title).tag("Ext"),
                 ];
-                desktop_children.extend(
-                    DESKTOP_SUITES
-                        .iter()
-                        .map(|m| MenuItem::new(m.slug, m.en).sub_label(m.zh)),
-                );
+                desktop_children.extend(DESKTOP_SUITES.iter().map(|m| {
+                    let mut item = MenuItem::new(m.slug, m.en);
+                    if is_zh {
+                        item = item.sub_label(m.zh);
+                    }
+                    item
+                }));
                 items.push(MenuItem::group(
                     "desktop",
                     loc.desktop_category_title,
@@ -209,7 +294,10 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
                 let signal_children: Vec<MenuItem> = SIGNAL_SUITES
                     .iter()
                     .map(|m| {
-                        let mut item = MenuItem::new(m.slug, m.en).sub_label(m.zh);
+                        let mut item = MenuItem::new(m.slug, m.en);
+                        if is_zh {
+                            item = item.sub_label(m.zh);
+                        }
                         if let Some(ver) = m.version_tag {
                             item = item.tag(ver);
                         }
@@ -222,14 +310,108 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
                     signal_children,
                 ));
 
+                let ai_children: Vec<MenuItem> = AI_SUITES
+                    .iter()
+                    .map(|m| {
+                        let mut item = MenuItem::new(m.slug, m.en);
+                        if is_zh {
+                            item = item.sub_label(m.zh);
+                        }
+                        if let Some(ver) = m.version_tag {
+                            item = item.tag(ver);
+                        }
+                        item
+                    })
+                    .collect();
+                items.push(MenuItem::group("ai", loc.ai_category_title, ai_children));
+
+                let ind_children: Vec<MenuItem> = INDUSTRIAL_SUITES
+                    .iter()
+                    .map(|m| {
+                        let mut item = MenuItem::new(m.slug, m.en);
+                        if is_zh {
+                            item = item.sub_label(m.zh);
+                        }
+                        if let Some(ver) = m.version_tag {
+                            item = item.tag(ver);
+                        }
+                        item
+                    })
+                    .collect();
+                items.push(MenuItem::group(
+                    "industrial",
+                    loc.industrial_category_title,
+                    ind_children,
+                ));
+
+                let charts_children: Vec<MenuItem> = CHART_SUITES
+                    .iter()
+                    .map(|m| {
+                        let mut item = MenuItem::new(m.slug, m.en);
+                        if is_zh {
+                            item = item.sub_label(m.zh);
+                        }
+                        if let Some(ver) = m.version_tag {
+                            item = item.tag(ver);
+                        }
+                        item
+                    })
+                    .collect();
+                items.push(MenuItem::group(
+                    "charts",
+                    loc.charts_category_title,
+                    charts_children,
+                ));
+
+                let dev_children: Vec<MenuItem> = DEVTOOLS_SUITES
+                    .iter()
+                    .map(|m| {
+                        let mut item = MenuItem::new(m.slug, m.en);
+                        if is_zh {
+                            item = item.sub_label(m.zh);
+                        }
+                        if let Some(ver) = m.version_tag {
+                            item = item.tag(ver);
+                        }
+                        item
+                    })
+                    .collect();
+                items.push(MenuItem::group(
+                    "devtools",
+                    loc.devtools_category_title,
+                    dev_children,
+                ));
+
+                let ng_children: Vec<MenuItem> = NODE_GRAPH_SUITES
+                    .iter()
+                    .map(|m| {
+                        let mut item = MenuItem::new(m.slug, m.en);
+                        if is_zh {
+                            item = item.sub_label(m.zh);
+                        }
+                        if let Some(ver) = m.version_tag {
+                            item = item.tag(ver);
+                        }
+                        item
+                    })
+                    .collect();
+                items.push(MenuItem::group(
+                    "node-graph",
+                    loc.node_graph_category_title,
+                    ng_children,
+                ));
+
                 Menu::new("gal-menu", items)
                     .menu_theme(MenuTheme::Light)
                     .inline_indent(menu_indent)
                     .group_divider(true)
+                    .bordered(false)
                     .selected(s.active_doc.clone())
                     .on_select(|st: &mut GalleryState, k, tx| {
                         st.open_doc(k);
+                        st.pending_sider_scroll = None;
                         tx.scroll_to_y("gal-scroll", 0.0);
+                        tx.scroll_into_view_in("gal-sider-scroll", format!("gal-menu/item-{k}"));
                     })
                     .build(sub_cx)
             }
@@ -273,6 +455,7 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
             Sider::new("gal-sider")
                 .width(sider_w)
                 .sider_theme(SiderTheme::Light)
+                .bordered(true)
                 .child(sider_scroll)
                 .build(ui),
         );
@@ -292,11 +475,11 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
     };
 
     let (body_pl, body_pr, body_pt, body_pb) = if scr.xl {
-        (48.0, 20.0, 28.0, 40.0)
+        (40.0, 16.0, 28.0, 72.0)
     } else if scr.md {
-        (24.0, 24.0, 22.0, 36.0)
+        (24.0, 24.0, 22.0, 64.0)
     } else {
-        (16.0, 16.0, 16.0, 32.0)
+        (16.0, 16.0, 16.0, 56.0)
     };
     let anchor_slug = match s.top_mode {
         TopNavMode::Components
@@ -308,7 +491,7 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         }
         _ => None,
     };
-    let gal_sb = get_or_init_handles(ui.store(), ui.scope(), "gal-scroll/sb");
+    let gal_sb = get_or_init_overlay_scrollbar_handles(ui.store(), ui.scope(), "gal-scroll/sb");
     let gal_sb_style = OverlayScrollBarStyle::listy(theme);
     let gal_sb_vis = ScrollBarVisibility::Always;
     gal_sb.configure(ScrollBarConfig {
@@ -354,7 +537,7 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
             gal_sb_hover.set_area_hovered(hovered);
         })
         .child(scroll_body)
-        .child(build_scrollbar_track(
+        .child(build_overlay_scrollbar_track(
             gal_sb,
             1,
             "gal-scroll",
@@ -364,7 +547,7 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         ));
 
     let show_back_top = s.top_mode == TopNavMode::Components && s.active_doc != "overview";
-    let mut content_wrap = Content::new().padding(0.0).child(gal_scroll_area).build(ui);
+    let mut content_wrap = Content::new().padding(0.0).min_h(0.0).child(gal_scroll_area).build(ui);
     if show_back_top {
         let bt_off = if is_mobile { 16.0 } else { 24.0 };
         content_wrap = content_wrap.child(
@@ -378,15 +561,16 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         );
     }
 
-    let body_layout = if let Some(sider) = inline_sider {
-        Layout::new()
-            .has_sider(true)
-            .transparent()
-            .child(sider)
-            .child(content_wrap)
-            .build(ui)
-    } else {
-        content_wrap
+        if let Some(sider) = inline_sider {
+            Layout::new()
+                .has_sider(true)
+                .transparent()
+                .child(sider)
+                .child(content_wrap)
+                .build(ui)
+        } else {
+            content_wrap
+        }
     };
 
     let shell = Layout::new()
@@ -396,50 +580,22 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         .child(body_layout)
         .build(ui);
 
-    let win_ui = ui_ctx.with_rune_window_titlebar_height(cx, GAL_TITLEBAR_H);
-    let is_zh = antd_rune::locale::is_zh_cn_tag(win_ui.locale().lang_tag());
-    let title_ink = if win_ui.window_chrome().is_none_or(|w| w.focused) {
-        theme.color_text
-    } else {
-        theme.color_text_tertiary
-    };
-    let title_label = if is_mobile {
-        format!("{APP_BRAND} {APP_VERSION_TAG}")
-    } else if is_zh {
-        format!("{APP_BRAND} {APP_VERSION_TAG} — 设计规范与组件总览")
-    } else {
-        format!("{APP_BRAND} {APP_VERSION_TAG} — Design & Components")
-    };
-    let title_brand = rune::row()
-        .gap(8.0)
-        .center_y()
-        .child(
-            rune::el()
-                .w(16.0)
-                .h(16.0)
-                .center()
-                .child(rune::icon(&antd_rune::icons::ANT_LOGO, 16.0)),
-        )
-        .child(
-            rune::text(title_label)
-                .font(rune::TextStyle::new(12.5, 500.0).lh(18.0))
-                .color(title_ink)
-                .truncate(),
-        );
-    let gal_titlebar = TitleBar::new("gal-titlebar")
-        .title(title_brand)
-        .height(GAL_TITLEBAR_H);
     let frame = WindowFrame::new("gal-window")
-        .title_bar(gal_titlebar)
+        .show_title_bar(false)
         .body(shell)
-        .build(&win_ui);
+        .build(ui);
 
-    let root = AntApp::new(frame).transparent().build(&win_ui);
+    let root = AntApp::new(frame).transparent().build(ui);
     #[cfg(feature = "dev-knobs")]
     let root = dev_knobs::wrap_side(root, &s.knobs, theme.dark, |st: &mut GalleryState| {
         &mut st.knobs.inner
     });
     root
+}
+
+fn builtin_shaders_slice() -> &'static [rune::ShaderSpec] {
+    static SPECS: std::sync::OnceLock<Vec<rune::ShaderSpec>> = std::sync::OnceLock::new();
+    SPECS.get_or_init(antd_rune::builtin_shaders)
 }
 
 pub fn build_app() -> rune::App<GalleryState> {
@@ -461,10 +617,10 @@ pub fn build_app() -> rune::App<GalleryState> {
         scenes: SCENES,
         families: default_font_families(),
         poll: Some(|st, now, tx| {
-            let car_changed = if st.isolate_demo.is_none()
-                && st.top_mode == TopNavMode::Components
-                && st.active_doc == "carousel"
-            {
+            if let Some(target_key) = st.pending_sider_scroll.take() {
+                tx.scroll_into_view_in("gal-sider-scroll", target_key);
+            }
+            let car_changed = {
                 let base_cx = UiCtx::new(
                     st.theme(),
                     st.locale.clone(),
@@ -472,18 +628,26 @@ pub fn build_app() -> rune::App<GalleryState> {
                     Rc::clone(&st.host),
                 );
                 let doc_cx = base_cx.with_scope("doc/carousel");
-                let a1 = Carousel::tick(&doc_cx, "car-doc-auto", 4, 3000.0, now, tx).is_some();
-                let a2 = Carousel::tick(&doc_cx, "car-doc-duration", 4, 5000.0, now, tx).is_some();
-                a1 | a2
-            } else {
-                false
+                if st.isolate_demo.is_none()
+                    && st.top_mode == TopNavMode::Components
+                    && st.active_doc == "carousel"
+                {
+                    let a1 = Carousel::tick(&doc_cx, "car-doc-auto", 4, 3000.0, now, tx).is_some();
+                    let a2 =
+                        Carousel::tick(&doc_cx, "car-doc-duration", 4, 5000.0, now, tx).is_some();
+                    a1 | a2
+                } else {
+                    Carousel::cancel_autoplay_wake(&doc_cx, "car-doc-auto", tx);
+                    Carousel::cancel_autoplay_wake(&doc_cx, "car-doc-duration", tx);
+                    false
+                }
             };
             let fb_changed = st.feedback.tick(now, tx);
             let desk_events = st.feedback.notification.drain_desktop_events();
             let desk_ev_changed = !desk_events.is_empty();
             for ev in desk_events {
                 let is_zh = antd_rune::locale::is_zh_cn_tag(st.locale.lang_tag());
-                st.desktop.push_growl_log(format!(
+                st.desktop.push_notice_log(format!(
                     "{:?} · id={} · {:?}",
                     ev.kind, ev.id, ev.placement
                 ));
@@ -568,18 +732,81 @@ pub fn build_app() -> rune::App<GalleryState> {
                 && st.active_doc == "desktop-mermaid"
                 && st.isolate_demo.as_deref().is_none_or(|id| id == "dmm-streaming");
             let mermaid_changed = st.desktop.tick_mermaid_stream(on_mermaid_view, now, tx);
+            let on_markdown_view = st.top_mode == TopNavMode::Components
+                && st.active_doc == "desktop-markdown"
+                && st.isolate_demo.as_deref().is_none_or(|id| id == "dmd-streaming");
+            let markdown_changed = st.desktop.tick_markdown_stream(on_markdown_view, now, tx);
+            let on_ai_wb = st.top_mode == TopNavMode::Components
+                && st.active_doc == "ai-workbench";
+            let ai_changed = st.ai.tick_poll(on_ai_wb, now, tx);
+            let ind_doc = if st.top_mode == TopNavMode::Components {
+                st.active_doc.as_str()
+            } else {
+                ""
+            };
+            let ind_changed = st.industrial.tick_poll(ind_doc, now, tx);
+            let math_changed = antd_rune::desktop::Markdown::tick(&st.store, tx);
             fb_changed
                 | desk_ev_changed
                 | finance_changed
                 | signal_changed
                 | mermaid_changed
+                | markdown_changed
+                | ai_changed
+                | ind_changed
+                | math_changed
                 | fps_changed
                 | car_changed
                 | antd_rune::desktop::FloatingBlock::tick(&st.store, now, tx)
                 | antd_rune::desktop::ConfettiCannon::tick(&st.store, now, tx)
+                | antd_rune::desktop::NodeGraph::tick(&st.store, now, tx)
+                | antd_rune::devtools::LogViewer::tick(&st.store, now, tx)
+                | antd_rune::industrial::PIDFaceplate::tick(&st.store, now, tx)
         }),
-        on_key: Some(|st, ev, tx| st.knobs.on_key(ev, tx)),
-        setup: Some(|st, waker| st.host_handle.set_waker(waker)),
+        on_key: Some(|st, ev, tx| {
+            if st.knobs.on_key(ev, tx) {
+                return true;
+            }
+            let plain = !ev.mods.ctrl && !ev.mods.cmd && !ev.mods.alt && !ev.mods.shift;
+            if plain
+                && ev.key == rune::Key::Escape
+                && st.isolate_demo.is_none()
+                && st.top_mode == TopNavMode::Components
+                && st.active_doc == "node-graph-canvas"
+                && st.node_graph.focus_mode
+            {
+                let ctrl = antd_rune::node_graph::FlowController::new(
+                    st.store.clone(),
+                    "doc/node-graph-canvas",
+                    "doc-node-graph",
+                );
+                if !ctrl.has_active_transient_overlay() {
+                    st.node_graph.focus_mode = false;
+                    return true;
+                }
+            }
+            if plain && st.isolate_demo.is_none() {
+                let over_sider = st.last_window_pointer.is_some_and(|(x, _)| x < 280.0);
+                if !over_sider {
+                    match ev.key {
+                        rune::Key::PageDown => {
+                            tx.scroll_page("gal-scroll", 1);
+                            return true;
+                        }
+                        rune::Key::PageUp => {
+                            tx.scroll_page("gal-scroll", -1);
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            false
+        }),
+        setup: Some(|st, waker| {
+            antd_rune::desktop::Markdown::attach_waker(&st.store, waker.clone());
+            st.host_handle.set_waker(waker);
+        }),
         ..AppSpec::new(
             concat!("Ant Design Rune v", env!("CARGO_PKG_VERSION"), " — 设计规范与组件总览"),
             (1280.0, 820.0),
@@ -589,6 +816,7 @@ pub fn build_app() -> rune::App<GalleryState> {
     });
     let app_handle = app.handle();
     let app = app
+        .on_window_event(handle_gallery_window_event)
         .init(move || {
             let mut s = init_state();
             s.feedback
@@ -596,6 +824,7 @@ pub fn build_app() -> rune::App<GalleryState> {
                 .attach_desktop_host(DesktopNotificationHost::from_app_handle(app_handle));
             s
         })
+        .prewarm_shaders(antd_rune::builtin_shaders())
         .ambient_fps(165.0)
         .font_smoothing(default_font_smoothing())
         .script_fallback(*b"Hani", "Microsoft YaHei, PingFang SC, Noto Sans CJK SC");
@@ -603,5 +832,30 @@ pub fn build_app() -> rune::App<GalleryState> {
         app
     } else {
         app.titlebar(rune::Titlebar::new(GAL_TITLEBAR_H))
+    }
+}
+
+fn handle_gallery_window_event(
+    st: &mut GalleryState,
+    ev: &rune::WindowEvent,
+    _tx: &mut rune::Tx,
+) -> bool {
+    match ev {
+        rune::WindowEvent::Focused(false) => {
+            antd_rune::desktop::NodeGraph::clear_transient_input(&st.store);
+            false
+        }
+        rune::WindowEvent::PointerMoved { x, y, .. } => {
+            st.last_window_pointer = Some((*x, *y));
+            false
+        }
+        rune::WindowEvent::PointerButton {
+            position: Some((x, y)),
+            ..
+        } => {
+            st.last_window_pointer = Some((*x, *y));
+            false
+        }
+        _ => false,
     }
 }

@@ -3,7 +3,7 @@
 use antd_rune::data_display::image::AntImage;
 use antd_rune::layout::{Masonry, MasonryPart};
 use antd_rune::prelude::*;
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 
 use crate::catalog::ComponentMeta;
 use crate::code_box::{ApiRow, CodeBoxSpec, TokenRow, render_doc_page};
@@ -35,17 +35,30 @@ pub fn doc_masonry(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
 
     let heights = [96.0f32, 136.0, 84.0, 152.0, 112.0, 128.0, 92.0, 144.0];
     let make_card = |idx: usize, h: f32| {
-        el().w_full()
+        col()
+            .w_full()
+            .min_w(0.0)
             .h(h)
-            .padding(14.0)
+            .padding(8.0)
+            .gap(4.0)
             .radius(theme.border_radius_lg)
             .fill(theme.color_bg_container)
             .border(1.0, theme.color_border_secondary)
             .child(
-                col()
-                    .gap(4.0)
-                    .child(text(format!("Card #{idx}")).font(theme.font_strong()).color(theme.color_text))
-                    .child(text(format!("Height {h:.0}px")).font(theme.font_sm()).color(theme.color_text_tertiary)),
+                text(format!("Card #{idx}"))
+                    .w_full()
+                    .min_w(0.0)
+                    .truncate()
+                    .font(theme.font_strong())
+                    .color(theme.color_text),
+            )
+            .child(
+                text(format!("Height {h:.0}px"))
+                    .w_full()
+                    .min_w(0.0)
+                    .truncate()
+                    .font(theme.font_sm())
+                    .color(theme.color_text_tertiary),
             )
     };
 

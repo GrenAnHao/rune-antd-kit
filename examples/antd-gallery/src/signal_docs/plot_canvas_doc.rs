@@ -1,16 +1,17 @@
-//! Dedicated documentation page for the generic `antd_primitives::plot` engine
-//! (`signal-plot-canvas`).
+//! Upgraded documentation page for `antd_primitives::plot::PlotCanvas` (`signal-plot-canvas`)
+//! highlighting dual Y-axes (`Left | Right`), `Linear`/`Log10` independent axis scales,
+//! draggable `C1`/`C2` cursors (`ΔX` / `ΔY` / `1/ΔX Hz` / `Slope`), and Box-Zoom + double-click reset.
 
 use std::sync::OnceLock;
 
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::plot::{
-    AxisConfig, AxisUnit, CursorOverlayLayer, GridLayer, GridStyle, LayerChannel, PlotCanvas,
-    PlotDragMode, PlotInteraction, PlotLayer, PlotLayerEntry, PlotPaintCtx, PlotVisualPreset,
-    TraceLayer, TraceSource,
+    AxisConfig, AxisRange, AxisScale, AxisUnit, CursorOverlayLayer, GridLayer, GridStyle,
+    LayerChannel, PlotCanvas, PlotDragMode, PlotInteraction, PlotLayer, PlotLayerEntry,
+    PlotPaintCtx, PlotVisualPreset, TraceLayer, TraceSource, YAxisSide,
 };
 use antd_rune::prelude::*;
-use rune::{Color, ElementShader, El, ImageFilter, LineCap, ShaderSpec, Shape, col, el, row, text};
+use rune::{Color, El, ElementShader, ImageFilter, LineCap, ShaderSpec, Shape, col, el, row, text};
 
 use crate::catalog::ComponentMeta;
 use crate::code_box::{ApiRow, CodeBoxSpec, TokenRow, render_doc_page};
@@ -73,19 +74,24 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let theme = cx.theme();
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
     let sig = &s.signal;
-    let chirp = sig.ensure_chirp_series();
+    let chirp = if sig.plot_x_scale == AxisScale::Log10 || sig.plot_y_scale == AxisScale::Log10 {
+        sig.ensure_log_series()
+    } else {
+        sig.ensure_chirp_series()
+    };
+    let right_series = sig.ensure_right_axis_series();
 
-    // 1. `spc-multi-layer`: Composable PlotLayer playground
+    // 1. `spc-multi-layer`: Dual Y-Axis, Log10, Box-Zoom & C1/C2 Slope Cursors
     let controls = row()
         .w_full()
         .flex_wrap()
-        .gap(8.0)
+        .gap(6.0)
         .items_center()
         .justify_between()
         .child(
             row()
                 .flex_wrap()
-                .gap(6.0)
+                .gap(5.0)
                 .items_center()
                 .child(
                     Button::new(if sig.plot_preset == PlotVisualPreset::AntStandard {
@@ -105,73 +111,111 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                     .build(cx),
                 )
                 .child(
-                    Button::new(if sig.plot_show_grid {
-                        if is_zh { "隐藏网格" } else { "Hide Grid" }
+                    Button::new(if sig.plot_dual_y {
+                        if is_zh { "双 Y 轴开" } else { "Dual-Y ON" }
                     } else if is_zh {
-                        "显示网格"
+                        "双 Y 轴关"
                     } else {
-                        "Show Grid"
+                        "Dual-Y OFF"
                     })
                     .size(ComponentSize::Small)
-                    .button_type(if sig.plot_show_grid {
+                    .button_type(if sig.plot_dual_y {
+                        ButtonType::Primary
+                    } else {
+                        ButtonType::Default
+                    })
+                    .on_press(|st: &mut GalleryState| st.signal.plot_dual_y = !st.signal.plot_dual_y)
+                    .build(cx),
+                )
+                .child(
+                    Button::new(if sig.plot_x_scale == AxisScale::Log10 { "X: Log10" } else { "X: Linear" })
+                        .size(ComponentSize::Small)
+                        .button_type(if sig.plot_x_scale == AxisScale::Log10 {
+                            ButtonType::Primary
+                        } else {
+                            ButtonType::Default
+                        })
+                        .on_press(|st: &mut GalleryState| {
+                            st.signal.plot_x_scale = match st.signal.plot_x_scale {
+                                AxisScale::Linear => AxisScale::Log10,
+                                AxisScale::Log10 => AxisScale::Linear,
+                            };
+                            let mut vp = st.signal.plot_ctrl.viewport();
+                            vp.x = if st.signal.plot_x_scale == AxisScale::Log10 {
+                                AxisRange::new(0.05, 2.0)
+                            } else {
+                                AxisRange::new(0.0, 2.0)
+                            };
+                            vp.x_scale = st.signal.plot_x_scale;
+                            st.signal.plot_ctrl.set_viewport(vp);
+                        })
+                        .build(cx),
+                )
+                .child(
+                    Button::new(if sig.plot_y_scale == AxisScale::Log10 { "Y: Log10" } else { "Y: Linear" })
+                        .size(ComponentSize::Small)
+                        .button_type(if sig.plot_y_scale == AxisScale::Log10 {
+                            ButtonType::Primary
+                        } else {
+                            ButtonType::Default
+                        })
+                        .on_press(|st: &mut GalleryState| {
+                            st.signal.plot_y_scale = match st.signal.plot_y_scale {
+                                AxisScale::Linear => AxisScale::Log10,
+                                AxisScale::Log10 => AxisScale::Linear,
+                            };
+                            let mut vp = st.signal.plot_ctrl.viewport();
+                            vp.y = if st.signal.plot_y_scale == AxisScale::Log10 {
+                                AxisRange::new(0.1, 2.0)
+                            } else {
+                                AxisRange::new(-1.5, 1.5)
+                            };
+                            vp.y_scale = st.signal.plot_y_scale;
+                            st.signal.plot_ctrl.set_viewport(vp);
+                        })
+                        .build(cx),
+                )
+                .child(
+                    Button::new(if sig.plot_drag_mode == PlotDragMode::BoxZoom {
+                        if is_zh { "框选缩放" } else { "Box Zoom" }
+                    } else if is_zh {
+                        "平移"
+                    } else {
+                        "Pan"
+                    })
+                    .size(ComponentSize::Small)
+                    .button_type(if sig.plot_drag_mode == PlotDragMode::BoxZoom {
                         ButtonType::Primary
                     } else {
                         ButtonType::Default
                     })
                     .on_press(|st: &mut GalleryState| {
-                        st.signal.plot_show_grid = !st.signal.plot_show_grid;
+                        st.signal.plot_drag_mode = match st.signal.plot_drag_mode {
+                            PlotDragMode::Pan => PlotDragMode::BoxZoom,
+                            _ => PlotDragMode::Pan,
+                        };
                     })
                     .build(cx),
                 )
                 .child(
                     Button::new(if sig.plot_show_band {
-                        if is_zh { "隐藏警戒带" } else { "Hide Alarm Band" }
+                        if is_zh { "警戒带" } else { "Alarm Band" }
                     } else if is_zh {
-                        "显示警戒带"
+                        "无警戒带"
                     } else {
-                        "Show Alarm Band"
+                        "No Band"
                     })
                     .size(ComponentSize::Small)
-                    .button_type(if sig.plot_show_band {
-                        ButtonType::Primary
-                    } else {
-                        ButtonType::Default
-                    })
-                    .on_press(|st: &mut GalleryState| {
-                        st.signal.plot_show_band = !st.signal.plot_show_band;
-                    })
+                    .on_press(|st: &mut GalleryState| st.signal.plot_show_band = !st.signal.plot_show_band)
                     .build(cx),
                 )
                 .child(
-                    Button::new(if is_zh { "重置视图" } else { "Reset View" })
+                    Button::new(if is_zh { "复位视图" } else { "Reset" })
                         .size(ComponentSize::Small)
                         .on_press(|st: &mut GalleryState| {
                             st.signal.plot_ctrl.reset_viewport();
                         })
                         .build(cx),
-                ),
-        )
-        .child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(
-                    text("")
-                        .w(196.0)
-                        .font(theme.font_tabular((theme.font_size_sm - 1.0).max(10.0)))
-                        .color(theme.primary.base)
-                        .align(rune::Align::End)
-                        .truncate()
-                        .live_text(sig.plot_ctrl.delta_readout()),
-                )
-                .child(
-                    text("")
-                        .w(132.0)
-                        .font(theme.font_tabular((theme.font_size_sm - 1.0).max(10.0)))
-                        .color(theme.color_text_tertiary)
-                        .align(rune::Align::End)
-                        .truncate()
-                        .live_text(sig.plot_ctrl.hover_readout()),
                 ),
         );
 
@@ -181,7 +225,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             GridLayer::new("spc-grid", GridStyle::Standard { x_lines: 5, y_lines: 4 }).show_zero_y(true),
         ));
     }
-    if sig.plot_show_band {
+    if sig.plot_show_band && sig.plot_y_scale == AxisScale::Linear {
         layers.push(PlotLayerEntry::vector(ThresholdBandLayer {
             id: "spc-band".into(),
             limit: 1.0,
@@ -189,6 +233,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     }
     layers.push(PlotLayerEntry::vector(
         TraceLayer::new("spc-chirp", TraceSource::Mipmap(chirp.clone()))
+            .y_axis(YAxisSide::Left)
             .color(if sig.plot_preset == PlotVisualPreset::InstrumentDark {
                 Color::srgb(0x36CFC9)
             } else {
@@ -197,6 +242,18 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             .stroke_width(1.6)
             .glow_alpha(if sig.plot_preset == PlotVisualPreset::InstrumentDark { 0.18 } else { 0.0 }),
     ));
+    if sig.plot_dual_y {
+        layers.push(PlotLayerEntry::vector(
+            TraceLayer::new("spc-right-db", TraceSource::Mipmap(right_series))
+                .y_axis(YAxisSide::Right)
+                .color(if sig.plot_preset == PlotVisualPreset::InstrumentDark {
+                    Color::srgb(0xFAAD14)
+                } else {
+                    Color::srgb(0x08979C)
+                })
+                .stroke_width(1.45),
+        ));
+    }
     layers.push(PlotLayerEntry::vector(
         CursorOverlayLayer::new("spc-overlay")
             .show_crosshair(true)
@@ -206,15 +263,25 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             .show_trigger(false),
     ));
 
+    let y_right_cfg = if sig.plot_dual_y {
+        AxisConfig::default()
+            .unit(AxisUnit::Decibels)
+            .range(AxisRange::new(-40.0, 10.0))
+    } else {
+        AxisConfig::hidden()
+    };
+
     let multi_plot = PlotCanvas::new("spc-main")
         .controller(sig.plot_ctrl.clone())
         .preset(sig.plot_preset)
-        .height(220.0)
-        .x_axis(AxisConfig::default().unit(AxisUnit::Seconds))
-        .y_axis(AxisConfig::default().unit(AxisUnit::Voltage))
+        .height(230.0)
+        .show_cursor_bar(true)
+        .x_axis(AxisConfig::default().unit(AxisUnit::Seconds).scale(sig.plot_x_scale))
+        .y_axis(AxisConfig::default().unit(AxisUnit::Voltage).scale(sig.plot_y_scale))
+        .y_axis_right(y_right_cfg)
         .interaction(PlotInteraction {
-            primary_drag: PlotDragMode::Pan,
-            shift_drag: PlotDragMode::SelectRange,
+            primary_drag: sig.plot_drag_mode,
+            shift_drag: PlotDragMode::BoxZoom,
             wheel_zoom_x: true,
             ctrl_wheel_zoom_y: true,
             double_click_reset: true,
@@ -233,9 +300,9 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .child(multi_plot)
         .child(
             text(if is_zh {
-                "支持拖拽平移、滚轮围绕指针缩放、Ctrl+滚轮纵轴缩放、Shift+拖拽框选、双击复位与直接拖拽 T1/T2/V1/V2 游标。"
+                "支持双 Y 轴（左 V / 右 dB）、X/Y 独立 Linear/Log10 对数刻度、框选缩放（Shift+拖拽或切换框选模式，Escape 取消）、双击复位与 C1/C2 游标实时计算 ΔX / ΔY / 1/ΔX / Slope。"
             } else {
-                "Drag to pan, wheel to zoom X around pointer, Ctrl+wheel to zoom Y, Shift+drag to select range, double-click to reset, or drag A/B cursors directly."
+                "Supports dual Y axes (Left V / Right dB), independent Linear/Log10 scales, Box-Zoom drag (Escape cancels), double-click reset, and C1/C2 cursors reporting ΔX, ΔY, 1/ΔX (Hz), and Slope."
             })
             .font(theme.font_sm())
             .color(theme.color_text_secondary)
@@ -301,26 +368,27 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let demos = vec![
         CodeBoxSpec::new(
             "spc-multi-layer",
-            if is_zh { "分层可扩展绘图引擎（PlotLayer + PlotController）" } else { "Composable Layers & Live Controller" },
+            if is_zh { "双 Y 轴、对数刻度、框选缩放与斜率游标" } else { "Dual-Y, Log10, Box-Zoom & Slope Cursors" },
             if is_zh {
-                "将背景网格、外部自定义 ThresholdBandLayer、数据轨迹与交互游标拆分到独立 LiveRev 通道，悬停与拖拽零 view() 重建。"
+                "将左右双 Y 轴、对数主次网格、框选缩放（Escape 回滚）与 C1/C2 测量条（ΔX / 1/ΔX / ΔY / ΔY÷ΔX）统一在零重建 LiveRev 管线内。"
             } else {
-                "Splits background grid, custom external ThresholdBandLayer, vector trace, and cursors onto independent LiveRev channels with zero view() rebuilds."
+                "Unifies independent Left/Right Y axes, Log10 decade grids, Box-Zoom with Escape rollback, and C1/C2 cursor slope HUD on zero-rebuild LiveRev channels."
             },
             r#"PlotCanvas::new("plot")
     .controller(ctrl)
-    .layer(GridLayer::new("grid", GridStyle::Standard { x_lines: 5, y_lines: 4 }))
-    .layer(ThresholdBandLayer { id: "band".into(), limit: 1.0 })
-    .layer(TraceLayer::new("chirp", TraceSource::Mipmap(series)))
-    .layer(CursorOverlayLayer::new("overlay"))
+    .show_cursor_bar(true)
+    .x_axis(AxisConfig::default().unit(AxisUnit::Seconds).scale(AxisScale::Log10))
+    .y_axis_right(AxisConfig::default().unit(AxisUnit::Decibels).range(AxisRange::new(-40.0, 10.0)))
+    .layer(TraceLayer::new("v", TraceSource::Mipmap(s0)).y_axis(YAxisSide::Left))
+    .layer(TraceLayer::new("db", TraceSource::Mipmap(s1)).y_axis(YAxisSide::Right))
     .build(cx)"#,
             d_multi,
         ),
         CodeBoxSpec::new(
             "spc-mipmap-lttb",
-            if is_zh { "混合管线（Pixels 热力图 + WGSL Shader + 矢量叠加）" } else { "Hybrid Pipeline (Pixels + WGSL + Vector)" },
+            if is_zh { "混合管线（Pixels 热力图 + WGSL + 矢量）" } else { "Hybrid Pipeline (Pixels + WGSL + Vector)" },
             if is_zh {
-                "在同一 PlotCanvas 内同时叠加频谱热力纹理（El::pixels）、静态扫描线/暗角片段着色器（ElementShader, clock=false 保持 0 FPS 待机）与矢量 Mipmap 曲线。"
+                "在同一 PlotCanvas 内叠加频谱热力纹理、静态 WGSL 扫描线着色器（clock=false 保持 0 FPS 待机）与矢量 Mipmap 曲线。"
             } else {
                 "Composes a spectrogram pixel buffer, static WGSL vignette/scanline shader (clock=false for 0-FPS idle), and vector MipmapSeries trace inside one PlotCanvas."
             },
@@ -334,18 +402,16 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     ];
 
     let api_rows = vec![
-        ApiRow::new("PlotCanvas", if is_zh { "多通道高性能 GPU 绘图容器" } else { "Multi-layer GPU plot host" }, "antd_primitives::plot", "-"),
-        ApiRow::new("PlotLayer / PlotLayerEntry", if is_zh { "自定义矢量/Pixels/WGSL 图层契约" } else { "Vector/Pixels/Shader layer contract" }, "trait / enum", "-"),
-        ApiRow::new("PlotController", if is_zh { "三路 LiveRev + 定槽 LiveText 控制器" } else { "3-channel LiveRev + LiveText handle" }, "Clone", "-"),
-        ApiRow::new("MipmapSeries", if is_zh { "8 叉 Min-Max-RMS LOD 金字塔" } else { "8-ary Min-Max-RMS LOD pyramid" }, "Clone + Send + Sync", "-"),
-        ApiRow::new("CurveInterpolation", if is_zh { "Smooth（单调三次 Hermite）/ Linear 曲线插值" } else { "Smooth (monotone cubic Hermite) / Linear" }, "enum", "Smooth"),
-        ApiRow::new("SignalRingBuffer / MultiChannelRing", if is_zh { "线程安全流式环形缓冲与亚采样触发" } else { "Thread-safe streaming ring & trigger" }, "Clone + Send + Sync", "-"),
-        ApiRow::new("decimate_lttb / decimate_minmax_slice", if is_zh { "独立峰值保留与 LTTB 抽稀函数" } else { "Standalone decimators" }, "fn", "-"),
+        ApiRow::new("y_axis_right", if is_zh { "独立右副轴量程、刻度与单位" } else { "Independent right Y-axis config" }, "AxisConfig", "hidden"),
+        ApiRow::new("YAxisSide::Left | Right", if is_zh { "轨迹绑定主轴或副轴" } else { "Bind TraceLayer to Left or Right Y" }, "enum", "Left"),
+        ApiRow::new("AxisScale::Linear | Log10", if is_zh { "X/Y 独立对数刻度与主次网格" } else { "Independent Linear/Log10 scale" }, "enum", "Linear"),
+        ApiRow::new("PlotDragMode::BoxZoom", if is_zh { "框选放大与 Escape 取消" } else { "Box-zoom drag & Escape cancel" }, "enum", "Pan"),
+        ApiRow::new("show_cursor_bar", if is_zh { "C1/C2 顶部测量条（ΔX / 1/ΔX / ΔY / Slope）" } else { "Top C1/C2 delta & slope bar" }, "bool", "false"),
+        ApiRow::new("PlotCursorPair::slope", if is_zh { "计算 (y_b - y_a) / (x_b - x_a)" } else { "Compute cursor slope" }, "fn", "-"),
     ];
     let token_rows = vec![
         TokenRow::new("PlotVisualPreset", if is_zh { "AntStandard / InstrumentDark 预设调色板" } else { "AntStandard / InstrumentDark presets" }, "enum", "AntStandard"),
-        TokenRow::new("PlotTheme", if is_zh { "网格、游标、触发线与 6 通道默认色板" } else { "Grid, cursor, trigger & 6-channel palette" }, "struct", "-"),
-        TokenRow::new("font_tabular", if is_zh { "等宽坐标轴刻度与 ΔX/ΔY 读数" } else { "Tabular axis ticks & delta HUD" }, "TextStyle", "'tnum' 1"),
+        TokenRow::new("generate_log10_ticks", if is_zh { "对数主次网格刻度生成器" } else { "Log10 decade tick generator" }, "fn", "-"),
     ];
 
     render_doc_page(meta, s, cx, false, demos, api_rows, token_rows)

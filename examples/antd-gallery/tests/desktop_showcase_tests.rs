@@ -17,6 +17,27 @@ use antd_rune::testing::{
 };
 use rune::{Env, Key, KeyEvent, Mods};
 
+/// Isolates process-global `rune::text::set_language` mutations and fresh-thread
+/// `choose_script_fallbacks -> bump_global_font_epoch()` calls during zero-rebuild/pure-scroll tests.
+static GLOBAL_TEXT_LANG_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+struct LangWriteGuard(#[allow(dead_code)] std::sync::RwLockWriteGuard<'static, ()>);
+
+impl Drop for LangWriteGuard {
+    fn drop(&mut self) {
+        rune::text::set_language(Some("zh-CN"));
+        antd_rune::desktop::sync_rune_caption_labels(&antd_rune::locale::AntLocale::zh_cn());
+    }
+}
+
+fn lock_global_lang_write() -> LangWriteGuard {
+    LangWriteGuard(GLOBAL_TEXT_LANG_LOCK.write().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn lock_global_lang_read() -> std::sync::RwLockReadGuard<'static, ()> {
+    GLOBAL_TEXT_LANG_LOCK.read().unwrap_or_else(|e| e.into_inner())
+}
+
 fn rect_of(rt: &rune::Runtime<GalleryState>, key: &str) -> [f32; 4] {
     rt.elements()
         .into_iter()
@@ -28,11 +49,11 @@ fn rect_of(rt: &rune::Runtime<GalleryState>, key: &str) -> [f32; 4] {
 #[test]
 fn tier1_catalog_stays_at_71_and_desktop_demos_collect_cleanly() {
     assert_eq!(ALL_COMPONENTS.len(), 71, "Tier-1 catalog count must remain strictly 71");
-    assert_eq!(DESKTOP_SUITES.len(), 14, "Expected 14 extension component documentation routes");
-    assert_eq!(SIGNAL_SUITES.len(), 3, "Expected 3 signal & plot documentation routes");
+    assert_eq!(DESKTOP_SUITES.len(), 15, "Expected 15 extension component documentation routes");
+    assert_eq!(SIGNAL_SUITES.len(), 8, "Expected 8 signal & DSP documentation routes");
     assert!(
-        DESKTOP_SUITES.iter().all(|s| s.slug != "desktop-growl"),
-        "desktop-growl must remain merged into notification rather than a duplicate route"
+        DESKTOP_SUITES.iter().all(|s| s.slug != "desktop-notification"),
+        "desktop-notification must remain merged into notification rather than a duplicate route"
     );
 
     let all_demos = antd_gallery::collect_all_demos();
@@ -42,7 +63,8 @@ fn tier1_catalog_stays_at_71_and_desktop_demos_collect_cleanly() {
     }
     for suite in SIGNAL_SUITES {
         let count = all_demos.iter().filter(|(slug, _, _)| slug == suite.slug).count();
-        assert!(count >= 2, "expected >=2 demos collected for signal suite `{}`", suite.slug);
+        let min_expected = if suite.slug == "signal-dsp-lab" { 1 } else { 2 };
+        assert!(count >= min_expected, "expected >={min_expected} demos collected for signal suite `{}`", suite.slug);
     }
     for ntf_desk_id in ["ntf-desktop-modes", "ntf-desktop-overlay", "ntf-canvas-window"] {
         assert!(
@@ -54,8 +76,9 @@ fn tier1_catalog_stays_at_71_and_desktop_demos_collect_cleanly() {
 
 #[test]
 fn desktop_navigation_all_8_suites_locale_switch_and_responsive_bounds() {
+    let _lang_guard = lock_global_lang_write();
     // Tall headless viewport so every item in the unified `gal-menu` (71 + Desktop Native category) is clickable.
-    let mut rt = build_app().headless_runtime((1280.0, 5000.0), Env::new(false, 1.0));
+    let mut rt = build_app().headless_runtime((1280.0, 5600.0), Env::new(false, 1.0));
     rt.frame(0.0);
     assert_eq!(rt.state.top_mode, TopNavMode::Components);
     assert!(rt.find("nav-link-desktop").is_none(), "top navbar must stay unified as `设计 | 组件`");
@@ -158,7 +181,8 @@ fn desktop_navigation_all_8_suites_locale_switch_and_responsive_bounds() {
 
 #[test]
 fn desktop_interactive_controls_work_inside_gallery() {
-    let mut rt = build_app().headless_runtime((1280.0, 960.0), Env::new(false, 1.0));
+    let _lang_guard = lock_global_lang_read();
+    let mut rt = build_app().headless_runtime((1280.0, 1280.0), Env::new(false, 1.0));
     rt.state.open_desktop("desktop-command-palette");
     rt.frame(0.0);
 
@@ -228,6 +252,7 @@ fn desktop_interactive_controls_work_inside_gallery() {
 
 #[test]
 fn gallery_open_page_and_locale_methods_route_cleanly() {
+    let _lang_guard = lock_global_lang_write();
     let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(false, 1.0));
     rt.state.set_locale_tag("en-US");
     rt.state.open_page("desktop-dock-workspace");
@@ -247,6 +272,7 @@ fn gallery_open_page_and_locale_methods_route_cleanly() {
 
 #[test]
 fn floating_block_and_confetti_cannon_work_inside_gallery() {
+    let _lang_guard = lock_global_lang_read();
     let mut rt = build_app().headless_runtime((1280.0, 960.0), Env::new(false, 1.0));
     rt.state.open_desktop("desktop-floating-block");
     rt.frame(0.0);
@@ -328,6 +354,7 @@ fn floating_block_and_confetti_cannon_work_inside_gallery() {
 
 #[test]
 fn data_grid_page_scroll_avoids_per_frame_rebuilds_and_settles_to_zero_fps_idle() {
+    let _lang_guard = lock_global_lang_write();
     const ALL_DEMO_SCOPES: [&str; 9] = [
         "doc/desktop-data-grid/demo/ddg-virtual-100k",
         "doc/desktop-data-grid/demo/ddg-finance-live",
@@ -429,6 +456,7 @@ fn data_grid_page_scroll_avoids_per_frame_rebuilds_and_settles_to_zero_fps_idle(
 
 #[test]
 fn data_grid_finance_live_feed_updates_smoothly_and_returns_to_zero_fps_idle() {
+    let _lang_guard = lock_global_lang_read();
     let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(true, 1.0));
     rt.state.open_desktop("desktop-data-grid");
     rt.state.isolate_demo = Some("ddg-finance-live".into());
@@ -534,6 +562,7 @@ fn data_grid_finance_live_feed_updates_smoothly_and_returns_to_zero_fps_idle() {
 
 #[test]
 fn data_grid_finance_quantity_edit_and_instrument_grouping() {
+    let _lang_guard = lock_global_lang_write();
     let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(true, 1.0));
     rt.state.open_desktop("desktop-data-grid");
     rt.state.isolate_demo = Some("ddg-finance-live".into());
@@ -541,12 +570,12 @@ fn data_grid_finance_quantity_edit_and_instrument_grouping() {
         rt.frame(1.0 / 60.0);
     }
 
-    let us10y_before = rt.state.desktop.finance.rows[0].clone();
-    assert_eq!(us10y_before.id, "US10Y");
-    assert!((us10y_before.quantity - 1000.0).abs() < 1e-6);
+    let tb10y_before = rt.state.desktop.finance.rows[0].clone();
+    assert_eq!(tb10y_before.id, "TB10Y");
+    assert!((tb10y_before.quantity - 1000.0).abs() < 1e-6);
 
-    // Click US10Y Quantity cell, type 2000 directly to open inline Number editor, and press Enter.
-    click_key(&mut rt, "ddg-finance-grid-c-US10Y-quantity");
+    // Click TB10Y Quantity cell, type 2000 directly to open inline Number editor, and press Enter.
+    click_key(&mut rt, "ddg-finance-grid-c-TB10Y-quantity");
     rt.frame(1.0 / 60.0);
     for ch in ["2", "0", "0", "0"] {
         rt.key(KeyEvent { key: Key::Text(ch.into()), mods: Mods::NONE });
@@ -557,18 +586,18 @@ fn data_grid_finance_quantity_edit_and_instrument_grouping() {
         rt.frame(1.0 / 60.0);
     }
 
-    let us10y_after = &rt.state.desktop.finance.rows[0];
+    let tb10y_after = &rt.state.desktop.finance.rows[0];
     assert!(
-        (us10y_after.quantity - 2000.0).abs() < 1e-6,
-        "expected US10Y quantity to update to 2000, got {}",
-        us10y_after.quantity
+        (tb10y_after.quantity - 2000.0).abs() < 1e-6,
+        "expected TB10Y quantity to update to 2000, got {}",
+        tb10y_after.quantity
     );
     assert!(
-        (us10y_after.total_value - us10y_before.total_value * 2.0).abs() < 0.05,
+        (tb10y_after.total_value - tb10y_before.total_value * 2.0).abs() < 0.05,
         "expected total_value to double after quantity edit"
     );
     assert!(
-        (us10y_after.pnl - us10y_before.pnl * 2.0).abs() < 0.05,
+        (tb10y_after.pnl - tb10y_before.pnl * 2.0).abs() < 0.05,
         "expected pnl to double after quantity edit"
     );
     assert!(rt.state.desktop.finance.version > 0);
@@ -614,6 +643,7 @@ fn data_grid_finance_quantity_edit_and_instrument_grouping() {
 
 #[test]
 fn data_grid_full_page_finance_ticks_preserve_memoized_sibling_grids_and_stay_fast() {
+    let _lang_guard = lock_global_lang_read();
     let mut rt = build_app().headless_runtime((1920.0, 1600.0), Env::new(false, 1.0));
     rt.state.open_desktop("desktop-data-grid");
     for _ in 0..5 {
@@ -763,6 +793,7 @@ fn data_grid_full_page_finance_ticks_preserve_memoized_sibling_grids_and_stay_fa
 
 #[test]
 fn desktop_data_grid_outer_scroll_hits_spatial_pure_scroll_at_1x_and_1_5x() {
+    let _lang_guard = lock_global_lang_write();
     for scale in [1.0_f32, 1.5_f32] {
         let mut rt = build_app().headless_runtime((1440.0, 900.0), Env::new(false, scale));
         rt.check_live_only(false);
@@ -802,6 +833,7 @@ fn desktop_data_grid_outer_scroll_hits_spatial_pure_scroll_at_1x_and_1_5x() {
 
 #[test]
 fn desktop_data_grid_finance_max_stress_zero_rebuilds_quiet_skips_and_idle() {
+    let _lang_guard = lock_global_lang_write();
     // Part A: isolated demo with visible rows and active flash pills hits quiet-loop skips.
     {
         let mut rt = build_app().headless_runtime((1440.0, 900.0), Env::new(false, 1.5));
@@ -895,6 +927,7 @@ fn desktop_data_grid_finance_max_stress_zero_rebuilds_quiet_skips_and_idle() {
 
 #[test]
 fn data_grid_hr_org_tree_filter_edit_contact_and_idle() {
+    let _lang_guard = lock_global_lang_read();
     let mut rt = build_app().headless_runtime((1440.0, 960.0), Env::new(false, 1.0));
     rt.state.isolate_demo = Some("ddg-hr-org".into());
     rt.state.open_desktop("desktop-data-grid");
@@ -974,6 +1007,7 @@ fn data_grid_hr_org_tree_filter_edit_contact_and_idle() {
 
 #[test]
 fn data_grid_inventory_tabs_actions_master_detail_and_idle() {
+    let _lang_guard = lock_global_lang_read();
     let mut rt = build_app().headless_runtime((1440.0, 960.0), Env::new(false, 1.0));
     rt.state.isolate_demo = Some("ddg-inventory".into());
     rt.state.open_desktop("desktop-data-grid");
@@ -1090,6 +1124,7 @@ fn data_grid_inventory_tabs_actions_master_detail_and_idle() {
 
 #[test]
 fn gallery_frameless_titlebar_native_drag_mock_isolation_and_isolate_mode() {
+    let _lang_guard = lock_global_lang_read();
     let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(false, 1.0));
     let mut insets = rune::ChromeInsets::default();
     insets.trailing = 138.0;
@@ -1104,8 +1139,24 @@ fn gallery_frameless_titlebar_native_drag_mock_isolation_and_isolate_mode() {
             .find(|e| !e.exiting && e.key.as_deref() == Some(k))
             .unwrap_or_else(|| panic!("expected live element `{k}`"))
     }
-    assert!((find(&els, "gal-titlebar").rect[3] - antd_gallery::GAL_TITLEBAR_H).abs() < 0.5);
+    let tb = find(&els, "gal-titlebar");
+    assert!(tb.rect[1].abs() < 0.5, "gal-titlebar must sit at y=0: {:?}", tb.rect);
+    assert!((tb.rect[3] - antd_gallery::GAL_TITLEBAR_H).abs() < 0.5);
+    assert!(
+        rt.find("gal-theme-bar").is_none(),
+        "gallery must render a single unified titlebar without a second gal-theme-bar row"
+    );
+    let brand_r = find(&els, "nav-brand-home").rect;
+    assert!(
+        brand_r[1] >= -0.5 && brand_r[1] + brand_r[3] <= antd_gallery::GAL_TITLEBAR_H + 0.5,
+        "nav-brand-home must live inside gal-titlebar: {brand_r:?}"
+    );
     assert!((find(&els, "gal-titlebar/chrome-trailing-inset").rect[2] - 138.0).abs() < 0.5);
+    let dark_r = find(&els, "gal-dark-sw").rect;
+    assert!(
+        dark_r[0] + dark_r[2] <= 1280.0 - 138.0 + 0.5,
+        "gal-dark-sw must clear Windows caption controls at 1280px: {dark_r:?}"
+    );
     assert!(rt.find("gal-titlebar/close").is_none());
     assert_eq!(find(&els, "gal-window").border_color, None);
 
@@ -1133,6 +1184,22 @@ fn gallery_frameless_titlebar_native_drag_mock_isolation_and_isolate_mode() {
     rt.frame(0.0);
     let inactive_bg = find(&rt.elements(), "gal-titlebar").fill;
     assert_ne!(active_bg, inactive_bg);
+    rt.window_focus(true);
+
+    // Ensure right controls stay strictly clear of the 138px caption inset at 1024px and 480px.
+    for w in [1024.0, 480.0] {
+        rt.set_viewport((w, 820.0), 1.0);
+        rt.set_chrome_insets(insets);
+        rt.frame(0.016);
+        let els_w = rt.elements();
+        let dr = find(&els_w, "gal-dark-sw").rect;
+        assert!(
+            dr[0] + dr[2] <= w - 138.0 + 0.5,
+            "gal-dark-sw must clear 138px caption inset at {w}px: {dr:?}"
+        );
+    }
+    rt.set_viewport((1280.0, 820.0), 1.0);
+    rt.set_chrome_insets(insets);
 
     // Embedded mock TitleBar inside docs must stay in HostAction mode (no OS drag action).
     rt.state.open_desktop("desktop-window-chrome");
@@ -1151,4 +1218,185 @@ fn gallery_frameless_titlebar_native_drag_mock_isolation_and_isolate_mode() {
     rt.frame(0.0);
     assert!(rt.find("gal-titlebar").is_none());
     assert!(rt.find("gal-window").is_none());
+}
+
+#[test]
+fn gallery_overlays_respect_frameless_titlebar_top_inset() {
+    let _lang_guard = lock_global_lang_read();
+    let tb_h = antd_gallery::GAL_TITLEBAR_H;
+    let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(false, 1.0));
+    let mut insets = rune::ChromeInsets::default();
+    insets.trailing = 138.0;
+    insets.height = tb_h;
+    rt.set_chrome_insets(insets);
+    rt.window_focus(true);
+    rt.frame(0.0);
+
+    // 1. 480px mobile navigation drawer & mask clear the frameless titlebar.
+    rt.set_viewport((480.0, 820.0), 1.0);
+    rt.set_chrome_insets(insets);
+    rt.state.mobile_nav_open = true;
+    rt.invalidate();
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    let m_mask = rect_of(&rt, "gal-mobile-nav-drawer/mask");
+    let m_panel = rect_of(&rt, "gal-mobile-nav-drawer");
+    assert!(
+        m_mask[1] >= tb_h - 0.5,
+        "mobile nav drawer mask must start below titlebar ({tb_h}): {m_mask:?}"
+    );
+    assert!(
+        m_panel[1] >= tb_h - 0.5,
+        "mobile nav drawer panel must start below titlebar ({tb_h}): {m_panel:?}"
+    );
+    rt.state.mobile_nav_open = false;
+
+    // 2. Desktop viewport: in-doc Modal, Drawer, CommandPalette, and Mermaid lightbox.
+    rt.set_viewport((1280.0, 820.0), 1.0);
+    rt.set_chrome_insets(insets);
+
+    rt.state.open_doc("modal");
+    rt.state.modal_open = true;
+    rt.invalidate();
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    let mod_mask = rect_of(&rt, "mod-doc-basic/mask");
+    let mod_dlg = rect_of(&rt, "mod-doc-basic");
+    assert!(
+        mod_mask[1] >= tb_h - 0.5,
+        "in-doc Modal mask must clear titlebar ({tb_h}): {mod_mask:?}"
+    );
+    assert!(
+        mod_dlg[1] >= tb_h - 0.5,
+        "in-doc Modal dialog must clear titlebar ({tb_h}): {mod_dlg:?}"
+    );
+    rt.state.modal_open = false;
+
+    rt.state.open_doc("drawer");
+    rt.state.drawer_open = true;
+    rt.invalidate();
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    let drw_mask = rect_of(&rt, "drw-doc-panel/mask");
+    let drw_panel = rect_of(&rt, "drw-doc-panel");
+    assert!(
+        drw_mask[1] >= tb_h - 0.5,
+        "in-doc Drawer mask must clear titlebar ({tb_h}): {drw_mask:?}"
+    );
+    assert!(
+        drw_panel[1] >= tb_h - 0.5,
+        "in-doc Drawer panel must clear titlebar ({tb_h}): {drw_panel:?}"
+    );
+    rt.state.drawer_open = false;
+
+    rt.state.open_desktop("desktop-command-palette");
+    rt.state.desktop.palette_open = true;
+    rt.invalidate();
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    let cp_mask = rect_of(&rt, "dcp-palette-overlay-backdrop");
+    assert!(
+        cp_mask[1] >= tb_h - 0.5,
+        "in-doc CommandPalette backdrop must clear titlebar ({tb_h}): {cp_mask:?}"
+    );
+    rt.state.desktop.palette_open = false;
+
+    rt.state.open_desktop("desktop-mermaid");
+    rt.invalidate();
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    click_key(&mut rt, "dmm-pg-mermaid/diagram-trigger");
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    let lb_mask = rect_of(&rt, "dmm-pg-mermaid/lightbox");
+    let lb_close = rect_of(&rt, "dmm-pg-mermaid/lightbox-close");
+    assert!(
+        lb_mask[1] >= tb_h - 0.5,
+        "Mermaid lightbox must clear titlebar ({tb_h}): {lb_mask:?}"
+    );
+    assert!(
+        lb_close[1] >= tb_h + 10.0,
+        "Mermaid lightbox close button must clear titlebar controls ({tb_h}): {lb_close:?}"
+    );
+}
+
+#[test]
+fn desktop_time_bar_multi_row_demos_interact_and_settle_to_zero_fps_idle() {
+    let _lang_guard = lock_global_lang_read();
+    let mut rt = build_app().headless_runtime((1280.0, 1400.0), Env::new(false, 1.0));
+    rt.state.open_desktop("desktop-time-bar");
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    assert_no_duplicate_keys(&rt);
+    assert_no_sticky_mouse_focus(&rt);
+    assert!(rt.next_wake().is_none(), "desktop-time-bar page must rest at 0 FPS idle");
+
+    // Verify all 3 multi-row demos mount cleanly.
+    assert!(rt.find("dtb-multi-apm-bar/sidebar").is_some());
+    assert!(rt.find("dtb-multi-nvr-bar/sidebar").is_some());
+    assert!(rt.find("dtb-multi-media-bar/sidebar").is_some());
+
+    // Click APM Root Cause preset -> zooms to 1h window at 11:22 and highlights `db-primary`.
+    click_key(&mut rt, "dtb-apm-focus-btn");
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.state.desktop.tb_apm_track, "db-primary");
+    assert_eq!(rt.state.desktop.tb_apm_window.1, 3_600_000);
+
+    // Click API Gateway lane on `dtb-multi-apm-bar` -> updates selected lane and event readout.
+    let gw_lane = rect_of(&rt, "dtb-multi-apm-bar/lane-0-api-gw");
+    let (cx_x, cx_y) = (gw_lane[0] + gw_lane[2] * 0.45, gw_lane[1] + gw_lane[3] * 0.5);
+    rt.pointer_down(cx_x, cx_y);
+    rt.frame(0.016);
+    rt.pointer_up(cx_x, cx_y);
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.state.desktop.tb_apm_track, "api-gw");
+    assert_eq!(rt.state.desktop.tb_apm_last_event, "api-gw / gw-503-burst");
+
+    // Toggle APM left track sidebar off and back on -> fixed topology without duplicate keys.
+    click_key(&mut rt, "dtb-apm-sidebar-sw");
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    assert!(!rt.state.desktop.tb_apm_show_sidebar);
+    assert!(rt.find("dtb-multi-apm-bar/sidebar").is_none());
+    assert_no_duplicate_keys(&rt);
+    click_key(&mut rt, "dtb-apm-sidebar-sw");
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    assert!(rt.find("dtb-multi-apm-bar/sidebar").is_some());
+
+    // Verify isolated rendering for all 3 new Tier-2 multi-row demos + 480px responsive bounds.
+    for demo_id in ["dtb-multi-apm", "dtb-multi-nvr", "dtb-multi-media"] {
+        rt.state.isolate_demo = Some(demo_id.into());
+        rt.set_viewport((1280.0, 820.0), 1.0);
+        rt.invalidate();
+        for _ in 0..3 {
+            rt.frame(0.016);
+        }
+        assert!(rt.find("parity-root").is_some());
+        assert_no_duplicate_keys(&rt);
+
+        rt.set_viewport((480.0, 820.0), 1.0);
+        for _ in 0..3 {
+            rt.frame(0.016);
+        }
+        assert_no_duplicate_keys(&rt);
+    }
+
+    for _ in 0..45 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.next_wake().is_none(), "isolated multi-row demos must return to 0 FPS idle");
 }

@@ -1,4 +1,4 @@
-//! AG Grid-inspired Inventory Management showcase demo (`ddg-inventory`).
+//! Inventory Management showcase demo (`ddg-inventory`).
 //!
 //! Features status filter tabs with live counts, quick search across product & variant SKUs,
 //! conditional low-stock cell highlighting, live computed Est. Profit, inline numeric/RichSelect
@@ -703,7 +703,7 @@ fn render_detail_panel(r: &InventoryProductRow, is_zh: bool, base_cx: &UiCtx) ->
         )
 }
 
-/// Builds the full AG Grid-parity Inventory Management showcase demo.
+/// Builds the Inventory Management showcase demo.
 pub fn build_inventory_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
     let theme = cx.theme();
     let inv = &s.desktop.inventory;
@@ -721,11 +721,11 @@ pub fn build_inventory_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
 
     let dark = theme.dark;
     let err_bg = theme.error.bg.alpha(if dark { 0.45 } else { 0.85 });
-    let err_fg = theme.error.base;
+    let err_fg = theme.error.text;
     let warn_bg = theme.warning.bg.alpha(if dark { 0.42 } else { 0.85 });
-    let warn_fg = theme.warning.base;
-    let incoming_fg = theme.primary.base;
-    let profit_pos_fg = if dark { Color::srgb(0x4ADE80) } else { Color::srgb(0x16A34A) };
+    let warn_fg = theme.warning.text;
+    let incoming_fg = theme.primary.text;
+    let profit_pos_fg = if dark { Color::srgb(0x4ADE80) } else { Color::srgb(0x15803D) };
 
     let columns = vec![
         GridColumn::new("product", if is_zh { "商品 / 类别 / SKU" } else { "Product" })

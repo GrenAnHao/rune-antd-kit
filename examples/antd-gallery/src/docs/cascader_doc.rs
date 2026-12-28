@@ -124,7 +124,7 @@ pub fn doc_cascader(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .child(
             Cascader::new("cas-doc-custtrig", make_nodes(), loc.custom_city.clone())
                 .custom_trigger(Slot::render(|cx| {
-                    text("Change city").font(cx.theme().font_base()).color(cx.theme().primary.base)
+                    text("Change city").font(cx.theme().font_base()).color(cx.theme().primary.text)
                 }))
                 .on_change(|st: &mut GalleryState, path, _| {
                     mutate_doc::<CascaderLocal>(st, "cascader", "cascader", |l| l.custom_city = path);
@@ -205,7 +205,7 @@ pub fn doc_cascader(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             } else {
                 row().gap(4.0).center_y()
                     .child(text(base).truncate().font(cx.theme().font_base()).color(cx.theme().color_text))
-                    .child(text(format!("({code})")).font(cx.theme().font_base()).color(cx.theme().primary.base))
+                    .child(text(format!("({code})")).font(cx.theme().font_base()).color(cx.theme().primary.text))
             }
         })
         .build(cx);
@@ -263,7 +263,7 @@ pub fn doc_cascader(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
 
     let d_suffix = col().w_full().max_w(300.0).gap(10.0)
         .child(Cascader::new("cas-doc-suf-1", make_nodes(), Vec::new()).suffix_icon(&icons::SMILE).expand_icon(&icons::PLUS).placeholder("Custom suffix & expandIcon").build(cx))
-        .child(Cascader::new("cas-doc-suf-2", make_nodes(), Vec::new()).prefix(text("Zone").color(cx.theme().primary.base)).suffix(Slot::render(|ctx| text("Go").color(ctx.theme().color_text_tertiary)).with_search_text("Go")).build(cx));
+        .child(Cascader::new("cas-doc-suf-2", make_nodes(), Vec::new()).prefix(text("Zone").color(cx.theme().primary.text)).suffix(Slot::render(|ctx| text("Go").color(ctx.theme().color_text_tertiary)).with_search_text("Go")).build(cx));
 
     let d_custom_drop = el().w_full().max_w(300.0).child(
         Cascader::new("cas-doc-custdrop", make_nodes(), Vec::new())

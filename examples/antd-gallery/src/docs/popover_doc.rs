@@ -197,7 +197,8 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .child(row().gap(8.0).child(place_btn("tl", "TL", Placement::TopLeft)).child(place_btn("top", "Top", Placement::Top)).child(place_btn("tr", "TR", Placement::TopRight)))
         .child(
             row()
-                .w(360.0)
+                .w_full()
+                .max_w(360.0)
                 .justify_between()
                 .child(col().gap(8.0).child(place_btn("lt", "LT", Placement::LeftTop)).child(place_btn("left", "Left", Placement::Left)).child(place_btn("lb", "LB", Placement::LeftBottom)))
                 .child(col().gap(8.0).child(place_btn("rt", "RT", Placement::RightTop)).child(place_btn("right", "Right", Placement::Right)).child(place_btn("rb", "RB", Placement::RightBottom))),

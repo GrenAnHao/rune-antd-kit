@@ -163,7 +163,7 @@ pub fn doc_statistic(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let demos = vec![
         CodeBoxSpec::new("stat-basic", "基本 (basic)", "简单千分位数字展示与小数精度控制。", "Statistic::number(\"Active Users\", 112_893.0, 0).build(cx)", d_basic),
         CodeBoxSpec::new("stat-unit", "单位 (unit)", "通过 prefix 与 suffix 添加图标或单位文本。", "Statistic::number(\"Unmerged\", 93.0, 0).suffix(\"/ 100\").build(cx)", d_unit),
-        CodeBoxSpec::new("stat-card", "在卡片中 (card)", "在统计卡片中配合红绿趋势色展示指标。", "Card::new().child(Statistic::number(\"Active\", 11.28, 2).value_color(theme.success.base).build(cx)).build(cx)", d_card),
+        CodeBoxSpec::new("stat-card", "在卡片中 (card)", "在统计卡片中配合红绿趋势色展示指标。", "Card::new().child(Statistic::number(\"Active\", 11.28, 2).value_color(theme.success.base).build(cx)).build(cx)", d_card).full_width(true),
         CodeBoxSpec::new("stat-countdown", "倒计时 (countdown)", "支持 HH:MM:SS 与天级格式化倒计时。", "Countdown::new(\"Day Level\", secs).day_format(true).build(cx)", d_countdown),
     ];
 

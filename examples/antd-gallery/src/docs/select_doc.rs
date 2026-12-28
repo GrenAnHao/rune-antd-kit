@@ -228,7 +228,7 @@ pub fn doc_select(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 .build(cx),
         ));
 
-    let d_label_val = col().gap(8.0)
+    let d_label_val = col().w_full().min_w(0.0).gap(8.0)
         .child(el().w(200.0).child(
             Select::new("sel-doc-liv", vec![SelectOption::new("jack", "Jack (100)"), SelectOption::new("green", "Green (30)"), SelectOption::new("lucy", "Lucy (101)")])
                 .labeled_value(Some(loc.labeled.clone()))
@@ -237,7 +237,7 @@ pub fn doc_select(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 })
                 .build(cx),
         ))
-        .child(Text::new(format!("labelInValue: value={:?}, label={:?}", loc.labeled.value, loc.labeled.label)).secondary().build(cx));
+        .child(text(format!("labelInValue: value={:?}, label={:?}", loc.labeled.value, loc.labeled.label)).w_full().min_w(0.0).wrap().font(cx.theme().font_base()).color(cx.theme().color_text_secondary));
 
     let d_auto_tok = el().w_full().max_w(360.0).child(
         Select::new("sel-doc-autotok", tech_opts())
@@ -340,8 +340,14 @@ pub fn doc_select(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                     .child(text(props.label).font(t.font_sm()).color(fg));
                 if props.closable {
                     chip = chip.child(
-                        el().w(12.0).h(12.0).center().cursor(rune::Cursor::Pointer)
-                            .preserve_focus_on_press(true).on_press(props.on_close)
+                        el().w(12.0)
+                            .h(12.0)
+                            .role("button")
+                            .label("Remove tag")
+                            .center()
+                            .cursor(rune::Cursor::Pointer)
+                            .preserve_focus_on_press(true)
+                            .on_press(props.on_close)
                             .child(AntIcon::new(&icons::CLOSE).size(9.0).color(fg).build(cx)),
                     );
                 }
@@ -366,7 +372,16 @@ pub fn doc_select(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             .mode(SelectMode::Multiple)
             .values(vec!["r-10".into(), "r-11".into(), "r-12".into(), "r-13".into(), "r-14".into(), "r-15".into()])
             .max_tag_count(MaxTagCount::Responsive)
-            .max_tag_placeholder(|cx, omitted| text(format!("+ {} hidden", omitted.len())).font(cx.theme().font_sm()).color(cx.theme().primary.base))
+            .max_tag_placeholder(|cx, omitted| {
+                let c = if cx.theme().dark {
+                    cx.theme().primary.steps[7]
+                } else {
+                    cx.theme().primary.text
+                };
+                text(format!("+ {} hidden", omitted.len()))
+                    .font(cx.theme().font_sm())
+                    .color(c)
+            })
             .build(cx),
     );
 

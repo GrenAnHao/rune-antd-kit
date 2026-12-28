@@ -5,7 +5,7 @@ use antd_rune::desktop::{CropRect, Magnifier, MagnifierShape, ScreenshotOverlay}
 use antd_rune::icons;
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::prelude::*;
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 
 use crate::catalog::ComponentMeta;
 use crate::code_box::{ApiRow, CodeBoxSpec, TokenRow, render_doc_page};
@@ -159,7 +159,9 @@ pub fn doc_magnifier_screenshot(meta: &ComponentMeta, s: &GalleryState, cx: &UiC
                 ),
         )
         .child(
-            el().w_full()
+            col()
+                .w_full()
+                .min_w(0.0)
                 .padding(14.0)
                 .radius(theme.border_radius)
                 .fill(theme.color_bg_layout)

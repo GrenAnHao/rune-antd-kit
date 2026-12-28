@@ -479,12 +479,12 @@ pub fn doc_table(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let d_basic = Table::new(
         "tbl-doc-basic",
         vec![
-            TableColumn::custom("name", "Name", ColumnWidth::Flex(0.9), |r: &PersonRow, _, c| {
-                text(r.name).wrap().font(c.theme().font_base()).color(c.theme().primary.base)
+            TableColumn::custom("name", "Name", ColumnWidth::Flex(0.85), |r: &PersonRow, _, c| {
+                text(r.name).wrap().font(c.theme().font_base()).color(c.theme().link.base)
             }),
-            TableColumn::text("age", "Age", ColumnWidth::Fixed(64.0), |r: &PersonRow| r.age.to_string()),
-            TableColumn::text("address", "Address", ColumnWidth::Flex(1.3), |r: &PersonRow| r.address.into()),
-            TableColumn::custom("tag", "Tags", ColumnWidth::Flex(1.05), |r: &PersonRow, _, c| {
+            TableColumn::text("age", "Age", ColumnWidth::Fixed(68.0), |r: &PersonRow| r.age.to_string()),
+            TableColumn::text("address", "Address", ColumnWidth::Flex(1.10), |r: &PersonRow| r.address.into()),
+            TableColumn::custom("tag", "Tags", ColumnWidth::Flex(0.95), |r: &PersonRow, _, c| {
                 let mut tags = row().w_full().min_w(0.0).gap(6.0).flex_wrap().center_y();
                 match r.key {
                     "1" => {
@@ -503,15 +503,15 @@ pub fn doc_table(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 }
                 tags
             }),
-            TableColumn::custom("action", "Action", ColumnWidth::Flex(1.25), |r: &PersonRow, _, c| {
+            TableColumn::custom("action", "Action", ColumnWidth::Flex(1.90), |r: &PersonRow, _, c| {
                 row()
                     .w_full()
                     .min_w(0.0)
                     .gap(12.0)
                     .flex_wrap()
                     .center_y()
-                    .child(text(format!("Invite {}", r.name)).wrap().font(c.theme().font_base()).color(c.theme().primary.base))
-                    .child(text("Delete").font(c.theme().font_base()).color(c.theme().primary.base))
+                    .child(text(format!("Invite {}", r.name)).font(c.theme().font_base()).color(c.theme().link.base))
+                    .child(text("Delete").font(c.theme().font_base()).color(c.theme().link.base))
             }),
         ],
         &rows[..3],
@@ -777,21 +777,13 @@ fn sample_tree_rows() -> Vec<ExtraRow> {
 }
 
 #[derive(Clone)]
+#[derive(Default)]
 struct TableExtraLocal {
     tree_check_strictly: bool,
     hide_age: bool,
     hide_addr: bool,
 }
 
-impl Default for TableExtraLocal {
-    fn default() -> Self {
-        Self {
-            tree_check_strictly: false,
-            hide_age: false,
-            hide_addr: false,
-        }
-    }
-}
 
 #[allow(clippy::too_many_lines)]
 fn extra_code_boxes(_s: &GalleryState, cx: &UiCtx) -> Vec<CodeBoxSpec> {
@@ -985,7 +977,7 @@ fn extra_code_boxes(_s: &GalleryState, cx: &UiCtx) -> Vec<CodeBoxSpec> {
                     3 | 4 => TableCellSpan::hidden(),
                     _ => TableCellSpan::default(),
                 }),
-            TableColumn::text("phone", "Phone", ColumnWidth::Fixed(120.0), |r: &ExtraRow| r.phone.clone())
+            TableColumn::text("phone", "Phone", ColumnWidth::Fixed(136.0), |r: &ExtraRow| r.phone.clone())
                 .header_col_span(0)
                 .on_cell(|_, idx| {
                     if idx == 4 { TableCellSpan::hidden() } else { TableCellSpan::default() }

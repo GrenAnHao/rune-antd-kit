@@ -140,7 +140,7 @@ pub fn render(
         let (title, body) = match kind {
             ModalConfirmKind::Confirm => ("Do you want to delete these items?", "When clicked the OK button, this dialog will confirm the deletion."),
             ModalConfirmKind::Info => ("This is a notification message", "Some messages... some messages..."),
-            ModalConfirmKind::Success => ("Success", "All cluster nodes upgraded cleanly to Ant Design v6.7.3."),
+            ModalConfirmKind::Success => ("Success", "All cluster nodes upgraded cleanly to Ant Design Rune."),
             ModalConfirmKind::Warning => ("This is a warning message", "GPU buffer pool utilization reached 82%."),
             ModalConfirmKind::Error => ("This is an error message", "Unable to reach upstream telemetry gateway."),
         };

@@ -128,6 +128,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                     Flex::new()
                         .key("flex-align-stage")
                         .full_width(true)
+                        .wrap(true)
                         .justify(justify)
                         .align(align)
                         .child(Button::new("Primary").key("flex-al-b1").primary().build(cx))
@@ -230,7 +231,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         true,
         vec![
             CodeBoxSpec::new("flex-basic", "基本布局 (水平 / 垂直切换)", "通过 vertical(true | false) 实时切换水平或垂直弹性排列方向。", "Flex::new().vertical(is_vert).full_width(true).children(...).build(&theme)", d_basic),
-            CodeBoxSpec::new("flex-align", "主轴与交叉轴对齐方式", "实时切换 6 种 FlexJustify 与 3 种 FlexAlign 组合预览对齐效果。", "Flex::new().justify(FlexJustify::SpaceBetween).align(FlexAlign::Center).build(&theme)", d_align),
+            CodeBoxSpec::new("flex-align", "主轴与交叉轴对齐方式", "实时切换 6 种 FlexJustify 与 3 种 FlexAlign 组合预览对齐效果。", "Flex::new().justify(FlexJustify::SpaceBetween).align(FlexAlign::Center).build(&theme)", d_align).full_width(true),
             CodeBoxSpec::new("flex-gap", "设置间隙 (预设与自定义像素)", "支持 Small (8px) / Middle (16px) / Large (24px) 及 FlexGap::Px(f32) 自由滑块调节。", "Flex::new().gap(FlexGap::Middle).build(&theme)", d_gap),
             CodeBoxSpec::new("flex-wrap", "自动换行 (Wrap)", "开启 .wrap(true) 使超长按钮组根据容器宽度自动换行。", "Flex::new().wrap(true).gap(FlexGap::Small).children(...).build(&theme)", d_wrap),
             CodeBoxSpec::new("flex-combo", "嵌套组合卡片布局", "水平与垂直 Flex 嵌套组合实现图文分栏卡片与底部右对齐按钮。", "Flex::new().child(cover).child(Flex::new().vertical(true).justify(FlexJustify::SpaceBetween)...).build(&theme)", d_combo),

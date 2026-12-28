@@ -250,7 +250,7 @@ pub fn doc_menu(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 ],
             )
             .icon(&icons::SETTING),
-            MenuItem::new("alipay", "Navigation Four - Link").href("https://ant.design"),
+            MenuItem::new("ext-link", "Navigation Four - Link").href("https://ant.design"),
         ],
     )
     .mode(MenuMode::Horizontal)
@@ -348,7 +348,7 @@ pub fn doc_menu(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
 
     // 7. Theme Switch (demo/theme.tsx)
     let d_theme = col()
-        .gap(20.0)
+        .gap(22.67)
         .items_start()
         .child(
             Switch::new("menu-thm-sw", st.theme_dark)
@@ -371,7 +371,7 @@ pub fn doc_menu(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     // 8. SubMenu Theme Override (demo/submenu-theme.tsx)
     let sub_t = if st.submenu_theme_dark { MenuTheme::Dark } else { MenuTheme::Light };
     let d_sub_theme = col()
-        .gap(20.0)
+        .gap(22.67)
         .items_start()
         .child(
             Switch::new("menu-subthm-sw", st.submenu_theme_dark)
@@ -413,10 +413,15 @@ pub fn doc_menu(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
 
     // 9. Dynamic Mode & Theme Switch (demo/switch-mode.tsx)
     let d_switch = col()
+        .w_full()
+        .min_w(0.0)
         .gap(16.0)
         .items_start()
         .child(
             row()
+                .w_full()
+                .min_w(0.0)
+                .flex_wrap()
                 .gap(8.0)
                 .center_y()
                 .child(
@@ -487,7 +492,7 @@ pub fn doc_menu(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         cx,
         true,
         vec![
-            CodeBoxSpec::new("menu-horiz", "顶部导航", "水平顶部导航菜单，支持内缩 2px 指示条、悬浮子菜单浮层与响应式溢出省略 (...)。", "Menu::new(\"top\", items).mode(MenuMode::Horizontal).build_with_layer(&theme, &mut layer)", d_horiz),
+            CodeBoxSpec::new("menu-horiz", "顶部导航", "水平顶部导航菜单，支持内缩 2px 指示条、悬浮子菜单浮层与响应式溢出省略 (...)。", "Menu::new(\"top\", items).mode(MenuMode::Horizontal).build_with_layer(&theme, &mut layer)", d_horiz).full_width(true),
             CodeBoxSpec::new("menu-inline", "内嵌菜单", "垂直菜单，子菜单内嵌在菜单区域中（全宽 #FAFAFA 背景带、24px 缩进与分组）。", "Menu::new(\"inline\", items).width(256.0).default_open_keys(&[\"sub1\".into()]).selected(\"1\").build(&theme)", d_inline),
             CodeBoxSpec::new("menu-collapsed", "缩起内嵌菜单", "内嵌菜单可以被缩起/展开至 80px 图标栏，悬停子菜单弹出右侧浮层。", "Menu::new(\"col\", items).menu_theme(MenuTheme::Dark).inline_collapsed(col).build_with_layer(&theme, &mut layer)", d_collapsed),
             CodeBoxSpec::new("menu-tooltip", "菜单项提示", "inline 折叠时为叶子菜单项提供深色悬浮 Tooltip（可配置禁用或展示方向）。", "Menu::new(\"tip\", items).inline_collapsed(col).tooltip(MenuTooltip::Placement(Placement::Left)).build_with_layer(&theme, &mut layer)", d_tooltip),

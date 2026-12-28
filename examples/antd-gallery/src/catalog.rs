@@ -63,8 +63,6 @@ pub fn find_component(slug: &str) -> Option<&'static ComponentMeta> {
     ALL_COMPONENTS.iter().find(|c| c.slug == canon)
 }
 
-/// Compile-time verified Part A (`36` components: General 4 + Layout 7 + Navigation 7 + Data Entry 18).
-
 /// Compile-time verified 71 Ant Design v6.7.3 components (`4 + 7 + 7 + 18 + 20 + 11 + 4 = 71`).
 pub const ALL_COMPONENTS: [ComponentMeta; 71] = [
     // ── 通用 General (4) ───────────────────────────────────────────────────────
@@ -839,7 +837,7 @@ pub const ALL_COMPONENTS: [ComponentMeta; 71] = [
             "在系统四个角显示通知提醒信息。经常用于主动推送和较为复杂的系统级事件通知。",
             "需要在桌面 WorkArea 独立悬浮提示、将通知约束在局部 Canvas 面板内，或精准推送至独立多窗口时。",
         ],
-        keywords: "notification toast alert card growl desktop overlay canvas container window routing fatal ask",
+        keywords: "notification toast alert card desktop overlay canvas container window routing fatal ask",
     },
     ComponentMeta {
         slug: "popconfirm",

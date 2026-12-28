@@ -74,7 +74,7 @@ pub fn doc_compare_preview_sliders(meta: &ComponentMeta, s: &GalleryState, cx: &
                     .w_full()
                     .justify_between()
                     .items_center()
-                    .child(text("DX12 Shaded + Bloom + AA").font(th.font_strong()).color(th.primary.active))
+                    .child(text("DX12 Shaded + Bloom + AA").font(th.font_strong()).color(th.primary.text))
                     .child(Tag::new("v2.0 Enhanced").color(TagColor::Processing).build(scx)),
             )
             .child(
@@ -91,7 +91,7 @@ pub fn doc_compare_preview_sliders(meta: &ComponentMeta, s: &GalleryState, cx: &
             .child(
                 text(if is_zh { "抗锯齿双圆盘拉手支持 Escape 回滚与左右方向键步进" } else { "Anti-aliased concentric handle with Escape rollback & keyboard stepping" })
                     .font(th.font_sm())
-                    .color(th.primary.text_active),
+                    .color(th.primary.text),
             )
     });
 

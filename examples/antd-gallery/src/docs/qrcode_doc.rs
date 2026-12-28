@@ -338,7 +338,7 @@ pub fn doc_qrcode(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .child(
             QrCode::new(
                 "qr-doc-err",
-                "https://gw.alipayobjects.com/zos/rmsportal/KDpgvguMpGfqaHPjicRK.svg",
+                "https://ant.design/components/qrcode/error-level-example/v1/demo.svg",
             )
             .error_level(st.error_level)
             .build(cx),

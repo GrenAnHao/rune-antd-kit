@@ -225,10 +225,10 @@ pub fn doc_tag(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
 
     // 4. Icon (`demo/icon.tsx`)
     let social = [
-        ("Twitter", &icons::GLOBAL, hex(0x55ACEE)),
-        ("Youtube", &icons::PLAY_CIRCLE, hex(0xCD201F)),
-        ("Facebook", &icons::SHARE_ALT, hex(0x3B5999)),
-        ("LinkedIn", &icons::LINK_ICON, hex(0x55ACEE)),
+        ("Global", &icons::GLOBAL, hex(0x55ACEE)),
+        ("Video", &icons::PLAY_CIRCLE, hex(0xCD201F)),
+        ("Share", &icons::SHARE_ALT, hex(0x3B5999)),
+        ("Link", &icons::LINK_ICON, hex(0x55ACEE)),
     ];
     let d_icon = col()
         .w_full()
@@ -337,9 +337,11 @@ pub fn doc_tag(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         )
         .child(
             row()
+                .w_full()
+                .min_w(0.0)
                 .center_y()
                 .child(lbl_col("Single"))
-                .child(row().gap(8.0).flex_wrap().children(cats.into_iter().enumerate().map(|(idx, lbl)| {
+                .child(row().grow(1.0).min_w(0.0).gap(8.0).flex_wrap().children(cats.into_iter().enumerate().map(|(idx, lbl)| {
                     CheckableTag::new(format!("tag-chk-single-{idx}"), lbl, st.checkable_single == Some(idx))
                         .on_change(move |gs: &mut GalleryState| {
                             mutate_doc::<TagDocState>(gs, "tag", "state", |d| {
@@ -351,9 +353,11 @@ pub fn doc_tag(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         )
         .child(
             row()
+                .w_full()
+                .min_w(0.0)
                 .center_y()
                 .child(lbl_col("Multiple"))
-                .child(row().gap(8.0).flex_wrap().children(cats.into_iter().enumerate().map(|(idx, lbl)| {
+                .child(row().grow(1.0).min_w(0.0).gap(8.0).flex_wrap().children(cats.into_iter().enumerate().map(|(idx, lbl)| {
                     CheckableTag::new(format!("tag-chk-multi-{idx}"), lbl, st.checkable_multi[idx])
                         .on_change(move |gs: &mut GalleryState| {
                             mutate_doc::<TagDocState>(gs, "tag", "state", |d| {
@@ -374,8 +378,8 @@ pub fn doc_tag(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             CodeBoxSpec::new("tag-colorful", "多彩标签与三种视觉变体 (filled / solid / outlined)", "涵盖 11 种预设色与自定义 hex 色值在三套变体下的对比度表现。", "Tag::new(\"magenta\").preset(PresetColor::Magenta).variant(TagVariant::Solid).build(cx)", d_colorful),
             CodeBoxSpec::new("tag-control", "动态添加、删除与动画过渡 (control & animation)", "支持点击 New Tag 展开输入框并回车追加，以及 TagGroup 缩放淡入退场动画。", "TagGroup::new(\"anim\", items).animated(true).on_close(...).build(cx)", d_control),
             CodeBoxSpec::new("tag-status", "预设语义状态标签 (status)", "成功、处理中（GPU 旋转 Sync）、警告及错误预设。", "Tag::new(\"processing\").color(TagColor::Processing).icon(&icons::SYNC).icon_spin(true).build(cx)", d_status_only),
-            CodeBoxSpec::new("tag-checkable", "可选择标签 (checkable)", "点击切换选中态的可选标签。", "CheckableTag::new(\"k\", \"Github\", checked).icon(&icons::GITHUB).build(cx)", d_checkable_only),
-            CodeBoxSpec::new("tag-icon", "带图标的标签与可选标签 (icon)", "支持预设/第三方图标及带图标的可选择标签。", "CheckableTag::new(\"k\", \"Twitter\", checked).icon(&icons::GLOBAL).build(cx)", d_icon),
+            CodeBoxSpec::new("tag-checkable", "可选择标签 (checkable)", "点击切换选中态的可选标签。", "CheckableTag::new(\"k\", \"Docs\", checked).icon(&icons::BOOK).build(cx)", d_checkable_only),
+            CodeBoxSpec::new("tag-icon", "带图标的标签与可选标签 (icon)", "支持预设/第三方图标及带图标的可选择标签。", "CheckableTag::new(\"k\", \"Global\", checked).icon(&icons::GLOBAL).build(cx)", d_icon),
             CodeBoxSpec::new("tag-draggable", "拖拽排序标签组 (draggable + Escape 回滚)", "拖拽标签实时重排顺序，按 Escape 自动回滚到拖拽起始顺序。", "TagGroup::new(\"drag\", items).draggable(true).on_reorder(...).build(cx)", d_draggable),
         ],
         vec![

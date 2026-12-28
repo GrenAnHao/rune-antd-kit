@@ -84,6 +84,14 @@ fn status_tag(status: &str) -> TagColor {
     }
 }
 
+fn status_label(status: &str, loc: &ProAppLocale) -> &'static str {
+    match status {
+        "Healthy" => loc.status_healthy,
+        "Degraded" => loc.status_degraded,
+        _ => loc.status_alert,
+    }
+}
+
 pub fn view(s: &ProState, cx: &UiCtx) -> El {
     let theme = cx.theme();
     let loc = cx.locale_ext::<ProAppLocale>();
@@ -95,15 +103,15 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
     let latency_edit = cell_edits.clone();
     let cols = vec![
         GridColumn::text("id", loc.grid_col_id, |r: &TelemetryEventRow| r.id.clone())
-            .width(118.0)
-            .min_width(96.0)
+            .width(148.0)
+            .min_width(128.0)
             .fixed(GridPin::Left)
             .sorter(|a, b| a.index.cmp(&b.index)),
         GridColumn::text("service", loc.grid_col_service, |r: &TelemetryEventRow| {
             r.service.to_owned()
         })
-        .width(152.0)
-        .min_width(110.0)
+        .width(144.0)
+        .min_width(116.0)
         .flex(1.0)
         .max_width(280.0)
         .show_overflow_tooltip(true)
@@ -117,7 +125,7 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
         GridColumn::text("region", loc.grid_col_region, |r: &TelemetryEventRow| {
             r.region.to_owned()
         })
-        .width(136.0)
+        .width(124.0)
         .filters([
             GridFilterOption::new("cn-hangzhou-a", "cn-hangzhou-a"),
             GridFilterOption::new("cn-shanghai-b", "cn-shanghai-b"),
@@ -125,7 +133,7 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
         ])
         .on_filter(|r, val| r.region == val),
         GridColumn::new("tier", loc.grid_col_tier)
-            .width(154.0)
+            .width(134.0)
             .cell_text(move |r: &TelemetryEventRow, _| {
                 overrides
                     .get(&r.index)
@@ -150,7 +158,7 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
                     )
                     .value(Some(cur.as_str()))
                     .size(ComponentSize::Small)
-                    .width(126.0)
+                    .width(110.0)
                     .on_choose::<ProState>(move |st, val, _| {
                         st.grid_tier_overrides.insert(row_idx, val.to_owned());
                     })
@@ -163,7 +171,7 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
                 .cloned()
                 .unwrap_or_else(|| r.latency_ms.to_string())
         })
-        .width(104.0)
+        .width(132.0)
         .numeric(true)
         .align(GridAlign::Right)
         .editor(GridCellEditorKind::Number)
@@ -177,17 +185,20 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
         })
         .visual(GridVisualCell::DataBar { max: 150.0, color: Color::srgb(0x1677FF) })
         .sorter(|a, b| a.latency_ms.cmp(&b.latency_ms)),
-        GridColumn::text("spark", "Trend", |r: &TelemetryEventRow| {
+        GridColumn::text("spark", loc.grid_col_trend, |r: &TelemetryEventRow| {
             format!("{},{},{},{},{}", 8 + (r.index % 6), 18, 12 + (r.index % 4), 28, 22)
         })
-        .width(118.0)
+        .width(96.0)
         .visual(GridVisualCell::Sparkline { color: Color::srgb(0x722ED1) }),
         GridColumn::new("status", loc.grid_col_status)
-            .width(114.0)
+            .width(96.0)
             .fixed(GridPin::Right)
             .cell_text(|r: &TelemetryEventRow, _| r.status.to_owned())
             .render(|r: &TelemetryEventRow, _, cell_cx| {
-                Tag::new(r.status).color(status_tag(r.status)).build(cell_cx)
+                let cell_loc = cell_cx.locale_ext::<ProAppLocale>();
+                Tag::new(status_label(r.status, &cell_loc))
+                    .color(status_tag(r.status))
+                    .build(cell_cx)
             }),
     ];
 
@@ -203,9 +214,11 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
         .pinned_columns(s.grid_pins.clone())
         .filters(s.grid_filters.clone())
         .column_groups(vec![
-            GridColumnGroup::new("identity", "Identity")
-                .columns(["id", "service", "region"]),
-            GridColumnGroup::new("telemetry", "Telemetry")
+            GridColumnGroup::new("event", loc.grid_grp_event)
+                .columns(["id"]),
+            GridColumnGroup::new("deployment", loc.grid_grp_deployment)
+                .columns(["service", "region"]),
+            GridColumnGroup::new("telemetry", loc.grid_grp_telemetry)
                 .columns(["latency", "spark"]),
         ])
         .floating_filters(true)
@@ -222,9 +235,25 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
         })
         .pinned_bottom_rows([
             GridPinnedRow::new()
-                .cell("id", "TOTAL")
-                .cell("service", format!("{} events", s.grid_row_count))
-                .cell("latency", if s.grid_row_count >= 20_000 { "avg 72 ms" } else { "avg 68 ms" }),
+                .cell("id", if antd_rune::locale::is_zh_cn_tag(cx.locale().lang_tag()) { "合计" } else { "TOTAL" })
+                .cell(
+                    "service",
+                    if antd_rune::locale::is_zh_cn_tag(cx.locale().lang_tag()) {
+                        format!("{} 条事件", s.grid_row_count)
+                    } else {
+                        format!("{} events", s.grid_row_count)
+                    },
+                )
+                .cell(
+                    "latency",
+                    if antd_rune::locale::is_zh_cn_tag(cx.locale().lang_tag()) {
+                        if s.grid_row_count >= 20_000 { "均值 72 ms" } else { "均值 68 ms" }
+                    } else if s.grid_row_count >= 20_000 {
+                        "avg 72 ms"
+                    } else {
+                        "avg 68 ms"
+                    },
+                ),
         ])
         .detail_height(120.0)
         .detail_render(|r: &TelemetryEventRow, orig, cell_cx| {
@@ -255,7 +284,16 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
                         ),
                 )
         })
-        .height(420.0)
+        .height({
+            let t = cx.theme();
+            let header_h = t.control_height.max(30.0);
+            let aux_h = (t.control_height_sm + 8.0).max(28.0);
+            let row_h = 38.0_f32;
+            let visible_rows = 7.0_f32;
+            // 1 group header + 1 leaf header + 1 floating filter + 1px pinned divider
+            // + 1 pinned TOTAL row + 1 footer (outer `.border(1.0)` takes 0 layout inset).
+            header_h * 2.0 + aux_h * 2.0 + 1.0 + row_h * (visible_rows + 1.0)
+        })
         .row_height(38.0)
         .striped(true)
         .copy_enabled(true)

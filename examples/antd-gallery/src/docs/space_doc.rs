@@ -38,6 +38,7 @@ pub fn doc_space(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     // 1. Basic (`demo/base.tsx`)
     let d_basic = Space::new()
         .key("space-doc-basic")
+        .wrap(true)
         .child(Text::new("Space").build(cx))
         .child(Button::new("Button").key("sp-b1").primary().build(cx))
         .child(Button::new("Click to Upload").key("sp-b-up").icon(&icons::UPLOAD).build(cx))
@@ -104,6 +105,7 @@ pub fn doc_space(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .child(
             Space::new()
                 .key("space-doc-size")
+                .wrap(true)
                 .size(gap_choice)
                 .child(Button::new("Primary").key("sp-s1").primary().build(cx))
                 .child(Button::new("Default").key("sp-s2").build(cx))
@@ -165,6 +167,7 @@ pub fn doc_space(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                         .width(180.0)
                         .corners(SpaceCompact::horizontal_corners(1, 3, r))
                         .border_sides(SpaceCompact::horizontal_border_sides(1, 3))
+                        .map_root(|e, _| e.shrink().min_w(60.0))
                         .build(cx),
                 )
                 .child(
@@ -254,7 +257,7 @@ pub fn doc_space(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let demos = vec![
         CodeBoxSpec::new("space-basic", "基本用法 (base)", "相邻组件水平间距。", "Space::new().child(a).child(b).build(cx)", d_basic),
         CodeBoxSpec::new("space-vertical", "垂直间距 (vertical)", "通过 vertical() 使子元素纵向等距排布。", "Space::new().vertical().size(FlexGap::Middle).build(cx)", d_vertical),
-        CodeBoxSpec::new("space-size", "间距大小 (size)", "内置 Small(8) / Middle(16) / Large(24) 及自定义像素间距滑块。", "Space::new().size(FlexGap::Custom(24.0)).build(cx)", d_size),
+        CodeBoxSpec::new("space-size", "间距大小 (size)", "内置 Small(8) / Middle(16) / Large(24) 及自定义像素间距滑块。", "Space::new().size(FlexGap::Custom(24.0)).build(cx)", d_size).full_width(true),
         CodeBoxSpec::new("space-wrap-sep", "自动换行 (wrap)", "超出父容器宽度时自动折行，支持横纵双轴间距 size_xy。", "Space::new().wrap(true).size_xy(FlexGap::Small, FlexGap::Small).build(cx)", d_wrap),
         CodeBoxSpec::new("space-separator", "分隔符 (separator)", "在相邻组件之间插入 Divider 垂直分隔线或自定义分隔节点。", "Space::new().separator(Divider::vertical().build(cx)).build(cx)", d_separator),
         CodeBoxSpec::new("space-compact", "紧凑组合 (compact)", "SpaceCompact + SpaceAddon 将输入框与按钮紧贴组合。", "SpaceCompact::new().child(SpaceAddon::new(\"https://\").build(cx)).build(cx)", d_compact),

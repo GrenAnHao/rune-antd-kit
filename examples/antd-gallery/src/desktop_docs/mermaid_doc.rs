@@ -1,4 +1,4 @@
-//! Interactive Desktop Showcase for Lobe UI-parity `Mermaid` (`desktop-mermaid`).
+//! Interactive Desktop Showcase for native `Mermaid` (`desktop-mermaid`).
 
 use antd_rune::desktop::{
     Mermaid, MermaidHover, MermaidTheme, MermaidVariant, SyntaxMermaid, mermaid_themes,
@@ -106,7 +106,7 @@ const SAMPLE_PIE: &str = r#"pie title Pets adopted by volunteers
 "#;
 
 const SAMPLE_MINDMAP: &str = r#"mindmap
-  root((Lobe UI))
+  root((Ant Design Rune))
     Mermaid
       17 Diagrams
       16 Themes
@@ -244,7 +244,7 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
     let ds = &s.desktop;
 
-    // ── Demo 1: Interactive Playground (17 types + CJK x 16 Lobe UI themes x 3 variants) ──
+    // ── Demo 1: Interactive Playground (17 types + CJK x 16 built-in themes x 3 variants) ──
     let diagram_select = Select::new(
         "dmm-diagram-sel",
         DIAGRAM_OPTIONS
@@ -430,7 +430,7 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                     AntIcon::new(&icons::INFO_CIRCLE)
                         .size(14.0)
                         .color(th.color_text_secondary)
-                        .group_color(th.primary.base)
+                        .group_color(th.primary.text)
                         .build(scx),
                 );
             row()
@@ -465,10 +465,12 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 ),
         );
 
-    // ── Demo 3: Streaming fence preservation (Lobe UI Streaming.tsx parity) ──
+    // ── Demo 3: Streaming fence preservation ──
     let stream_len = ds.mermaid_stream_len.min(MERMAID_STREAM_FLOW.len());
     let stream_slice = &MERMAID_STREAM_FLOW[..stream_len];
-    let streaming_now = ds.mermaid_stream_active && stream_len < MERMAID_STREAM_FLOW.len();
+    let stream_incomplete = stream_len < MERMAID_STREAM_FLOW.len();
+    let streaming_now = ds.mermaid_stream_active && stream_incomplete;
+    let paused_mid_stream = !ds.mermaid_stream_active && stream_incomplete;
 
     let d_stream = col()
         .w_full()
@@ -489,12 +491,24 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                         .build(cx),
                 )
                 .child(
-                    Button::new(if is_zh { "暂停" } else { "Pause" })
-                        .key("dmm-stream-pause")
-                        .size(ComponentSize::Small)
-                        .disabled(!streaming_now)
-                        .on_press(|st: &mut GalleryState| st.desktop.pause_mermaid_stream())
-                        .build(cx),
+                    Button::new(if paused_mid_stream {
+                        if is_zh { "继续" } else { "Resume" }
+                    } else if is_zh {
+                        "暂停"
+                    } else {
+                        "Pause"
+                    })
+                    .key("dmm-stream-pause")
+                    .size(ComponentSize::Small)
+                    .disabled(!stream_incomplete)
+                    .on_press(move |st: &mut GalleryState| {
+                        if paused_mid_stream {
+                            st.desktop.resume_mermaid_stream();
+                        } else {
+                            st.desktop.pause_mermaid_stream();
+                        }
+                    })
+                    .build(cx),
                 )
                 .child(
                     Button::new(if is_zh { "立即完成" } else { "Complete" })
@@ -506,12 +520,19 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 .child(
                     Tag::new(if streaming_now {
                         format!("Streaming {stream_len} / {}", MERMAID_STREAM_FLOW.len())
+                    } else if paused_mid_stream {
+                        format!(
+                            "Paused {stream_len} / {} · 0 FPS",
+                            MERMAID_STREAM_FLOW.len()
+                        )
                     } else {
                         "Idle · 0 FPS".into()
                     })
                     .key("dmm-stream-badge")
                     .color(if streaming_now {
                         TagColor::Processing
+                    } else if paused_mid_stream {
+                        TagColor::Warning
                     } else {
                         TagColor::Success
                     })
@@ -521,7 +542,7 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .child(
             SyntaxMermaid::new("dmm-stream-diagram", stream_slice)
                 .variant(MermaidVariant::Outlined)
-                .animated(streaming_now)
+                .animated(stream_incomplete)
                 .build(cx),
         );
 
@@ -533,7 +554,7 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 12,
                 Mermaid::new("dmm-card-pie", SAMPLE_PIE)
                     .variant(MermaidVariant::Outlined)
-                    .theme(MermaidTheme::GithubLight)
+                    .theme(MermaidTheme::ClassicLight)
                     .previewable(true)
                     .build(cx),
             )
@@ -587,14 +608,14 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         CodeBoxSpec::new(
             "dmm-playground",
             if is_zh {
-                "17 类原生图表与 16 套 Lobe UI 主题"
+                "17 类原生图表与 16 套内置主题"
             } else {
-                "17 Diagram Types & 16 Lobe UI Themes"
+                "17 Diagram Types & 16 Built-in Themes"
             },
             if is_zh {
-                "纯 Rust rune-mermaid 引擎渲染，覆盖 Lobe UI 全部主题、3 种容器变体、悬停关联高亮、导出 SVG 及灯箱缩放平移预览。"
+                "纯 Rust rune-mermaid 引擎渲染，覆盖全部 16 套内置主题、3 种容器变体、悬停关联高亮、导出 SVG 及灯箱缩放平移预览。"
             } else {
-                "Pure-Rust rune-mermaid engine with all 16 Lobe UI themes, 3 variants, hover highlighting, SVG export, and zoom/pan lightbox."
+                "Pure-Rust rune-mermaid engine with all 16 built-in themes, 3 variants, hover highlighting, SVG export, and zoom/pan lightbox."
             },
             r#"Mermaid::new("diagram", source)
     .theme(MermaidTheme::TokyoNight)
@@ -612,9 +633,9 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 "FullFeatured Chrome, Source Toggle & actionsRender"
             },
             if is_zh {
-                "完整对齐 Lobe UI FullFeatured 头部栏：可折叠面板、查看源码切换、SVG 导出及 actions_render 扩展按钮。"
+                "内置 FullFeatured 头部栏：可折叠面板、查看源码切换、SVG 导出及 actions_render 扩展按钮。"
             } else {
-                "Lobe UI FullFeatured header with expand/collapse, source/diagram toggle, SVG export, and custom actions_render slot."
+                "FullFeatured header with expand/collapse, source/diagram toggle, SVG export, and custom actions_render slot."
             },
             r#"Mermaid::new("seq", source)
     .full_featured(true)
@@ -628,14 +649,14 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         CodeBoxSpec::new(
             "dmm-streaming",
             if is_zh {
-                "流式增量渲染（零闪烁保持上一帧）"
+                "流式增量渲染（官方 FenceId 保帧 + render_streamed 落位）"
             } else {
                 "Streaming Incremental Render"
             },
             if is_zh {
-                "复刻 Lobe UI Streaming 演示：仅解析完整换行行，遇到未完成语法块时保持上一有效帧，结束后释放 Fence 并回到 0-FPS 空闲。"
+                "对齐官方 rune-mermaid / rune-kit 流式管线：仅向 try_render_streaming_fence 与 may_draw 传入完整换行行（未出现完整表头时静默占位不闪错），减弱动效下仍保帧并瞬时落位，结束时调用 forget_fence + render_streamed 平滑收尾至 0-FPS 空闲。"
             } else {
-                "Holds the last valid diagram across incomplete streaming chunks and settles back to 0-FPS idle when streaming ends."
+                "Follows the official rune-mermaid / rune-kit streaming pipeline: feeds complete newline-terminated lines to try_render_streaming_fence and may_draw, keeps FenceId hold + steady layout under reduced motion with instant changes, and settles via forget_fence + render_streamed to 0-FPS idle."
             },
             r#"SyntaxMermaid::new("stream", partial_src)
     .variant(MermaidVariant::Outlined)
@@ -663,7 +684,7 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     ];
 
     let api_rows = vec![
-        ApiRow::new("theme", if is_zh { "主题预设（LobeTheme + 15 预设）" } else { "Diagram theme preset" }, "MermaidTheme", "LobeTheme"),
+        ApiRow::new("theme", if is_zh { "主题预设（Default + 15 预设）" } else { "Diagram theme preset" }, "MermaidTheme", "Default"),
         ApiRow::new("variant", if is_zh { "容器变体" } else { "Container style variant" }, "MermaidVariant", "Filled"),
         ApiRow::new("animated", if is_zh { "流式增量渲染与保帧模式" } else { "Incremental streaming fence mode" }, "bool", "false"),
         ApiRow::new("full_featured", if is_zh { "带折叠头栏与文件名模式" } else { "Collapsible header chrome" }, "bool", "false"),
@@ -675,7 +696,7 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     ];
 
     let token_rows = vec![
-        TokenRow::new("color_bg_container / color_fill_quaternary", if is_zh { "LobeTheme 动态底色与节点填充" } else { "Dynamic LobeTheme surface fills" }, "Color", "colorBgContainer"),
+        TokenRow::new("color_bg_container / color_fill_quaternary", if is_zh { "Default 动态底色与节点填充" } else { "Dynamic Default surface fills" }, "Color", "colorBgContainer"),
         TokenRow::new("color_border / primary.base", if is_zh { "边框与悬停高亮强调色" } else { "Border and hover accent color" }, "Color", "colorBorder / colorPrimary"),
         TokenRow::new("warning.bg / warning.border", if is_zh { "Note 注释卡片底色与边框" } else { "Diagram note surface and border" }, "Color", "colorWarningBg"),
         TokenRow::new("motion", if is_zh { "减弱动效时禁用流式弹簧过渡" } else { "Disables streaming springs when false" }, "bool", "true"),

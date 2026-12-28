@@ -29,6 +29,7 @@ pub mod float_button_doc;
 pub mod form_doc;
 pub mod grid_doc;
 pub mod icon_doc;
+pub mod icon_brand_demos;
 pub mod image_assets;
 pub mod image_doc;
 pub mod input_doc;
@@ -93,12 +94,27 @@ pub(super) fn mutate_doc<T: Clone + Default + 'static>(
     key: &str,
     f: impl FnOnce(&mut T),
 ) {
-    st.store.update(&format!("doc/{slug}"), key, T::default, f);
+    st.store.update(format!("doc/{slug}"), key, T::default, f);
 }
 
 /// Renders the dedicated official Ant Design v6 documentation page for `slug` (any of the 71 components,
 /// or Tier-2 Desktop Suite routes).
 pub fn render_component_doc(slug: &str, s: &GalleryState, cx: &UiCtx) -> El {
+    if crate::charts_docs::is_charts_slug(slug) {
+        return crate::charts_docs::render_charts_doc(slug, s, cx);
+    }
+    if crate::devtools_docs::is_devtools_slug(slug) {
+        return crate::devtools_docs::render_devtools_doc(slug, s, cx);
+    }
+    if crate::node_graph_docs::is_node_graph_slug(slug) {
+        return crate::node_graph_docs::render_node_graph_doc(slug, s, cx);
+    }
+    if crate::industrial_docs::is_industrial_slug(slug) {
+        return crate::industrial_docs::render_industrial_doc(slug, s, cx);
+    }
+    if crate::ai_docs::is_ai_slug(slug) {
+        return crate::ai_docs::render_ai_doc(slug, s, cx);
+    }
     if crate::signal_docs::is_signal_slug(slug) {
         return crate::signal_docs::render_signal_doc(slug, s, cx);
     }

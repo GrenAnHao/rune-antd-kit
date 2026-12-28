@@ -422,9 +422,14 @@ pub fn doc_tree(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .build(cx);
 
     let d_scroll_to = col()
+        .w_full()
+        .min_w(0.0)
         .gap(8.0)
         .child(
             row()
+                .w_full()
+                .min_w(0.0)
+                .flex_wrap()
                 .gap(8.0)
                 .child(
                     Button::new("Scroll Top (v-0)")

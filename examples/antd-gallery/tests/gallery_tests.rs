@@ -659,6 +659,9 @@ fn gallery_ide_dense_and_extensibility_showcase_render_cleanly() {
     antd_rune::testing::assertions::assert_no_duplicate_keys(&rt);
 
     rt.state.open_doc("config-provider");
+    rt.invalidate();
+    rt.frame(0.016);
+    rt.update(|_, tx| tx.scroll_into_view_in("gal-scroll", "cfg-density-seg/ide-dense"));
     rt.frame(0.016);
     rt.click("cfg-density-seg/ide-dense");
     rt.frame(0.016);
@@ -694,6 +697,8 @@ fn gallery_widget_store_gc_sweep_and_harness_matrix() {
 
     rt.state.open_doc("config-provider");
     pump(&mut rt, 1);
+    rt.update(|_, tx| tx.scroll_into_view_in("gal-scroll", "cfg-density-seg/ide-dense"));
+    rt.frame(0.016);
     rt.click("cfg-density-seg/ide-dense");
     rt.frame(0.016);
     rt.state.open_doc("table");
@@ -781,4 +786,321 @@ fn border_beam_is_searchable_in_overview_and_preset_switcher_is_interactive() {
     );
     antd_rune::testing::assertions::assert_no_sticky_mouse_focus(&rt);
     assert!(rt.duplicate_keys().is_empty());
+}
+
+#[test]
+fn realtime_trend_doc_live_ticks_xy_placeholder_and_freeze_zero_fps() {
+    let mut rt = build_app().headless_runtime((1280.0, 900.0), Env::new(false, 1.0));
+    rt.state.open_doc("ind-realtime-trend");
+    rt.invalidate();
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    // Wait for initial settle -> strict 0 FPS idle
+    for _ in 0..30 {
+        if !rt.animating() && rt.next_wake().is_none() {
+            break;
+        }
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        !rt.animating() && rt.next_wake().is_none(),
+        "RealtimeTrend doc page must idle at 0 FPS when frozen"
+    );
+    // Verify idle XY readout displays localized placeholder ("悬停读数") rather than blank.
+    let xy_has_hint = rt.elements().into_iter().any(|e| {
+        !e.exiting
+            && e.path.contains("xy-readout")
+            && e.text.as_deref() == Some("悬停读数")
+    });
+    assert!(xy_has_hint, "expected idle XY readout placeholder '悬停读数' on zh-CN RealtimeTrend");
+
+    let before_rev = rt.state.industrial.temp_ring.live_rev().get();
+    // Click Live toggle -> starts advancing samples on poll ticks
+    rt.click("doc-trend-live/freeze-btn");
+    rt.frame(0.02);
+    assert!(rt.state.industrial.trend_live, "clicking Live must set trend_live = true");
+    for _ in 0..6 {
+        rt.frame(0.11);
+    }
+    let after_rev = rt.state.industrial.temp_ring.live_rev().get();
+    assert!(
+        after_rev > before_rev,
+        "RealtimeTrend doc page must push new samples while Live (before={before_rev}, after={after_rev})"
+    );
+
+    // Click Freeze toggle -> stops ticks & returns strictly to 0 FPS idle
+    rt.click("doc-trend-live/freeze-btn");
+    for _ in 0..30 {
+        rt.frame(0.05);
+        if !rt.animating() && rt.next_wake().is_none() {
+            break;
+        }
+    }
+    assert!(!rt.state.industrial.trend_live);
+    assert!(
+        !rt.animating() && rt.next_wake().is_none(),
+        "RealtimeTrend doc page must return strictly to 0 FPS idle after Freeze"
+    );
+}
+
+#[test]
+fn gallery_dev_workbench_ide_workflow() {
+    let mut rt = build_app().headless_runtime((1280.0, 900.0), Env::new(false, 1.0));
+    rt.state.open_doc("dev-workbench");
+    rt.frame(0.0);
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
+
+    let rect_of = |rt: &rune::Runtime<antd_gallery::state::GalleryState>, key: &str| -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("expected `{key}`"))
+            .rect
+    };
+
+    // Entire 5-zone IDE shell + Status Bar must fit above the fold at 1280x900
+    let shell = rect_of(&rt, "wb-ide-shell");
+    let status = rect_of(&rt, "wb-status-bar");
+    assert!(
+        shell[1] + shell[3] <= 900.5 && status[1] + status[3] <= 900.5,
+        "Dev Workbench must fit above the fold at 1280x900: shell={shell:?}, status={status:?}"
+    );
+    assert!(rt.find("wb-activity-bar").is_some());
+    assert!(rt.find("wb-breadcrumb").is_some());
+
+    // Activity Bar switching: Search -> Git -> Explorer
+    rt.click("wb-act-search");
+    rt.frame(0.05);
+    assert!(rt.find("wb-global-search").is_some(), "Search sidebar must mount wb-global-search");
+    rt.click("wb-act-git");
+    rt.frame(0.05);
+    assert!(rt.find("wb-git-Cargo.toml").is_some(), "Git sidebar must list changed Cargo.toml");
+    rt.click("wb-act-explorer");
+    rt.frame(0.05);
+
+    // Click FileTree file -> really opens & activates its editor tab + updates breadcrumb
+    rt.click("wb-tree/item-Cargo.toml");
+    rt.frame(0.05);
+    assert_eq!(rt.state.devtools.selected_file, "Cargo.toml");
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some("Cargo.toml")),
+        "Opening Cargo.toml must display it in tab/breadcrumb"
+    );
+
+    // Click Status Bar Problems counter -> opens Problems bottom tab
+    rt.click("wb-status-problems");
+    rt.frame(0.05);
+    assert!(rt.find("wb-problems").is_some(), "Clicking status problems must activate Problems tab");
+
+    // Filter to Errors via pill so log_viewer/render.rs E0308 is visible inside the compact bottom panel,
+    // then click diagnostic item -> jumps to file & updates cursor line
+    rt.click("wb-problems/sev-error");
+    rt.frame(0.05);
+    rt.click("wb-problems/item-d3");
+    rt.frame(0.05);
+    assert_eq!(
+        rt.state.devtools.selected_file,
+        "crates/antd-desktop/src/devtools/log_viewer/render.rs"
+    );
+    assert_eq!(rt.state.devtools.cursor_line, 11);
+
+    // Switch bottom panel tabs: Logs 100k / Output / Terminal
+    rt.click("dock-panel-wb-split/wb-bottom/tab/logs");
+    rt.frame(0.05);
+    assert!(rt.find("wb-logs").is_some());
+    rt.click("dock-panel-wb-split/wb-bottom/tab/output");
+    rt.frame(0.05);
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("Starting Ant Design Rune IDE Shell"))),
+        "Output tab must render build log lines"
+    );
+    rt.click("dock-panel-wb-split/wb-bottom/tab/term");
+    rt.frame(0.05);
+    assert!(rt.find("wb-term").is_some());
+
+    // Settle and verify zero duplicate keys & strict 0 FPS idle
+    for _ in 0..10 {
+        rt.frame(0.05);
+    }
+    assert!(rt.duplicate_keys().is_empty(), "dup keys: {:?}", rt.duplicate_keys());
+    assert!(
+        !rt.animating() && rt.next_wake().is_none(),
+        "Dev Workbench must idle at strict 0 FPS"
+    );
+}
+
+#[test]
+fn node_graph_focus_mode_hides_chrome_expands_canvas_and_exits_on_esc_and_button() {
+    let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(false, 1.0));
+    rt.state.open_doc("node-graph-canvas");
+    rt.frame(0.0);
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
+
+    let rect_of = |rt: &rune::Runtime<antd_gallery::state::GalleryState>, key: &str| -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("expected `{key}`"))
+            .rect
+    };
+
+    assert!(rt.find("gal-sider").is_some());
+    assert!(rt.find("ng-preset-deck").is_some());
+    assert!(
+        rt.find("doc-node-graph/node-toolbar").is_none(),
+        "initial open must NOT auto-select first node or show NodeToolbar"
+    );
+    assert!(
+        rt.find("doc-node-graph/insp-mode-none").is_some(),
+        "initial open must show clean Inspector overview"
+    );
+    let normal_canvas = rect_of(&rt, "doc-node-graph/canvas");
+
+    // 1. Enter true immersive focus workspace.
+    rt.click("ng-act-focus");
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
+    assert!(rt.state.node_graph.focus_mode);
+    assert!(rt.find("gal-sider").is_none(), "sidebar must hide in focus mode");
+    assert!(rt.find("ng-preset-deck").is_none(), "preset deck must hide in focus mode");
+    assert!(
+        rt.find("ng-extensibility-section").is_none(),
+        "doc extensibility section must hide in focus mode"
+    );
+    assert!(rt.find("ng-focus-bar").is_some(), "focus bar must mount in focus mode");
+    let focus_canvas = rect_of(&rt, "doc-node-graph/canvas");
+    assert!(
+        focus_canvas[2] > normal_canvas[2] + 200.0,
+        "focus canvas width must expand substantially: normal={normal_canvas:?} focus={focus_canvas:?}"
+    );
+    assert!(
+        focus_canvas[1] + focus_canvas[3] <= 820.5,
+        "focus canvas must fit cleanly within 820px height: {focus_canvas:?}"
+    );
+    assert!(rt.duplicate_keys().is_empty(), "dup keys: {:?}", rt.duplicate_keys());
+    assert!(!rt.animating() && rt.next_wake().is_none(), "focus mode must idle at 0 FPS");
+
+    // 2a. Single Escape exits focus mode cleanly when unselected.
+    rt.key(KeyEvent::from(Key::Escape));
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
+    assert!(!rt.state.node_graph.focus_mode, "Esc must exit focus mode");
+    assert!(rt.find("gal-sider").is_some());
+    assert!(rt.find("ng-preset-deck").is_some());
+
+    // 2b. Single Escape also exits focus mode cleanly after explicitly selecting `ai-prompt`.
+    rt.click("ng-act-focus");
+    rt.frame(0.05);
+    rt.click("doc-node-graph/node-ai-prompt");
+    rt.frame(0.05);
+    assert!(rt.find("doc-node-graph/node-toolbar").is_some());
+    rt.key(KeyEvent::from(Key::Escape));
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
+    assert!(!rt.state.node_graph.focus_mode, "Esc with node selected must exit focus mode");
+
+    // 3. When Ctrl+F search overlay is open inside focus mode, first Esc closes search only;
+    //    second Esc exits focus mode.
+    rt.click("ng-act-focus");
+    rt.frame(0.05);
+    rt.click("ng-act-search");
+    rt.frame(0.05);
+    assert!(rt.find("doc-node-graph/search-overlay").is_some());
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(0.05);
+    assert!(rt.find("doc-node-graph/search-overlay").is_none());
+    assert!(
+        rt.state.node_graph.focus_mode,
+        "first Esc with search open must close search without exiting focus mode"
+    );
+    rt.key(KeyEvent::from(Key::Escape));
+    rt.frame(0.05);
+    assert!(!rt.state.node_graph.focus_mode, "second Esc must exit focus mode");
+
+    // 4. Clicking `退出专注 (Esc)` button also exits focus mode cleanly.
+    rt.click("ng-act-focus");
+    rt.frame(0.05);
+    assert!(rt.state.node_graph.focus_mode);
+    rt.click("ng-act-focus");
+    for _ in 0..30 {
+        rt.frame(0.05);
+        if !rt.animating() && rt.next_wake().is_none() {
+            break;
+        }
+    }
+    assert!(!rt.state.node_graph.focus_mode);
+    assert!(rt.duplicate_keys().is_empty(), "dup keys: {:?}", rt.duplicate_keys());
+    assert!(
+        !rt.animating() && rt.next_wake().is_none(),
+        "must idle at 0 FPS after exiting focus mode (animating={}, next_wake={:?}, reasons={:?})",
+        rt.animating(),
+        rt.next_wake(),
+        rt.animating_reasons(),
+    );
+}
+
+#[test]
+fn node_graph_floating_button_syncs_bidirectionally_with_canvas_toolbar() {
+    use antd_rune::node_graph::{EdgeType, FlowController};
+
+    let mut rt = build_app().headless_runtime((1320.0, 860.0), Env::new(false, 1.0));
+    rt.state.open_doc("node-graph-canvas");
+    let store = rt.state.store.clone();
+    rt.frame(0.0);
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
+    let ctrl = FlowController::new(store, "doc/node-graph-canvas", "doc-node-graph");
+    assert_eq!(ctrl.edge_type(), EdgeType::Bezier);
+    assert!(!rt.state.node_graph.floating_edges);
+
+    // 1. Gallery top-right button enables Floating on canvas.
+    rt.click("ng-act-floating");
+    rt.frame(0.016);
+    assert!(rt.state.node_graph.floating_edges);
+    assert_eq!(ctrl.edge_type(), EdgeType::Floating);
+
+    // 2. Canvas toolbar cycles Floating -> Bezier, syncing gallery button off.
+    rt.click("doc-node-graph/edge-type");
+    rt.frame(0.016);
+    assert_eq!(ctrl.edge_type(), EdgeType::Bezier);
+    assert!(
+        !rt.state.node_graph.floating_edges,
+        "toolbar cycling off Floating must un-highlight ng-act-floating"
+    );
+
+    // 3. Cycle Bezier -> SmoothStep -> Step -> Straight -> Floating, syncing gallery button on.
+    for expected in [EdgeType::SmoothStep, EdgeType::Step, EdgeType::Straight, EdgeType::Floating] {
+        rt.click("doc-node-graph/edge-type");
+        rt.frame(0.016);
+        assert_eq!(ctrl.edge_type(), expected);
+    }
+    assert!(
+        rt.state.node_graph.floating_edges,
+        "toolbar cycling onto Floating must highlight ng-act-floating"
+    );
+
+    // 4. Clicking ng-act-floating again switches back to Bezier.
+    rt.click("ng-act-floating");
+    rt.frame(0.016);
+    assert!(!rt.state.node_graph.floating_edges);
+    assert_eq!(ctrl.edge_type(), EdgeType::Bezier);
+    for _ in 0..30 {
+        rt.frame(0.05);
+        if !rt.animating() && rt.next_wake().is_none() {
+            break;
+        }
+    }
+    assert!(!rt.animating() && rt.next_wake().is_none());
 }

@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use antd_rune::desktop::{
-    CaptionStyle, CropRect, DockTabState, GridPin, GridSortState, MagnifierSample, MagnifierShape,
-    MermaidHover, MermaidTheme, MermaidVariant, PlatformTarget, PropertyAlign, PropertyValue,
-    SplitAxis, WorkspaceNode,
+    BlockVariant, CaptionStyle, CropRect, DockTabState, GridPin, GridSortState, MagnifierSample,
+    MagnifierShape, MarkdownVariant, MermaidHover, MermaidTheme, MermaidVariant, PlatformTarget,
+    PropertyAlign, PropertyValue, SplitAxis, WorkspaceNode,
 };
 use antd_rune::{NotificationPlacement, NotificationShowMode, NotificationTransition};
 use rune::{Pixels, TextEdit};
@@ -134,7 +134,7 @@ pub fn default_dock_layout() -> WorkspaceNode {
             WorkspaceNode::dock(
                 "explorer",
                 vec![
-                    DockTabState::new("files", "Project").closable(false),
+                    DockTabState::new("files", "Files").closable(false),
                     DockTabState::new("outline", "Outline").closable(true),
                 ],
             ),
@@ -163,8 +163,8 @@ pub fn default_dock_layout() -> WorkspaceNode {
             .with_collapsible(vec![false, true]),
         ],
     )
-    .with_ratios(vec![0.28, 0.72])
-    .with_min_sizes(vec![140.0, 260.0])
+    .with_ratios(vec![0.35, 0.65])
+    .with_min_sizes(vec![210.0, 280.0])
     .with_collapsible(vec![true, false])
 }
 
@@ -249,6 +249,21 @@ pub struct DesktopShowcaseState {
     pub tb_window: (i64, i64),
     pub tb_selected_ms: i64,
     pub tb_last_hotspot: String,
+    pub tb_apm_window: (i64, i64),
+    pub tb_apm_selected_ms: i64,
+    pub tb_apm_track: String,
+    pub tb_apm_last_event: String,
+    pub tb_apm_show_sidebar: bool,
+    pub tb_nvr_window: (i64, i64),
+    pub tb_nvr_selected_ms: i64,
+    pub tb_nvr_track: String,
+    pub tb_nvr_last_event: String,
+    pub tb_nvr_ch4_offline: bool,
+    pub tb_media_window: (i64, i64),
+    pub tb_media_selected_ms: i64,
+    pub tb_media_track: String,
+    pub tb_media_last_clip: String,
+    pub tb_media_mute_bgm: bool,
 
     // 12. Magnifier & ScreenshotOverlay
     pub magnifier_pixels: DebugPixels,
@@ -266,16 +281,16 @@ pub struct DesktopShowcaseState {
     pub rb_grid_snap: bool,
     pub rb_last_command: String,
 
-    // 14. Desktop Growl & Targets
-    pub growl_transition: NotificationTransition,
-    pub growl_show_mode: NotificationShowMode,
-    pub growl_stack_enabled: bool,
-    pub growl_show_datetime: bool,
-    pub growl_close_on_hover: bool,
-    pub growl_desktop_placement: NotificationPlacement,
-    pub growl_secondary_open: bool,
-    pub growl_ask_veto_cancel: bool,
-    pub growl_event_log: Vec<String>,
+    // 14. Desktop Notifications & Targets
+    pub notice_transition: NotificationTransition,
+    pub notice_show_mode: NotificationShowMode,
+    pub notice_stack_enabled: bool,
+    pub notice_show_datetime: bool,
+    pub notice_close_on_hover: bool,
+    pub notice_desktop_placement: NotificationPlacement,
+    pub notice_secondary_open: bool,
+    pub notice_ask_veto_cancel: bool,
+    pub notice_event_log: Vec<String>,
 
     // 15. Mermaid
     pub mermaid_diagram: String,
@@ -289,6 +304,19 @@ pub struct DesktopShowcaseState {
     pub mermaid_stream_active: bool,
     pub mermaid_stream_len: usize,
     pub mermaid_stream_last_tick: f64,
+
+    // 16. Markdown
+    pub markdown_variant: MarkdownVariant,
+    pub markdown_code_variant: BlockVariant,
+    pub markdown_full_featured: bool,
+    pub markdown_wrap_code: bool,
+    pub markdown_enable_latex: bool,
+    pub markdown_enable_mermaid: bool,
+    pub markdown_last_event: String,
+    pub markdown_cite_event: String,
+    pub markdown_stream_active: bool,
+    pub markdown_stream_len: usize,
+    pub markdown_stream_last_tick: f64,
 }
 
 impl Default for DesktopShowcaseState {
@@ -378,6 +406,21 @@ impl Default for DesktopShowcaseState {
             tb_window: (10 * 3_600_000, 4 * 3_600_000),
             tb_selected_ms: 11 * 3_600_000 + 1_800_000,
             tb_last_hotspot: "alert-cpu".into(),
+            tb_apm_window: (10 * 3_600_000, 4 * 3_600_000),
+            tb_apm_selected_ms: 11 * 3_600_000 + 22 * 60_000,
+            tb_apm_track: "order-svc".into(),
+            tb_apm_last_event: "order-svc / pool-exhausted".into(),
+            tb_apm_show_sidebar: true,
+            tb_nvr_window: (0, 24 * 3_600_000),
+            tb_nvr_selected_ms: 14 * 3_600_000 + 15 * 60_000,
+            tb_nvr_track: "cam-02".into(),
+            tb_nvr_last_event: "cam-02 / alarm-door".into(),
+            tb_nvr_ch4_offline: false,
+            tb_media_window: (0, 3 * 60_000),
+            tb_media_selected_ms: 68_000,
+            tb_media_track: "v1-main".into(),
+            tb_media_last_clip: "v1-main / clip-hero".into(),
+            tb_media_mute_bgm: false,
 
             magnifier_pixels: build_demo_chart_pixels(),
             mag_scale: 4.0,
@@ -393,18 +436,18 @@ impl Default for DesktopShowcaseState {
             rb_grid_snap: true,
             rb_last_command: "Ready".into(),
 
-            growl_transition: NotificationTransition::Auto,
-            growl_show_mode: NotificationShowMode::Prepend,
-            growl_stack_enabled: false,
-            growl_show_datetime: true,
-            growl_close_on_hover: false,
-            growl_desktop_placement: NotificationPlacement::TopRight,
-            growl_secondary_open: false,
-            growl_ask_veto_cancel: false,
-            growl_event_log: Vec::new(),
+            notice_transition: NotificationTransition::Auto,
+            notice_show_mode: NotificationShowMode::Prepend,
+            notice_stack_enabled: false,
+            notice_show_datetime: true,
+            notice_close_on_hover: false,
+            notice_desktop_placement: NotificationPlacement::TopRight,
+            notice_secondary_open: false,
+            notice_ask_veto_cancel: false,
+            notice_event_log: Vec::new(),
 
             mermaid_diagram: "flowchart".into(),
-            mermaid_theme: MermaidTheme::LobeTheme,
+            mermaid_theme: MermaidTheme::Default,
             mermaid_variant: MermaidVariant::Filled,
             mermaid_shadow: false,
             mermaid_hover: MermaidHover::Edges,
@@ -414,6 +457,18 @@ impl Default for DesktopShowcaseState {
             mermaid_stream_active: false,
             mermaid_stream_len: crate::desktop_docs::mermaid_doc::MERMAID_STREAM_FLOW.len(),
             mermaid_stream_last_tick: 0.0,
+
+            markdown_variant: MarkdownVariant::Default,
+            markdown_code_variant: BlockVariant::Filled,
+            markdown_full_featured: true,
+            markdown_wrap_code: false,
+            markdown_enable_latex: true,
+            markdown_enable_mermaid: true,
+            markdown_last_event: "Ready".into(),
+            markdown_cite_event: "Ready".into(),
+            markdown_stream_active: false,
+            markdown_stream_len: crate::desktop_docs::markdown_doc::MARKDOWN_STREAM_SAMPLE.len(),
+            markdown_stream_last_tick: 0.0,
         }
     }
 }
@@ -431,9 +486,9 @@ impl DesktopShowcaseState {
         self.cm_action_log.truncate(6);
     }
 
-    pub fn push_growl_log(&mut self, entry: impl Into<String>) {
-        self.growl_event_log.insert(0, entry.into());
-        self.growl_event_log.truncate(8);
+    pub fn push_notice_log(&mut self, entry: impl Into<String>) {
+        self.notice_event_log.insert(0, entry.into());
+        self.notice_event_log.truncate(8);
     }
 
     pub fn start_mermaid_stream(&mut self) {
@@ -444,6 +499,13 @@ impl DesktopShowcaseState {
 
     pub fn pause_mermaid_stream(&mut self) {
         self.mermaid_stream_active = false;
+    }
+
+    pub fn resume_mermaid_stream(&mut self) {
+        if self.mermaid_stream_len < crate::desktop_docs::mermaid_doc::MERMAID_STREAM_FLOW.len() {
+            self.mermaid_stream_active = true;
+            self.mermaid_stream_last_tick = 0.0;
+        }
     }
 
     pub fn finish_mermaid_stream(&mut self) {
@@ -464,9 +526,17 @@ impl DesktopShowcaseState {
             self.mermaid_stream_active = false;
             return false;
         }
-        if self.mermaid_stream_last_tick == 0.0 || now - self.mermaid_stream_last_tick >= 0.04 {
+        let steps = if self.mermaid_stream_last_tick == 0.0 {
+            1
+        } else {
+            ((now - self.mermaid_stream_last_tick) / 0.04).floor() as usize
+        };
+        if steps >= 1 {
             let src = crate::desktop_docs::mermaid_doc::MERMAID_STREAM_FLOW;
-            let mut next = (self.mermaid_stream_len + 3).min(total);
+            let mut next = self
+                .mermaid_stream_len
+                .saturating_add(steps.saturating_mul(3))
+                .min(total);
             while next < total && !src.is_char_boundary(next) {
                 next += 1;
             }
@@ -474,11 +544,82 @@ impl DesktopShowcaseState {
             self.mermaid_stream_last_tick = now;
             if self.mermaid_stream_len >= total {
                 self.mermaid_stream_active = false;
+            } else {
+                tx.wake_at(self.mermaid_stream_last_tick + 0.04);
             }
             tx.animated();
             return true;
         }
         tx.wake_at(self.mermaid_stream_last_tick + 0.04);
+        false
+    }
+
+    pub fn start_markdown_stream(&mut self) {
+        self.markdown_stream_active = true;
+        self.markdown_stream_len = 0;
+        self.markdown_stream_last_tick = 0.0;
+    }
+
+    pub fn pause_markdown_stream(&mut self) {
+        self.markdown_stream_active = false;
+    }
+
+    pub fn resume_markdown_stream(&mut self) {
+        if self.markdown_stream_len < crate::desktop_docs::markdown_doc::MARKDOWN_STREAM_SAMPLE.len()
+        {
+            self.markdown_stream_active = true;
+            self.markdown_stream_last_tick = 0.0;
+        }
+    }
+
+    pub fn finish_markdown_stream(&mut self) {
+        self.markdown_stream_active = false;
+        self.markdown_stream_len = crate::desktop_docs::markdown_doc::MARKDOWN_STREAM_SAMPLE.len();
+    }
+
+    pub fn tick_markdown_stream(
+        &mut self,
+        active_on_page: bool,
+        now: f64,
+        tx: &mut rune::Tx,
+    ) -> bool {
+        if !self.markdown_stream_active {
+            return false;
+        }
+        if !active_on_page {
+            self.markdown_stream_active = false;
+            return false;
+        }
+        let total = crate::desktop_docs::markdown_doc::MARKDOWN_STREAM_SAMPLE.len();
+        if self.markdown_stream_len >= total {
+            self.markdown_stream_active = false;
+            return false;
+        }
+        let steps = if self.markdown_stream_last_tick == 0.0 {
+            1
+        } else {
+            ((now - self.markdown_stream_last_tick) / 0.035).floor() as usize
+        };
+        if steps >= 1 {
+            let src = crate::desktop_docs::markdown_doc::MARKDOWN_STREAM_SAMPLE;
+            let mut next = self
+                .markdown_stream_len
+                .saturating_add(steps.saturating_mul(5))
+                .min(total);
+            while next < total && !src.is_char_boundary(next) {
+                next += 1;
+            }
+            self.markdown_stream_len = next;
+            self.markdown_stream_last_tick = now;
+            if self.markdown_stream_len >= total {
+                self.markdown_stream_active = false;
+            } else {
+                tx.wake_at(self.markdown_stream_last_tick + 0.035);
+            }
+            tx.animated();
+            return true;
+        }
+        tx.wake_at(self.markdown_stream_last_tick + 0.035);
         false
     }
 }

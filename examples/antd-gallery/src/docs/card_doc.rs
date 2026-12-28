@@ -39,8 +39,8 @@ fn card_more_link(key: &str, theme: &AntTheme) -> El {
         .child(
             text("More")
                 .font(theme.font_base())
-                .color(theme.primary.base)
-                .group_color(theme.primary.hover),
+                .color(theme.primary.text)
+                .group_color(theme.primary.text_hover),
         )
 }
 
@@ -160,7 +160,7 @@ pub fn doc_card(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             .cover(cover_banner)
             .child(
                 CardMeta::new("Europe Street beat")
-                    .description("www.instagram.com")
+                    .description("ant.design")
                     .build(cx),
             )
             .build(cx),
@@ -172,7 +172,8 @@ pub fn doc_card(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             .key(k)
             .title("Card title")
             .variant(Variant::Borderless)
-            .child(text("Card content").font(theme.font_base()).color(theme.color_text))
+            .body_padding(12.0)
+            .child(text("Card content").font(theme.font_base()).color(theme.color_text).wrap())
             .build(cx)
     };
     let d_in_column = Row::new()

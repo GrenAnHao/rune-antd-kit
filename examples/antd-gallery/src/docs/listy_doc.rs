@@ -47,7 +47,7 @@ fn demo_basic(cx: &UiCtx) -> El {
         |i| format!("{i}").into(),
         |i, rcx| {
             let th = rcx.theme();
-            text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
+            text(format!("Item {i}")).font(th.font_base()).color(th.color_text)
         },
     )
     .height(400.0)
@@ -66,7 +66,7 @@ fn demo_row_hoverable(cx: &UiCtx) -> El {
             |i| format!("{i}").into(),
             |i, rcx| {
                 let th = rcx.theme();
-                text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
+                text(format!("Item {i}")).font(th.font_base()).color(th.color_text)
             },
         )
         .row_hoverable(hoverable)
@@ -91,7 +91,7 @@ fn demo_virtual(cx: &UiCtx) -> El {
         |i| format!("{i}").into(),
         |i, rcx| {
             let th = rcx.theme();
-            text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
+            text(format!("Item {i}")).font(th.font_base()).color(th.color_text)
         },
     )
     .virtual_scroll(true)
@@ -137,7 +137,6 @@ fn demo_horizontal(cx: &UiCtx) -> El {
                             ),
                         )
                         .child(tag)
-                        .into()
                 },
             )
             .virtual_scroll(true)
@@ -194,7 +193,6 @@ fn demo_group(cx: &UiCtx) -> El {
                 .center_y()
                 .child(Avatar::text(&letter).size(AvatarSize::Small).bg(bg).build(rcx))
                 .child(text(name).font(th.font_base()).color(th.color_text))
-                .into()
         },
     )
     .height(400.0)
@@ -254,7 +252,6 @@ fn demo_rich(cx: &UiCtx) -> El {
                                 .wrap(),
                         ),
                 )
-                .into()
         },
     )
     .height(400.0)
@@ -268,7 +265,7 @@ fn demo_drag_sorting(cx: &UiCtx) -> El {
         |i| format!("{i}").into(),
         |i, rcx| {
             let th = rcx.theme();
-            text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
+            text(format!("Item {i}")).font(th.font_base()).color(th.color_text)
         },
     )
     .height(400.0)
@@ -287,7 +284,7 @@ fn demo_infinite(cx: &UiCtx, doc_st: &ListyDocState) -> El {
         |i| format!("{i}").into(),
         |i, rcx| {
             let th = rcx.theme();
-            text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
+            text(format!("Item {i}")).font(th.font_base()).color(th.color_text)
         },
     )
     .virtual_scroll(true)
@@ -337,7 +334,6 @@ fn demo_style_class(cx: &UiCtx) -> El {
             text(USERS[i].1)
                 .font(th.font_base().italic())
                 .color(th.color_text)
-                .into()
         },
     )
     .height(260.0)
@@ -348,8 +344,7 @@ fn demo_style_class(cx: &UiCtx) -> El {
             let th = rcx.theme();
             text(team)
                 .font(th.font_strong())
-                .color(th.primary.base)
-                .into()
+                .color(th.primary.text)
         },
     )
     .map_part(ListyPart::Root, |el_in, theme| {
@@ -468,7 +463,7 @@ fn demo_scroll_to(cx: &UiCtx, doc_st: &ListyDocState) -> El {
         |i| format!("{i}").into(),
         |i, rcx| {
             let th = rcx.theme();
-            text(format!("Item {i}")).font(th.font_base()).color(th.color_text).into()
+            text(format!("Item {i}")).font(th.font_base()).color(th.color_text)
         },
     )
     .height(400.0)

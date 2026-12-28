@@ -236,11 +236,10 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .on_close(|st: &mut GalleryState, k, _| {
             if st.editable_tabs.len() > 1 {
                 st.editable_tabs.retain(|(tk, _)| tk != k);
-                if st.card_tab == k {
-                    if let Some((first_k, _)) = st.editable_tabs.first() {
+                if st.card_tab == k
+                    && let Some((first_k, _)) = st.editable_tabs.first() {
                         st.card_tab = first_k.clone();
                     }
-                }
             }
         })
         .build(cx);
@@ -287,11 +286,10 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                     mutate_doc::<TabsLocal>(st, "tabs", "state", |l| {
                         if l.cust_tabs.len() > 1 {
                             l.cust_tabs.retain(|(tk, _)| tk != k);
-                            if l.cust_active == k {
-                                if let Some((first, _)) = l.cust_tabs.first() {
+                            if l.cust_active == k
+                                && let Some((first, _)) = l.cust_tabs.first() {
                                     l.cust_active = first.clone();
                                 }
-                            }
                         }
                     });
                 })

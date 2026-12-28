@@ -21,10 +21,11 @@ struct CalendarDocState {
 
 impl Default for CalendarDocState {
     fn default() -> Self {
+        let today = CalendarDate::today();
         Self {
             selected: CalendarDate::new(2017, 1, 25),
-            week_selected: CalendarDate::new(2026, 12, 16),
-            custom_selected: CalendarDate::new(2026, 12, 16),
+            week_selected: today,
+            custom_selected: today,
             custom_mode: CalendarMode::Month,
         }
     }
@@ -36,18 +37,17 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
 
 pub fn doc_calendar(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let theme = cx.theme();
+    let today = CalendarDate::today();
     let st: CalendarDocState = read_doc(cx, "state");
 
     // 1. Basic (`demo/basic.tsx`)
-    let d_basic = Calendar::new("cal-doc-basic", CalendarDate::new(2026, 12, 16))
-        .today(CalendarDate::new(2026, 12, 16))
+    let d_basic = Calendar::new("cal-doc-basic", today)
         .fullscreen(true)
         .build(cx);
 
     // 2. Card (`demo/card.tsx`)
     let d_card = el().w(300.0).child(
-        Calendar::new("cal-doc-card", CalendarDate::new(2026, 12, 16))
-            .today(CalendarDate::new(2026, 12, 16))
+        Calendar::new("cal-doc-card", today)
             .fullscreen(false)
             .build(cx),
     );
@@ -68,7 +68,6 @@ pub fn doc_calendar(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         )
         .child(
             Calendar::new("cal-doc-select", st.selected)
-                .today(CalendarDate::new(2026, 12, 16))
                 .on_select(|gs: &mut GalleryState, d, _| {
                     mutate_doc::<CalendarDocState>(gs, "calendar", "state", |c| c.selected = d);
                 })
@@ -85,7 +84,6 @@ pub fn doc_calendar(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .gap(16.0)
         .child(
             Calendar::new("cal-doc-week-full", st.week_selected)
-                .today(CalendarDate::new(2026, 12, 16))
                 .fullscreen(true)
                 .show_week(true)
                 .on_select(|gs: &mut GalleryState, d, _| {
@@ -98,7 +96,6 @@ pub fn doc_calendar(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         )
         .child(
             Calendar::new("cal-doc-week", st.week_selected)
-                .today(CalendarDate::new(2026, 12, 16))
                 .fullscreen(false)
                 .show_week(true)
                 .on_select(|gs: &mut GalleryState, d, _| {
@@ -115,7 +112,6 @@ pub fn doc_calendar(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let cur_mode = st.custom_mode;
     let d_cust_header = el().w(300.0).child(
         Calendar::new("cal-doc-cust", cur_cust)
-            .today(CalendarDate::new(2026, 12, 16))
             .fullscreen(false)
             .mode(cur_mode)
             .header_render(|hctx: &CalendarHeaderCtx, hcx: &UiCtx| {
@@ -219,5 +215,5 @@ pub fn doc_calendar(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         TokenRow::new("border_radius_lg", "日历外框圆角", "f32", "8.0"),
     ];
 
-    render_doc_page(meta, s, cx, true, demos, apis, tokens)
+    render_doc_page(meta, s, cx, false, demos, apis, tokens)
 }

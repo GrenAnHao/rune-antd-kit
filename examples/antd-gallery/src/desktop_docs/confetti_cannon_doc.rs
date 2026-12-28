@@ -1,5 +1,5 @@
 //! Interactive Desktop Showcase for `ConfettiCannon` & `ConfettiCannonContainer`
-//! (`desktop-confetti-cannon`), porting all 8 HandyControls `ConfettiCannonDemo` scenarios 1:1.
+//! (`desktop-confetti-cannon`), demonstrating 8 burst, emitter, and container scenarios.
 
 use antd_rune::desktop::{ConfettiCannon, ConfettiCannonContainer, ConfettiEmitterSpec, ConfettiOptions};
 use antd_rune::icons;
@@ -60,9 +60,9 @@ pub fn doc_confetti_cannon(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -
         )
         .child(
             text(if is_zh {
-                "以上 4 个触发器直接复刻 HandyControls 的单发/多层/延迟星雨参数，粒子在全窗口顶层画布物理抛射并自由下落。"
+                "The 4 triggers launch single-shot, multi-layer, and delayed star bursts rendered over the global inert window canvas."
             } else {
-                "Matches HandyControls single/multi-layer/delayed star bursts rendered over the global inert window canvas."
+                "Single-shot, multi-layer, and delayed star bursts rendered over the global inert window canvas."
             })
             .font(theme.font_sm())
             .color(theme.color_text_secondary)
@@ -188,7 +188,7 @@ pub fn doc_confetti_cannon(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -
                 ),
         );
 
-    // 3. Scoped Container (`dcc-custom-canvas`): 1:1 HandyControls `ConfettiCannonContainer`
+    // 3. Scoped Container (`dcc-custom-canvas`): clipped `ConfettiCannonContainer`
     let st8 = store.clone();
     let b_custom = Button::new(if is_zh { "Custom Canvas (容器内发射)" } else { "Custom Canvas" })
         .key("dcc-btn-custom")
@@ -250,9 +250,9 @@ pub fn doc_confetti_cannon(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -
             "dcc-cannons",
             if is_zh { "基础与多层礼炮发射 (Basic / Random / Realistic / Stars)" } else { "Single & Multi-Wave Cannons" },
             if is_zh {
-                "复刻 canvas-confetti / HandyControls 的速度衰减 (decay)、重力、3D 翻转摆动 (wobble/tilt) 与方形/椭圆/五角星几何体。"
+                "Configures velocity decay, gravity, 3D wobble/tilt flutter, and Square/Circle/Star GPU triangle meshes."
             } else {
-                "Replicates HandyControls velocity decay, gravity, 3D wobble/tilt flutter, and Square/Circle/Star GPU triangle meshes."
+                "Configures velocity decay, gravity, 3D wobble/tilt flutter, and Square/Circle/Star GPU triangle meshes."
             },
             r#"ConfettiCannon::fire_basic(cx.store(), tx);
 ConfettiCannon::fire_realistic(cx.store(), tx);

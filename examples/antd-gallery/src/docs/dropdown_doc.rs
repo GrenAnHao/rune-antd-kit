@@ -36,14 +36,14 @@ fn link_trigger(key: &str, label: &str, cx: &UiCtx) -> El {
         .child(
             text(label.to_owned())
                 .font(theme.font_base())
-                .color(theme.primary.base)
-                .group_color(theme.primary.hover),
+                .color(theme.primary.text)
+                .group_color(theme.primary.text_hover),
         )
         .child(
             AntIcon::new(&icons::DOWN)
                 .size(12.0)
-                .color(theme.primary.base)
-                .group_color(theme.primary.hover)
+                .color(theme.primary.text)
+                .group_color(theme.primary.text_hover)
                 .build(cx),
         )
 }

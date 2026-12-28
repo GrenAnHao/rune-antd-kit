@@ -15,6 +15,7 @@ pub mod dock_workspace_doc;
 pub mod file_picker_doc;
 pub mod floating_block_doc;
 pub mod magnifier_screenshot_doc;
+pub mod markdown_doc;
 pub mod mermaid_doc;
 pub mod property_grid_doc;
 pub mod ribbon_doc;
@@ -36,30 +37,33 @@ use crate::catalog::ComponentMeta;
 use crate::state::GalleryState;
 use state::GridServiceRow;
 
-const WHEN_WINDOW: &[&str] = &["桌面主窗体无边框标题栏", "Custom frameless title bars & traffic lights"];
-const WHEN_CM: &[&str] = &["画布、列表或编辑区右键上下文菜单", "Pointer-anchored desktop right-click menus"];
-const WHEN_CMD: &[&str] = &["Mod+K 全局命令面板与作用域热键调度", "Global Mod+K launcher & scoped shortcut router"];
-const WHEN_FILE: &[&str] = &["纯 Rust DesktopHost 本地文件/目录拾取与拖拽上传", "DesktopHost file/folder picking & typed drops"];
-const WHEN_GRID: &[&str] = &["10 万行级高密度数据网格、固定列与 TSV 复制", "100k-row virtual grid with pinned columns & TSV copy"];
-const WHEN_DOCK: &[&str] = &["IDE/工具型多面板分割拖拽、折叠与 JSON 快照", "Nested IDE split/dock layout with JSON snapshots"];
-const WHEN_FLOATING_BLOCK: &[&str] = &["点赞/反馈浮层、斜向漂移动画与任意区域点击特效", "Click-triggered floating badges, custom easing & areas"];
-const WHEN_CONFETTI_CANNON: &[&str] = &["礼炮撒花庆祝、持续烟花/飘雪演出与容器内裁剪粒子", "Celebration bursts, continuous emitters & scoped confetti containers"];
-const WHEN_PROPERTY_GRID: &[&str] = &["桌面属性检查器、搜索过滤、分类折叠与拖拽列宽", "Two-column desktop inspector with typed & Slot editors"];
-const WHEN_COMPARE_PREVIEW: &[&str] = &["不重排双层对比卷帘与无副作用悬停预览滑块", "Zero-reflow split comparison & hover preview scrubber"];
-const WHEN_TIME_BAR: &[&str] = &["指针锚点滚轮缩放时间轴、热区色带与游标寻址", "Pointer-anchored zoom timeline, hotspots & scrubbing"];
-const WHEN_MAGNIFIER_SS: &[&str] = &["跟随指针像素放大镜与 8 控制柄截图区域裁剪", "GPU pixel loupe & 8-handle modal region screenshot cropper"];
-const WHEN_RIBBON: &[&str] = &["多页签功能区、QAT、折叠浮层与 KeyTips 导航", "Office/IDE Ribbon command bar with popup collapse & KeyTips"];
-const WHEN_MERMAID: &[&str] = &["AIGC 对话流程图、时序图、架构关系图与流式增量渲染", "Native 17-type Mermaid diagrams, Lobe UI themes, streaming & lightbox"];
+const WHEN_WINDOW: &[&str] = &["桌面主窗体无边框标题栏与系统窗口控制按钮（Windows / macOS）"];
+const WHEN_CM: &[&str] = &["画布、列表或编辑区的指针锚定右键上下文菜单"];
+const WHEN_CMD: &[&str] = &["Mod+K 全局命令面板与作用域热键冲突检测调度"];
+const WHEN_FILE: &[&str] = &["纯 Rust DesktopHost 本地文件/目录拾取与拖拽上传校验"];
+const WHEN_GRID: &[&str] = &["10 万行级高密度数据网格、左右固定列与 TSV 剪贴板复制"];
+const WHEN_DOCK: &[&str] = &["IDE/工具型多面板分割拖拽、边缘吸附折叠与 JSON 布局快照"];
+const WHEN_FLOATING_BLOCK: &[&str] = &["点赞/反馈漂浮徽章、自定义缓动动画与任意区域点击特效"];
+const WHEN_CONFETTI_CANNON: &[&str] = &["礼炮撒花庆祝、持续烟花/飘雪演出与容器内裁剪粒子效果"];
+const WHEN_PROPERTY_GRID: &[&str] = &["桌面属性检查器、实时搜索过滤、分类折叠与拖拽列宽"];
+const WHEN_COMPARE_PREVIEW: &[&str] = &["不重排双层对比卷帘与无副作用悬停实时预览滑块"];
+const WHEN_TIME_BAR: &[&str] = &[
+    "指针锚点滚轮缩放时间轴、共享刻度多行轨道（APM/安防监控/音视频多轨）与贯穿游标寻址",
+];
+const WHEN_MAGNIFIER_SS: &[&str] = &["跟随指针像素放大镜与 8 控制柄模态截图区域裁剪"];
+const WHEN_RIBBON: &[&str] = &["多页签功能区命令栏、QAT 快速工具栏、折叠浮层与 KeyTips 导航"];
+const WHEN_MERMAID: &[&str] = &["AIGC 对话流程图、时序图、架构关系图与流式增量渲染"];
+const WHEN_MARKDOWN: &[&str] = &["AIGC 富文本对话、代码高亮、GFM 表格告警、LaTeX 公式与引用卡片"];
 
-/// The 14 extension component documentation routes (Tier-2 showcase, never part of Tier-1 71).
-pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
+/// The 15 extension component documentation routes (Tier-2 showcase, never part of Tier-1 71).
+pub const DESKTOP_SUITES: [ComponentMeta; 15] = [
     ComponentMeta {
         slug: "desktop-window-chrome",
         en: "TitleBar & WindowFrame",
         zh: "桌面标题栏与窗体",
         category: "desktop",
         version_tag: None,
-        summary: "Frameless TitleBar & WindowFrame with sibling drag spacer, Windows/macOS caption styles, focus dimming, and DesktopHost actions.",
+        summary: "无边框 TitleBar 与 WindowFrame 窗体外壳，支持拖拽占位区、Windows/macOS 标题按钮风格、失焦淡化与 DesktopHost 窗口动作。",
         when_to_use: WHEN_WINDOW,
         keywords: "desktop window frame titlebar chrome caption macos drag maximize",
     },
@@ -69,7 +73,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "指针上下文菜单",
         category: "desktop",
         version_tag: None,
-        summary: "Pointer-anchored ContextMenu & ContextMenuArea with standard edit items, check/radio groups, cascading submenus, and edge flip.",
+        summary: "跟随指针弹出的 ContextMenu 与 ContextMenuArea，内置标准编辑项、勾选/单选组、级联子菜单与边缘自动翻转。",
         when_to_use: WHEN_CM,
         keywords: "desktop context menu right click submenu hover bridge edit",
     },
@@ -79,7 +83,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "命令面板与快捷键",
         category: "desktop",
         version_tag: None,
-        summary: "Global Mod+K CommandPalette with subsequence fuzzy matching, LRU recents, and hierarchical ShortcutRegistry conflict detection.",
+        summary: "全局 Mod+K 命令面板，支持子序列模糊匹配、LRU 最近使用排序以及分层 ShortcutRegistry 热键冲突检测。",
         when_to_use: WHEN_CMD,
         keywords: "desktop command palette shortcut mod+k fuzzy lru hotkey conflict",
     },
@@ -89,7 +93,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "文件挑选与拖拽区",
         category: "desktop",
         version_tag: None,
-        summary: "Pure-Rust DesktopHost FilePicker, DirectoryPicker, PathInput, and typed FileDropZone with extension/max-count validation.",
+        summary: "基于纯 Rust DesktopHost 的 FilePicker、DirectoryPicker、PathInput 与带扩展名/数量校验的 FileDropZone。",
         when_to_use: WHEN_FILE,
         keywords: "desktop file picker directory path input dropzone drag drop host",
     },
@@ -99,7 +103,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "十万行虚拟数据网格",
         category: "desktop",
         version_tag: None,
-        summary: "O(viewport) 100k-row VirtualDataGrid with left/right pinned columns, sticky header, Escape-rollback resizing, nested cells, and TSV copy.",
+        summary: "O(视口) 渲染的十万行虚拟数据网格，支持左右固定列、吸顶表头、Escape 回滚列宽调整、嵌套单元格与 TSV 复制。",
         when_to_use: WHEN_GRID,
         keywords: "desktop virtual data grid 100k pinned resize sort filter tsv copy",
     },
@@ -109,7 +113,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "分栏与停靠工作区",
         category: "desktop",
         version_tag: None,
-        summary: "Nested SplitWorkspace & tabbed DockPanel with zero-drift sash drags, snap collapse, maximize/restore, and JSON layout snapshots.",
+        summary: "可嵌套的 SplitWorkspace 与标签化 DockPanel，支持零漂移分割条拖拽、吸附折叠、最大化/还原与 JSON 布局快照。",
         when_to_use: WHEN_DOCK,
         keywords: "desktop split workspace dock panel sash tabs maximize collapse json",
     },
@@ -119,9 +123,9 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "悬浮反馈块",
         category: "desktop",
         version_tag: None,
-        summary: "HandyControls-parity FloatingBlock, FloatingBlockArea & FloatingBlockExt with pointer-origin spawns, offsets, PowerInOut easing, and inert zero-build overlays.",
+        summary: "面向点赞/反馈场景的 FloatingBlock 与 FloatingBlockArea，支持指针起点生成、偏移漂移、缓动曲线与零重建浮层。",
         when_to_use: WHEN_FLOATING_BLOCK,
-        keywords: "desktop floating block handycontrols like toast float animation easing",
+        keywords: "desktop floating block like toast float animation easing",
     },
     ComponentMeta {
         slug: "desktop-confetti-cannon",
@@ -129,9 +133,9 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "礼炮粒子",
         category: "desktop",
         version_tag: None,
-        summary: "HandyControls-parity ConfettiCannon & clipped ConfettiCannonContainer with 2D ballistic drag, 3D flutter, Square/Circle/Star meshes, fireworks/snow/school-pride shows, and 0-FPS idle settle.",
+        summary: "支持 2D 抛体阻力、3D 翻转飘落、多种几何纸屑与容器内裁剪发射的 ConfettiCannon，演出结束后自动回到 0 FPS 待机。",
         when_to_use: WHEN_CONFETTI_CANNON,
-        keywords: "desktop confetti cannon container fireworks snow stars particles handycontrols",
+        keywords: "desktop confetti cannon container fireworks snow stars particles",
     },
     ComponentMeta {
         slug: "desktop-property-grid",
@@ -139,7 +143,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "属性检查器",
         category: "desktop",
         version_tag: None,
-        summary: "Two-column PropertyGrid inspector with live search filter, collapsible categories, Escape-rollback column resize, typed/Slot editors, and bottom description bar.",
+        summary: "双栏桌面 PropertyGrid 属性检查器，内置实时搜索过滤、分类折叠、Escape 回滚列宽拖拽、类型化/Slot 编辑器与底部描述栏。",
         when_to_use: WHEN_PROPERTY_GRID,
         keywords: "desktop property grid inspector search splitter ide dense slot",
     },
@@ -149,7 +153,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "对比卷帘与预览滑块",
         category: "desktop",
         version_tag: None,
-        summary: "Zero-reflow horizontal/vertical CompareSlider curtain and hover-isolated PreviewSlider with anchored live preview popup.",
+        summary: "零重排水平/垂直 CompareSlider 对比卷帘与悬停隔离的 PreviewSlider 实时预览滑块。",
         when_to_use: WHEN_COMPARE_PREVIEW,
         keywords: "desktop compare slider before after preview slider hover popup",
     },
@@ -159,9 +163,9 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "时间轴刻度条",
         category: "desktop",
         version_tag: None,
-        summary: "Zoomable and pannable TimeBar timeline ruler with pointer-anchored wheel zoom, clipped semantic hotspots, tabular numerals, and 0-FPS idle.",
+        summary: "支持缩放与平移的 TimeBar 时间轴刻度条，提供单轨/多轨泳道、左侧固定轨道栏、贯穿游标参考线、热区色带、等宽数字与 0 FPS 待机。",
         when_to_use: WHEN_TIME_BAR,
-        keywords: "desktop time bar ruler timeline zoom pan hotspot tabular",
+        keywords: "desktop time bar ruler timeline multi track lane nvr apm zoom pan hotspot tabular",
     },
     ComponentMeta {
         slug: "desktop-magnifier-screenshot",
@@ -169,7 +173,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "放大镜与区域截图",
         category: "desktop",
         version_tag: None,
-        summary: "Pointer-following GPU Magnifier loupe with coordinate/HEX HUD and 8-handle modal ScreenshotOverlay region cropper with DesktopHost copy.",
+        summary: "跟随指针的 GPU 像素放大镜（含坐标/HEX 读数 HUD）与 8 控制柄模态区域截图裁剪工具。",
         when_to_use: WHEN_MAGNIFIER_SS,
         keywords: "desktop magnifier loupe screenshot overlay crop handles hud clipboard",
     },
@@ -179,7 +183,7 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "功能区命令栏",
         category: "desktop",
         version_tag: None,
-        summary: "Multi-tab Ribbon command bar with QAT, large/compact/split/Slot commands, zero-overshoot ink bar, double-click popup collapse, and Alt/F10 KeyTips.",
+        summary: "多页签 Ribbon 功能区命令栏，内置 QAT 工具栏、大/紧凑/分裂/Slot 按钮、零过冲指示条、双击折叠浮层与 Alt/F10 KeyTips。",
         when_to_use: WHEN_RIBBON,
         keywords: "desktop ribbon command bar qat collapse keytips popup tabs",
     },
@@ -189,9 +193,19 @@ pub const DESKTOP_SUITES: [ComponentMeta; 14] = [
         zh: "原生图表",
         category: "desktop",
         version_tag: None,
-        summary: "Lobe UI-parity native Rust Mermaid component (17 diagram types, 16 themes, full-featured collapsible chrome, source toggle, streaming fences, SVG export & zoom/pan lightbox).",
+        summary: "原生纯 Rust Mermaid 图表组件，支持 17 类图表、16 套主题、可折叠工具栏、源码切换、流式增量围栏、SVG 导出与灯箱缩放平移。",
         when_to_use: WHEN_MERMAID,
-        keywords: "desktop mermaid flowchart sequence diagram lobe ui streaming svg lightbox",
+        keywords: "desktop mermaid flowchart sequence diagram streaming svg lightbox",
+    },
+    ComponentMeta {
+        slug: "desktop-markdown",
+        en: "Markdown Renderer",
+        zh: "富文本渲染",
+        category: "desktop",
+        version_tag: None,
+        summary: "基于 rune-kit-core 的原生纯 Rust Markdown 渲染器，支持流式输出、语法高亮、Diff、Mermaid、GFM 告警表格任务列表、沙盒 LaTeX 与灯箱预览。",
+        when_to_use: WHEN_MARKDOWN,
+        keywords: "desktop markdown streaming syntax latex mermaid gfm alerts citations lightbox",
     },
 ];
 
@@ -226,6 +240,7 @@ pub fn render_desktop_doc(slug: &str, s: &GalleryState, cx: &UiCtx) -> El {
         }
         "desktop-ribbon" => ribbon_doc::doc_ribbon(meta, s, cx),
         "desktop-mermaid" => mermaid_doc::doc_mermaid(meta, s, cx),
+        "desktop-markdown" => markdown_doc::doc_markdown(meta, s, cx),
         _ => dock_workspace_doc::doc_dock_workspace(meta, s, cx),
     }
 }
@@ -245,11 +260,12 @@ fn suite_icon(slug: &str) -> &'static rune::Icon {
         "desktop-magnifier-screenshot" => &icons::SCISSOR,
         "desktop-ribbon" => &icons::EDIT,
         "desktop-mermaid" => &icons::BRANCHES,
+        "desktop-markdown" => &icons::FILE_TEXT,
         _ => &icons::APPSTORE,
     }
 }
 
-/// Renders the Desktop Suite overview featuring a live integrated workbench and 8 navigation cards.
+/// Renders the Desktop Suite overview featuring a live integrated workbench and 15 navigation cards.
 pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
     let theme = cx.theme();
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
@@ -269,7 +285,11 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
 
     let wb_sel = ds.wb_grid_selected.clone();
     let wb_sort = ds.wb_grid_sort.clone();
-    let grid_h = if compact { 168.0 } else { 196.0 };
+    let wb_row_h = 28.0_f32;
+    let wb_hdr_h = theme.control_height.max(30.0);
+    let wb_ftr_h = if !compact { (theme.control_height_sm + 8.0).max(28.0) } else { 0.0 };
+    let wb_visible_rows = if compact { 4.0 } else { 5.0 };
+    let grid_h = wb_hdr_h + wb_visible_rows * wb_row_h + wb_ftr_h + 2.0;
 
     let render_wb_grid = move |scx: &UiCtx| {
         let mini_rows =
@@ -341,7 +361,7 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
     };
 
     let wb_body = if compact {
-        col().w_full().h(172.0).clip_x().clip_y().child(render_wb_grid(cx))
+        col().w_full().h(grid_h + 4.0).clip_x().clip_y().child(render_wb_grid(cx))
     } else {
         let wb_ws = SplitWorkspace::controlled("wb-mini-ws", ds.wb_layout.clone())
             .tab_content(
@@ -350,7 +370,7 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
                     let th = scx.theme();
                     col().padding(10.0).gap(4.0)
                         .child(text("Desktop Explorer").font(th.font_strong()).color(th.color_text))
-                        .child(text("13 Extension Suites\n100% Pure Rust\nZero unsafe").font(th.font_sm()).color(th.color_text_secondary))
+                        .child(text(format!("{} Extension Suites\n100% Pure Rust\nZero unsafe", DESKTOP_SUITES.len())).font(th.font_sm()).color(th.color_text_secondary))
                 }),
             )
             .tab_content("main-rs", Slot::render(render_wb_grid))
@@ -370,13 +390,14 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
                 st.desktop.wb_layout = next;
             })
             .build(cx);
-        el().w_full().h(348.0).clip_x().clip_y().child(wb_ws)
+        el().w_full().h(376.0).clip_x().clip_y().child(wb_ws)
     };
 
+    let mock_cx = cx.without_window_chrome();
     let workbench = el()
         .key("wb-desktop-shell")
         .w_full()
-        .h(if compact { 214.0 } else { 390.0 })
+        .h(if compact { grid_h + 46.0 } else { 418.0 })
         .child(
             WindowFrame::new("wb-desktop-frame")
                 .title_bar(
@@ -409,10 +430,10 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
                         })),
                 )
                 .body(wb_body)
-                .build(cx),
+                .build(&mock_cx),
         );
 
-    // 6 Suite Quick Navigation Cards (responsive 1 / 2 / 3 cols)
+    // 15 Suite Quick Navigation Cards (responsive 1 / 2 / 3 cols)
     let cols_n = if scr.lg { 3 } else if scr.sm { 2 } else { 1 };
     let mut rows_el = col().w_full().min_w(0.0).gap(16.0);
     for chunk in DESKTOP_SUITES.chunks(cols_n) {
@@ -439,21 +460,37 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
                     st.open_desktop(target_slug);
                 })
                 .child(
-                    row()
+                    col()
                         .w_full()
-                        .justify_between()
-                        .center_y()
-                        .gap(8.0)
+                        .min_w(0.0)
+                        .gap(6.0)
                         .child(
                             row()
+                                .w_full()
+                                .min_w(0.0)
                                 .gap(8.0)
                                 .center_y()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .child(AntIcon::new(suite_icon(meta.slug)).size(18.0).color(theme.primary.base).build(cx))
-                                .child(text(meta.en).font(theme.font_strong()).color(theme.color_text).truncate()),
+                                .child(
+                                    AntIcon::new(suite_icon(meta.slug))
+                                        .size(18.0)
+                                        .color(theme.primary.text)
+                                        .build(cx)
+                                        .shrink_by(0.0),
+                                )
+                                .child(
+                                    text(meta.en)
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .font(theme.font_strong())
+                                        .color(theme.color_text)
+                                        .wrap(),
+                                ),
                         )
-                        .child(Tag::new(meta.zh).color(TagColor::Processing).build(cx)),
+                        .child(
+                            row()
+                                .w_full()
+                                .child(Tag::new(meta.zh).color(TagColor::Processing).build(cx)),
+                        ),
                 )
                 .child(
                     text(meta.summary)
@@ -496,9 +533,12 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
                 )
                 .child(
                     text(if is_zh {
-                        "独立于 Ant Design 标准 71 组件（Tier-1）的扩展组件套件：涵盖窗体标题栏、右键菜单、命令面板、文件拾取、十万行数据网格、分栏工作区、悬浮反馈块、礼炮粒子、属性检查器、对比与预览滑块、时间轴条、放大镜与截图、功能区命令栏及 Mermaid 图表。"
+                        format!(
+                            "独立于 Ant Design 标准 {} 组件（Tier-1）的扩展组件套件：涵盖窗体标题栏、右键菜单、命令面板、文件拾取、十万行数据网格、分栏工作区、悬浮反馈块、礼炮粒子、属性检查器、对比与预览滑块、时间轴条、放大镜与截图、功能区命令栏、Mermaid 图表与 Markdown 富文本渲染。",
+                            crate::catalog::ALL_COMPONENTS.len()
+                        )
                     } else {
-                        "Tier-2 extension component suite (WindowFrame, ContextMenu, CommandPalette, FilePicker, 100k VirtualDataGrid, SplitWorkspace, FloatingBlock, ConfettiCannon, PropertyGrid, Compare/PreviewSliders, TimeBar, Magnifier/ScreenshotOverlay, Ribbon, and Mermaid)."
+                        "Tier-2 extension component suite (WindowFrame, ContextMenu, CommandPalette, FilePicker, 100k VirtualDataGrid, SplitWorkspace, FloatingBlock, ConfettiCannon, PropertyGrid, Compare/PreviewSliders, TimeBar, Magnifier/ScreenshotOverlay, Ribbon, Mermaid, and Markdown).".to_owned()
                     })
                     .font(theme.font_base())
                     .color(theme.color_text_secondary)

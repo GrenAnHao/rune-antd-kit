@@ -31,7 +31,7 @@ impl CustomToken for GalleryChromeTokens {
                 theme.primary.bg
             },
             density_badge_bg: theme.primary.bg,
-            density_badge_fg: theme.primary.base,
+            density_badge_fg: theme.primary.text,
             density_label,
             control_height: theme.control_height,
         }
@@ -48,6 +48,11 @@ pub struct GalleryShellLocale {
     pub desktop_category_title: &'static str,
     pub desktop_overview_title: &'static str,
     pub signal_category_title: &'static str,
+    pub ai_category_title: &'static str,
+    pub industrial_category_title: &'static str,
+    pub charts_category_title: &'static str,
+    pub devtools_category_title: &'static str,
+    pub node_graph_category_title: &'static str,
     pub brand_home_label: &'static str,
     pub search_placeholder: &'static str,
     pub drawer_search_placeholder: &'static str,
@@ -71,6 +76,11 @@ impl CustomLocale for GalleryShellLocale {
                 desktop_category_title: "扩展组件",
                 desktop_overview_title: "扩展组件工作台",
                 signal_category_title: "信号与绘图",
+                ai_category_title: "AI 与对话工作台",
+                industrial_category_title: "工控与仪表",
+                charts_category_title: "数据图表",
+                devtools_category_title: "开发者工作台",
+                node_graph_category_title: "节点流程画布",
                 brand_home_label: "Ant Design Rune 首页",
                 search_placeholder: "输入关键字搜索...",
                 drawer_search_placeholder: "搜索组件并回车跳转...",
@@ -91,6 +101,11 @@ impl CustomLocale for GalleryShellLocale {
                 desktop_category_title: "Extensions",
                 desktop_overview_title: "Extension Workbench",
                 signal_category_title: "Signal & Plot",
+                ai_category_title: "AI & Chat Workbench",
+                industrial_category_title: "Industrial & SCADA",
+                charts_category_title: "Data Charts",
+                devtools_category_title: "Dev Workbench",
+                node_graph_category_title: "Node Flow Canvas",
                 brand_home_label: "Ant Design Rune Home",
                 search_placeholder: "Search components...",
                 drawer_search_placeholder: "Search & press Enter...",
@@ -138,13 +153,20 @@ pub struct GalleryState {
     pub active_doc: String,
     pub desktop: crate::desktop_docs::state::DesktopShowcaseState,
     pub signal: crate::signal_docs::state::SignalShowcaseState,
+    pub ai: crate::ai_docs::state::AiShowcaseState,
+    pub industrial: crate::industrial_docs::state::IndustrialShowcaseState,
+    pub charts: crate::charts_docs::state::ChartsShowcaseState,
+    pub devtools: crate::devtools_docs::state::DevtoolsShowcaseState,
+    pub node_graph: crate::node_graph_docs::state::NodeGraphShowcaseState,
     pub search: TextEdit,
     pub search_popup_open: bool,
     pub overview_search: TextEdit,
+    pub brand_icon_search: TextEdit,
     pub active_anchor: String,
     pub expanded_code: Vec<String>,
     pub mobile_nav_open: bool,
     pub isolate_demo: Option<String>,
+    pub pending_sider_scroll: Option<String>,
 
     // Button doc page interactive demos
     pub btn_icon_pos: String,
@@ -270,6 +292,8 @@ pub struct GalleryState {
     pub skeleton_loading: bool,
     pub affixed: bool,
     pub fps: FpsMeter,
+    pub last_window_pointer: Option<(f32, f32)>,
+    pub image_assets: Rc<std::cell::RefCell<std::collections::HashMap<(usize, u32), rune::Pixels>>>,
     pub knobs: crate::dev_knobs::DevKnobs,
 }
 
@@ -327,14 +351,22 @@ impl GalleryState {
     pub fn open_doc(&mut self, slug: &str) {
         let canon = if slug == "qr-code" { "qrcode" } else { slug };
         if self.active_doc != canon || self.top_mode != TopNavMode::Components {
+            if canon != "node-graph-canvas" {
+                self.node_graph.focus_mode = false;
+            }
             antd_rune::desktop::ConfettiCannon::stop_emitters(&self.store);
             self.desktop.finance.pause();
             self.desktop.pause_mermaid_stream();
+            self.desktop.pause_markdown_stream();
             self.signal.pause_all();
+            self.ai.stop_stream();
+            self.industrial.pause();
+            antd_rune::devtools::LogViewer::pause_all(&self.store);
         }
         self.top_mode = TopNavMode::Components;
         self.active_doc = canon.to_owned();
         self.active_anchor = "when-to-use".into();
+        self.pending_sider_scroll = Some(format!("gal-menu/item-{canon}"));
         self.search_popup_open = false;
         self.mobile_nav_open = false;
         self.fps.reset_idle_readout_for(&self.locale);
@@ -355,12 +387,17 @@ impl GalleryState {
     }
 
     pub fn open_spec(&mut self, slug: &str) {
+        self.node_graph.focus_mode = false;
         antd_rune::desktop::ConfettiCannon::stop_emitters(&self.store);
         self.desktop.finance.pause();
         self.desktop.pause_mermaid_stream();
+        self.desktop.pause_markdown_stream();
         self.signal.pause_all();
+        self.industrial.pause();
+        antd_rune::devtools::LogViewer::pause_all(&self.store);
         self.top_mode = TopNavMode::Design;
         self.active_spec = slug.to_owned();
+        self.pending_sider_scroll = Some(format!("gal-spec-menu/item-{slug}"));
         self.search_popup_open = false;
         self.mobile_nav_open = false;
         self.fps.reset_idle_readout_for(&self.locale);
@@ -396,13 +433,20 @@ pub fn base_state() -> GalleryState {
         active_doc: "overview".into(),
         desktop: crate::desktop_docs::state::DesktopShowcaseState::default(),
         signal: crate::signal_docs::state::SignalShowcaseState::default(),
+        ai: crate::ai_docs::state::AiShowcaseState::default(),
+        industrial: crate::industrial_docs::state::IndustrialShowcaseState::default(),
+        charts: crate::charts_docs::state::ChartsShowcaseState::default(),
+        devtools: crate::devtools_docs::state::DevtoolsShowcaseState::default(),
+        node_graph: crate::node_graph_docs::state::NodeGraphShowcaseState::default(),
         search: TextEdit::default(),
         search_popup_open: false,
         overview_search: TextEdit::default(),
+        brand_icon_search: TextEdit::default(),
         active_anchor: "when-to-use".into(),
         expanded_code: Vec::new(),
         mobile_nav_open: false,
         isolate_demo: None,
+        pending_sider_scroll: None,
 
         btn_icon_pos: "end".into(),
         btn_size_demo: ComponentSize::Large,
@@ -471,11 +515,11 @@ pub fn base_state() -> GalleryState {
         tree_sel_val: Some("leaf-tokens".into()),
         tree_sel_expanded: vec!["root".into()],
         date_val: None,
-        date_view: CalendarDate::new(2026, 12, 1),
+        date_view: CalendarDate::today().first_of_month(),
         date_open: false,
-        range_start: Some(CalendarDate::new(2026, 12, 10)),
-        range_end: Some(CalendarDate::new(2026, 12, 18)),
-        range_view: CalendarDate::new(2026, 12, 1),
+        range_start: Some(CalendarDate::today().add_days(-2)),
+        range_end: Some(CalendarDate::today().add_days(6)),
+        range_view: CalendarDate::today().first_of_month(),
         range_open: false,
         time_val: Some(TimeValue::new(14, 30, 0)),
         time_open: false,
@@ -519,7 +563,7 @@ pub fn base_state() -> GalleryState {
         tree_expanded: vec!["0-0".into(), "0-0-0".into()],
         tree_selected: Some("0-0-0-0".into()),
         tree_checked: vec!["0-0-0-0".into()],
-        calendar_date: CalendarDate::new(2026, 12, 12),
+        calendar_date: CalendarDate::today(),
         carousel_idx: 0,
         image_preview: false,
         image_zoom: 1.0,
@@ -542,6 +586,8 @@ pub fn base_state() -> GalleryState {
         skeleton_loading: true,
         affixed: false,
         fps: FpsMeter::new(),
+        last_window_pointer: None,
+        image_assets: Rc::new(std::cell::RefCell::new(std::collections::HashMap::new())),
         knobs: crate::dev_knobs::DevKnobs::new(false),
     }
 }
@@ -641,7 +687,9 @@ pub fn init_state() -> GalleryState {
     s
 }
 
-pub static SCENES: &[(&str, fn(&mut GalleryState))] = &[
+type GalleryScene = (&'static str, fn(&mut GalleryState));
+
+pub static SCENES: &[GalleryScene] = &[
     ("overview", |s| {
         s.top_mode = TopNavMode::Components;
         s.active_doc = "overview".into();
@@ -730,12 +778,167 @@ pub static SCENES: &[(&str, fn(&mut GalleryState))] = &[
         s.dark = true;
         s.open_desktop("desktop-mermaid");
     }),
+    ("desktop-markdown", |s| s.open_desktop("desktop-markdown")),
+    ("desktop-markdown-dark", |s| {
+        s.dark = true;
+        s.open_desktop("desktop-markdown");
+    }),
+    ("icon-brands", |s| s.open_doc("icon")),
+    ("icon-brands-dark", |s| {
+        s.dark = true;
+        s.open_doc("icon");
+    }),
     ("signal-plot-canvas", |s| s.open_doc("signal-plot-canvas")),
     ("signal-audio-waveform", |s| s.open_doc("signal-audio-waveform")),
     ("signal-oscilloscope", |s| s.open_doc("signal-oscilloscope")),
     ("signal-oscilloscope-dark", |s| {
         s.dark = true;
         s.open_doc("signal-oscilloscope");
+    }),
+    ("ai-workbench", |s| s.open_doc("ai-workbench")),
+    ("ai-workbench-dark", |s| {
+        s.dark = true;
+        s.open_doc("ai-workbench");
+    }),
+    ("ai-chat", |s| s.open_doc("ai-chat")),
+    ("ai-chat-dark", |s| {
+        s.dark = true;
+        s.open_doc("ai-chat");
+    }),
+    ("ai-composer", |s| s.open_doc("ai-composer")),
+    ("ai-thought-chain", |s| s.open_doc("ai-thought-chain")),
+    ("ai-welcome", |s| s.open_doc("ai-welcome")),
+    ("ai-code-snippet", |s| s.open_doc("ai-code-snippet")),
+    ("ai-workbench-primitives", |s| s.open_doc("ai-workbench-primitives")),
+    ("ai-workbench-primitives-dark", |s| {
+        s.dark = true;
+        s.open_doc("ai-workbench-primitives");
+    }),
+    ("ai-nav-panel", |s| s.open_doc("ai-nav-panel")),
+    ("ai-nav-panel-dark", |s| {
+        s.dark = true;
+        s.open_doc("ai-nav-panel");
+    }),
+    ("ind-scada-dashboard", |s| s.open_doc("ind-scada-dashboard")),
+    ("ind-scada-dashboard-dark", |s| {
+        s.dark = true;
+        s.open_doc("ind-scada-dashboard");
+    }),
+    ("ind-mechanical-switches", |s| s.open_doc("ind-mechanical-switches")),
+    ("ind-mechanical-switches-dark", |s| {
+        s.dark = true;
+        s.open_doc("ind-mechanical-switches");
+    }),
+    ("ind-pid-mimics", |s| s.open_doc("ind-pid-mimics")),
+    ("ind-pid-mimics-dark", |s| {
+        s.dark = true;
+        s.open_doc("ind-pid-mimics");
+    }),
+    ("ind-bargraph-thermometer", |s| s.open_doc("ind-bargraph-thermometer")),
+    ("ind-bargraph-thermometer-dark", |s| {
+        s.dark = true;
+        s.open_doc("ind-bargraph-thermometer");
+    }),
+    ("ind-compass-power", |s| s.open_doc("ind-compass-power")),
+    ("ind-compass-power-dark", |s| {
+        s.dark = true;
+        s.open_doc("ind-compass-power");
+    }),
+    ("ind-realtime-trend", |s| s.open_doc("ind-realtime-trend")),
+    ("ind-gauges-levels", |s| s.open_doc("ind-gauges-levels")),
+    ("ind-gauges-levels-dark", |s| {
+        s.dark = true;
+        s.open_doc("ind-gauges-levels");
+    }),
+    ("ind-status-alarms", |s| s.open_doc("ind-status-alarms")),
+    ("ind-readouts-knobs", |s| s.open_doc("ind-readouts-knobs")),
+    ("ind-safety-io", |s| s.open_doc("ind-safety-io")),
+    ("ind-safety-io-dark", |s| {
+        s.dark = true;
+        s.open_doc("ind-safety-io");
+    }),
+    ("chart-dashboard", |s| s.open_doc("chart-dashboard")),
+    ("chart-dashboard-dark", |s| { s.dark = true; s.open_doc("chart-dashboard"); }),
+    ("chart-line-area", |s| s.open_doc("chart-line-area")),
+    ("chart-line-area-dark", |s| { s.dark = true; s.open_doc("chart-line-area"); }),
+    ("chart-bar", |s| s.open_doc("chart-bar")),
+    ("chart-bar-dark", |s| { s.dark = true; s.open_doc("chart-bar"); }),
+    ("chart-pie-donut", |s| s.open_doc("chart-pie-donut")),
+    ("chart-pie-donut-dark", |s| { s.dark = true; s.open_doc("chart-pie-donut"); }),
+    ("chart-heatmap", |s| s.open_doc("chart-heatmap")),
+    ("chart-heatmap-dark", |s| { s.dark = true; s.open_doc("chart-heatmap"); }),
+    ("chart-dual-bullet-waterfall", |s| s.open_doc("chart-dual-bullet-waterfall")),
+    ("chart-dual-bullet-waterfall-dark", |s| { s.dark = true; s.open_doc("chart-dual-bullet-waterfall"); }),
+    ("chart-radar-scatter-box", |s| s.open_doc("chart-radar-scatter-box")),
+    ("chart-radar-scatter-box-dark", |s| { s.dark = true; s.open_doc("chart-radar-scatter-box"); }),
+    ("chart-rose-funnel-liquid", |s| s.open_doc("chart-rose-funnel-liquid")),
+    ("chart-rose-funnel-liquid-dark", |s| { s.dark = true; s.open_doc("chart-rose-funnel-liquid"); }),
+    ("chart-treemap-sankey", |s| s.open_doc("chart-treemap-sankey")),
+    ("chart-treemap-sankey-dark", |s| { s.dark = true; s.open_doc("chart-treemap-sankey"); }),
+    ("chart-stock", |s| s.open_doc("chart-stock")),
+    ("chart-stock-dark", |s| { s.dark = true; s.open_doc("chart-stock"); }),
+    ("chart-relation-graph", |s| s.open_doc("chart-relation-graph")),
+    ("chart-relation-graph-dark", |s| { s.dark = true; s.open_doc("chart-relation-graph"); }),
+    ("chart-geo-map", |s| s.open_doc("chart-geo-map")),
+    ("chart-geo-map-dark", |s| { s.dark = true; s.open_doc("chart-geo-map"); }),
+    ("dev-workbench", |s| s.open_doc("dev-workbench")),
+    ("dev-workbench-dark", |s| { s.dark = true; s.open_doc("dev-workbench"); }),
+    ("dev-diff-viewer", |s| s.open_doc("dev-diff-viewer")),
+    ("dev-diff-viewer-dark", |s| { s.dark = true; s.open_doc("dev-diff-viewer"); }),
+    ("dev-log-viewer", |s| s.open_doc("dev-log-viewer")),
+    ("dev-log-viewer-dark", |s| { s.dark = true; s.open_doc("dev-log-viewer"); }),
+    ("dev-json-tree", |s| s.open_doc("dev-json-tree")),
+    ("dev-json-tree-dark", |s| { s.dark = true; s.open_doc("dev-json-tree"); }),
+    ("dev-kv-editor", |s| s.open_doc("dev-kv-editor")),
+    ("dev-kv-editor-dark", |s| { s.dark = true; s.open_doc("dev-kv-editor"); }),
+    ("dev-kanban", |s| s.open_doc("dev-kanban")),
+    ("dev-kanban-dark", |s| { s.dark = true; s.open_doc("dev-kanban"); }),
+    ("dev-kanban-drawer", |s| {
+        s.devtools.kanban_default_selected_card = Some("t3".into());
+        s.open_doc("dev-kanban");
+    }),
+    ("dev-kanban-drawer-dark", |s| {
+        s.dark = true;
+        s.devtools.kanban_default_selected_card = Some("t3".into());
+        s.open_doc("dev-kanban");
+    }),
+    ("dev-file-tree", |s| s.open_doc("dev-file-tree")),
+    ("dev-file-tree-dark", |s| { s.dark = true; s.open_doc("dev-file-tree"); }),
+    ("dev-terminal", |s| s.open_doc("dev-terminal")),
+    ("dev-terminal-dark", |s| { s.dark = true; s.open_doc("dev-terminal"); }),
+    ("dev-diagnostics", |s| s.open_doc("dev-diagnostics")),
+    ("dev-diagnostics-dark", |s| { s.dark = true; s.open_doc("dev-diagnostics"); }),
+    ("node-graph-canvas", |s| s.open_doc("node-graph-canvas")),
+    ("node-graph-canvas-dark", |s| { s.dark = true; s.open_doc("node-graph-canvas"); }),
+    ("node-graph-subflow-dark", |s| {
+        s.dark = true;
+        s.node_graph.active_preset = antd_rune::node_graph::NodeGraphPreset::SubFlowPipeline;
+        s.open_doc("node-graph-canvas");
+    }),
+    ("node-graph-video-dark", |s| {
+        s.dark = true;
+        s.node_graph.active_preset = antd_rune::node_graph::NodeGraphPreset::AiVideoPipeline;
+        s.open_doc("node-graph-canvas");
+    }),
+    ("node-graph-3d-dark", |s| {
+        s.dark = true;
+        s.node_graph.active_preset = antd_rune::node_graph::NodeGraphPreset::Procedural3DModeling;
+        s.open_doc("node-graph-canvas");
+    }),
+    ("node-graph-whiteboard", |s| {
+        s.node_graph.active_preset = antd_rune::node_graph::NodeGraphPreset::InfiniteWhiteboard;
+        s.node_graph.floating_edges = true;
+        s.open_doc("node-graph-canvas");
+    }),
+    ("node-graph-blueprint-dark", |s| {
+        s.dark = true;
+        s.node_graph.active_preset = antd_rune::node_graph::NodeGraphPreset::GameLogicBlueprint;
+        s.open_doc("node-graph-canvas");
+    }),
+    ("node-graph-120-dark", |s| {
+        s.dark = true;
+        s.node_graph.active_preset = antd_rune::node_graph::NodeGraphPreset::LargeBlueprint120;
+        s.open_doc("node-graph-canvas");
     }),
     ("notification-desktop", |s| s.open_doc("notification")),
     ("notification-desktop-open", |s| crate::docs::notification_desktop_demos::seed_notification_desktop_open_scene(s)),

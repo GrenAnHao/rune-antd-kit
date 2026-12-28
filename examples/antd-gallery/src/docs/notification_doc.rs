@@ -111,9 +111,9 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             ApiRow::new("open_or_update", "按唯一 key 插入或原地更新通知卡片", "(key, NoticeKind, placement, title, desc, f64, &mut Tx)", "-"),
             ApiRow::new("dismiss / destroy_all", "关闭单条或清空全部通知", "(&mut self, u64) / (&mut self)", "-"),
             ApiRow::new("NotificationTarget", "投递目标路由（Window / WindowKey / Canvas / Desktop）", "NotificationTarget", "Window"),
-            ApiRow::new("NotificationContainer", "指定 Token 的局部裁剪画布通知容器（Growl.Token）", "(token, &NotificationState, child)", "-"),
-            ApiRow::new("DesktopNotificationHost", "OS 级透明置顶桌面浮窗宿主（GrowlWindow）", "from_app_handle / headless", "None"),
-            ApiRow::new("NotificationSpec::{fatal, ask, growl}", "扩展预设、时间戳、栈序与关闭拦截钩子", "(title, desc)", "-"),
+            ApiRow::new("NotificationContainer", "指定 Token 的局部裁剪画布通知容器", "(token, &NotificationState, child)", "-"),
+            ApiRow::new("DesktopNotificationHost", "OS 级透明置顶桌面浮窗宿主", "from_app_handle / headless", "None"),
+            ApiRow::new("NotificationSpec::{fatal, ask, timestamped}", "扩展预设、时间戳、栈序与关闭拦截钩子", "(title, desc)", "-"),
         ],
         vec![
             TokenRow::new("width", "通知卡片标准宽度", "f32", "384.0"),

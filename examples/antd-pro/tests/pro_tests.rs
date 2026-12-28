@@ -356,8 +356,16 @@ fn pro_frameless_titlebar_native_drag_focus_and_locale_labels() {
             .find(|e| !e.exiting && e.key.as_deref() == Some(k))
             .unwrap_or_else(|| panic!("expected live element `{k}`"))
     }
-    assert!((find(&els, "pro-titlebar").rect[3] - antd_pro::PRO_TITLEBAR_H).abs() < 0.5);
+    let tb = find(&els, "pro-titlebar");
+    assert!(tb.rect[1].abs() < 0.5, "pro-titlebar must sit at y=0: {:?}", tb.rect);
+    assert!((tb.rect[3] - antd_pro::PRO_TITLEBAR_H).abs() < 0.5);
+    assert!(rt.find("pro-header").is_none(), "pro-header must be merged into pro-titlebar");
     assert!((find(&els, "pro-titlebar/chrome-trailing-inset").rect[2] - 138.0).abs() < 0.5);
+    let user_r = find(&els, "pro-user-trig").rect;
+    assert!(
+        user_r[0] + user_r[2] <= 1280.0 - 138.0 + 0.5,
+        "pro-user-trig must clear Windows caption controls at 1280px: {user_r:?}"
+    );
     assert!(rt.find("pro-titlebar/close").is_none());
     assert_eq!(find(&els, "pro-window").border_color, None);
 
@@ -387,15 +395,234 @@ fn pro_frameless_titlebar_native_drag_focus_and_locale_labels() {
     assert_ne!(active_bg, inactive_bg);
 
     click_key(&mut rt, "pro-locale-btn");
-    assert_eq!(
-        find(&rt.elements(), "pro-titlebar/title").text.as_deref(),
-        Some("Ant Design Pro — 企业级控制台")
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|e| !e.exiting && e.rect[1] < antd_pro::PRO_TITLEBAR_H && e.text.as_deref() == Some("控制台")),
+        "titlebar breadcrumb must switch to 中文 (`控制台`)"
     );
 
     // Restore English locale (avoid asserting process-global rune::labels under parallel tests).
     click_key(&mut rt, "pro-locale-btn");
-    assert_eq!(
-        find(&rt.elements(), "pro-titlebar/title").text.as_deref(),
-        Some("Ant Design Pro — Enterprise Console")
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|e| !e.exiting && e.rect[1] < antd_pro::PRO_TITLEBAR_H && e.text.as_deref() == Some("Console")),
+        "titlebar breadcrumb must restore English (`Console`)"
+    );
+}
+
+#[test]
+fn all_pro_scenes_have_zero_overflow_warnings_across_viewports() {
+    for &(scene, setup) in SCENES {
+        for &(w, h) in &[(1280.0, 820.0), (1024.0, 820.0), (800.0, 820.0)] {
+            let mut rt = build_app().headless_runtime((w, h), Env::new(false, 1.0));
+            setup(&mut rt.state);
+            rt.frame(0.0);
+            let warns = rt.overflow_warnings();
+            assert!(
+                warns.is_empty(),
+                "pro scene `{scene}` at {w}x{h} has overflow warnings: {warns:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pro_sider_collapse_expand_clips_cleanly_and_centers_chevron() {
+    let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(!rt.state.sider_collapsed);
+
+    let rect_of = |rt: &rune::Runtime<antd_pro::ProState>, key: &str| -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("expected live element `{key}`"))
+            .rect
+    };
+
+    // Collapse via pro-sider/trigger and sample 24 frames at 60 FPS.
+    rt.click("pro-sider/trigger");
+    let mut prev_w = 220.0f32;
+    for frame in 0..24 {
+        rt.frame(1.0 / 60.0);
+        let sider_r = rect_of(&rt, "pro-sider");
+        let icon_r = rect_of(&rt, "pro-sider/trigger-icon");
+        let mark_r = rect_of(&rt, "pro-sider-logo/mark");
+        assert!(
+            sider_r[2] >= 68.0 - 0.5 && sider_r[2] <= 220.0 + 0.5,
+            "collapse frame {frame}: sider width out of [68, 220]: {}",
+            sider_r[2]
+        );
+        assert!(
+            sider_r[2] <= prev_w + 0.5,
+            "collapse frame {frame}: sider width overshot/reversed: {} > {}",
+            sider_r[2],
+            prev_w
+        );
+        assert!(
+            (mark_r[0] - 20.0).abs() <= 0.5,
+            "collapse frame {frame}: logo mark jumped horizontally: x={}",
+            mark_r[0]
+        );
+        prev_w = sider_r[2];
+        let sider_cx = sider_r[0] + sider_r[2] * 0.5;
+        let icon_cx = icon_r[0] + icon_r[2] * 0.5;
+        assert!(
+            (sider_cx - icon_cx).abs() <= 1.5,
+            "collapse frame {frame}: trigger-icon drifted from center (sider_cx={sider_cx}, icon_cx={icon_cx})"
+        );
+    }
+
+    // Settle collapsed state.
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let sider_r = rect_of(&rt, "pro-sider");
+    let menu_r = rect_of(&rt, "pro-nav-menu");
+    let mark_r = rect_of(&rt, "pro-sider-logo/mark");
+    assert!((sider_r[2] - 68.0).abs() < 0.5, "expected collapsed sider 68pt, got {}", sider_r[2]);
+    let sider_cx = sider_r[0] + sider_r[2] * 0.5;
+    let mark_cx = mark_r[0] + mark_r[2] * 0.5;
+    assert!(
+        (sider_cx - mark_cx).abs() <= 0.5,
+        "collapsed logo mark must be centered (sider_cx={sider_cx}, mark_cx={mark_cx})"
+    );
+    assert!(
+        menu_r[2] <= sider_r[2] + 0.5,
+        "collapsed menu width {} must not exceed sider width {}",
+        menu_r[2],
+        sider_r[2]
+    );
+    assert!(
+        rt.overflow_warnings().is_empty(),
+        "collapsed sider has overflow warnings: {:?}",
+        rt.overflow_warnings()
+    );
+
+    // Expand via pro-sider/trigger and verify smooth monotonic recovery + centered icon.
+    rt.click("pro-sider/trigger");
+    let mut prev_w = 68.0f32;
+    for frame in 0..24 {
+        rt.frame(1.0 / 60.0);
+        let sider_r = rect_of(&rt, "pro-sider");
+        let icon_r = rect_of(&rt, "pro-sider/trigger-icon");
+        let mark_r = rect_of(&rt, "pro-sider-logo/mark");
+        assert!(
+            sider_r[2] >= 68.0 - 0.5 && sider_r[2] <= 220.0 + 0.5,
+            "expand frame {frame}: sider width out of [68, 220]: {}",
+            sider_r[2]
+        );
+        assert!(
+            sider_r[2] >= prev_w - 0.5,
+            "expand frame {frame}: sider width overshot/reversed: {} < {}",
+            sider_r[2],
+            prev_w
+        );
+        assert!(
+            (mark_r[0] - 20.0).abs() <= 0.5,
+            "expand frame {frame}: logo mark jumped horizontally: x={}",
+            mark_r[0]
+        );
+        prev_w = sider_r[2];
+        let sider_cx = sider_r[0] + sider_r[2] * 0.5;
+        let icon_cx = icon_r[0] + icon_r[2] * 0.5;
+        assert!(
+            (sider_cx - icon_cx).abs() <= 1.5,
+            "expand frame {frame}: trigger-icon drifted from center (sider_cx={sider_cx}, icon_cx={icon_cx})"
+        );
+    }
+}
+
+#[test]
+fn pro_menu_rapid_activation_zero_ghost_trail_and_reclick_debounce() {
+    let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+
+    let active_items = |rt: &rune::Runtime<antd_pro::ProState>| -> Vec<String> {
+        let keys = [
+            "pro-nav-menu/item-dashboard",
+            "pro-nav-menu/item-orders",
+            "pro-nav-menu/item-grid",
+            "pro-nav-menu/item-wizard",
+        ];
+        rt.elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.key.as_deref().is_some_and(|k| keys.contains(&k))
+                    && e.effective_fill.unwrap_or(e.fill).a > 0.01
+            })
+            .filter_map(|e| e.key)
+            .collect()
+    };
+
+    assert_eq!(active_items(&rt), vec!["pro-nav-menu/item-dashboard"]);
+
+    // Rapidly click across all 4 nav items 1 frame apart: strictly 1 active fill per frame!
+    for target in [
+        "pro-nav-menu/item-orders",
+        "pro-nav-menu/item-grid",
+        "pro-nav-menu/item-wizard",
+        "pro-nav-menu/item-orders",
+        "pro-nav-menu/item-dashboard",
+    ] {
+        rt.click(target);
+        rt.frame(1.0 / 60.0);
+        let lit = active_items(&rt);
+        assert_eq!(
+            lit,
+            vec![target.to_owned()],
+            "after clicking {target}, expected strictly 1 lit menu item (no ghost trail), got {lit:?}"
+        );
+    }
+
+    // Let post-route layout settle, then re-clicking already-active dashboard keeps strictly 1 lit item with zero flash or sticky focus.
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    for _ in 0..3 {
+        rt.click("pro-nav-menu/item-dashboard");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.route, ProRoute::Dashboard);
+        assert_eq!(active_items(&rt), vec!["pro-nav-menu/item-dashboard"]);
+        assert!(
+            rt.elements().into_iter().all(|e| !e.focus_visible),
+            "re-clicking active menu item must never show sticky mouse focus ring"
+        );
+    }
+}
+
+#[test]
+fn pro_notification_clears_custom_titlebar_height() {
+    let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(false, 1.0));
+    let mut insets = rune::ChromeInsets::default();
+    insets.trailing = 138.0;
+    insets.height = antd_pro::PRO_TITLEBAR_H;
+    rt.set_chrome_insets(insets);
+    rt.window_focus(true);
+    rt.frame(0.0);
+
+    rt.click("pro-bell-btn");
+    rt.frame(0.016);
+    rt.frame(0.4);
+
+    let alert = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("antd-notif-") && !k.contains("prog"))
+        })
+        .expect("expected active notification card after clicking pro-bell-btn");
+    assert!(
+        alert.rect[1] >= antd_pro::PRO_TITLEBAR_H,
+        "notification card y={} must clear PRO_TITLEBAR_H={}",
+        alert.rect[1],
+        antd_pro::PRO_TITLEBAR_H
     );
 }

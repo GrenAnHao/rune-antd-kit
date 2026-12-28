@@ -12,7 +12,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use antd_rune::desktop::{
-    CommandPalette, CommandSpec, GridPin, GridSortState, KeyChord,
+    CommandPalette, CommandSpec, GridPin, GridSortState, KeyChord, TitleBar, WindowChromePart,
+    WindowFrame,
 };
 use antd_rune::icons;
 use antd_rune::locale::is_zh_cn_tag;
@@ -21,7 +22,7 @@ use rune::{AppSpec, Color, Cursor, Cx, El, ScrollSpec, TextEdit, col, el, row, t
 
 use locale::ProAppLocale;
 
-pub const PRO_TITLEBAR_H: f32 = 38.0;
+pub const PRO_TITLEBAR_H: f32 = 56.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProRoute {
@@ -170,7 +171,7 @@ pub fn init_state() -> ProState {
         messages: MessageState::default(),
         notifications: NotificationState::default(),
 
-        selected_day: CalendarDate::new(2026, 12, 12),
+        selected_day: CalendarDate::today(),
         timeframe: "24h".into(),
         split_ratio: 0.44,
         dash_live_mode: false,
@@ -251,9 +252,9 @@ pub fn init_state() -> ProState {
         topology_val: Some("gateway".into()),
         topology_open: false,
         topology_expanded: vec!["mesh".into()],
-        win_start: Some(CalendarDate::new(2026, 12, 12)),
-        win_end: Some(CalendarDate::new(2026, 12, 14)),
-        win_view: CalendarDate::new(2026, 12, 1),
+        win_start: Some(CalendarDate::today()),
+        win_end: Some(CalendarDate::today().add_days(2)),
+        win_view: CalendarDate::today().first_of_month(),
         win_open: false,
         canary_transfer: TransferState {
             target_keys: vec!["node-01".into(), "node-02".into()],
@@ -332,6 +333,7 @@ pub fn view(s: &ProState, cx: &mut Cx<ProState>) -> El {
         s.store.clone(),
         Rc::clone(&s.host),
     )
+    .with_rune_shader_statuses(cx, builtin_shaders_slice())
     .with_rune_window_titlebar_height(cx, PRO_TITLEBAR_H);
     let ui = &ui_ctx;
     let theme = ui.theme();
@@ -418,33 +420,71 @@ pub fn view(s: &ProState, cx: &mut Cx<ProState>) -> El {
         ProRoute::ReleaseWizard => loc.title_wizard,
     };
 
+    let wc_insets = ui.window_chrome().map(|w| w.insets).unwrap_or_default();
+    let sider_w = if collapsed { 68.0 } else { 220.0 };
+    let logo_pl = if !collapsed && wc_insets.leading > 0.0 {
+        wc_insets.leading + 8.0
+    } else {
+        20.0
+    };
+    let logo_text = if wc_insets.leading > 0.0 {
+        "Pro"
+    } else {
+        "Ant Design Pro"
+    };
     let logo = row()
+        .key("pro-sider-logo")
         .w_full()
-        .h(58.0)
-        .px(if collapsed { 12.0 } else { 18.0 })
-        .gap(10.0)
+        .h(PRO_TITLEBAR_H)
+        .pl(logo_pl)
+        .pr(if collapsed { 20.0 } else { 14.0 })
         .center_y()
+        .clip_soft(0.0)
+        .instant_entrances()
+        .frame_motion(rune::Anim::INSTANT)
+        .window_drag()
         .child(
-            el().w(28.0)
+            el().key("pro-sider-logo/mark")
+                .w(28.0)
                 .h(28.0)
+                .shrink_by(0.0)
                 .radius(6.0)
                 .fill(theme.primary.base)
                 .center()
+                .frame_motion(rune::Anim::INSTANT)
                 .child(text("P").font(theme.font_lg_strong()).color(Color::WHITE)),
         )
-        .children((!collapsed).then(|| {
-            text("Ant Design Pro")
-                .font(theme.font_lg_strong())
-                .color(theme.color_text_light_solid)
-        }));
+        .child(
+            el().key("pro-sider-logo/title-clip")
+                .grow(1.0)
+                .min_w(0.0)
+                .clip_soft(0.0)
+                .frame_motion(rune::Anim::INSTANT)
+                .child(
+                    el().pl(10.0)
+                        .w(160.0)
+                        .min_w(160.0)
+                        .shrink_by(0.0)
+                        .frame_motion(rune::Anim::INSTANT)
+                        .child(
+                            text(logo_text)
+                                .font(theme.font_lg_strong())
+                                .color(theme.color_text_light_solid),
+                        ),
+                ),
+        );
 
-    let sider = Sider::new("pro-sider")
+    let mut sider_builder = Sider::new("pro-sider")
         .width(220.0)
         .collapsed_width(68.0)
         .collapsed(collapsed)
         .collapsible(scr.lg)
         .sider_theme(SiderTheme::Dark)
-        .on_collapse(|st: &mut ProState| st.sider_collapsed = !st.sider_collapsed)
+        .on_collapse(|st: &mut ProState| st.sider_collapsed = !st.sider_collapsed);
+    if collapsed && wc_insets.leading > 0.0 {
+        sider_builder = sider_builder.child(el().h(PRO_TITLEBAR_H).w_full().window_drag());
+    }
+    let sider = sider_builder
         .child(logo)
         .child(
             Menu::new(
@@ -471,115 +511,183 @@ pub fn view(s: &ProState, cx: &mut Cx<ProState>) -> El {
         )
         .build(ui);
 
-    let header = Header::new()
-        .key("pro-header")
-        .height(56.0)
+    let mut right_insets = wc_insets;
+    right_insets.leading = (wc_insets.leading - sider_w).max(0.0);
+    let avail_header_w =
+        (cx.window_size().0 - sider_w - right_insets.leading - right_insets.trailing).max(0.0);
+    let show_user_name = avail_header_w >= 860.0;
+    let show_compact = avail_header_w >= 740.0;
+    let show_dark_label = avail_header_w >= 640.0;
+    let show_cmd_text = avail_header_w >= 540.0;
+    let show_full_breadcrumb = avail_header_w >= 460.0;
+    let show_leading = avail_header_w >= 340.0;
+
+    let leading_content = if show_full_breadcrumb {
+        Breadcrumb::new()
+            .item(BreadcrumbItem::new(loc.breadcrumb_console).icon(&icons::HOME))
+            .item(BreadcrumbItem::new(route_label))
+            .build(ui)
+    } else if show_leading {
+        text(route_label)
+            .font(theme.font_base())
+            .color(theme.color_text)
+            .truncate()
+            .min_w(0.0)
+    } else {
+        el().w(0.0).h(0.0)
+    };
+
+    let cmd_btn = if show_cmd_text {
+        Button::new(format!("{} (Mod+K)", loc.cmd_btn))
+            .key("pro-cmd-palette-btn")
+            .size(ComponentSize::Small)
+            .icon(&icons::SEARCH)
+            .on_press(|st: &mut ProState| st.palette_open = true)
+            .build(ui)
+    } else {
+        Button::icon_only(&icons::SEARCH)
+            .key("pro-cmd-palette-btn")
+            .size(ComponentSize::Small)
+            .tooltip(loc.cmd_btn)
+            .on_press(|st: &mut ProState| st.palette_open = true)
+            .build(ui)
+            .label(loc.cmd_btn)
+    };
+
+    let ctrl_gap = if avail_header_w >= 840.0 {
+        10.0
+    } else if avail_header_w >= 400.0 {
+        6.0
+    } else {
+        3.0
+    };
+    let mut pro_header_controls = row()
+        .key("pro-hdr-controls")
+        .gap(ctrl_gap)
+        .center_y()
+        .child(el().key("pro-hdr-cmd").child(cmd_btn))
+        .child(
+            el().key("pro-hdr-locale").child(
+                Button::new(if is_zh { "中文" } else { "EN" })
+                    .key("pro-locale-btn")
+                    .size(ComponentSize::Small)
+                    .on_press(|st: &mut ProState| st.toggle_locale())
+                    .build(ui),
+            ),
+        )
         .child(
             row()
-                .w_full()
-                .justify_between()
+                .key("pro-hdr-dark")
+                .gap(6.0)
+                .center_y()
+                .children(show_dark_label.then(|| {
+                    text(loc.dark_label)
+                        .key("pro-hdr-dark-lbl")
+                        .font(theme.font_sm())
+                        .color(theme.color_text_secondary)
+                }))
+                .child(
+                    Switch::new("pro-dark-sw", s.dark)
+                        .small(true)
+                        .label("Dark Mode")
+                        .on_change(|st: &mut ProState| st.dark = !st.dark)
+                        .build(ui),
+                ),
+        );
+    if show_compact {
+        pro_header_controls = pro_header_controls.child(
+            row()
+                .key("pro-hdr-compact")
+                .gap(6.0)
                 .center_y()
                 .child(
-                    Breadcrumb::new()
-                        .item(BreadcrumbItem::new(loc.breadcrumb_console).icon(&icons::HOME))
-                        .item(BreadcrumbItem::new(route_label))
-                        .build(ui),
+                    text(loc.compact_label)
+                        .font(theme.font_sm())
+                        .color(theme.color_text_secondary),
                 )
                 .child(
-                    row()
-                        .gap(12.0)
-                        .center_y()
-                        .child(
-                            Button::new(format!("{} (Mod+K)", loc.cmd_btn))
-                                .key("pro-cmd-palette-btn")
-                                .size(ComponentSize::Small)
-                                .icon(&icons::SEARCH)
-                                .on_press(|st: &mut ProState| st.palette_open = true)
-                                .build(ui),
-                        )
-                        .child(
-                            Button::new(if is_zh { "中文" } else { "EN" })
-                            .key("pro-locale-btn")
-                            .size(ComponentSize::Small)
-                            .on_press(|st: &mut ProState| st.toggle_locale())
-                            .build(ui),
-                        )
-                        .child(
-                            row()
-                                .gap(6.0)
-                                .center_y()
-                                .child(text(loc.dark_label).font(theme.font_sm()).color(theme.color_text_secondary))
-                                .child(
-                                    Switch::new("pro-dark-sw", s.dark)
-                                        .small(true)
-                                        .label("Dark Mode")
-                                        .on_change(|st: &mut ProState| st.dark = !st.dark)
-                                        .build(ui),
-                                ),
-                        )
-                        .child(
-                            row()
-                                .gap(6.0)
-                                .center_y()
-                                .child(text(loc.compact_label).font(theme.font_sm()).color(theme.color_text_secondary))
-                                .child(
-                                    Switch::new("pro-compact-sw", s.compact)
-                                        .small(true)
-                                        .label("Compact Mode")
-                                        .on_change(|st: &mut ProState| {
-                                            st.compact = !st.compact;
-                                            st.density = if st.compact {
-                                                DensityProfile::Compact
-                                            } else {
-                                                DensityProfile::Standard
-                                            };
-                                        })
-                                        .build(ui),
-                                ),
-                        )
-                        .child(
-                            Badge::count(
-                                (s.notifications.items.len() as u32).max(2),
-                                Button::icon_only(&icons::BELL)
-                                    .key("pro-bell-btn")
-                                    .text_btn()
-                                    .on_press(|st: &mut ProState| {
-                                        st.notifications.open(
-                                            NoticeKind::Info,
-                                            "Cluster Telemetry Digest",
-                                            "All 3 production zones are operating within target latency.",
-                                        );
-                                    })
-                                    .build(ui),
-                            )
-                            .build(ui),
-                        )
-                        .child(
-                            Dropdown::new(
-                                "pro-user-dd",
-                                row()
-                                    .key("pro-user-trig")
-                                    .role("button")
-                                    .gap(8.0)
-                                    .center_y()
-                                    .cursor(Cursor::Pointer)
-                                    .on_press(|st: &mut ProState| st.user_menu_open = !st.user_menu_open)
-                                    .child(Avatar::text("AZ").size(AvatarSize::Small).bg(theme.primary.base).build(ui))
-                                    .children(scr.md.then(|| text("Alice Zhang").font(theme.font_base()).color(theme.color_text))),
-                                vec![
-                                    DropdownItem::new("profile", "Operator Profile").icon(&icons::USER),
-                                    DropdownItem::new("audit", "Audit Log").icon(&icons::FILE_TEXT),
-                                    DropdownItem::new("logout", "Sign Out").danger(true).divider_before(),
-                                ],
-                            )
-                            .open(s.user_menu_open)
-                            .trigger(DropdownTrigger::Click)
-                            .on_close(|st: &mut ProState, _| st.user_menu_open = false)
-                            .on_select(|st: &mut ProState, k, _| st.messages.info(format!("Account action: {k}")))
-                            .build(ui),
-                        ),
+                    Switch::new("pro-compact-sw", s.compact)
+                        .small(true)
+                        .label("Compact Mode")
+                        .on_change(|st: &mut ProState| {
+                            st.compact = !st.compact;
+                            st.density = if st.compact {
+                                DensityProfile::Compact
+                            } else {
+                                DensityProfile::Standard
+                            };
+                        })
+                        .build(ui),
                 ),
+        );
+    }
+    pro_header_controls = pro_header_controls
+        .child(
+            el().key("pro-hdr-bell").child(
+                Badge::count(
+                    (s.notifications.items.len() as u32).max(2),
+                    Button::icon_only(&icons::BELL)
+                        .key("pro-bell-btn")
+                        .text_btn()
+                        .on_press(|st: &mut ProState| {
+                            st.notifications.open(
+                                NoticeKind::Info,
+                                "Cluster Telemetry Digest",
+                                "All 3 production zones are operating within target latency.",
+                            );
+                        })
+                        .build(ui),
+                )
+                .build(ui),
+            ),
         )
+        .child(
+            el().key("pro-hdr-user").child(
+                Dropdown::new(
+                    "pro-user-dd",
+                    row()
+                        .key("pro-user-trig")
+                        .role("button")
+                        .label("Alice Zhang account menu")
+                        .gap(8.0)
+                        .center_y()
+                        .cursor(Cursor::Pointer)
+                        .on_press(|st: &mut ProState| st.user_menu_open = !st.user_menu_open)
+                        .child(Avatar::text("AZ").size(AvatarSize::Small).bg(theme.primary.base).build(ui))
+                        .children(show_user_name.then(|| {
+                            text("Alice Zhang")
+                                .key("pro-user-name")
+                                .font(theme.font_base())
+                                .color(theme.color_text)
+                        })),
+                    vec![
+                        DropdownItem::new("profile", "Operator Profile").icon(&icons::USER),
+                        DropdownItem::new("audit", "Audit Log").icon(&icons::FILE_TEXT),
+                        DropdownItem::new("logout", "Sign Out").danger(true).divider_before(),
+                    ],
+                )
+                .open(s.user_menu_open)
+                .trigger(DropdownTrigger::Click)
+                .on_close(|st: &mut ProState, _| st.user_menu_open = false)
+                .on_select(|st: &mut ProState, k, _| st.messages.info(format!("Account action: {k}")))
+                .build(ui),
+            ),
+        );
+
+    let trailing_pr = if right_insets.trailing > 0.0 { 4.0 } else { 16.0 };
+    let leading_pl = if show_leading { 16.0 } else { 0.0 };
+    let leading_pr = if show_leading { 8.0 } else { 0.0 };
+    let header = TitleBar::new("pro-titlebar")
+        .height(PRO_TITLEBAR_H)
+        .chrome_insets(right_insets)
+        .leading(leading_content)
+        .trailing(pro_header_controls)
+        .map_part(WindowChromePart::Leading, move |e, _| {
+            e.pl(leading_pl).pr(leading_pr).min_w(0.0)
+        })
+        .map_part(WindowChromePart::Trailing, move |e, _| {
+            e.pl(2.0).pr(trailing_pr).min_w(0.0)
+        })
         .build(ui);
 
     let route_body = match s.route {
@@ -607,31 +715,22 @@ pub fn view(s: &ProState, cx: &mut Cx<ProState>) -> El {
         .child(
             Layout::new()
                 .child(header)
-                .child(Content::new().padding(0.0).child(scroll_area).build(ui))
+                .child(Content::new().padding(0.0).min_h(0.0).child(scroll_area).build(ui))
                 .build(ui),
         )
         .build(ui);
 
-    let pro_title = if scr.is_mobile() {
-        "Ant Design Pro"
-    } else if is_zh {
-        "Ant Design Pro — 企业级控制台"
-    } else {
-        "Ant Design Pro — Enterprise Console"
-    };
-    let pro_titlebar = TitleBar::new("pro-titlebar")
-        .icon(&icons::DASHBOARD)
-        .title(pro_title)
-        .height(PRO_TITLEBAR_H);
     let frame = WindowFrame::new("pro-window")
-        .title_bar(pro_titlebar)
+        .show_title_bar(false)
         .body(main_shell)
         .build(ui);
 
     AntApp::new(frame).build(ui)
 }
 
-pub static SCENES: &[(&str, fn(&mut ProState))] = &[
+type ProScene = (&'static str, fn(&mut ProState));
+
+pub static SCENES: &[ProScene] = &[
     ("dashboard", |s| s.route = ProRoute::Dashboard),
     ("table", |s| s.route = ProRoute::WorkOrders),
     ("grid", |s| s.route = ProRoute::LiveGrid),
@@ -646,6 +745,11 @@ pub static SCENES: &[(&str, fn(&mut ProState))] = &[
     ("wizard", |s| s.route = ProRoute::ReleaseWizard),
 ];
 
+fn builtin_shaders_slice() -> &'static [rune::ShaderSpec] {
+    static SPECS: std::sync::OnceLock<Vec<rune::ShaderSpec>> = std::sync::OnceLock::new();
+    SPECS.get_or_init(antd_rune::builtin_shaders)
+}
+
 pub fn build_app() -> rune::App<ProState> {
     rune::text::set_language(Some("en-US"));
     antd_rune::desktop::sync_rune_caption_labels(&AntLocale::en_us());
@@ -653,8 +757,14 @@ pub fn build_app() -> rune::App<ProState> {
         scenes: SCENES,
         families: default_font_families(),
         poll: Some(|st, now, tx| st.messages.tick(now, tx) | st.notifications.tick(now, tx)),
-        ..AppSpec::new("Ant Design Pro — Enterprise Console", (1280.0, 820.0), init_state, view)
+        ..AppSpec::new(
+            concat!("Ant Design Pro v", env!("CARGO_PKG_VERSION"), " — Enterprise Console"),
+            (1280.0, 820.0),
+            init_state,
+            view,
+        )
     })
+    .prewarm_shaders(antd_rune::builtin_shaders())
     .titlebar(rune::Titlebar::new(PRO_TITLEBAR_H))
     .font_smoothing(default_font_smoothing())
     .script_fallback(*b"Hani", "Microsoft YaHei, PingFang SC, Noto Sans CJK SC")

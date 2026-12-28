@@ -50,7 +50,7 @@ fn render_introduce(s: &GalleryState, cx: &UiCtx) -> El {
                         .selection_color(theme.primary.base.alpha(0.22)),
                 )
                 .child(
-                    text("蚂蚁集团的企业级产品是一个庞大且复杂的体系。基于『确定性』和『自然』的设计价值观，Ant Design 通过模块化解决方案与三层 Design Token 派生架构，降低冗余的生产成本，让设计者专注于更好的用户体验。")
+                    text("企业级产品是一个庞大且复杂的体系。基于『确定性』和『自然』的设计价值观，Ant Design 通过模块化解决方案与三层 Design Token 派生架构，降低冗余的生产成本，让设计者专注于更好的用户体验。")
                         .font(theme.font_lg())
                         .color(theme.color_text_secondary)
                         .selectable(true)

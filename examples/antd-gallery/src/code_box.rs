@@ -32,6 +32,9 @@ pub struct CodeBoxSpec {
     pub description: &'static str,
     pub ribbon: Option<&'static str>,
     pub full_width: bool,
+    pub compact: bool,
+    pub grey_stage: bool,
+    pub iframe_height: Option<f32>,
     pub code: &'static str,
     pub demo: El,
 }
@@ -50,6 +53,9 @@ impl CodeBoxSpec {
             description,
             ribbon: None,
             full_width: false,
+            compact: false,
+            grey_stage: false,
+            iframe_height: None,
             code,
             demo,
         }
@@ -62,6 +68,21 @@ impl CodeBoxSpec {
 
     pub fn full_width(mut self, full: bool) -> Self {
         self.full_width = full;
+        self
+    }
+
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    pub fn grey_stage(mut self, grey: bool) -> Self {
+        self.grey_stage = grey;
+        self
+    }
+
+    pub fn iframe(mut self, height: f32) -> Self {
+        self.iframe_height = Some(height);
         self
     }
 }
@@ -88,14 +109,27 @@ fn render_code_box_bound(
     let pad_x = if narrow { 14.0 } else { 24.0 };
 
     // 1. Live Interactive Component Demo Stage (matching Ant Design `.code-box-demo` responsive padding)
-    let stage = col()
-        .w_full()
-        .min_w(0.0)
-        .px(pad_x)
-        .pt(if narrow { 20.0 } else { 42.0 })
-        .pb(if narrow { 24.0 } else { 50.0 })
-        .gap(12.0)
-        .child(spec.demo);
+    let is_compact = spec.compact || spec.iframe_height.is_some();
+    let demo_el = if let Some(h) = spec.iframe_height {
+        ScrollArea::new(format!("cb-iframe-{}", spec.id))
+            .w_full()
+            .h(h)
+            .child(spec.demo)
+            .build(cx)
+    } else {
+        spec.demo
+    };
+    let mut stage = col().w_full().min_w(0.0).gap(12.0).child(demo_el);
+    if is_compact {
+        if spec.grey_stage {
+            stage = stage.fill(theme.color_bg_layout);
+        }
+    } else {
+        stage = stage
+            .px(pad_x)
+            .pt(if narrow { 20.0 } else { 42.0 })
+            .pb(if narrow { 24.0 } else { 50.0 });
+    }
 
     // 2. Horizontal Split Line + Bold Title + Chinese Paradigm Description (selectable)
     let meta_block = col()
@@ -109,16 +143,28 @@ fn render_code_box_bound(
         .border_sides([1.0, 0.0, 1.0, 0.0], theme.color_border_secondary)
         .child(
             row()
+                .w_full()
+                .min_w(0.0)
                 .gap(6.0)
-                .center_y()
+                .items_start()
                 .child(
                     text(spec.title)
+                        .shrink()
+                        .min_w(0.0)
                         .font(theme.font_strong())
                         .color(theme.color_text)
                         .selectable(true)
-                        .selection_color(sel_tint),
+                        .selection_color(sel_tint)
+                        .wrap(),
                 )
-                .child(AntIcon::new(&icons::EDIT).size(12.0).color(theme.color_text_tertiary).build(cx)),
+                .child(
+                    AntIcon::new(&icons::EDIT)
+                        .size(12.0)
+                        .color(theme.color_text_tertiary)
+                        .build(cx)
+                        .shrink_by(0.0)
+                        .mt(4.0),
+                ),
         )
         .child(
             text(spec.description)
@@ -126,7 +172,7 @@ fn render_code_box_bound(
                 .color(theme.color_text_secondary)
                 .selectable(true)
                 .selection_color(sel_tint)
-                .wrap(),
+                .wrap_anywhere(),
         );
 
     // 3. Bottom Action Toolbar (Copy snippet to OS clipboard + `<>` Toggle Rust source)
@@ -142,6 +188,7 @@ fn render_code_box_bound(
         .hover_fill(theme.color_fill_tertiary)
         .cursor(Cursor::Pointer)
         .focusable(true)
+        .keyboard_focus_only()
         .on_press(move |st: &mut GalleryState, tx: &mut rune::Tx| {
             tx.copy(code_for_copy.to_owned());
             st.copied_count += 1;
@@ -150,7 +197,7 @@ fn render_code_box_bound(
         .child(AntIcon::new(&icons::COPY).size(14.0).color(theme.color_text_tertiary).build(cx));
 
     let code_fg = if expanded {
-        theme.primary.base
+        theme.primary.text
     } else {
         theme.color_text_tertiary
     };
@@ -167,6 +214,7 @@ fn render_code_box_bound(
         .hover_fill(theme.color_fill_tertiary)
         .cursor(Cursor::Pointer)
         .focusable(true)
+        .keyboard_focus_only()
         .on_press(move |st: &mut GalleryState| st.toggle_code(id_for_code))
         .child(AntIcon::new(&icons::CODE).size(14.0).color(code_fg).build(cx));
 
@@ -188,6 +236,9 @@ fn render_code_box_bound(
         .child(stage)
         .child(meta_block)
         .child(toolbar);
+    if is_compact {
+        card = card.clip_rounded(theme.border_radius_lg);
+    }
 
     if expanded {
         let mono_font = TextStyle::new(12.5, 400.0).lh(20.0).mono();
@@ -273,6 +324,22 @@ pub fn render_doc_page(
     api_rows: Vec<ApiRow>,
     token_rows: Vec<TokenRow>,
 ) -> El {
+    render_doc_page_with_toc(meta, s, cx, two_col, demos, api_rows, token_rows, true)
+}
+
+/// Variant of [`render_doc_page`] allowing full-width flagship showcase pages to opt out of the
+/// right-side `Anchor` rail so multi-pane workspaces retain full horizontal room at 1280px.
+#[allow(clippy::too_many_arguments)]
+pub fn render_doc_page_with_toc(
+    meta: &ComponentMeta,
+    s: &GalleryState,
+    cx: &UiCtx,
+    two_col: bool,
+    demos: Vec<CodeBoxSpec>,
+    api_rows: Vec<ApiRow>,
+    token_rows: Vec<TokenRow>,
+    allow_toc: bool,
+) -> El {
     let theme = cx.theme();
     let shell_loc = cx.locale_ext::<GalleryShellLocale>();
     let captured = DEMO_LIST_CAPTURE.with(|cell| {
@@ -292,7 +359,18 @@ pub fn render_doc_page(
     if let Some(iso_id) = &s.isolate_demo {
         let matched = demos.into_iter().find(|d| d.id == iso_id.as_str());
         let inner = match matched {
-            Some(spec) => spec.demo,
+            Some(spec) => {
+                if let Some(h) = spec.iframe_height {
+                    ScrollArea::new(format!("cb-iframe-{}", spec.id))
+                        .w_full()
+                        .h(h)
+                        .child(spec.demo)
+                        .build(cx)
+                        .clip_rounded(6.0)
+                } else {
+                    spec.demo
+                }
+            }
             None => text(format!("Demo `{}` / `{}` not found", meta.slug, iso_id))
                 .font(theme.font_base())
                 .color(theme.error.base),
@@ -312,7 +390,7 @@ pub fn render_doc_page(
 
     let demo_links: Vec<AnchorLink> = demos
         .iter()
-        .map(|d| AnchorLink::new(format!("anc-{}", d.id), short_toc_label(d.title), format!("cb-{}", d.id)))
+        .map(|d| AnchorLink::new(format!("anc-{}", d.id), clean_toc_label(d.title), format!("cb-{}", d.id)))
         .collect();
     let demo_ids: Vec<&'static str> = demos.iter().map(|d| d.id).collect();
     let all_expanded = !demo_ids.is_empty()
@@ -321,15 +399,20 @@ pub fn render_doc_page(
             .all(|id| s.expanded_code.iter().any(|x| x == id));
 
     let anchor_id = format!("doc-anchor-{}", meta.slug);
+    let tokens_toc_label = if antd_rune::locale::is_zh_cn_tag(cx.locale().lang_tag()) {
+        "主题变量"
+    } else {
+        "Design Token"
+    };
     let toc_links = vec![
         AnchorLink::new("when-to-use", shell_loc.when_to_use, "sec-when-to-use"),
         AnchorLink::new("demos", shell_loc.code_demos, "sec-demos").children(demo_links),
         AnchorLink::new("api", "API", "sec-api"),
-        AnchorLink::new("tokens", shell_loc.theme_tokens, "sec-tokens"),
+        AnchorLink::new("tokens", tokens_toc_label, "sec-tokens"),
     ];
     let sel_tint = theme.primary.base.alpha(0.22);
     let scr = theme.screens();
-    let show_toc = scr.xl;
+    let show_toc = allow_toc && scr.xl;
     let use_two_col = two_col && demos.len() > 1 && scr.width >= 1120.0;
     let compact_tbl = scr.width < 900.0;
 
@@ -355,10 +438,13 @@ pub fn render_doc_page(
             .center_y()
             .child(
                 text(format!("{} {}", meta.en, meta.zh))
+                    .shrink()
+                    .min_w(0.0)
                     .font(TextStyle::new(if mob { 24.0 } else { 30.0 }, 600.0).lh(if mob { 32.0 } else { 38.0 }))
                     .color(th.color_text)
                     .selectable(true)
-                    .selection_color(tint),
+                    .selection_color(tint)
+                    .wrap(),
             );
         if let Some(ver) = meta.version_tag {
             let ver_lbl = if ver.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
@@ -444,6 +530,7 @@ pub fn render_doc_page(
         .hover_fill(theme.color_fill_tertiary)
         .cursor(Cursor::Pointer)
         .focusable(true)
+        .keyboard_focus_only()
         .on_press(move |st: &mut GalleryState| {
             let currently_all = demo_ids.iter().all(|id| st.expanded_code.iter().any(|x| x == id));
             if currently_all {
@@ -459,7 +546,7 @@ pub fn render_doc_page(
         .child(
             AntIcon::new(&icons::CODE)
                 .size(15.0)
-                .color(if all_expanded { theme.primary.base } else { theme.color_text_secondary })
+                .color(if all_expanded { theme.primary.text } else { theme.color_text_secondary })
                 .build(cx),
         );
 
@@ -586,7 +673,7 @@ pub fn render_doc_page(
             let (api_w_prop, api_w_desc, api_w_ty, api_w_def) = if compact_tbl {
                 (ColumnWidth::Flex(1.2), ColumnWidth::Flex(2.0), ColumnWidth::Flex(1.3), ColumnWidth::Flex(0.95))
             } else {
-                (ColumnWidth::Flex(1.35), ColumnWidth::Flex(2.15), ColumnWidth::Flex(1.55), ColumnWidth::Flex(1.15))
+                (ColumnWidth::Flex(1.35), ColumnWidth::Flex(2.15), ColumnWidth::Flex(1.55), ColumnWidth::Auto)
             };
             let tbl = Table::new(
                 format!("api-tbl-{}", meta.slug),
@@ -677,7 +764,7 @@ pub fn render_doc_page(
             let (tok_w_name, tok_w_desc, tok_w_ty, tok_w_def) = if compact_tbl {
                 (ColumnWidth::Flex(1.3), ColumnWidth::Flex(1.8), ColumnWidth::Flex(0.95), ColumnWidth::Flex(1.05))
             } else {
-                (ColumnWidth::Flex(1.45), ColumnWidth::Flex(1.95), ColumnWidth::Flex(1.1), ColumnWidth::Flex(1.25))
+                (ColumnWidth::Flex(1.45), ColumnWidth::Flex(1.95), ColumnWidth::Flex(1.1), ColumnWidth::Auto)
             };
             let tbl = Table::new(
                 format!("tok-tbl-{}", meta.slug),
@@ -765,13 +852,19 @@ pub fn render_doc_page(
         .child(token_sec);
 
     if show_toc {
-        // Right-side Sticky Vertical Anchor TOC matching `.dumi/theme/slots/Content/DocAnchor.tsx` (`>= 1200px`)
+        // Right-side Sticky Vertical Anchor TOC matching `.dumi/theme/slots/Content/DocAnchor.tsx` (`>= 1200px`),
+        // height-bounded above the floating BackTop button so bottom links never collide with it.
+        let toc_max_h = (theme.viewport_height - crate::GAL_TITLEBAR_H - 20.0 - 80.0).max(160.0);
         let toc = col()
             .key(format!("doc-toc-{}", meta.slug))
-            .w(152.0)
+            .w(196.0)
+            .shrink_by(0.0)
+            .max_h(toc_max_h)
             .pl(4.0)
-            .pr(12.0)
+            .pr(8.0)
             .pt(4.0)
+            .pb(12.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
             .sticky_top(20.0)
             .child(
                 Anchor::new(anchor_id, s.active_anchor.clone(), toc_links)
@@ -787,7 +880,7 @@ pub fn render_doc_page(
             .w_full()
             .min_w(0.0)
             .items_start()
-            .gap(32.0)
+            .gap(24.0)
             .child(main_col)
             .child(toc)
     } else {
@@ -796,12 +889,23 @@ pub fn render_doc_page(
     }
 }
 
-fn short_toc_label(title: &str) -> String {
-    let count = title.chars().count();
-    if count <= 8 {
-        title.to_owned()
-    } else {
-        let prefix: String = title.chars().take(7).collect();
-        format!("{prefix}...")
+/// Strips redundant trailing parenthesized ASCII/English hints from Chinese demo titles so the
+/// right-rail `Anchor` stays crisp without cutting titles down to an arbitrary character count.
+fn clean_toc_label(title: &str) -> String {
+    let trimmed = title.trim();
+    if let Some(without_close) = trimmed
+        .strip_suffix(')')
+        .or_else(|| trimmed.strip_suffix('）'))
+        && let Some(idx) = without_close.rfind(['(', '（'])
+    {
+        let prefix = without_close[..idx].trim();
+        let inside = without_close[idx + without_close[idx..].chars().next().map_or(1, char::len_utf8)..].trim();
+        if !prefix.is_empty()
+            && !prefix.is_ascii()
+            && inside.is_ascii()
+        {
+            return prefix.to_owned();
+        }
     }
+    trimmed.to_owned()
 }

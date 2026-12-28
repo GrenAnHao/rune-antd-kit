@@ -214,6 +214,7 @@ pub fn doc_window_chrome(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> 
             .wrap(),
         );
 
+    let mock_cx = cx.without_window_chrome();
     let d_titlebar = col()
         .w_full()
         .min_w(0.0)
@@ -225,14 +226,14 @@ pub fn doc_window_chrome(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> 
                 .focused(ds.window_focused)
                 .maximized(ds.window_maximized)
                 .body(frame_body)
-                .build(cx),
+                .build(&mock_cx),
         );
 
     // 2. macOS Traffic Lights vs Unfocused Window Contrast (`dw-macos-focus`)
     let mac_focused_c = ds.mac_window_focused;
     let mac_tb = TitleBar::new("dw-mac-bar")
         .title(if is_zh { "macOS 交通灯 + 失焦降对比" } else { "macOS Traffic Lights & Focus Contrast" })
-        .icon(&icons::APPLE_FILLED)
+        .icon(&icons::DESKTOP)
         .caption_style(CaptionStyle::MacOs)
         .focused(ds.mac_window_focused)
         .trailing(Slot::render(move |scx| {
@@ -263,18 +264,20 @@ pub fn doc_window_chrome(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> 
                 .title_bar(mac_tb)
                 .focused(ds.mac_window_focused)
                 .body(
-                    el().w_full().padding(14.0).child(
+                    el().w_full().min_w(0.0).padding(14.0).child(
                         text(if is_zh {
                             "激活与未激活状态会自动切换标题栏背景与前景对比度，双击空白拖拽区可触发最大化/还原。"
                         } else {
                             "Active vs inactive windows automatically adjust title bar surface and icon contrast; double-clicking the drag spacer toggles maximize/restore."
                         })
+                        .w_full()
+                        .min_w(0.0)
                         .font(theme.font_sm())
                         .color(theme.color_text_secondary)
                         .wrap(),
                     ),
                 )
-                .build(cx),
+                .build(&mock_cx),
         );
 
     let demos = vec![

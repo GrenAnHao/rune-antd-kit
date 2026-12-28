@@ -28,11 +28,20 @@ impl Default for GridDocState {
 
 fn grid_box(label: impl Into<String>, bg: Color, h: f32) -> El {
     el().w_full()
+        .min_w(0.0)
         .h(h)
+        .px(4.0)
         .center()
         .radius(2.0)
         .fill(bg)
-        .child(text(label.into()).font(rune::TextStyle::new(13.0, 500.0)).color(hex(0xFFFFFF)))
+        .child(
+            text(label.into())
+                .shrink()
+                .min_w(0.0)
+                .truncate()
+                .font(rune::TextStyle::new(13.0, 500.0))
+                .color(hex(0xFFFFFF)),
+        )
 }
 
 pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
@@ -155,6 +164,9 @@ pub fn doc_grid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .gap(10.0)
         .child(
             row()
+                .w_full()
+                .min_w(0.0)
+                .flex_wrap()
                 .gap(8.0)
                 .center_y()
                 .child(
@@ -166,7 +178,14 @@ pub fn doc_grid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                         })
                         .build(cx),
                 )
-                .child(Text::new("Uses Col::push/pull and Col::order").secondary().build(cx)),
+                .child(
+                    text("Uses Col::push/pull and Col::order")
+                        .shrink()
+                        .min_w(0.0)
+                        .wrap()
+                        .font(theme.font_base())
+                        .color(theme.color_text_secondary),
+                ),
         )
         .child(
             Row::new()

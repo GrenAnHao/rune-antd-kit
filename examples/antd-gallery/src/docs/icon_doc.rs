@@ -46,7 +46,7 @@ pub fn doc_icon(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .child(AntIcon::new(&icons::SMILE).size(16.0).build(cx))
         .child(AntIcon::new(&icons::SYNC).size(16.0).spin(true).build(cx))
         .child(AntIcon::new(&icons::SMILE).size(16.0).rotate(180.0).build(cx))
-        .child(AntIcon::new(&icons::LOADING).size(16.0).spin(true).build(cx));
+        .child(AntIcon::new(&icons::LOADING).size(16.0).build(cx));
 
     // 2. Two-Tone (`demo/two-tone.tsx`) — click HeartTwoTone to cycle twoToneColor interactively
     let palette = [("#EB2F96", "#FFF0F6"), ("#1677FF", "#E6F4FF"), ("#52C41A", "#F6FFED"), ("#722ED1", "#F9F0FF")];
@@ -117,8 +117,8 @@ pub fn doc_icon(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     // 4. Iconfont & ScriptUrl (`demo/iconfont.tsx`, `demo/scriptUrl.tsx`)
     let iconfont_items = [
         ("icon-tuichu", &icons::LOGOUT, hex(0xFF4D4F)),
-        ("icon-facebook", &icons::GLOBAL, hex(0x1677FF)),
-        ("icon-twitter", &icons::SHARE_ALT, hex(0x13C2C2)),
+        ("icon-globe", &icons::GLOBAL, hex(0x1677FF)),
+        ("icon-share", &icons::SHARE_ALT, hex(0x13C2C2)),
     ];
     let d_iconfont = row()
         .flex_wrap()
@@ -202,14 +202,22 @@ pub fn doc_icon(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 ),
         )
         .child(
-            row().w_full().flex_wrap().gap(10.0).children(
+            el().w_full()
+                .auto_fill_columns(124.0)
+                .gaps(10.0, 10.0)
+                .instant_changes()
+                .instant_entrances()
+                .child_exit(rune::Transition::none())
+                .transition(rune::Transition::none())
+                .frame_motion(rune::Anim::INSTANT)
+                .children(
                 filtered.into_iter().take(display_limit).map(|(name, ic)| {
                     let copy_name = name;
                     col()
                         .key(format!("ic-doc-tile-{name}"))
                         .role("button")
                         .label(name)
-                        .w(130.0)
+                        .min_w(0.0)
                         .py(12.0)
                         .px(8.0)
                         .gap(6.0)
@@ -221,6 +229,8 @@ pub fn doc_icon(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                         .cursor(Cursor::Pointer)
                         .focusable(true)
                         .keyboard_focus_only()
+                        .transition(rune::Transition::none())
+                        .frame_motion(rune::Anim::INSTANT)
                         .on_press(move |gs: &mut GalleryState, tx: &mut rune::Tx| {
                             tx.copy(format!("icons::{copy_name}"));
                             gs.copied_count += 1;
@@ -232,19 +242,27 @@ pub fn doc_icon(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             ),
         );
 
-    let demos = vec![
-        CodeBoxSpec::new("icon-basic", "基本用法 (basic)", "通过 AntIcon::new(&icons::...) 使用内置标准 SVG 图标，支持 rotate 与 spin。", "AntIcon::new(&icons::SYNC).spin(true).build(cx)", d_basic),
+    let mut demos = vec![
+        CodeBoxSpec::new("icon-basic", "基本用法 (basic)", "通过 AntIcon::new(&icons::...) 使用内置标准 SVG 图标；LoadingOutlined (&icons::LOADING) 与官方一致默认自动旋转，支持 rotate、spin、双色/自定义图标旋转与 theme.motion。", "AntIcon::new(&icons::SYNC).spin(true).build(cx);\nAntIcon::new(&icons::LOADING).build(cx);", d_basic),
         CodeBoxSpec::new("icon-two-tone", "双色图标与多色 (two-tone)", "使用 AntIcon::two_tone 保留官方多色 SVG 填充色，支持 recolor_two_tone 实时换色。", "AntIcon::two_tone(&icons::HEART_TWO_TONE).size(26.0).build(cx)", d_two_tone),
         CodeBoxSpec::new("icon-custom", "自定义图标 (custom)", "通过 IconSource::svg 与 IconSource::custom 渲染任意运行期 SVG 与元素节点。", "AntIcon::new(IconSource::svg(\"name\", svg_str)).build(cx)", d_custom),
         CodeBoxSpec::new("icon-iconfont", "自定义字库映射 (iconfont)", "为业务 iconfont 命名空间统一映射强类型静态矢量符号。", "AntIcon::new(&icons::LOGOUT).size(20.0).build(cx)", d_iconfont),
         CodeBoxSpec::new("icon-script-url", "多脚本资源集合 (scriptUrl)", "聚合多个远端/本地字体集资产于同一主题图标渲染管线。", "AntIcon::new(&icons::CODE).size(20.0).build(cx)", d_script_url),
         CodeBoxSpec::new("icon-catalog", "官方矢量图标目录", "浏览全部内置官方 Outlined 与 Filled 图标并点击复制标识符。", "icons::all_icons()", d_catalog),
     ];
+    demos.extend(crate::docs::icon_brand_demos::icon_brand_boxes(s, cx));
 
     let apis = vec![
-        ApiRow::new("AntIcon::new / two_tone", "构造单色或保留原色双色 SVG 图标", "impl Into<IconSource>", "-"),
-        ApiRow::new("size / color / group_color", "图标尺寸、前景色及悬停组响应色", "f32 / Color", "16.0"),
-        ApiRow::new("spin / rotate", "持续 1s GPU 旋转动画与固定旋转角度", "bool / f32", "false / 0.0"),
+        ApiRow::new("AntIcon::new / two_tone / multicolor", "构造单色或保留原色的双色/多色/渐变 SVG 图标", "impl Into<IconSource>", "-"),
+        ApiRow::new("AntIcon::brand / brand_avatar", "按 BrandIconMeta 渲染品牌图标变体或圆形/方形头像徽章", "&BrandIconMeta, BrandIconVariant", "-"),
+        ApiRow::new("size / size_preset / small / middle / large", "数值尺寸或 14/20/24px 预设尺寸", "f32 / IconSizePreset", "16.0"),
+        ApiRow::new("stroke_width / stroke_scale", "矢量描边粗细（2.0 基准）与倍率缩放", "f32", "2.0 / 1.0"),
+        ApiRow::new("avatar / avatar_shape / avatar_icon_scale / avatar_bordered", "头像容器底色、Circle/Square 形状、缩放比例与自适应轮廓环", "Color / IconAvatarShape / f32 / bool", "Circle / 0.65 / auto"),
+        ApiRow::new("color / group_color", "图标前景色及悬停组响应色", "Color", "color_text"),
+        ApiRow::new("spin / rotate", "1s GPU 旋转动画（LoadingOutlined 默认自动旋转，可 .spin(false) 关闭；遵循 theme.motion）与固定角度；支持单色、双色/多色及自定义图标", "bool / f32", "auto(loading) / 0.0"),
+        ApiRow::new("playback / anim_fps", "单色 SMIL 动态 SVG 图标播放控制与采样率", "AnimPlayback / f32", "AUTO / 30.0"),
+        ApiRow::new("icons::brand_icons / find_brand_icon / find_model_icon / find_provider_icon", "检索 382 套品牌图标及官方模型/服务商映射", "&[BrandIconMeta]", "-"),
+        ApiRow::new("icons::stroke_extra_icons / find_stroke_icon / &icons::STROKE_*", "检索 37 个扩展描边矢量图标", "&[(&str, &Icon)]", "-"),
         ApiRow::new("recolor_two_tone", "运行期替换双色图标主辅色", "IconSource", "-"),
         ApiRow::new("IconSource::svg / custom", "运行期动态 SVG 或自定义元素闭包装载", "IconSource", "-"),
     ];

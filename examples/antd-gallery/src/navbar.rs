@@ -1,11 +1,17 @@
 //! Official Ant Design v6 Top Navbar (`64px`, Diamond Logo, Search, `设计 | 组件`, Version, Theme Controls).
 
+use antd_rune::desktop::{TitleBar, WindowChromePart};
 use antd_rune::icons;
 use antd_rune::prelude::*;
 use rune::{Cursor, El, col, el, row, text};
 
+use crate::ai_docs::AI_SUITES;
 use crate::catalog::{ALL_COMPONENTS, SPEC_PAGES};
+use crate::charts_docs::CHART_SUITES;
 use crate::desktop_docs::DESKTOP_SUITES;
+use crate::devtools_docs::DEVTOOLS_SUITES;
+use crate::industrial_docs::INDUSTRIAL_SUITES;
+use crate::node_graph_docs::NODE_GRAPH_SUITES;
 use crate::signal_docs::SIGNAL_SUITES;
 use crate::state::{GalleryShellLocale, GalleryState, TopNavMode};
 
@@ -26,34 +32,52 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
     let shell_loc = cx.locale_ext::<GalleryShellLocale>();
     let scr = theme.screens();
     let is_mobile = scr.is_mobile();
-    let compact_xl = scr.xl && scr.width < 1380.0;
-    let show_search = scr.lg;
-    let show_swatches = scr.lg;
-    let show_compact = scr.xl;
-    let show_version = scr.md;
-    let show_brand_text = scr.width >= 520.0;
+    let wc = cx.window_chrome();
+    let insets = wc.map(|w| w.insets).unwrap_or_default();
+    let focused = wc.is_none_or(|w| w.focused);
+    let soft_ctrl_w = if wc.is_some_and(|w| w.has_native_controls()) {
+        0.0
+    } else if theme.density == DensityProfile::IdeDense {
+        114.0
+    } else {
+        138.0
+    };
+    let avail_w = (scr.width - insets.leading - insets.trailing - soft_ctrl_w).max(0.0);
+    let wide_xl = avail_w >= 1260.0;
+    let compact_xl = avail_w >= 1080.0 && !wide_xl;
+    let show_compact = avail_w >= 1080.0;
+    let show_search = avail_w >= 1000.0;
+    let show_swatches = avail_w >= 860.0;
+    let show_version = avail_w >= 640.0;
+    let show_brand_text = avail_w >= 460.0;
+    let show_fps = avail_w >= 390.0;
+    let fps_full = wide_xl;
+    let compact_mobile = avail_w < 520.0;
 
-    // ── Left: Optional Mobile Hamburger + Brand Logo ("Ant Design Rune") aligned with Sidebar width ──
-    let compact_mobile = scr.width < 520.0;
-    let logo_size = if compact_mobile { 28.0 } else { 32.0 };
-    let brand_font_size = if scr.xl {
-        18.0
+    // ── Left: Optional Mobile Hamburger + Brand Logo ("Ant Design Rune") inside unified TitleBar ──
+    let logo_size = if is_mobile { 26.0 } else { 28.0 };
+    let brand_font_size = if wide_xl {
+        16.5
     } else if compact_mobile {
         14.0
-    } else if is_mobile {
-        15.5
     } else {
-        16.0
+        15.5
+    };
+    let brand_ink = if focused {
+        theme.color_text
+    } else {
+        theme.color_text_tertiary
     };
     let mut brand_btn = row()
         .key("nav-brand-home")
         .role("button")
         .label(shell_loc.brand_home_label)
         .h_full()
-        .gap(if compact_mobile { 6.0 } else if scr.xl { 10.0 } else { 8.0 })
+        .gap(if compact_mobile { 6.0 } else if wide_xl { 10.0 } else { 8.0 })
         .center_y()
         .cursor(Cursor::Pointer)
         .focusable(true)
+        .keyboard_focus_only()
         .on_press(|st: &mut GalleryState| {
             st.open_doc("overview");
             st.search = rune::TextEdit::default();
@@ -63,17 +87,23 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
     if show_brand_text {
         brand_btn = brand_btn.child(
             text(crate::APP_BRAND)
-                .font(rune::TextStyle::new(brand_font_size, 600.0).lh(32.0))
-                .color(theme.color_text),
+                .font(rune::TextStyle::new(brand_font_size, 600.0).lh(24.0))
+                .color(brand_ink),
         );
     }
 
     let brand_left = if is_mobile {
         row()
             .h_full()
-            .pl(if compact_mobile { 10.0 } else { 12.0 })
-            .pr(6.0)
-            .gap(if compact_mobile { 4.0 } else { 6.0 })
+            .pl(if insets.leading > 0.0 {
+                4.0
+            } else if compact_mobile {
+                10.0
+            } else {
+                12.0
+            })
+            .pr(if avail_w < 380.0 { 2.0 } else { 6.0 })
+            .gap(if avail_w < 380.0 { 2.0 } else if compact_mobile { 4.0 } else { 6.0 })
             .center_y()
             .child(
                 Button::icon_only(&icons::MENU)
@@ -85,22 +115,20 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
             )
             .child(brand_btn)
     } else {
-        let (brand_w, brand_pl, brand_pr) = if compact_xl {
-            (236.0, 24.0, 8.0)
-        } else if scr.xl {
-            (280.0, 40.0, 12.0)
-        } else if scr.lg {
-            (232.0, 20.0, 8.0)
+        let brand_pl = if insets.leading > 0.0 {
+            4.0
+        } else if wide_xl {
+            24.0
         } else {
-            (208.0, 16.0, 8.0)
+            16.0
         };
-        brand_btn.w(brand_w).pl(brand_pl).pr(brand_pr)
+        brand_btn.pl(brand_pl).pr(8.0)
     };
 
-    // ── Right-aligned Search (`输入关键字搜索...`, visible at lg/xl; accessible in Drawer on narrow screens) ──
+    // ── Right-aligned Search (`输入关键字搜索...`, visible when avail_w >= 1000; accessible in Drawer on narrow screens) ──
     let search_trigger_key = "nav-search-anchor";
     let query = s.search.text.trim().to_owned();
-    let search_w = if compact_xl { 160.0 } else if scr.xl { 220.0 } else { 152.0 };
+    let search_w = if compact_xl { 160.0 } else if wide_xl { 220.0 } else { 152.0 };
     let search_box = row()
         .key(search_trigger_key)
         .w(search_w)
@@ -137,6 +165,16 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         st.open_desktop(desk.slug);
                     } else if let Some(sig) = SIGNAL_SUITES.iter().find(|c| c.matches_query(&q)) {
                         st.open_doc(sig.slug);
+                    } else if let Some(ai) = AI_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(ai.slug);
+                    } else if let Some(ind) = INDUSTRIAL_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(ind.slug);
+                    } else if let Some(ch) = CHART_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(ch.slug);
+                    } else if let Some(dv) = DEVTOOLS_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(dv.slug);
+                    } else if let Some(ng) = NODE_GRAPH_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(ng.slug);
                     } else if let Some(&(slug, _, _)) = SPEC_PAGES
                         .iter()
                         .find(|&&(sl, zh, desc)| sl.contains(&q) || zh.contains(&q) || desc.to_ascii_lowercase().contains(&q))
@@ -174,6 +212,20 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
             .filter(|c| c.matches_query(&q_low))
             .take(3)
             .collect();
+        let matched_ai: Vec<_> = AI_SUITES
+            .iter()
+            .filter(|c| c.matches_query(&q_low))
+            .take(6)
+            .collect();
+        let matched_ext7: Vec<(&'static str, &'static crate::catalog::ComponentMeta)> = INDUSTRIAL_SUITES
+            .iter()
+            .map(|c| ("scada", c))
+            .chain(CHART_SUITES.iter().map(|c| ("chart", c)))
+            .chain(DEVTOOLS_SUITES.iter().map(|c| ("dev", c)))
+            .chain(NODE_GRAPH_SUITES.iter().map(|c| ("flow", c)))
+            .filter(|(_, c)| c.matches_query(&q_low))
+            .take(8)
+            .collect();
 
         PopupDismiss::new(
             "nav-search-scrim",
@@ -184,7 +236,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         .push(cx);
 
         let mut list = col().w(300.0).padding(6.0).gap(2.0);
-        if matched_specs.is_empty() && matched_comps.is_empty() && matched_desktop.is_empty() && matched_signal.is_empty() {
+        if matched_specs.is_empty() && matched_comps.is_empty() && matched_desktop.is_empty() && matched_signal.is_empty() && matched_ai.is_empty() && matched_ext7.is_empty() {
             list = list.child(
                 el().padding(12.0).child(
                     text(format!("未找到与 \"{query}\" 匹配的文档或组件"))
@@ -285,6 +337,52 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .child(Tag::new("signal").size_hint(cx)),
                 );
             }
+            for ai in matched_ai {
+                let target_slug = ai.slug;
+                list = list.child(
+                    row()
+                        .key(format!("nav-srch-ai-{}", ai.slug))
+                        .role("menuitem")
+                        .label(ai.display_title())
+                        .w_full()
+                        .px(10.0)
+                        .py(6.0)
+                        .radius(theme.border_radius_sm)
+                        .hover_fill(theme.primary.bg)
+                        .cursor(Cursor::Pointer)
+                        .justify_between()
+                        .center_y()
+                        .on_press(move |st: &mut GalleryState| {
+                            st.open_doc(target_slug);
+                            st.search = rune::TextEdit::default();
+                        })
+                        .child(text(ai.display_title()).font(theme.font_base()).color(theme.color_text))
+                        .child(Tag::new("ai").size_hint(cx)),
+                );
+            }
+            for (badge, meta) in matched_ext7 {
+                let target_slug = meta.slug;
+                list = list.child(
+                    row()
+                        .key(format!("nav-srch-{badge}-{}", meta.slug))
+                        .role("menuitem")
+                        .label(meta.display_title())
+                        .w_full()
+                        .px(10.0)
+                        .py(6.0)
+                        .radius(theme.border_radius_sm)
+                        .hover_fill(theme.primary.bg)
+                        .cursor(Cursor::Pointer)
+                        .justify_between()
+                        .center_y()
+                        .on_press(move |st: &mut GalleryState| {
+                            st.open_doc(target_slug);
+                            st.search = rune::TextEdit::default();
+                        })
+                        .child(text(meta.display_title()).font(theme.font_base()).color(theme.color_text))
+                        .child(Tag::new(badge).size_hint(cx)),
+                );
+            }
         }
 
         let mut popup = col()
@@ -300,7 +398,9 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
     }
 
     // ── Right: Top Nav Links (`设计` | `组件`), Version, Swatches, Compact & Dark
-    let tab_px = if compact_mobile {
+    let tab_px = if avail_w < 380.0 {
+        4.0
+    } else if compact_mobile {
         7.0
     } else if is_mobile || compact_xl {
         9.0
@@ -308,13 +408,13 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         14.0
     };
     let nav_tab = |key: &'static str, label: &'static str, active: bool, mode: TopNavMode| {
-        let fg = if active { theme.primary.base } else { theme.color_text };
+        let fg = if active { theme.primary.text } else { theme.color_text };
         let mut item = row()
             .key(key)
             .role("tab")
             .label(label)
             .a11y_selected(active)
-            .h(64.0)
+            .h(crate::GAL_TITLEBAR_H)
             .px(tab_px)
             .center()
             .hover_group_pointer()
@@ -329,7 +429,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                 text(label)
                     .font(if active { theme.font_strong() } else { theme.font_base() })
                     .color(fg)
-                    .group_color(theme.primary.hover),
+                    .group_color(theme.primary.text_hover),
             );
         if active {
             let mut ink = el()
@@ -338,7 +438,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                 .matched_motion(slide_anim(theme))
                 .pin(Some(0.0), None, Some(0.0), Some(0.0))
                 .h(2.0)
-                .fill(theme.primary.base)
+                .fill(theme.primary.text)
                 .inert();
             if theme.motion {
                 ink = ink.animated_changes();
@@ -350,7 +450,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
 
     let nav_links = row()
         .key("gal-nav-links")
-        .h(64.0)
+        .h(crate::GAL_TITLEBAR_H)
         .gap(if is_mobile { 2.0 } else { 4.0 })
         .center_y()
         .child(nav_tab("nav-link-design", shell_loc.nav_design, s.top_mode == TopNavMode::Design, TopNavMode::Design))
@@ -411,7 +511,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         .key("gal-compact-ctrl")
         .gap(5.0)
         .center_y()
-        .child(AntIcon::new(&icons::COMPRESS).size(14.0).color(if s.compact { theme.primary.base } else { theme.color_text_secondary }).build(cx))
+        .child(AntIcon::new(&icons::COMPRESS).size(14.0).color(if s.compact { theme.primary.text } else { theme.color_text_secondary }).build(cx))
         .child(
             Switch::new("gal-compact-sw", s.compact)
                 .small(true)
@@ -453,7 +553,6 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
 
     s.fps.sync_theme(theme);
     let (fps_dot, fps_fg, fps_bg, fps_bd) = s.fps.palette(theme);
-    let fps_full = scr.xl && !compact_xl;
     let fps_live = if fps_full {
         &s.fps.live_text
     } else {
@@ -513,23 +612,23 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
 
     let mut right_controls = row()
         .key("gal-right-controls")
-        .pr(if compact_mobile {
+        .pr(if insets.trailing > 0.0 {
+            4.0
+        } else if compact_mobile {
             8.0
-        } else if is_mobile || compact_xl {
-            12.0
-        } else if scr.xl {
-            24.0
+        } else if wide_xl {
+            20.0
         } else {
-            16.0
+            12.0
         })
-        .gap(if compact_mobile {
+        .gap(if avail_w < 380.0 {
+            3.0
+        } else if compact_mobile || compact_xl || is_mobile {
             5.0
-        } else if is_mobile || compact_xl {
-            7.0
-        } else if scr.xl {
-            12.0
+        } else if wide_xl {
+            10.0
         } else {
-            9.0
+            7.0
         })
         .center_y();
     if show_search {
@@ -546,25 +645,26 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         right_controls = right_controls.child(compact_ctrl).child(density_ctrl);
     }
     right_controls = right_controls.child(locale_ctrl);
-    right_controls = right_controls.child(fps_ctrl);
+    if show_fps {
+        right_controls = right_controls.child(fps_ctrl);
+    }
     right_controls = right_controls.child(dark_ctrl);
 
-    let bar = row()
-        .key("gal-theme-bar")
-        .w_full()
-        .h(64.0)
-        .fill(theme.color_bg_container)
-        .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary)
-        .center_y()
-        .child(brand_left)
-        .child(rune::spacer())
-        .child(right_controls);
-    bar.box_shadow(rune::Shadow {
-        y: 1.0,
-        blur: 4.0,
-        color: rune::Color::BLACK.alpha(if theme.dark { 0.24 } else { 0.04 }),
-        ..rune::Shadow::default()
-    })
+    TitleBar::new("gal-titlebar")
+        .height(crate::GAL_TITLEBAR_H)
+        .leading(brand_left)
+        .trailing(right_controls)
+        .map_part(WindowChromePart::Leading, |e, _| e.pl(0.0).pr(0.0))
+        .map_part(WindowChromePart::Trailing, |e, _| e.pl(0.0).pr(0.0))
+        .map_part(WindowChromePart::TitleBar, |e, t| {
+            e.box_shadow(rune::Shadow {
+                y: 1.0,
+                blur: 4.0,
+                color: rune::Color::BLACK.alpha(if t.dark { 0.24 } else { 0.04 }),
+                ..rune::Shadow::default()
+            })
+        })
+        .build(cx)
 }
 
 /// Compact search + theme controls embedded at the top of the mobile navigation `Drawer` (`< 768px`).
@@ -646,6 +746,16 @@ pub fn render_drawer_controls(s: &GalleryState, cx: &UiCtx) -> El {
                         st.open_desktop(desk.slug);
                     } else if let Some(sig) = SIGNAL_SUITES.iter().find(|c| c.matches_query(&q)) {
                         st.open_doc(sig.slug);
+                    } else if let Some(ai) = AI_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(ai.slug);
+                    } else if let Some(ind) = INDUSTRIAL_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(ind.slug);
+                    } else if let Some(ch) = CHART_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(ch.slug);
+                    } else if let Some(dv) = DEVTOOLS_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(dv.slug);
+                    } else if let Some(ng) = NODE_GRAPH_SUITES.iter().find(|c| c.matches_query(&q)) {
+                        st.open_doc(ng.slug);
                     } else if let Some(&(slug, _, _)) = SPEC_PAGES
                         .iter()
                         .find(|&&(sl, zh, desc)| sl.contains(&q) || zh.contains(&q) || desc.to_ascii_lowercase().contains(&q))
@@ -738,9 +848,9 @@ fn render_brand_swatch(
         .fill(seed)
         .center()
         .scale(if active { 1.0 } else { 0.72 })
-        .scale_motion(anim.clone())
+        .scale_motion(anim)
         .opacity(if active { 1.0 } else { 0.0 })
-        .opacity_motion(anim.clone())
+        .opacity_motion(anim)
         .inert()
         .child(el().w(16.0).h(16.0).radius(8.0).fill(gap_bg).inert());
 

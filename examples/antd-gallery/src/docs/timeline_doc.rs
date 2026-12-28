@@ -258,7 +258,7 @@ pub fn doc_timeline(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     // 8. Semantic (`demo/semantic.tsx`)
     let mut parts = PartModifiers::default();
     parts.push_part(TimelinePart::Rail, |el, t| el.fill(t.primary.border_hover));
-    parts.push_part(TimelinePart::Title, |el, t| el.color(t.primary.base));
+    parts.push_part(TimelinePart::Title, |el, t| el.color(t.primary.text));
     let d_semantic = Timeline::new(vec![
         TimelineItem::new("Semantic styled rail & title node").title("Stage 1"),
         TimelineItem::new("Custom theme-token colored title").title("Stage 2"),

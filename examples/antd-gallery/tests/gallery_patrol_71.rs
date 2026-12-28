@@ -1,8 +1,12 @@
 #![forbid(unsafe_code)]
 
 use antd_gallery::{
+    ai_docs::AI_SUITES,
     build_app,
     catalog::ALL_COMPONENTS,
+    desktop_docs::DESKTOP_SUITES,
+    industrial_docs::INDUSTRIAL_SUITES,
+    signal_docs::SIGNAL_SUITES,
     state::{GalleryState, TopNavMode, base_state},
 };
 use antd_rune::testing::RuneTestHarness;
@@ -92,15 +96,23 @@ fn assert_layout_fits(h: &RuneTestHarness<GalleryState>, width: f32, slug: &str)
         );
     }
 
-    let shell_overflows: Vec<_> = h
-        .overflow_warnings()
-        .into_iter()
-        .filter(|w| !w.path.contains("/doc-page-") && !w.path.contains("/ov-"))
-        .collect();
-    assert!(
-        shell_overflows.is_empty(),
-        "[{slug} @ {width}px] unexpected shell/chrome overflow warnings: {shell_overflows:?}"
-    );
+    if width >= 1200.0 {
+        let all_overflows = h.overflow_warnings();
+        assert!(
+            all_overflows.is_empty(),
+            "[{slug} @ {width}px] unexpected overflow warnings: {all_overflows:?}"
+        );
+    } else {
+        let shell_overflows: Vec<_> = h
+            .overflow_warnings()
+            .into_iter()
+            .filter(|w| !w.path.contains("/doc-page-") && !w.path.contains("/ov-"))
+            .collect();
+        assert!(
+            shell_overflows.is_empty(),
+            "[{slug} @ {width}px] unexpected shell/chrome overflow warnings: {shell_overflows:?}"
+        );
+    }
 }
 
 fn assert_no_visible_focus_rings(h: &RuneTestHarness<GalleryState>, context: &str) {
@@ -443,4 +455,50 @@ fn patrol_transitions_and_static_pages_settle_to_zero_fps_idle() {
         assert_idle_zero_fps(&mut rt, &format!("return-from-{active_slug}"));
     }
     assert_eq!(rt.state.fps.live_text.get().as_ref(), "0 FPS · 按需");
+}
+
+#[test]
+fn all_gallery_pages_and_overview_have_zero_overflow_warnings() {
+    let mut h_960 = gallery_harness((960.0, 820.0));
+    h_960.state_mut().open_doc("overview");
+    h_960.pump_rendered_frames(2, 1.0 / 60.0);
+    let ov_960 = h_960.overflow_warnings();
+    assert!(
+        ov_960.is_empty(),
+        "[overview @ 960x820] overflow warnings: {ov_960:?}"
+    );
+
+    let mut slugs: Vec<&'static str> = vec!["overview", "changelog", "desktop"];
+    for comp in &ALL_COMPONENTS {
+        slugs.push(comp.slug);
+    }
+    for suite in &DESKTOP_SUITES {
+        slugs.push(suite.slug);
+    }
+    for suite in &SIGNAL_SUITES {
+        slugs.push(suite.slug);
+    }
+    for suite in &AI_SUITES {
+        slugs.push(suite.slug);
+    }
+    for suite in &INDUSTRIAL_SUITES {
+        slugs.push(suite.slug);
+    }
+
+    let mut h = gallery_harness((1280.0, 820.0));
+    let mut failures = Vec::new();
+    for slug in slugs {
+        h.state_mut().open_doc(slug);
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        let warns = h.overflow_warnings();
+        if !warns.is_empty() {
+            failures.push(format!("{slug}: {warns:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "gallery zero-overflow audit failed on {} page(s):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

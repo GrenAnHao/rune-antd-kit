@@ -17,8 +17,8 @@ pub(super) fn build_canvas_window_demo(
     two_cols: bool,
 ) -> El {
     let theme = cx.theme();
-    let show_dt = s.desktop.growl_show_datetime;
-    let veto = s.desktop.growl_ask_veto_cancel;
+    let show_dt = s.desktop.notice_show_datetime;
+    let veto = s.desktop.notice_ask_veto_cancel;
 
     let canvas_panel = |token: &'static str, title: &'static str, pl: NotificationPlacement, is_right: bool| {
         let header = row()
@@ -73,7 +73,7 @@ pub(super) fn build_canvas_window_demo(
                                 } else {
                                     make_veto_ask("Canvas Ask", "容器内交互 Ask 确认框。", veto)
                                         .on_confirm(|st: &mut GalleryState, tx| {
-                                            st.desktop.push_growl_log("Canvas A Ask -> Confirmed");
+                                            st.desktop.push_notice_log("Canvas A Ask -> Confirmed");
                                             st.feedback.message.push_timed(
                                                 NoticeKind::Success,
                                                 "Canvas A Confirmed",
@@ -197,7 +197,7 @@ pub(super) fn build_canvas_window_demo(
                 .flex_wrap()
                 .gap(8.0)
                 .child(
-                    Button::new(if s.desktop.growl_secondary_open {
+                    Button::new(if s.desktop.notice_secondary_open {
                         if is_zh { "聚焦独立通知窗口" } else { "Focus Secondary Window" }
                     } else if is_zh {
                         "打开独立通知窗口 (New Window)"
@@ -207,10 +207,10 @@ pub(super) fn build_canvas_window_demo(
                     .key("dgr-open-win2-btn")
                     .primary()
                     .on_press_tx(|st: &mut GalleryState, tx| {
-                        if st.desktop.growl_secondary_open {
+                        if st.desktop.notice_secondary_open {
                             tx.focus_window(WIN2_KEY);
                         } else {
-                            st.desktop.growl_secondary_open = true;
+                            st.desktop.notice_secondary_open = true;
                             let spec = SharedWindowSpec::new(
                                 WIN2_KEY,
                                 "Ant Design Rune — Notification Window 2",
@@ -218,7 +218,7 @@ pub(super) fn build_canvas_window_demo(
                                 notification_secondary_window_view,
                             )
                             .on_close(|s, _| {
-                                s.desktop.growl_secondary_open = false;
+                                s.desktop.notice_secondary_open = false;
                             });
                             tx.open_shared_window(spec);
                         }
@@ -416,7 +416,7 @@ pub fn notification_secondary_window_view(s: &GalleryState, cx: &mut Cx<GalleryS
                                     "From Window 2",
                                     "从独立次级窗口唤起的 OS 桌面悬浮提示！",
                                 )
-                                .placement(st.desktop.growl_desktop_placement)
+                                .placement(st.desktop.notice_desktop_placement)
                                 .show_date_time(true),
                                 tx,
                             );

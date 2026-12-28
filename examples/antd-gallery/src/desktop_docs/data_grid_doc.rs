@@ -209,8 +209,8 @@ VirtualDataGrid::new("ddg-main-grid", cols, rows, |r| r.id.clone())
         ),
         CodeBoxSpec::new(
             "ddg-finance-live",
-            if is_zh { "高频实时行情看板（AG Grid Finance 风格）：24 柱走势图 / 涨跌闪烁胶囊 / 实时聚合" }
-            else { "Live Finance Dashboard (AG Grid Style): 24-Bar Sparklines, Delta Flash Pills & Live Grouping" },
+            if is_zh { "高频实时行情看板：24 柱走势图 / 涨跌闪烁胶囊 / 实时聚合" }
+            else { "Live Finance Dashboard: 24-Bar Sparklines, Delta Flash Pills & Live Grouping" },
             if is_zh {
                 "134 条债券/ETF/加密资产/股票实时持仓行情，含圆形标的徽标、24 根动态蓝色柱状走势图、带 ↑/↓ 涨跌箭头与渐隐红绿背景胶囊的盈亏与总市值列，以及可双击编辑重算的持仓量列。默认暂停保持 0 FPS 静止能耗，点击开启推送后通过 AppSpec::poll + tx.wake_after 按 60/150/500ms 调度。"
             } else {
@@ -230,8 +230,8 @@ VirtualDataGrid::new("ddg-main-grid", cols, rows, |r| r.id.clone())
         ),
         CodeBoxSpec::new(
             "ddg-hr-org",
-            if is_zh { "人力资源与组织架构（AG Grid HR 风格）：4 层 Tree Data / 头像与部门标签 / 行内 RichSelect" }
-            else { "HR Management & Org Chart (AG Grid Style): 4-Level Tree Data, Avatars & Inline RichSelect" },
+            if is_zh { "人力资源与组织架构：4 层 Tree Data / 头像与部门标签 / 行内 RichSelect" }
+            else { "HR Management & Org Chart: 4-Level Tree Data, Avatars & Inline RichSelect" },
             if is_zh {
                 "24 名员工构成 CEO → VP → 经理 → IC 四级汇报树（tree_data_path），默认展开至第 2 层。左固定员工列含缩进导轨、圆形姓名首字母头像与双行职位信息，右固定联系操作列；支持部门外部筛选自动保留祖先链（IncludeAncestors），以及部门/用工类型/地点/入职日期/月薪/发薪方式/状态行内编辑。"
             } else {
@@ -250,8 +250,8 @@ VirtualDataGrid::new("ddg-main-grid", cols, rows, |r| r.id.clone())
         ),
         CodeBoxSpec::new(
             "ddg-inventory",
-            if is_zh { "商品库存与规格管理（AG Grid Inventory 风格）：状态分栏 / 低库存预警 / 嵌套 SKU 子表" }
-            else { "Inventory Management (AG Grid Style): Status Tabs, Low-Stock Alerts & Nested Master-Detail" },
+            if is_zh { "商品库存与规格管理：状态分栏 / 低库存预警 / 嵌套 SKU 子表" }
+            else { "Inventory Management: Status Tabs, Low-Stock Alerts & Nested Master-Detail" },
             if is_zh {
                 "16 款跨品类商品配合状态计数标签（全部/现货/已暂停/缺货）与跨 SKU/规格快速搜索；库存列低库存/缺货条件着色，预估利润随售价与库存编辑实时重算，操作列支持一键补货、暂停/恢复与移除。点击任意商品行「+」展开嵌套 SKU 规格子表（Master-Detail）并支持批量 +10 补货。"
             } else {
@@ -274,9 +274,9 @@ VirtualDataGrid::new("ddg-main-grid", cols, rows, |r| r.id.clone())
             if is_zh { "Undo/Redo + 整行编辑 + RichSelect/Date/LargeText + 2D 智能填充 + SparklineLine" }
             else { "Undo/Redo, Full-Row Edit, Rich/Date/LargeText, 2D Smart Fill & SparklineLine" },
             if is_zh {
-                "支持单元格与整行编辑（FullRow）模式切换；开启 Ctrl+Z/Y/Shift+Z 撤销重做、Excel 快捷键（Ctrl+D/R 向下/右填充、Ctrl+Enter 批量填入、Ctrl+Space/Shift+Space 整列/整行选中、Ctrl+; 插入今日日期、Ctrl+方向键 数据边界跳转、选区内 Tab 循环与 Esc 收缩选区）；内置带边界步进 Number、严格日期 Date、多行弹窗 LargeText、RichSelect、双向智能填充柄与 SparklineLine。"
+                "支持单元格与整行编辑（FullRow）模式切换；开启 Ctrl+Z/Y/Shift+Z 撤销重做、表格快捷键（Ctrl+D/R 向下/右填充、Ctrl+Enter 批量填入、Ctrl+Space/Shift+Space 整列/整行选中、Ctrl+; 插入今日日期、Ctrl+方向键 数据边界跳转、选区内 Tab 循环与 Esc 收缩选区）；内置带边界步进 Number、严格日期 Date、多行弹窗 LargeText、RichSelect、双向智能填充柄与 SparklineLine。"
             } else {
-                "Switch between Cell and Full-Row editing with Ctrl+Z/Y undo/redo, Excel shortcuts (Ctrl+D/R fill down/right, Ctrl+Enter batch-fill range, Ctrl+Space/Shift+Space select column/row, Ctrl+; insert today, Ctrl+Arrow boundary jump, in-range Tab cycling, Esc collapse range), bounded Number steppers, ISO Date, LargeText popup, RichSelect, 2D smart fill handle, and SparklineLine."
+                "Switch between Cell and Full-Row editing with Ctrl+Z/Y undo/redo, spreadsheet shortcuts (Ctrl+D/R fill down/right, Ctrl+Enter batch-fill range, Ctrl+Space/Shift+Space select column/row, Ctrl+; insert today, Ctrl+Arrow boundary jump, in-range Tab cycling, Esc collapse range), bounded Number steppers, ISO Date, LargeText popup, RichSelect, 2D smart fill handle, and SparklineLine."
             },
             r#"VirtualDataGrid::new("ddg-edit-grid", cols, rows, |r| r.id.clone())
     .cell_selection(true)
@@ -360,7 +360,7 @@ VirtualDataGrid::new("ddg-group-grid", cols, rows, |r| r.id.clone())
     let api_rows = vec![
         ApiRow::new("GridRows::lazy", if is_zh { "O(1) 惰性十万行数据源" } else { "O(1) lazy row generator" }, "GridRows<T>", "-"),
         ApiRow::new("rows_version / enable_cell_change_flash", if is_zh { "高频增量版本号驱动投影与聚合重算；支持按列关闭内置黄色闪烁以接入自定义红绿涨跌胶囊" } else { "Explicit version counter for live projection/aggregation refresh; per-column opt-out for custom directional flash pills" }, "u64 / bool", "None / true"),
-        ApiRow::new("Excel Shortcuts", if is_zh { "Ctrl+D/R 填充、Ctrl+Enter 批量提交、Ctrl+Space/Shift+Space 整列/整行、Ctrl+; 今日日期、Ctrl+方向键 数据边界跳转、选区内 Tab 循环、Esc 收缩选区" } else { "Ctrl+D/R fill, Ctrl+Enter range commit, Ctrl+Space/Shift+Space col/row select, Ctrl+; today ISO date, Ctrl+Arrow data-boundary jump, in-range Tab cycle, Esc collapse range" }, "built-in", "on in cell_selection"),
+        ApiRow::new("Spreadsheet Shortcuts", if is_zh { "Ctrl+D/R 填充、Ctrl+Enter 批量提交、Ctrl+Space/Shift+Space 整列/整行、Ctrl+; 今日日期、Ctrl+方向键 数据边界跳转、选区内 Tab 循环、Esc 收缩选区" } else { "Ctrl+D/R fill, Ctrl+Enter range commit, Ctrl+Space/Shift+Space col/row select, Ctrl+; today ISO date, Ctrl+Arrow data-boundary jump, in-range Tab cycle, Esc collapse range" }, "built-in", "on in cell_selection"),
         ApiRow::new("undo_redo_cell_editing / undo_redo_limit", if is_zh { "撤销/重做编辑栈（Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z、批处理/粘贴/填充单事务、栈深度上限）" } else { "Undo/Redo cell edit stack (Ctrl+Z/Y/Shift+Z, compound paste/fill/batch, limit eviction)" }, "bool / usize", "false / 20"),
         ApiRow::new("pagination / pagination_page_size / pagination_page_size_selector", if is_zh { "客户端分页切片、分页栏、页大小选择与 suppress_pagination_panel" } else { "Client pagination slicing, paging panel, size selector & suppress_pagination_panel" }, "bool / usize / Vec<usize>", "false / 100"),
         ApiRow::new("edit_type (Cell / FullRow)", if is_zh { "整行编辑模式：同行 Tab 切列、原子校验提交、Esc 回滚、单一撤销记录" } else { "Full-row editing: Tab across columns, atomic validated commit, Esc rollback, single undo" }, "GridEditType", "Cell"),
@@ -373,7 +373,7 @@ VirtualDataGrid::new("ddg-group-grid", cols, rows, |r| r.id.clone())
         ApiRow::new("infinite_row_model / server_side_grouped_row_model", if is_zh { "服务端/无限行模型与分组块缓存" } else { "Server-side/infinite row model & grouped block cache" }, "Fn(&GridInfiniteRequest)", "-"),
         ApiRow::new("floating_filters / multi_filters / advanced_filter", if is_zh { "浮动筛选、AND/OR 多条件与高级筛选表达式" } else { "Floating filters, AND/OR multi-filters & advanced filter expressions" }, "bool / HashMap / String", "-"),
         ApiRow::new("formula_column / start_batch_edit / build_pivot", if is_zh { "公式计算列、批处理编辑暂存与 Pivot 透视结果" } else { "Formula columns, batch edit staging & Pivot aggregation" }, "-", "-"),
-        ApiRow::new("notes_enabled / on_export_excel / on_export_pdf", if is_zh { "单元格备注、Excel (.xlsx) 与多页 PDF 字节导出" } else { "Cell notes, Excel (.xlsx) & paginated PDF export callbacks" }, "bool / Fn", "-"),
+        ApiRow::new("notes_enabled / on_export_xlsx / on_export_pdf", if is_zh { "单元格备注、XLSX (.xlsx) 与多页 PDF 字节导出" } else { "Cell notes, XLSX (.xlsx) & paginated PDF export callbacks" }, "bool / Fn", "-"),
         ApiRow::new("snapshot_column_state", if is_zh { "列宽/显隐/顺序/Pin/多列排序 JSON 快照" } else { "Column width/order/pin/sort JSON snapshot" }, "GridColumnState", "-"),
     ];
 
@@ -463,8 +463,8 @@ pub(super) fn wire_gallery_export<T: 'static>(
         bytes.extend_from_slice(csv.as_bytes());
         save_gallery_export(st, bytes, stem, "csv", "CSV", is_zh, tx);
     })
-    .on_export_excel::<GalleryState>(move |st, bytes, tx| {
-        save_gallery_export(st, bytes.to_vec(), stem, "xlsx", "Excel", is_zh, tx);
+    .on_export_xlsx::<GalleryState>(move |st, bytes, tx| {
+        save_gallery_export(st, bytes.to_vec(), stem, "xlsx", "XLSX", is_zh, tx);
     })
     .on_export_pdf::<GalleryState>(move |st, bytes, tx| {
         save_gallery_export(st, bytes.to_vec(), stem, "pdf", "PDF", is_zh, tx);
@@ -485,14 +485,14 @@ fn main_grid_columns(
 ) -> Vec<GridColumn<GridServiceRow>> {
     vec![
         GridColumn::text("id", if is_zh { "节点 ID" } else { "Node ID" }, |r: &GridServiceRow| r.id.clone())
-            .width(112.0)
-            .min_width(92.0)
+            .width(104.0)
+            .min_width(88.0)
             .fixed(GridPin::Left)
             .enable_cell_change_flash(false)
             .sorter(|a, b| a.index.cmp(&b.index)),
         GridColumn::text("service", if is_zh { "微服务" } else { "Service" }, |r: &GridServiceRow| r.service.to_owned())
-            .width(170.0)
-            .min_width(140.0)
+            .width(150.0)
+            .min_width(128.0)
             .flex(1.0)
             .max_width(300.0)
             .sortable(true)
@@ -508,7 +508,7 @@ fn main_grid_columns(
             .enable_cell_change_flash(false)
             .show_overflow_tooltip(true),
         GridColumn::text("region", if is_zh { "区域" } else { "Region" }, |r: &GridServiceRow| r.region.to_owned())
-            .width(104.0)
+            .width(92.0)
             .filters([
                 GridFilterOption::new("hz-1", "hz-1"),
                 GridFilterOption::new("sh-2", "sh-2"),
@@ -523,7 +523,7 @@ fn main_grid_columns(
             format!("{} ms", r.latency_ms)
         })
         .numeric_value(|r: &GridServiceRow, _| Some(r.latency_ms as f64))
-        .width(124.0)
+        .width(132.0)
         .numeric(true)
         .align(GridAlign::Right)
         .sortable(true)
@@ -574,7 +574,7 @@ fn main_grid_columns(
         .enable_pivot(true)
         .enable_cell_change_flash(false),
         GridColumn::new("status", if is_zh { "健康度" } else { "Health" })
-            .width(108.0)
+            .width(96.0)
             .fixed(GridPin::Right)
             .enable_row_group(true)
             .enable_pivot(true)
@@ -597,7 +597,7 @@ fn build_virtual_100k_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
         GridColumnGroup::new("node", if is_zh { "节点" } else { "Node" }).columns(["id"]),
         GridColumnGroup::new("core", if is_zh { "服务与区域" } else { "Service & Region" })
             .columns(["service", "region"]),
-        GridColumnGroup::new("perf", if is_zh { "性能指标（可展开）" } else { "Performance (expandable)" })
+        GridColumnGroup::new("perf", if is_zh { "性能" } else { "Perf" })
             .open_by_default(false)
             .columns(["latency", "qps", "retries", "p99"]),
         GridColumnGroup::new("runtime", if is_zh { "运行元数据" } else { "Runtime" })
@@ -802,7 +802,7 @@ fn build_edit_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool, edits_version: u64
         let edits = edits_base.clone();
         move |r: &GridServiceRow| edited_cell(&edits, r, col).unwrap_or_else(|| fallback(r))
     };
-    let alert_color = theme.error.base;
+    let alert_color = theme.error.text;
     let edit_cols = vec![
         GridColumn::text("id", "ID", |r: &GridServiceRow| r.id.clone())
             .width(96.0)
@@ -1038,7 +1038,7 @@ fn build_tree_demo(cx: &UiCtx, is_zh: bool) -> El {
     )
         .rows_version(1)
         .tree_parent(|r: &GridServiceRow, _| match r.index {
-            1 | 2 | 3 => Some((0, false)),
+            1..=3 => Some((0, false)),
             5 | 6 => Some((4, false)),
             8 | 9 => Some((7, false)),
             _ => None,

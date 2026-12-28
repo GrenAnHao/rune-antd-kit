@@ -12,6 +12,7 @@ use crate::state::GalleryState;
 const SLOT_SLUG: &str = "alert";
 
 #[derive(Clone)]
+#[derive(Default)]
 struct AlertDocState {
     alert_custom_closed: bool,
     alert_banner_closed: bool,
@@ -19,16 +20,6 @@ struct AlertDocState {
     boundary_err: Option<String>,
 }
 
-impl Default for AlertDocState {
-    fn default() -> Self {
-        Self {
-            alert_custom_closed: false,
-            alert_banner_closed: false,
-            smooth_open: false,
-            boundary_err: None,
-        }
-    }
-}
 
 fn read_demo(cx: &UiCtx) -> AlertDocState {
     read_doc(cx, "state")
@@ -257,7 +248,8 @@ fn alert_extra_boxes(cx: &UiCtx) -> Vec<CodeBoxSpec> {
     .build(cx);
 
     let d_align = col()
-        .w(360.0)
+        .w_full()
+        .max_w(360.0)
         .gap(10.0)
         .child(
             Alert::new("Long alert title wraps to multiple lines when the alert container is narrow enough.")

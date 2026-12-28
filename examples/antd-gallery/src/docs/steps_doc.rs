@@ -161,7 +161,7 @@ pub fn doc_steps(
         vec![
             StepItem::new("Login").icon(&icons::USER).status(StepStatus::Finish),
             StepItem::new("Verification").icon(&icons::SOLUTION).status(StepStatus::Finish),
-            StepItem::new("Pay").icon(&icons::LOADING).icon_spin(true).status(StepStatus::Process),
+            StepItem::new("Pay").icon(&icons::LOADING).status(StepStatus::Process),
             StepItem::new("Done").icon(&icons::SMILE).status(StepStatus::Wait),
         ],
     )
@@ -391,7 +391,7 @@ pub fn doc_steps(
                             ),
                     )
                     .child(
-                        text("Ant Design, a design language for background applications, is refined by Ant UED Team")
+                        text("Ant Design, a design language for background applications, is refined by Ant Design Team")
                             .font(theme.font_base())
                             .color(theme.color_text_tertiary)
                             .wrap(),
@@ -422,8 +422,8 @@ pub fn doc_steps(
                 .status(StepStatus::Finish)
                 .styles(
                     StepsStyles::new()
-                        .item_title_color(theme.primary.base)
-                        .item_subtitle_color(theme.primary.active),
+                        .item_title_color(theme.primary.text)
+                        .item_subtitle_color(theme.primary.text),
                 )
                 .build(cx),
         )
@@ -483,7 +483,7 @@ pub fn doc_steps(
             CodeBoxSpec::new("steps-vertical", "竖直方向的步骤条", "简单的竖直方向的步骤条（含默认与 small 尺寸）。", "Steps::new(\"steps\", 1, items).orientation(StepsDirection::Vertical).build(cx)", d_vertical),
             CodeBoxSpec::new("steps-clickable", "可点击", "设置 on_change 后，Steps 变为可点击状态，水平与垂直步骤条联动切换。", "Steps::new(\"steps\", cur, items).on_change(|st, idx, _| ...).build(cx)", d_clickable),
             CodeBoxSpec::new("steps-panel", "面板式步骤", "面板式步骤条（支持 Filled 与 Outlined 变体、小号尺寸及单步错误态）。", "Steps::new(\"panel\", cur, items).steps_style(StepsStyle::Panel).build(cx)", d_panel),
-            CodeBoxSpec::new("steps-icon", "带图标的步骤条", "通过设置 StepItem::icon 属性，可以启用自定义图标。", "StepItem::new(\"Pay\").icon(&icons::LOADING).icon_spin(true)", d_icon),
+            CodeBoxSpec::new("steps-icon", "带图标的步骤条", "通过设置 StepItem::icon 属性，可以启用自定义图标；LoadingOutlined 默认自动旋转。", "StepItem::new(\"Pay\").icon(&icons::LOADING)", d_icon),
             CodeBoxSpec::new("steps-title-placement", "标签放置位置与进度", "标题放于图标下方（Vertical），支持 ellipsis 省略与 percent 进度圆环。", "Steps::new(\"tp\", 1, items).title_placement(StepsTitlePlacement::Vertical).percent(60.0).build(cx)", d_title_placement),
             CodeBoxSpec::new("steps-max-count", "限量展示", "通过 max_count(5) 限制最多展示的步骤项数，超出部分自动折叠为禁用省略号。", "Steps::new(\"mc\", cur, items).max_count(5).on_change(...).build(cx)", d_max_count),
             CodeBoxSpec::new("steps-progress-dot", "点状步骤条", "包含步骤点的进度条（水平与垂直、Filled 与 Outlined）。", "Steps::new(\"dot\", 1, items).steps_style(StepsStyle::Dot).build(cx)", d_dot),

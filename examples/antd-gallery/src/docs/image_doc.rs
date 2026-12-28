@@ -45,15 +45,103 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     doc_image(meta, s, cx)
 }
 
+fn cached_pixels(s: &GalleryState, bytes: &'static [u8], max_side: u32) -> rune::Pixels {
+    let key = (bytes.as_ptr() as usize, max_side);
+    if let Some(p) = s.image_assets.borrow().get(&key) {
+        return p.clone();
+    }
+    let trimmed = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let idx = trimmed
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .unwrap_or(trimmed.len());
+    let head = &trimmed[idx..];
+    let is_svg = head.get(..4).is_some_and(|p| p.eq_ignore_ascii_case(b"<svg"))
+        || head.get(..5).is_some_and(|p| p.eq_ignore_ascii_case(b"<?xml"))
+        || bytes.starts_with(&[0x1f, 0x8b]);
+    let decoded = if is_svg {
+        rune::image::svg_rgba_with_options(bytes, &rune::image::SvgRasterOptions::new(max_side)).ok()
+    } else {
+        let limits = rune::image::ImageLimits::new()
+            .with_max_side(max_side)
+            .with_max_source_side(8192);
+        rune::image::raster_rgba_contain(bytes, max_side, max_side, limits).ok()
+    };
+    let pixels = match decoded {
+        Some((w, h, rgba)) if w > 0 && h > 0 && rgba.len() == (w as usize) * (h as usize) * 4 => {
+            rune::Pixels::from_rgba(w, h, rgba)
+        }
+        _ => rune::Pixels::from_rgba(1, 1, vec![0, 0, 0, 0]),
+    };
+    s.image_assets.borrow_mut().insert(key, pixels.clone());
+    pixels
+}
+
+fn cached_data_uri_pixels(s: &GalleryState, uri: &'static str, max_side: u32) -> rune::Pixels {
+    let key = (uri.as_ptr() as usize, max_side);
+    if let Some(p) = s.image_assets.borrow().get(&key) {
+        return p.clone();
+    }
+    let decoded = uri
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split_once(','))
+        .and_then(|(_, payload)| {
+            // Simple RFC 4648 base64 decode for bundled PNG fallback URI.
+            let mut out = Vec::with_capacity((payload.len() / 4) * 3);
+            let mut buf = 0u32;
+            let mut bits = 0u8;
+            for b in payload.bytes() {
+                let v = match b {
+                    b'A'..=b'Z' => b - b'A',
+                    b'a'..=b'z' => b - b'a' + 26,
+                    b'0'..=b'9' => b - b'0' + 52,
+                    b'+' | b'-' => 62,
+                    b'/' | b'_' => 63,
+                    b'=' => break,
+                    b' ' | b'\n' | b'\r' | b'\t' => continue,
+                    _ => return None,
+                };
+                buf = (buf << 6) | u32::from(v);
+                bits += 6;
+                if bits >= 8 {
+                    bits -= 8;
+                    out.push((buf >> bits) as u8);
+                    buf &= (1u32 << bits) - 1;
+                }
+            }
+            let limits = rune::image::ImageLimits::new()
+                .with_max_side(max_side)
+                .with_max_source_side(8192);
+            rune::image::raster_rgba_contain(&out, max_side, max_side, limits).ok()
+        });
+    let pixels = match decoded {
+        Some((w, h, rgba)) if w > 0 && h > 0 && rgba.len() == (w as usize) * (h as usize) * 4 => {
+            rune::Pixels::from_rgba(w, h, rgba)
+        }
+        _ => rune::Pixels::from_rgba(1, 1, vec![0, 0, 0, 0]),
+    };
+    s.image_assets.borrow_mut().insert(key, pixels.clone());
+    pixels
+}
+
 pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let theme = cx.theme();
     let st: ImageDocState = read_doc(cx, "state");
+    let basic_px_400 = cached_pixels(s, BASIC_PNG, 400);
+    let basic_px_256 = cached_pixels(s, BASIC_PNG, 256);
+    let ant_logo_400 = cached_pixels(s, ANT_LOGO_SVG, 400);
+    let ant_logo_256 = cached_pixels(s, ANT_LOGO_SVG, 256);
+    let method_400 = cached_pixels(s, METHOD_DRAW_SVG, 400);
+    let method_256 = cached_pixels(s, METHOD_DRAW_SVG, 256);
+    let photo1_400 = cached_pixels(s, PHOTO_1_WEBP, 400);
+    let photo2_400 = cached_pixels(s, PHOTO_2_WEBP, 400);
+    let photo3_400 = cached_pixels(s, PHOTO_3_WEBP, 400);
 
     // 1. Basic (`demo/basic.tsx`)
     let d_basic = AntImage::new("img-doc-basic", "basic")
         .alt("basic")
         .width(200.0)
-        .bytes(BASIC_PNG)
+        .pixels(basic_px_400.clone())
         .build(cx);
 
     // 2. Fallback (`demo/fallback.tsx`)
@@ -61,16 +149,16 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .alt("basic image")
         .size(200.0, 200.0)
         .src("error")
-        .fallback_src(OFFICIAL_FALLBACK_DATA_URI)
+        .fallback_pixels(cached_data_uri_pixels(s, OFFICIAL_FALLBACK_DATA_URI, 400))
         .build(cx);
 
     // 3. PreviewSrc (`demo/previewSrc.tsx`)
     let d_preview_src = AntImage::new("img-doc-prv-solo", "basic image")
         .alt("basic image")
         .width(200.0)
-        .bytes(BASIC_PNG)
+        .pixels(basic_px_400.clone())
         .blur_thumb(true)
-        .preview_bytes(BASIC_PNG)
+        .preview_pixels(basic_px_400.clone())
         .build(cx);
 
     // 4. PreviewGroup (`demo/preview-group.tsx`)
@@ -79,11 +167,11 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             PreviewImageItem::new("svg image 1")
                 .alt("svg image")
                 .size(200.0, 200.0)
-                .bytes(ANT_LOGO_SVG),
+                .pixels(ant_logo_400.clone()),
             PreviewImageItem::new("svg image 2")
                 .alt("svg image")
                 .size(200.0, 200.0)
-                .bytes(METHOD_DRAW_SVG),
+                .pixels(method_400.clone()),
         ])
         .on_change(|gs: &mut GalleryState, cur, _prev, _| {
             mutate_doc::<ImageDocState>(gs, "image", "state", |d| d.group_current = cur);
@@ -96,15 +184,15 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             PreviewImageItem::new("webp 1")
                 .alt("webp image")
                 .size(200.0, 200.0)
-                .bytes(PHOTO_1_WEBP),
+                .pixels(photo1_400),
             PreviewImageItem::new("webp 2")
                 .alt("webp image")
                 .size(200.0, 200.0)
-                .bytes(PHOTO_2_WEBP),
+                .pixels(photo2_400),
             PreviewImageItem::new("webp 3")
                 .alt("webp image")
                 .size(200.0, 200.0)
-                .bytes(PHOTO_3_WEBP),
+                .pixels(photo3_400),
         ])
         .visible_count(1)
         .build(cx);
@@ -151,9 +239,9 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 .alt("basic image")
                 .width(200.0)
                 .hidden_trigger(true)
-                .bytes(BASIC_PNG)
+                .pixels(basic_px_400.clone())
                 .blur_thumb(true)
-                .preview_bytes(BASIC_PNG)
+                .preview_pixels(basic_px_400.clone())
                 .scale_step(st.scale_step)
                 .open(st.controlled_open)
                 .on_open_change(|gs: &mut GalleryState, next, _| {
@@ -169,7 +257,7 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .alt("basic image")
         .size(200.0, 200.0)
         .radius(theme.border_radius_lg)
-        .bytes(BASIC_PNG)
+        .pixels(basic_px_400.clone())
         .loading(st.reload_blur)
         .placeholder(ImagePlaceholder::Custom(Slot::render(|cx| {
             let t = cx.theme();
@@ -186,7 +274,7 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             .alt("basic image")
             .size(200.0, 200.0)
             .radius(theme.border_radius_lg)
-            .bytes(BASIC_PNG)
+            .pixels(basic_px_400.clone())
             .build(cx)
     } else {
         AntImage::new("img-doc-ph-gen", "")
@@ -305,7 +393,7 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             AntImage::new("img-doc-mask-blur", "blur preview")
                 .alt("blur preview")
                 .width(100.0)
-                .bytes(BASIC_PNG)
+                .pixels(basic_px_256.clone())
                 .mask_blur(true)
                 .cover("blur")
                 .build(cx),
@@ -314,7 +402,7 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             AntImage::new("img-doc-mask-dimmed", "Dimmed mask preview")
                 .alt("Dimmed mask preview")
                 .size(100.0, 100.0)
-                .bytes(ANT_LOGO_SVG)
+                .pixels(ant_logo_256)
                 .cover("Dimmed mask")
                 .build(cx),
         )
@@ -322,7 +410,7 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             AntImage::new("img-doc-mask-none", "No mask preview")
                 .alt("No mask preview")
                 .size(100.0, 100.0)
-                .bytes(METHOD_DRAW_SVG)
+                .pixels(method_256)
                 .mask_enabled(false)
                 .cover("No mask")
                 .build(cx),
@@ -346,7 +434,7 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             AntImage::new("img-doc-cp-center", "basic image")
                 .alt("basic image")
                 .width(96.0)
-                .bytes(BASIC_PNG)
+                .pixels(basic_px_256.clone())
                 .cover_placement(ImageCoverPlacement::Center)
                 .cover(cover_pill("center"))
                 .build(cx),
@@ -355,7 +443,7 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             AntImage::new("img-doc-cp-top", "image")
                 .alt("image")
                 .width(96.0)
-                .bytes(BASIC_PNG)
+                .pixels(basic_px_256.clone())
                 .cover_placement(ImageCoverPlacement::Top)
                 .cover(cover_pill("top"))
                 .build(cx),
@@ -364,7 +452,7 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             AntImage::new("img-doc-cp-bottom", "image")
                 .alt("image")
                 .width(96.0)
-                .bytes(BASIC_PNG)
+                .pixels(basic_px_256)
                 .cover_placement(ImageCoverPlacement::Bottom)
                 .cover(cover_pill("bottom"))
                 .build(cx),
@@ -374,7 +462,7 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let d_custom = AntImage::new("img-doc-custom-media", "basic image")
         .alt("basic image")
         .width(200.0)
-        .bytes(BASIC_PNG)
+        .pixels(basic_px_400)
         .no_actions()
         .image_render(|info, cx| {
             let t = cx.theme();
@@ -411,11 +499,11 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             PreviewImageItem::new("image-0")
                 .alt("image-0")
                 .size(200.0, 200.0)
-                .bytes(ANT_LOGO_SVG),
+                .pixels(ant_logo_400.clone()),
             PreviewImageItem::new("image-1")
                 .alt("image-1")
                 .size(200.0, 200.0)
-                .bytes(METHOD_DRAW_SVG),
+                .pixels(method_400.clone()),
         ])
         .scale_range(1.0, 50.0)
         .toolbar_render(|info, cx| {
@@ -471,11 +559,11 @@ pub fn doc_image(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                     PreviewImageItem::new("svg image")
                         .alt("svg image")
                         .size(200.0, 200.0)
-                        .bytes(ANT_LOGO_SVG),
+                        .pixels(ant_logo_400),
                     PreviewImageItem::new("method draw")
                         .alt("method draw")
                         .size(200.0, 200.0)
-                        .bytes(METHOD_DRAW_SVG),
+                        .pixels(method_400),
                 ])
                 .build(cx),
         )

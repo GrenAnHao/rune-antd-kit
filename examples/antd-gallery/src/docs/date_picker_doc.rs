@@ -32,7 +32,7 @@ struct DatePickerDemoState {
 
 impl Default for DatePickerDemoState {
     fn default() -> Self {
-        let today = CalendarDate::new(2026, 12, 12);
+        let today = CalendarDate::today();
         Self {
             switch_mode: "time".into(),
             switch_open: false,
@@ -48,7 +48,7 @@ impl Default for DatePickerDemoState {
             ext_rpanel_open: false,
             ext_rstart: Some(today),
             ext_rend: Some(today.add_days(1)),
-            ext_rview: CalendarDate::new(2026, 12, 1),
+            ext_rview: today.first_of_month(),
             ext_rsel_start: Some(today),
             ext_rsel_end: Some(today.add_days(1)),
         }
@@ -60,7 +60,7 @@ pub fn render(
     s: &GalleryState,
     cx: &UiCtx,
 ) -> El {
-    let today = CalendarDate::new(2026, 12, 12);
+    let today = CalendarDate::today();
     let view = s.date_view;
     let dp: DatePickerDemoState = read_doc(cx, "state");
     let (sw_mode, sw_open) = (dp.switch_mode, dp.switch_open);
@@ -86,6 +86,7 @@ pub fn render(
     // 2. range-picker.tsx
     let d_range_picker = col()
         .w_full()
+        .min_w(0.0)
         .gap(12.0)
         .child(RangePicker::new("dp-rp-date", None, None, view).build(cx))
         .child(RangePicker::new("dp-rp-time", None, None, view).show_time(true).build(cx))
@@ -175,6 +176,7 @@ pub fn render(
     let d2015 = CalendarDate::new(2015, 1, 1);
     let d_format = col()
         .w_full()
+        .min_w(0.0)
         .gap(12.0)
         .child(
             DatePicker::new("dp-fmt-1", Some(d2015), d2015)
@@ -216,6 +218,7 @@ pub fn render(
     // 7. time.tsx
     let d_time = col()
         .w_full()
+        .min_w(0.0)
         .gap(12.0)
         .child(DatePicker::new("dp-time-single", None, view).show_time(true).build(cx))
         .child(
@@ -290,8 +293,8 @@ pub fn render(
 
 fn demos_part_b(cx: &UiCtx) -> Vec<crate::code_box::CodeBoxSpec> {
     let theme = cx.theme();
-    let today = CalendarDate::new(2026, 12, 12);
-    let view = CalendarDate::new(2026, 12, 1);
+    let (today, now_time) = CalendarDate::now_local();
+    let view = today.first_of_month();
 
     // 10. disabled.tsx
     let d15 = CalendarDate::new(2015, 6, 6);
@@ -427,7 +430,7 @@ fn demos_part_b(cx: &UiCtx) -> Vec<crate::code_box::CodeBoxSpec> {
     ];
     let mut time_presets = vec![
         RangePreset::new("Now ~ EOD", today, today)
-            .with_times(TimeValue::new(0, 0, 0), TimeValue::new(23, 59, 59)),
+            .with_times(now_time, TimeValue::new(23, 59, 59)),
     ];
     time_presets.extend(range_presets.clone());
     let d_presets = col()
@@ -542,16 +545,16 @@ fn demos_part_b(cx: &UiCtx) -> Vec<crate::code_box::CodeBoxSpec> {
     // 18. components.tsx
     let dp = read_doc::<DatePickerDemoState>(cx, "state");
     let (comp_slider_day, comp_open, comp_val) = (dp.comp_slider_day, dp.comp_open, dp.comp_val);
-    let jan1_2026 = CalendarDate::new(2026, 1, 1);
+    let jan1_this_year = CalendarDate::new(today.year, 1, 1);
     let panel_cx = cx.clone();
-    let d_components = DatePicker::new("dp-comp-dp", comp_val, jan1_2026)
+    let d_components = DatePicker::new("dp-comp-dp", comp_val, jan1_this_year)
         .open(comp_open)
         .show_now(false)
         .on_toggle(|st: &mut GalleryState| mutate_doc::<DatePickerDemoState>(st, "date-picker", "state", |l| l.comp_open = !l.comp_open))
         .on_close(|st: &mut GalleryState, _| mutate_doc::<DatePickerDemoState>(st, "date-picker", "state", |l| l.comp_open = false))
         .on_change(|st: &mut GalleryState, v, _| mutate_doc::<DatePickerDemoState>(st, "date-picker", "state", |l| l.comp_val = v))
         .custom_panel(move |ctx, t| {
-            let pick_date = jan1_2026.add_days(comp_slider_day.round() as i32);
+            let pick_date = jan1_this_year.add_days(comp_slider_day.round() as i32);
             let p_cx = panel_cx.with_theme(t.clone());
             col()
                 .w(288.0)
@@ -594,8 +597,8 @@ fn dp_edit(any: rune::StateAccess<'_>, f: impl FnOnce(&mut DatePickerDemoState))
 
 fn demos_part_c(cx: &UiCtx) -> Vec<crate::code_box::CodeBoxSpec> {
     let theme = cx.theme();
-    let view = CalendarDate::new(2026, 12, 1);
-    let today = CalendarDate::new(2026, 12, 12);
+    let today = CalendarDate::today();
+    let view = today.first_of_month();
 
     // 19. external-panel.tsx
     let st: DatePickerDemoState = read_doc(cx, "state");
@@ -632,10 +635,12 @@ fn demos_part_c(cx: &UiCtx) -> Vec<crate::code_box::CodeBoxSpec> {
     if ext_dd {
         let mut dd_col = col().w(140.0).padding(4.0).gap(2.0)
             .child(menu_item_btn("dp-ext-today", "Today", rune::TxHandler::from_erased(|any, _| {
-                dp_edit(any, |st| { st.ext_date = CalendarDate::new(2026, 12, 12); st.ext_dd_open = false; st.ext_panel_open = false; });
+                let t = CalendarDate::today();
+                dp_edit(any, |st| { st.ext_date = t; st.ext_dd_open = false; st.ext_panel_open = false; });
             })))
             .child(menu_item_btn("dp-ext-tomorrow", "Tomorrow", rune::TxHandler::from_erased(|any, _| {
-                dp_edit(any, |st| { st.ext_date = CalendarDate::new(2026, 12, 13); st.ext_dd_open = false; st.ext_panel_open = false; });
+                let t = CalendarDate::today();
+                dp_edit(any, |st| { st.ext_date = t.add_days(1); st.ext_dd_open = false; st.ext_panel_open = false; });
             })))
             .child(menu_item_btn("dp-ext-custom", "Customize", rune::TxHandler::from_erased(|any, _| {
                 dp_edit(any, |st| { st.ext_panel_open = true; });
@@ -667,17 +672,19 @@ fn demos_part_c(cx: &UiCtx) -> Vec<crate::code_box::CodeBoxSpec> {
     if ext_rdd {
         let mut rdd_col = col().w(160.0).padding(4.0).gap(2.0)
             .child(menu_item_btn("dp-ext-7d", "7 days", rune::TxHandler::from_erased(|any, _| {
+                let t = CalendarDate::today();
                 dp_edit(any, |st| {
-                    st.ext_rstart = Some(CalendarDate::new(2026, 12, 12));
-                    st.ext_rend = Some(CalendarDate::new(2026, 12, 19));
+                    st.ext_rstart = Some(t);
+                    st.ext_rend = Some(t.add_days(7));
                     st.ext_rdd_open = false;
                     st.ext_rpanel_open = false;
                 });
             })))
             .child(menu_item_btn("dp-ext-30d", "30 days", rune::TxHandler::from_erased(|any, _| {
+                let t = CalendarDate::today();
                 dp_edit(any, |st| {
-                    st.ext_rstart = Some(CalendarDate::new(2026, 12, 12));
-                    st.ext_rend = Some(CalendarDate::new(2027, 1, 11));
+                    st.ext_rstart = Some(t);
+                    st.ext_rend = Some(t.add_days(30));
                     st.ext_rdd_open = false;
                     st.ext_rpanel_open = false;
                 });
@@ -797,6 +804,7 @@ fn demos_part_c(cx: &UiCtx) -> Vec<crate::code_box::CodeBoxSpec> {
     };
     let d_variants = col()
         .w_full()
+        .min_w(0.0)
         .gap(12.0)
         .child(var_row("dp-var-out", "dp-rvar-out", Variant::Outlined, "Outlined", "Outlined Start", "Outlined End"))
         .child(var_row("dp-var-fill", "dp-rvar-fill", Variant::Filled, "Filled", "Filled Start", "Filled End"))
@@ -882,6 +890,7 @@ fn demos_part_c(cx: &UiCtx) -> Vec<crate::code_box::CodeBoxSpec> {
     // 25. suffix.tsx
     let d_suffix = col()
         .w_full()
+        .min_w(0.0)
         .gap(12.0)
         .child(DatePicker::new("dp-suf-1", None, view).suffix_icon(&icons::SMILE).build(cx))
         .child(DatePicker::new("dp-suf-2", None, view).suffix_icon(&icons::SMILE).picker(PickerMode::Month).build(cx))

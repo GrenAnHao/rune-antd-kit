@@ -52,14 +52,15 @@ fn anchor_section(
         col()
             .key(target_key.to_owned())
             .w_full()
+            .min_w(0.0)
             .h(height)
             .px(16.0)
             .py(16.0)
             .gap(6.0)
             .fill(tint)
             .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary)
-            .child(text(title).font(theme.font_strong()).color(theme.color_text))
-            .child(text(subtitle).font(theme.font_sm()).color(theme.color_text_secondary).wrap()),
+            .child(text(title).font(theme.font_strong()).color(theme.color_text).wrap())
+            .child(text(subtitle).font(theme.font_sm()).color(theme.color_text_secondary).wrap_anywhere()),
     )
 }
 

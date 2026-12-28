@@ -48,7 +48,7 @@ pub fn doc_empty(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 .gap(4.0)
                 .center_y()
                 .child(text("Customize").font(theme.font_base()).color(theme.color_text))
-                .child(text("Description").font(theme.font_base()).color(theme.primary.base)),
+                .child(text("Description").font(theme.font_base()).color(theme.primary.text)),
         )
         .footer(
             Button::new("Create Now")
@@ -114,10 +114,15 @@ pub fn doc_empty(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                         .child(heading("Transfer"))
                         .child(
                             row()
+                                .w_full()
+                                .min_w(0.0)
+                                .flex_wrap()
                                 .gap(16.0)
                                 .child(
                                     col()
                                         .w(180.0)
+                                        .grow(1.0)
+                                        .min_w(130.0)
                                         .radius(stheme.border_radius_lg)
                                         .border(1.0, stheme.color_border)
                                         .border_layout()
@@ -127,6 +132,8 @@ pub fn doc_empty(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                                 .child(
                                     col()
                                         .w(180.0)
+                                        .grow(1.0)
+                                        .min_w(130.0)
                                         .radius(stheme.border_radius_lg)
                                         .border(1.0, stheme.color_border)
                                         .border_layout()

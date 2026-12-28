@@ -71,7 +71,7 @@ pub fn mini_desktop(slug: &str, cx: &UiCtx, theme: &AntTheme) -> El {
                     .center_y()
                     .justify_between()
                     .child(bar(44.0, 3.5, pri))
-                    .child(text("⌘C").font(TextStyle::new(8.5, 500.0)).color(pri)),
+                    .child(text("⌘C").font(TextStyle::new(8.5, 500.0)).color(theme.primary.text)),
             )
             .child(
                 row()
@@ -295,30 +295,49 @@ pub fn mini_desktop(slug: &str, cx: &UiCtx, theme: &AntTheme) -> El {
                     .child(el().pin(Some(0.0), Some(4.0), None, None).w(48.0).h(4.0).radius(2.0).fill(pri))
                     .child(el().pin(Some(42.0), Some(0.0), None, None).child(ConcentricRing::new(12.0, 2.0, pri, surf).build())),
             ),
-        "desktop-time-bar" => col()
+        "desktop-time-bar" => row()
             .w(124.0)
-            .h(62.0)
+            .h(64.0)
             .radius(5.0)
             .fill(surf)
             .border(1.0, bdr2)
             .clip_x()
+            .clip_y()
             .child(
-                row()
-                    .w_full()
-                    .h(18.0)
-                    .px(8.0)
-                    .gap(14.0)
-                    .fill(fill3)
-                    .border_sides([0.0, 0.0, 1.0, 0.0], bdr2)
-                    .items_end()
-                    .children([10.0, 5.0, 10.0, 5.0, 10.0].into_iter().map(|h| el().w(1.5).h(h).fill(theme.color_text_tertiary))),
+                col()
+                    .w(28.0)
+                    .h_full()
+                    .border_sides([0.0, 1.0, 0.0, 0.0], bdr2)
+                    .child(el().w_full().h(16.0).fill(fill3).border_sides([0.0, 0.0, 1.0, 0.0], bdr2).px(4.0).center_y().child(bar(14.0, 2.5, theme.color_text_tertiary)))
+                    .child(el().w_full().h(16.0).fill(pri_bg).border_sides([0.0, 0.0, 1.0, 0.0], bdr2).px(4.0).center_y().child(bar(18.0, 3.0, pri)))
+                    .child(el().w_full().h(16.0).border_sides([0.0, 0.0, 1.0, 0.0], bdr2).px(4.0).center_y().child(bar(16.0, 3.0, fill2)))
+                    .child(el().w_full().grow(1.0).px(4.0).center_y().child(bar(18.0, 3.0, fill2))),
             )
             .child(
-                el().w_full()
+                col()
                     .grow(1.0)
-                    .child(el().pin(Some(10.0), Some(10.0), None, None).w(28.0).h(18.0).radius(3.0).fill(theme.error.base.alpha(0.35)))
-                    .child(el().pin(Some(50.0), Some(10.0), None, None).w(40.0).h(18.0).radius(3.0).fill(theme.warning.base.alpha(0.35)))
-                    .child(el().pin(Some(68.0), Some(0.0), None, Some(0.0)).w(2.0).fill(pri)),
+                    .h_full()
+                    .child(
+                        row()
+                            .w_full()
+                            .h(16.0)
+                            .px(6.0)
+                            .gap(12.0)
+                            .fill(fill3)
+                            .border_sides([0.0, 0.0, 1.0, 0.0], bdr2)
+                            .items_end()
+                            .children([9.0, 4.5, 9.0, 4.5, 9.0].into_iter().map(|h| el().w(1.5).h(h).fill(theme.color_text_tertiary))),
+                    )
+                    .child(
+                        el().w_full()
+                            .grow(1.0)
+                            .child(el().pin(Some(0.0), Some(0.0), Some(0.0), None).h(16.0).fill(pri_bg.alpha(0.45)).border_sides([0.0, 0.0, 1.0, 0.0], bdr2))
+                            .child(el().pin(Some(0.0), Some(16.0), Some(0.0), None).h(16.0).border_sides([0.0, 0.0, 1.0, 0.0], bdr2))
+                            .child(el().pin(Some(8.0), Some(3.0), None, None).w(32.0).h(10.0).radius(2.0).fill(theme.error.base.alpha(0.42)))
+                            .child(el().pin(Some(24.0), Some(19.0), None, None).w(44.0).h(10.0).radius(2.0).fill(pri.alpha(0.42)))
+                            .child(el().pin(Some(42.0), Some(35.0), None, None).w(36.0).h(10.0).radius(2.0).fill(theme.success.base.alpha(0.42)))
+                            .child(el().pin(Some(52.0), Some(-16.0), None, Some(0.0)).w(2.0).fill(pri)),
+                    ),
             ),
         "desktop-magnifier-screenshot" => el()
             .w(122.0)
@@ -424,6 +443,154 @@ pub fn mini_desktop(slug: &str, cx: &UiCtx, theme: &AntTheme) -> El {
                     .border(1.0, bdr)
                     .center()
                     .child(bar(20.0, 3.5, fill2)),
+            ),
+        "desktop-markdown" => col()
+            .w(124.0)
+            .h(72.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .padding(8.0)
+            .gap(5.0)
+            .child(bar(56.0, 5.0, pri))
+            .child(bar(96.0, 3.0, fill2))
+            .child(bar(78.0, 3.0, fill3))
+            .child(
+                el().w_full()
+                    .h(20.0)
+                    .radius(3.0)
+                    .fill(fill3)
+                    .border(1.0, bdr2)
+                    .px(6.0)
+                    .center_y()
+                    .child(row().gap(4.0).child(bar(22.0, 3.0, theme.success.base)).child(bar(44.0, 3.0, fill2))),
+            )
+            .child(
+                row()
+                    .gap(4.0)
+                    .child(bar(28.0, 6.0, pri_bg))
+                    .child(bar(28.0, 6.0, fill3)),
+            ),
+        "signal-dsp-lab" => col()
+            .w(128.0)
+            .h(68.0)
+            .padding(5.0)
+            .gap(4.0)
+            .radius(5.0)
+            .fill(Color::srgb(0x0B1016))
+            .border(1.0, Color::srgb(0x243445))
+            .child(
+                row()
+                    .grow(1.0)
+                    .gap(4.0)
+                    .child(el().grow(1.0).h_full().radius(2.0).fill(Color::srgb(0x132232)).border(1.0, Color::srgb(0xFADB14).alpha(0.5)))
+                    .child(el().grow(1.0).h_full().radius(2.0).fill(Color::srgb(0x132232)).border(1.0, Color::srgb(0x36CFC9).alpha(0.5))),
+            )
+            .child(
+                row()
+                    .grow(1.0)
+                    .gap(4.0)
+                    .child(el().grow(1.0).h_full().radius(2.0).fill(Color::srgb(0x21918C).alpha(0.55)))
+                    .child(el().grow(1.0).h_full().radius(2.0).fill(Color::srgb(0x162230)).border(1.0, Color::srgb(0x73D13D).alpha(0.5))),
+            ),
+        "signal-spectrum-fft" => el()
+            .w(124.0)
+            .h(62.0)
+            .radius(5.0)
+            .fill(Color::srgb(0x0B1016))
+            .border(1.0, Color::srgb(0x243445))
+            .clip_x()
+            .clip_y()
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .inert()
+                    .shape(
+                        rune::Shape::with_capacity(2)
+                            .view_box(124.0, 62.0)
+                            .stroke(
+                                vec![
+                                    [4.0, 52.0], [16.0, 50.0], [26.0, 12.0], [34.0, 48.0],
+                                    [52.0, 26.0], [60.0, 50.0], [78.0, 34.0], [88.0, 51.0], [120.0, 52.0],
+                                ],
+                                1.8,
+                                Color::srgb(0x36CFC9),
+                            )
+                            .stroke(
+                                vec![
+                                    [4.0, 46.0], [26.0, 10.0], [52.0, 22.0], [78.0, 30.0], [120.0, 46.0],
+                                ],
+                                1.0,
+                                Color::srgb(0xFAAD14).alpha(0.8),
+                            ),
+                    ),
+            ),
+        "signal-spectrogram" => col()
+            .w(124.0)
+            .h(62.0)
+            .radius(5.0)
+            .fill(Color::srgb(0x440154))
+            .border(1.0, Color::srgb(0x243445))
+            .clip_x()
+            .clip_y()
+            .children([
+                Color::srgb(0x3B528B),
+                Color::srgb(0x21918C),
+                Color::srgb(0x5EC962),
+                Color::srgb(0xFDE725),
+            ].into_iter().enumerate().map(|(i, c)| {
+                el().w_full().grow(1.0).child(el().w(30.0 + i as f32 * 22.0).h_full().fill(c.alpha(0.78)))
+            })),
+        "signal-logic-analyzer" => col()
+            .w(124.0)
+            .h(62.0)
+            .padding(6.0)
+            .gap(4.0)
+            .radius(5.0)
+            .fill(Color::srgb(0x0B1016))
+            .border(1.0, Color::srgb(0x243445))
+            .child(
+                row()
+                    .gap(3.0)
+                    .child(el().w(26.0).h(10.0).radius(2.0).fill(Color::srgb(0x52C41A)))
+                    .child(el().w(38.0).h(10.0).radius(2.0).fill(Color::srgb(0xFAAD14)))
+                    .child(el().w(36.0).h(10.0).radius(2.0).fill(Color::srgb(0x1677FF))),
+            )
+            .child(el().w_full().h(1.5).fill(Color::srgb(0xFADB14)))
+            .child(el().w_full().h(1.5).fill(Color::srgb(0x36CFC9)))
+            .child(el().w_full().h(10.0).radius(2.0).fill(Color::srgb(0x9254DE).alpha(0.5))),
+        "signal-bode-rf" => row()
+            .w(124.0)
+            .h(62.0)
+            .padding(5.0)
+            .gap(4.0)
+            .radius(5.0)
+            .fill(Color::srgb(0x0B1016))
+            .border(1.0, Color::srgb(0x243445))
+            .child(
+                el().grow(1.0)
+                    .h_full()
+                    .inert()
+                    .shape(
+                        rune::Shape::with_capacity(2)
+                            .view_box(54.0, 52.0)
+                            .stroke(vec![[2.0, 12.0], [20.0, 14.0], [36.0, 26.0], [52.0, 44.0]], 1.6, Color::srgb(0x36CFC9))
+                            .stroke(vec![[2.0, 16.0], [24.0, 24.0], [40.0, 42.0], [52.0, 48.0]], 1.4, Color::srgb(0xFFA940)),
+                    ),
+            )
+            .child(
+                el().w(44.0)
+                    .h_full()
+                    .radius(3.0)
+                    .border(1.0, Color::srgb(0x243445))
+                    .inert()
+                    .shape(
+                        rune::Shape::with_capacity(4)
+                            .view_box(44.0, 52.0)
+                            .rounded_rect([10.0, 12.0, 5.0, 5.0], 2.5, Color::srgb(0x4096FF))
+                            .rounded_rect([28.0, 12.0, 5.0, 5.0], 2.5, Color::srgb(0x4096FF))
+                            .rounded_rect([10.0, 32.0, 5.0, 5.0], 2.5, Color::srgb(0x4096FF))
+                            .rounded_rect([28.0, 32.0, 5.0, 5.0], 2.5, Color::srgb(0x4096FF)),
+                    ),
             ),
         "signal-plot-canvas" => el()
             .w(124.0)

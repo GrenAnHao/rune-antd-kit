@@ -85,7 +85,7 @@ pub fn doc_config_provider(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -
                             .child(Empty::new().build(scx))
                             .child(
                                 rune::el().w(300.0).child(
-                                    Calendar::new("cfg-loc-cal", CalendarDate::new(2026, 12, 12))
+                                    Calendar::new("cfg-loc-cal", CalendarDate::today())
                                         .fullscreen(false)
                                         .build(scx),
                                 ),
@@ -411,7 +411,7 @@ pub fn doc_config_provider(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -
 
     let demos = vec![
         CodeBoxSpec::new("cfg-locale", "国际化 (locale)", "通过 ConfigProvider::locale 动态切换子树中所有组件的文案与日历周起始规则。", "ConfigProvider::from_ctx(cx).locale(AntLocale::zh_cn()).render_ctx(cx, ...)", d_locale),
-        CodeBoxSpec::new("cfg-nested", "桌面高密度梯度与扩展契约 (IdeDense / CustomToken / PartModifiers)", "切换 Standard / Compact / DesktopCompact / IdeDense (24px) 密度梯度及 CustomToken / CustomLocale / Slot / PartModifiers 扩展能力。", "ConfigProvider::from_ctx(cx).density(DensityProfile::IdeDense).register_token::<GalleryChromeTokens>().apply_to_ctx(cx)", d_nested),
+        CodeBoxSpec::new("cfg-nested", "桌面高密度梯度与扩展契约 (IdeDense / CustomToken / PartModifiers)", "切换 Standard / Compact / DesktopCompact / IdeDense (24px) 密度梯度及 CustomToken / CustomLocale / Slot / PartModifiers 扩展能力。", "ConfigProvider::from_ctx(cx).density(DensityProfile::IdeDense).register_token::<GalleryChromeTokens>().apply_to_ctx(cx)", d_nested).full_width(true),
         CodeBoxSpec::new("cfg-theme", "动态主题与嵌套覆盖 (theme)", "支持局部主色、圆角、暗黑模式以及多层嵌套子主题令牌继承。", "ConfigProvider::from_ctx(cx).primary(hex(0x722ED1)).render_ctx(cx, ...)", d_theme),
         CodeBoxSpec::new("cfg-wave", "点击水波纹配置 (wave)", "通过 wave_disabled(true) 与 wave_inset(true) 全局控制组件点击波纹效果。", "ConfigProvider::from_ctx(cx).wave_disabled(true).render_ctx(cx, ...)", d_wave),
         CodeBoxSpec::new("cfg-size", "组件尺寸 (size)", "统一覆盖作用域内 Button、Input、Select 等组件的默认大小。", "ConfigProvider::from_ctx(cx).component_size(size).render_ctx(cx, ...)", d_size),

@@ -112,7 +112,8 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 )
                 .child(
                     row()
-                        .w(360.0)
+                        .w_full()
+                        .max_w(360.0)
                         .justify_between()
                         .child(
                             col()

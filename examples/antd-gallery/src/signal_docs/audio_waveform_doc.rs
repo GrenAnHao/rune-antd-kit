@@ -1,7 +1,10 @@
-//! Dedicated documentation page for `AudioWaveform` (`signal-audio-waveform`).
+//! Upgraded documentation page for `AudioWaveform` (`signal-audio-waveform`) highlighting
+//! Stereo L/R Peak+RMS envelopes, draggable Loop `[A, B]` handles & toggle, Cue Markers (`+ Cue`
+//! & jump), Overview Minimap Scrub Bar, and right-side dB Amplitude Ruler.
 
 use antd_rune::desktop::{
-    AudioWaveform, AudioWaveformChannelLayout, AudioWaveformMode, AudioWaveformRegion,
+    AudioCueMarker, AudioWaveform, AudioWaveformChannelLayout, AudioWaveformMode,
+    AudioWaveformRegion,
 };
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::prelude::*;
@@ -16,7 +19,7 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
     let sig = &s.signal;
 
-    // 1. `daw-audio-editor`: 1M-sample stereo AudioWaveform
+    // 1. `daw-audio-editor`: 1M-sample stereo AudioWaveform with Loop, Cues, Minimap, dB ruler
     let channels = sig.ensure_audio_channels();
     let mode_btns = row()
         .flex_wrap()
@@ -57,11 +60,11 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         )
         .child(
             Button::new(if sig.aw_layout == AudioWaveformChannelLayout::Stacked {
-                if is_zh { "切换叠加" } else { "Switch Overlay" }
+                if is_zh { "切换叠加" } else { "Overlay" }
             } else if is_zh {
                 "切换分轨"
             } else {
-                "Switch Stacked"
+                "Stacked"
             })
             .size(ComponentSize::Small)
             .on_press(|st: &mut GalleryState| {
@@ -87,8 +90,14 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .channel_layout(sig.aw_layout)
         .height(178.0)
         .playing(sig.aw_playing)
+        .loop_enabled(sig.aw_loop_enabled)
+        .show_minimap(sig.aw_show_minimap)
+        .show_db_ruler(sig.aw_show_db_ruler)
+        .cue_markers(sig.aw_cues.clone())
         .regions(regions)
         .on_play_toggle::<GalleryState>(|st, next, _| st.signal.aw_playing = next)
+        .on_loop_toggle::<GalleryState>(|st, next, _| st.signal.aw_loop_enabled = next)
+        .on_cue_add::<GalleryState>(|st, marker: AudioCueMarker, _| st.signal.aw_cues.push(marker))
         .on_seek::<GalleryState>(|st, ph, tx| {
             st.signal.aw_playhead_secs = ph;
             tx.live_only();
@@ -107,9 +116,9 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .child(editor_aw)
         .child(
             text(if is_zh {
-                "拖动定位播放头（Escape 回滚），Shift+拖拽框选循环区，滚轮围绕指针缩放，双击恢复全局视图。"
+                "拖动定位播放头（Escape 回滚），直接拖动循环选区 A/B 两端把手调节区间，点击下方 Cue 标记跳转或添加新标记，拖动全局缩略导航条平移缩放视口。"
             } else {
-                "Drag to scrub playhead (Escape rolls back), Shift+Drag to select a loop range, wheel to zoom around the cursor, double-click to reset."
+                "Drag to scrub playhead (Escape rolls back), drag A/B loop handles directly, click/add Cue Markers below, or scrub the Overview Minimap to pan zoomed views."
             })
             .font(theme.font_sm())
             .color(theme.color_text_secondary)
@@ -166,6 +175,8 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .channel_layout(AudioWaveformChannelLayout::Stacked)
         .height(142.0)
         .playing(sig.aw_live_running)
+        .show_db_ruler(true)
+        .show_minimap(false)
         .on_play_toggle::<GalleryState>(|st, next, _| st.signal.aw_live_running = next)
         .build(cx);
 
@@ -179,33 +190,32 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let demos = vec![
         CodeBoxSpec::new(
             "daw-audio-editor",
-            if is_zh { "百万采样立体声音频波形编辑器" } else { "1M-Sample Stereo Audio Waveform" },
+            if is_zh { "立体声音频编辑器（Loop / Cue / 缩略图 / dB）" } else { "Stereo Audio Editor (Loop / Cues / Minimap / dB)" },
             if is_zh {
-                "基于 8 叉 Min-Max-RMS Mipmap 金字塔，缩放与拖拽始终保持 O(像素宽度) 零卡顿。支持镜像包络、柱状、折线三种样式及分轨/叠加布局。"
+                "基于 8 叉 Min-Max-RMS Mipmap 金字塔，新增可拖拽 Loop [A, B] 把手与开关、命名 Cue 标记旗标、全局缩略图导航条与右侧 dB 幅度标尺。"
             } else {
-                "Backed by an 8-ary Min-Max-RMS mipmap pyramid so zooming and scrubbing stay O(pixel_width) across 1,000,000+ samples per channel."
+                "8-ary Min-Max-RMS mipmap stereo waveform upgraded with draggable Loop [A, B] handles, named Cue Markers, overview minimap scrub bar, and dB amplitude ruler."
             },
             r#"AudioWaveform::new("editor")
     .stereo_samples(left, right, 48_000.0)
-    .mode(AudioWaveformMode::Mirror)
-    .channel_layout(AudioWaveformChannelLayout::Stacked)
-    .regions([AudioWaveformRegion::new("drop", 6.0, 12.8, Color::srgb(0x1677FF))])
-    .on_seek::<AppState>(|s, t, tx| { s.playhead = t; tx.live_only(); })
+    .loop_enabled(true)
+    .show_minimap(true)
+    .show_db_ruler(true)
+    .cue_markers([AudioCueMarker::new("c1", 2.2, "Intro")])
     .build(cx)"#,
             d_editor,
         ),
         CodeBoxSpec::new(
             "daw-live-stream",
-            if is_zh { "高刷实时流音频监视器（LiveRev 零重建）" } else { "Live Streaming Ring Monitor (Zero Rebuild)" },
+            if is_zh { "高刷实时流音频监视器（0 FPS 待机）" } else { "Live Streaming Ring Monitor (0 FPS Idle)" },
             if is_zh {
-                "后台线程向 MultiChannelRing 原子推流并唤醒单一 LiveRev，view() 零重建刷新；暂停后严格归零到 0 FPS 待机。"
+                "后台向 MultiChannelRing 原子推流并唤醒单一 LiveRev，view() 零重建刷新；暂停后严格归零到 0 FPS 待机。"
             } else {
                 "Background pushes to MultiChannelRing wake a single LiveRev with zero view() rebuilds and rest strictly at 0 FPS idle when paused."
             },
-            r#"let ring = MultiChannelRing::new(2, 24_000, 8_000.0);
-ring.push_planar(&[&chunk_l, &chunk_r]);
-AudioWaveform::new("live")
+            r#"AudioWaveform::new("live")
     .live_ring(ring, 3.0)
+    .show_db_ruler(true)
     .playing(is_running)
     .build(cx)"#,
             d_live,
@@ -213,17 +223,15 @@ AudioWaveform::new("live")
     ];
 
     let api_rows = vec![
-        ApiRow::new("samples / stereo_samples / mipmap_channels", if is_zh { "静态音频采样或预构建金字塔" } else { "Static PCM samples or mipmap pyramid" }, "Arc<[f32]>", "-"),
-        ApiRow::new("live_ring", if is_zh { "绑定实时 MultiChannelRing 环形缓冲" } else { "Attach live MultiChannelRing" }, "(MultiChannelRing, f64)", "-"),
-        ApiRow::new("mode", if is_zh { "波形形态（Mirror / Bars / Line）" } else { "Waveform visual mode" }, "AudioWaveformMode", "Mirror"),
-        ApiRow::new("channel_layout", if is_zh { "声道排布（Stacked / Overlay）" } else { "Multi-channel layout" }, "AudioWaveformChannelLayout", "Stacked"),
-        ApiRow::new("regions", if is_zh { "段落/循环高亮区列表" } else { "Region marker bands" }, "Vec<AudioWaveformRegion>", "[]"),
-        ApiRow::new("extra_layer / extra_layer_entry", if is_zh { "向底层 PlotCanvas 注入扩展图层" } else { "Inject custom PlotLayer" }, "PlotLayerEntry", "-"),
+        ApiRow::new("loop_enabled / on_loop_toggle", if is_zh { "循环播放开关与 A/B 拖拽选区" } else { "Loop toggle & draggable A/B handles" }, "bool", "true"),
+        ApiRow::new("cue_markers / on_cue_add", if is_zh { "命名标记点旗标与点击跳转" } else { "Named cue marker flags" }, "Vec<AudioCueMarker>", "[]"),
+        ApiRow::new("show_minimap", if is_zh { "显示全局缩略图导航条" } else { "Show overview minimap" }, "bool", "true (static)"),
+        ApiRow::new("show_db_ruler", if is_zh { "右侧 0 / -6 / -12 / -24 / -∞ dB 标尺" } else { "Right dB amplitude ruler" }, "bool", "true"),
+        ApiRow::new("mode / channel_layout", if is_zh { "Mirror/Bars/Line 及 Stacked/Overlay" } else { "Wave mode & channel layout" }, "enum", "Mirror / Stacked"),
     ];
     let token_rows = vec![
         TokenRow::new("primary.base", if is_zh { "已播放波形、播放头与选区边框" } else { "Played progress, playhead & selection" }, "Color", "colorPrimary"),
-        TokenRow::new("font_tabular", if is_zh { "等宽时间码与选区读数" } else { "Tabular timecode & loop readouts" }, "TextStyle", "'tnum' 1"),
-        TokenRow::new("AudioWaveformLocale", if is_zh { "播放器按钮与声道标识国际化" } else { "Localized controls & channel badges" }, "CustomLocale", "en-US / zh-CN"),
+        TokenRow::new("SignalLocale", if is_zh { "Loop/Cue/Minimap 国际化标签" } else { "Loop/Cue/Minimap localization" }, "struct", "en-US / zh-CN"),
     ];
 
     render_doc_page(meta, s, cx, false, demos, api_rows, token_rows)

@@ -1,5 +1,5 @@
 //! Interactive Desktop Showcase for `FloatingBlock` (`desktop-floating-block`),
-//! porting HandyControls `FloatingBlockDemo` 1:1 plus rich custom motion demos.
+//! showcasing preset trajectories and custom motion demos.
 
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ pub fn doc_floating_block(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) ->
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
     let ds = &s.desktop;
 
-    // 1. Exact 1:1 HandyControls `FloatingBlockDemo.xaml` presets (`dfb-handy-presets`)
+    // 1. Classic FloatingBlock presets (`dfb-classic-presets`)
     let btn_like = Button::icon_only(&icons::HEART_FILLED)
         .key("dfb-btn-like")
         .map_root(|e, _| e.w(180.0))
@@ -65,7 +65,7 @@ pub fn doc_floating_block(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) ->
     .to(50.0, -80.0)
     .attach(cx, btn_diagonal);
 
-    let d_handy = col()
+    let d_presets = col()
         .w_full()
         .min_w(0.0)
         .gap(12.0)
@@ -234,19 +234,19 @@ pub fn doc_floating_block(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) ->
 
     let demos = vec![
         CodeBoxSpec::new(
-            "dfb-handy-presets",
-            if is_zh { "HandyControls 经典悬浮块预设" } else { "HandyControls Presets" },
+            "dfb-classic-presets",
+            if is_zh { "经典悬浮块预设" } else { "Classic Presets" },
             if is_zh {
-                "1:1 复刻 HandyControls FloatingBlockDemo：默认 2s 上浮 100px 图标/文本，以及 1s 自定义偏移斜向漂浮。"
+                "默认 2s 上浮 100px 图标/文本，以及 1s 自定义偏移斜向漂浮。"
             } else {
-                "1:1 port of HandyControls FloatingBlockDemo: default 2s -100px icon/text floaters and 1s diagonal offset trajectory."
+                "Default 2s -100px icon/text floaters and 1s diagonal offset trajectory."
             },
             r#"FloatingBlock::new("fb-diag", Slot::render(|cx| icon_el(cx)))
     .duration(Duration::from_secs(1))
     .vertical_offset(-20.0)
     .to(50.0, -80.0)
     .attach(cx, button)"#,
-            d_handy,
+            d_presets,
         ),
         CodeBoxSpec::new(
             "dfb-custom-motion",

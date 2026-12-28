@@ -88,7 +88,7 @@ pub fn doc_tour(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let tour_cover = col()
         .w_full()
         .h(92.0)
-        .linear_gradient(0.7, &[(0.0, theme.primary.base), (1.0, PresetColor::Cyan.seed())])
+        .linear_gradient(0.7, [(0.0, theme.primary.base), (1.0, PresetColor::Cyan.seed())])
         .center()
         .gap(4.0)
         .child(AntIcon::new(&icons::ROCKET).size(24.0).color(Color::WHITE).build(cx))

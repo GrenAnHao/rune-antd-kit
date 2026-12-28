@@ -320,8 +320,8 @@ pub fn render(
         );
 
     // 9. otp.tsx
-    let blue_c = hex(0x1677FF);
-    let red_c = hex(0xFF4D4F);
+    let blue_c = theme.primary.text;
+    let red_c = theme.error.text;
     let d_otp = col()
         .w_full()
         .gap(16.0)
@@ -452,9 +452,7 @@ fn sanitize_numeric_str(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut has_dot = false;
     for (i, ch) in raw.chars().enumerate() {
-        if ch == '-' && i == 0 {
-            out.push(ch);
-        } else if ch.is_ascii_digit() {
+        if (ch == '-' && i == 0) || ch.is_ascii_digit() {
             out.push(ch);
         } else if ch == '.' && !has_dot {
             has_dot = true;

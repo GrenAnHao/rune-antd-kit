@@ -375,12 +375,16 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 .child(Button::new("Link").key("btn-dg-5").link_btn().danger(true).build(cx)),
         )
         .child(
-            el().w_full()
+            col()
+                .w_full()
+                .min_w(0.0)
                 .padding(14.0)
                 .radius(theme.border_radius)
                 .fill(hex(0xBEC8C8))
                 .child(
                     row()
+                        .w_full()
+                        .min_w(0.0)
                         .flex_wrap()
                         .gap(8.0)
                         .child(Button::new("Primary").key("btn-gh-1").primary().ghost(true).build(cx))

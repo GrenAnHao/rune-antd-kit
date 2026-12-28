@@ -148,78 +148,87 @@ pub fn view(s: &ProState, cx: &UiCtx) -> El {
             .child(
                 Row::new()
                     .gutter(16.0, 12.0)
-                    .col(Col::new(
-                        12,
-                        Transfer::new(
-                            "pro-wiz-transfer",
-                            vec![
-                                TransferItem::new("node-01", "hz-canary-01"),
-                                TransferItem::new("node-02", "hz-canary-02"),
-                                TransferItem::new("node-03", "hz-canary-03"),
-                                TransferItem::new("node-04", "sh-edge-01"),
-                            ],
+                    .col(
+                        Col::new(
+                            14,
+                            Transfer::new(
+                                "pro-wiz-transfer",
+                                vec![
+                                    TransferItem::new("node-01", "hz-canary-01"),
+                                    TransferItem::new("node-02", "hz-canary-02"),
+                                    TransferItem::new("node-03", "hz-canary-03"),
+                                    TransferItem::new("node-04", "sh-edge-01"),
+                                ],
+                            )
+                            .titles("Available", "Canary Pool")
+                            .list_size(228.0, 220.0)
+                            .on_toggle_item(|st: &mut ProState, right, k, _| {
+                                if right {
+                                    st.canary_transfer.toggle_right(k);
+                                } else {
+                                    st.canary_transfer.toggle_left(k);
+                                }
+                            })
+                            .on_move(|st: &mut ProState, to_right, _| {
+                                if to_right {
+                                    st.canary_transfer.move_to_right();
+                                } else {
+                                    st.canary_transfer.move_to_left();
+                                }
+                            })
+                            .build(&s.canary_transfer, cx),
                         )
-                        .titles("Available Nodes", "Canary Pool")
-                        .on_toggle_item(|st: &mut ProState, right, k, _| {
-                            if right {
-                                st.canary_transfer.toggle_right(k);
-                            } else {
-                                st.canary_transfer.toggle_left(k);
-                            }
-                        })
-                        .on_move(|st: &mut ProState, to_right, _| {
-                            if to_right {
-                                st.canary_transfer.move_to_right();
-                            } else {
-                                st.canary_transfer.move_to_left();
-                            }
-                        })
-                        .build(&s.canary_transfer, cx),
-                    ))
-                    .col(Col::new(
-                        12,
-                        col()
-                            .w_full()
-                            .gap(12.0)
-                            .child(
-                                FormItem::new(
-                                    "wiz-slider",
-                                    Slider::new("pro-wiz-slider", s.rollout_pct)
-                                        .marks(vec![(0.0, "0%"), (25.0, "25%"), (50.0, "50%"), (100.0, "100%")])
-                                        .on_change(|st: &mut ProState, v, _| st.rollout_pct = v)
-                                        .build(cx),
-                                )
-                                .label(format!("Canary Traffic ({:.0}%)", s.rollout_pct))
-                                .build(cx),
-                            )
-                            .child(
-                                FormItem::new(
-                                    "wiz-rollback",
-                                    Switch::new("pro-wiz-rollback", s.auto_rollback)
-                                        .label("Automatic Error Rollback")
-                                        .checked_children("Auto")
-                                        .unchecked_children("Manual")
-                                        .on_change(|st: &mut ProState| st.auto_rollback = !st.auto_rollback)
-                                        .build(cx),
-                                )
-                                .label("Automatic Error Rollback")
-                                .build(cx),
-                            )
-                            .child(
-                                Upload::new("pro-wiz-upload", s.manifest_files.clone())
-                                    .dragger(true)
-                                    .on_trigger(|st: &mut ProState, _| {
-                                        let idx = st.manifest_files.len() + 1;
-                                        st.manifest_files.push(UploadFile {
-                                            uid: format!("m{idx}"),
-                                            name: format!("canary-patch-{idx}.yaml"),
-                                            status: UploadStatus::Done,
-                                        });
-                                    })
-                                    .on_remove(|st: &mut ProState, uid, _| st.manifest_files.retain(|f| f.uid != uid))
+                        .xs(24)
+                        .lg(14),
+                    )
+                    .col(
+                        Col::new(
+                            10,
+                            col()
+                                .w_full()
+                                .gap(12.0)
+                                .child(
+                                    FormItem::new(
+                                        "wiz-slider",
+                                        Slider::new("pro-wiz-slider", s.rollout_pct)
+                                            .marks(vec![(0.0, "0%"), (25.0, "25%"), (50.0, "50%"), (100.0, "100%")])
+                                            .on_change(|st: &mut ProState, v, _| st.rollout_pct = v)
+                                            .build(cx),
+                                    )
+                                    .label(format!("Canary Traffic ({:.0}%)", s.rollout_pct))
                                     .build(cx),
-                            ),
-                    ))
+                                )
+                                .child(
+                                    FormItem::new(
+                                        "wiz-rollback",
+                                        Switch::new("pro-wiz-rollback", s.auto_rollback)
+                                            .label("Automatic Error Rollback")
+                                            .checked_children("Auto")
+                                            .unchecked_children("Manual")
+                                            .on_change(|st: &mut ProState| st.auto_rollback = !st.auto_rollback)
+                                            .build(cx),
+                                    )
+                                    .label("Automatic Error Rollback")
+                                    .build(cx),
+                                )
+                                .child(
+                                    Upload::new("pro-wiz-upload", s.manifest_files.clone())
+                                        .dragger(true)
+                                        .on_trigger(|st: &mut ProState, _| {
+                                            let idx = st.manifest_files.len() + 1;
+                                            st.manifest_files.push(UploadFile {
+                                                uid: format!("m{idx}"),
+                                                name: format!("canary-patch-{idx}.yaml"),
+                                                status: UploadStatus::Done,
+                                            });
+                                        })
+                                        .on_remove(|st: &mut ProState, uid, _| st.manifest_files.retain(|f| f.uid != uid))
+                                        .build(cx),
+                                ),
+                        )
+                        .xs(24)
+                        .lg(10),
+                    )
                     .build(cx),
             )
             .child(
