@@ -20,7 +20,7 @@
   ],
   "official_total": 1132,
   "official_visible": 912,
-  "rune_total": 731,
+  "rune_total": 824,
   "official": [
     {
       "component": "affix",
@@ -9221,6 +9221,21 @@
       "title": "官方矢量图标目录"
     },
     {
+      "slug": "icon",
+      "id": "icon-brand-features",
+      "title": "统一底座特性"
+    },
+    {
+      "slug": "icon",
+      "id": "icon-brand-catalog",
+      "title": "品牌图标库"
+    },
+    {
+      "slug": "icon",
+      "id": "icon-stroke-extra",
+      "title": "扩展描边图标"
+    },
+    {
       "slug": "typography",
       "id": "typo-basic",
       "title": "基本排版组合 (basic)"
@@ -9348,47 +9363,52 @@
     {
       "slug": "layout",
       "id": "layout-basic",
-      "title": "基本结构 (basic)"
+      "title": "基本结构"
     },
     {
       "slug": "layout",
       "id": "layout-top",
-      "title": "上中下布局 (top)"
+      "title": "上中下布局"
     },
     {
       "slug": "layout",
       "id": "layout-top-side",
-      "title": "顶部-侧边布局 (top-side)"
+      "title": "顶部-侧边布局"
     },
     {
       "slug": "layout",
       "id": "layout-top-side-2",
-      "title": "顶部-侧边全高布局 (top-side-2)"
+      "title": "顶部-侧边布局-通栏"
     },
     {
       "slug": "layout",
-      "id": "layout-sider",
-      "title": "侧边栏可收起 (side & fixed-sider)"
+      "id": "layout-side",
+      "title": "侧边布局"
     },
     {
       "slug": "layout",
       "id": "layout-custom-trigger",
-      "title": "自定义触发器 (custom-trigger)"
+      "title": "自定义触发器"
     },
     {
       "slug": "layout",
       "id": "layout-collapsible-overlay",
-      "title": "悬浮覆盖侧边栏 (collapsible-overlay)"
+      "title": "折叠覆盖布局"
     },
     {
       "slug": "layout",
       "id": "layout-responsive",
-      "title": "响应式侧边栏 (responsive)"
+      "title": "响应式布局"
     },
     {
       "slug": "layout",
       "id": "layout-fixed",
-      "title": "固定头部 (fixed)"
+      "title": "固定头部"
+    },
+    {
+      "slug": "layout",
+      "id": "layout-fixed-sider",
+      "title": "固定侧边栏"
     },
     {
       "slug": "masonry",
@@ -10213,82 +10233,87 @@
     {
       "slug": "form",
       "id": "form-layout",
-      "title": "表单布局与实时校验播报"
+      "title": "表单布局"
     },
     {
       "slug": "form",
       "id": "form-layout-multiple",
-      "title": "混合表单布局"
-    },
-    {
-      "slug": "form",
-      "id": "form-layout-can-wrap",
-      "title": "标签超长换行 (labelWrap)"
-    },
-    {
-      "slug": "form",
-      "id": "form-required-mark",
-      "title": "必选样式 (requiredMark)"
-    },
-    {
-      "slug": "form",
-      "id": "form-warning-only",
-      "title": "校验警告 (warningOnly)"
-    },
-    {
-      "slug": "form",
-      "id": "form-useWatch",
-      "title": "字段监听 (useWatch)"
-    },
-    {
-      "slug": "form",
-      "id": "form-validate-trigger",
-      "title": "校验时机 (validateTrigger)"
-    },
-    {
-      "slug": "form",
-      "id": "form-item-path",
-      "title": "字段嵌套路径"
+      "title": "表单混合布局"
     },
     {
       "slug": "form",
       "id": "form-disabled",
-      "title": "表单禁用 (FieldScope 级联)"
+      "title": "表单禁用"
     },
     {
       "slug": "form",
-      "id": "form-variant-size",
-      "title": "表单变体与尺寸级联"
+      "id": "form-variant",
+      "title": "表单变体"
+    },
+    {
+      "slug": "form",
+      "id": "form-required-mark",
+      "title": "必选样式"
+    },
+    {
+      "slug": "form",
+      "id": "form-size",
+      "title": "表单尺寸"
+    },
+    {
+      "slug": "form",
+      "id": "form-layout-can-wrap",
+      "title": "表单标签可换行"
+    },
+    {
+      "slug": "form",
+      "id": "form-warning-only",
+      "title": "非阻塞校验"
+    },
+    {
+      "slug": "form",
+      "id": "form-useWatch",
+      "title": "字段监听 Hooks"
+    },
+    {
+      "slug": "form",
+      "id": "form-validate-trigger",
+      "title": "校验时机"
+    },
+    {
+      "slug": "form",
+      "id": "form-validate-only",
+      "title": "仅校验"
+    },
+    {
+      "slug": "form",
+      "id": "form-item-path",
+      "title": "字段路径前缀"
     },
     {
       "slug": "form",
       "id": "form-dynamic-form-items",
-      "title": "动态增减表单项 (FormList)"
+      "title": "动态增减嵌套字段"
     },
     {
       "slug": "form",
       "id": "form-dynamic-form-items-drag-sorting",
-      "title": "动态表单项拖拽排序"
+      "title": "拖拽排序"
     },
     {
       "slug": "form",
       "id": "form-dynamic-form-items-complex",
-      "title": "动态增减嵌套表单项"
-    },
-    {
-      "slug": "form",
-      "id": "form-validation",
-      "title": "自定义校验状态与反馈图标"
+      "title": "复杂的动态增减表单项"
     },
     {
       "slug": "form",
       "id": "form-nest-messages",
-      "title": "自定义校验模板 (ValidateMessages)"
+      "title": "嵌套结构与校验信息"
     },
     {
       "slug": "form",
       "id": "form-complex-form-control",
-      "title": "复杂表单控件组合"
+      "title": "复杂一点的控件"
     },
     {
       "slug": "form",
@@ -10298,7 +10323,7 @@
     {
       "slug": "form",
       "id": "form-global-state",
-      "title": "表单数据存储于上层状态"
+      "title": "表单数据存储于上层组件"
     },
     {
       "slug": "form",
@@ -10342,23 +10367,33 @@
     },
     {
       "slug": "form",
+      "id": "form-validate-static",
+      "title": "自定义校验"
+    },
+    {
+      "slug": "form",
       "id": "form-dynamic-rule",
       "title": "动态校验规则"
     },
     {
       "slug": "form",
       "id": "form-form-dependencies",
-      "title": "校验与字段依赖 (Dependencies)"
+      "title": "校验与更新依赖"
     },
     {
       "slug": "form",
       "id": "form-validate-scroll-to-field",
-      "title": "校验滑动到对应字段 (scrollToFirstError)"
+      "title": "滑动到错误字段"
+    },
+    {
+      "slug": "form",
+      "id": "form-validate-other",
+      "title": "校验其他组件"
     },
     {
       "slug": "form",
       "id": "form-getValueProps-normalize",
-      "title": "字段归一化 (Normalize)"
+      "title": "getValueProps + normalize"
     },
     {
       "slug": "input",
@@ -11363,7 +11398,12 @@
     {
       "slug": "descriptions",
       "id": "desc-vertical",
-      "title": "垂直布局与垂直带边框 (vertical)"
+      "title": "垂直 (vertical)"
+    },
+    {
+      "slug": "descriptions",
+      "id": "desc-vertical-border",
+      "title": "垂直带边框的 (vertical-border)"
     },
     {
       "slug": "empty",
@@ -12563,17 +12603,17 @@
     {
       "slug": "desktop-data-grid",
       "id": "ddg-finance-live",
-      "title": "高频实时行情看板（AG Grid Finance 风格）：24 柱走势图 / 涨跌闪烁胶囊 / 实时聚合"
+      "title": "高频实时行情看板：24 柱走势图 / 涨跌闪烁胶囊 / 实时聚合"
     },
     {
       "slug": "desktop-data-grid",
       "id": "ddg-hr-org",
-      "title": "人力资源与组织架构（AG Grid HR 风格）：4 层 Tree Data / 头像与部门标签 / 行内 RichSelect"
+      "title": "人力资源与组织架构：4 层 Tree Data / 头像与部门标签 / 行内 RichSelect"
     },
     {
       "slug": "desktop-data-grid",
       "id": "ddg-inventory",
-      "title": "商品库存与规格管理（AG Grid Inventory 风格）：状态分栏 / 低库存预警 / 嵌套 SKU 子表"
+      "title": "商品库存与规格管理：状态分栏 / 低库存预警 / 嵌套 SKU 子表"
     },
     {
       "slug": "desktop-data-grid",
@@ -12612,8 +12652,8 @@
     },
     {
       "slug": "desktop-floating-block",
-      "id": "dfb-handy-presets",
-      "title": "HandyControls 经典悬浮块预设"
+      "id": "dfb-classic-presets",
+      "title": "经典悬浮块预设"
     },
     {
       "slug": "desktop-floating-block",
@@ -12662,6 +12702,21 @@
     },
     {
       "slug": "desktop-time-bar",
+      "id": "dtb-multi-apm",
+      "title": "多行分布式 APM 排障泳道时间轴"
+    },
+    {
+      "slug": "desktop-time-bar",
+      "id": "dtb-multi-nvr",
+      "title": "多路安防监控与物联网通道回放"
+    },
+    {
+      "slug": "desktop-time-bar",
+      "id": "dtb-multi-media",
+      "title": "非线性音视频剪辑多轨时间线"
+    },
+    {
+      "slug": "desktop-time-bar",
       "id": "dtb-bounds-scrub",
       "title": "有界非受控回放时间条"
     },
@@ -12688,7 +12743,7 @@
     {
       "slug": "desktop-mermaid",
       "id": "dmm-playground",
-      "title": "17 类原生图表与 16 套 Lobe UI 主题"
+      "title": "17 类原生图表与 16 套内置主题"
     },
     {
       "slug": "desktop-mermaid",
@@ -12698,7 +12753,7 @@
     {
       "slug": "desktop-mermaid",
       "id": "dmm-streaming",
-      "title": "流式增量渲染（零闪烁保持上一帧）"
+      "title": "流式增量渲染（官方 FenceId 保帧 + render_streamed 落位）"
     },
     {
       "slug": "desktop-mermaid",
@@ -12706,34 +12761,444 @@
       "title": "多主题并排与 Fallback 降级回显"
     },
     {
+      "slug": "desktop-markdown",
+      "id": "dmd-variants",
+      "title": "Default 与 Chat 双排版变体"
+    },
+    {
+      "slug": "desktop-markdown",
+      "id": "dmd-streaming",
+      "title": "流式增量渲染与无闪烁围栏"
+    },
+    {
+      "slug": "desktop-markdown",
+      "id": "dmd-code-mermaid",
+      "title": "统一 BlockChrome：代码块、Diff 与内嵌 Mermaid"
+    },
+    {
+      "slug": "desktop-markdown",
+      "id": "dmd-gfm-latex",
+      "title": "GFM 扩展、Alerts、折叠块与 LaTeX 公式"
+    },
+    {
+      "slug": "desktop-markdown",
+      "id": "dmd-citations-media",
+      "title": "AI 引用卡片、脚注与图片灯箱预览"
+    },
+    {
+      "slug": "desktop-markdown",
+      "id": "dmd-extensions",
+      "title": "可扩展子渲染注册表与通用 BlockChrome"
+    },
+    {
+      "slug": "signal-dsp-lab",
+      "id": "dsp-lab-flagship",
+      "title": "Signal & DSP Lab 综合实验台"
+    },
+    {
       "slug": "signal-plot-canvas",
       "id": "spc-multi-layer",
-      "title": "分层可扩展绘图引擎（PlotLayer + PlotController）"
+      "title": "双 Y 轴、对数刻度、框选缩放与斜率游标"
     },
     {
       "slug": "signal-plot-canvas",
       "id": "spc-mipmap-lttb",
-      "title": "混合管线（Pixels 热力图 + WGSL Shader + 矢量叠加）"
-    },
-    {
-      "slug": "signal-audio-waveform",
-      "id": "daw-audio-editor",
-      "title": "百万采样立体声音频波形编辑器"
-    },
-    {
-      "slug": "signal-audio-waveform",
-      "id": "daw-live-stream",
-      "title": "高刷实时流音频监视器（LiveRev 零重建）"
+      "title": "混合管线（Pixels 热力图 + WGSL + 矢量）"
     },
     {
       "slug": "signal-oscilloscope",
       "id": "osc-dual-channel",
-      "title": "双通道触发锁相示波器"
+      "title": "专业多通道示波器（Math / 触发 / 自动测量 / XY）"
     },
     {
       "slug": "signal-oscilloscope",
       "id": "osc-stacked-lanes",
       "title": "分轨多通道工控监测视图"
+    },
+    {
+      "slug": "signal-audio-waveform",
+      "id": "daw-audio-editor",
+      "title": "立体声音频编辑器（Loop / Cue / 缩略图 / dB）"
+    },
+    {
+      "slug": "signal-audio-waveform",
+      "id": "daw-live-stream",
+      "title": "高刷实时流音频监视器（0 FPS 待机）"
+    },
+    {
+      "slug": "signal-spectrum-fft",
+      "id": "fft-analyzer-main",
+      "title": "Radix-2 FFT 频谱分析仪"
+    },
+    {
+      "slug": "signal-spectrum-fft",
+      "id": "fft-window-compare",
+      "title": "窗函数频谱泄漏对比（Hann vs Rect）"
+    },
+    {
+      "slug": "signal-spectrogram",
+      "id": "sg-main-demo",
+      "title": "2D GPU 语谱图与科学配色色标"
+    },
+    {
+      "slug": "signal-spectrogram",
+      "id": "sg-colormap-compare",
+      "title": "科学配色方案对照（Turbo vs Magma）"
+    },
+    {
+      "slug": "signal-logic-analyzer",
+      "id": "la-protocol-decoder",
+      "title": "多协议逻辑分析仪（SPI / I2C / UART）"
+    },
+    {
+      "slug": "signal-logic-analyzer",
+      "id": "la-16ch-bus-hex",
+      "title": "16 通道并行总线 Hex 合并视图（I2C）"
+    },
+    {
+      "slug": "signal-bode-rf",
+      "id": "bode-gm-pm-demo",
+      "title": "联动伯德图（GM / PM 稳定裕度）"
+    },
+    {
+      "slug": "signal-bode-rf",
+      "id": "rf-eye-constellation-demo",
+      "title": "高速眼图与 QAM 星座图"
+    },
+    {
+      "slug": "ai-workbench",
+      "id": "ai-wb-flagship",
+      "title": "AI 对话工作台综合演示"
+    },
+    {
+      "slug": "ai-chat",
+      "id": "ai-chat-stream",
+      "title": "多角色对话流与富文本消息"
+    },
+    {
+      "slug": "ai-composer",
+      "id": "ai-composer-basic",
+      "title": "多行自适应对话输入器"
+    },
+    {
+      "slug": "ai-thought-chain",
+      "id": "ai-thought-demo",
+      "title": "思维链与可折叠思考面板"
+    },
+    {
+      "slug": "ai-welcome",
+      "id": "ai-welcome-demo",
+      "title": "欢迎横幅、引导卡片与追问推荐"
+    },
+    {
+      "slug": "ai-code-snippet",
+      "id": "ai-code-demo",
+      "title": "代码块与变体切换"
+    },
+    {
+      "slug": "ai-code-snippet",
+      "id": "ai-snippet-demo",
+      "title": "单行命令片段 Snippet"
+    },
+    {
+      "slug": "ai-workbench-primitives",
+      "id": "ai-prim-action-icon",
+      "title": "ActionIcon"
+    },
+    {
+      "slug": "ai-workbench-primitives",
+      "id": "ai-prim-editable-search",
+      "title": "EditableText & SearchBar"
+    },
+    {
+      "slug": "ai-workbench-primitives",
+      "id": "ai-prim-model-token",
+      "title": "ModelBadge & TokenTag"
+    },
+    {
+      "slug": "ai-nav-panel",
+      "id": "ai-nav-panel-demo",
+      "title": "SideNav + 左/右/底可拖拽面板"
+    },
+    {
+      "slug": "ind-scada-dashboard",
+      "id": "ind-scada-flagship",
+      "title": "产线 SCADA 综合监控控制台"
+    },
+    {
+      "slug": "ind-mechanical-switches",
+      "id": "ind-sw-safety-estop",
+      "title": "防护盖联锁与旋转复位急停"
+    },
+    {
+      "slug": "ind-mechanical-switches",
+      "id": "ind-sw-breaker-toggle",
+      "title": "断路器 / 闸刀开关与金属拨杆开关"
+    },
+    {
+      "slug": "ind-mechanical-switches",
+      "id": "ind-sw-selector-fader-key",
+      "title": "凸轮选择开关、工业推子与钥匙开关"
+    },
+    {
+      "slug": "ind-pid-mimics",
+      "id": "ind-pid-faceplate-demo",
+      "title": "ISA-101 PID 控制回路面板"
+    },
+    {
+      "slug": "ind-pid-mimics",
+      "id": "ind-pid-mimics-chain",
+      "title": "P&ID 工艺管路与执行器图元"
+    },
+    {
+      "slug": "ind-bargraph-thermometer",
+      "id": "ind-bargraph-demo",
+      "title": "分段式 LED 光柱仪表（Peak-Hold）"
+    },
+    {
+      "slug": "ind-bargraph-thermometer",
+      "id": "ind-thermometer-demo",
+      "title": "玻璃球泡双刻度温度计（°C / °F）"
+    },
+    {
+      "slug": "ind-compass-power",
+      "id": "ind-compass-adi-demo",
+      "title": "罗盘航向仪与人工地平仪"
+    },
+    {
+      "slug": "ind-compass-power",
+      "id": "ind-sync-multimeter-demo",
+      "title": "同步指示表与指针万用表"
+    },
+    {
+      "slug": "ind-realtime-trend",
+      "id": "ind-trend-ring",
+      "title": "实时环形缓冲趋势"
+    },
+    {
+      "slug": "ind-realtime-trend",
+      "id": "ind-trend-static",
+      "title": "静态历史趋势"
+    },
+    {
+      "slug": "ind-gauges-levels",
+      "id": "ind-dial-variants",
+      "title": "指针与弧形模拟仪表盘"
+    },
+    {
+      "slug": "ind-gauges-levels",
+      "id": "ind-level-variants",
+      "title": "液位计与储罐仪表"
+    },
+    {
+      "slug": "ind-status-alarms",
+      "id": "ind-lamps-demo",
+      "title": "状态指示灯（默认静止 0 FPS）"
+    },
+    {
+      "slug": "ind-status-alarms",
+      "id": "ind-alarm-demo",
+      "title": "多级工业告警条"
+    },
+    {
+      "slug": "ind-readouts-knobs",
+      "id": "ind-seg-demo",
+      "title": "GPU 矢量 7 段数码管与仪表读数"
+    },
+    {
+      "slug": "ind-readouts-knobs",
+      "id": "ind-knob-demo",
+      "title": "精密旋转电位器"
+    },
+    {
+      "slug": "ind-safety-io",
+      "id": "ind-safety-demo",
+      "title": "安全联锁开关与急停蘑菇头"
+    },
+    {
+      "slug": "ind-safety-io",
+      "id": "ind-reg-demo",
+      "title": "8 / 16 / 32 位 PLC IO 寄存器矩阵"
+    },
+    {
+      "slug": "chart-dashboard",
+      "id": "chart-dash-flagship",
+      "title": "原生 GPU 数据分析大屏"
+    },
+    {
+      "slug": "chart-line-area",
+      "id": "chart-line-basic",
+      "title": "多序列折线/堆叠面积与 ChartSlider 缩放"
+    },
+    {
+      "slug": "chart-line-area",
+      "id": "chart-sparkline-basic",
+      "title": "TinyLine / TinyArea / TinyColumn / RingProgress"
+    },
+    {
+      "slug": "chart-bar",
+      "id": "chart-bar-interactive",
+      "title": "分组 / 堆叠 / 100% / 排序"
+    },
+    {
+      "slug": "chart-bar",
+      "id": "chart-bar-horizontal",
+      "title": "水平 100% 堆叠"
+    },
+    {
+      "slug": "chart-pie-donut",
+      "id": "chart-donut-demo",
+      "title": "环形图与蜘蛛折线标签"
+    },
+    {
+      "slug": "chart-pie-donut",
+      "id": "chart-pie-demo",
+      "title": "实心饼图与内部百分比"
+    },
+    {
+      "slug": "chart-heatmap",
+      "id": "chart-heat-seq",
+      "title": "Matrix / Calendar 切换"
+    },
+    {
+      "slug": "chart-heatmap",
+      "id": "chart-heat-div",
+      "title": "贡献日历热力图"
+    },
+    {
+      "slug": "chart-dual-bullet-waterfall",
+      "id": "chart-dual-axes-demo",
+      "title": "DualAxesChart 双轴组合图"
+    },
+    {
+      "slug": "chart-dual-bullet-waterfall",
+      "id": "chart-waterfall-demo",
+      "title": "WaterfallChart 瀑布图"
+    },
+    {
+      "slug": "chart-dual-bullet-waterfall",
+      "id": "chart-bullet-demo",
+      "title": "BulletChart 子弹图"
+    },
+    {
+      "slug": "chart-radar-scatter-box",
+      "id": "chart-radar-demo",
+      "title": "RadarChart 多维雷达图"
+    },
+    {
+      "slug": "chart-radar-scatter-box",
+      "id": "chart-scatter-demo",
+      "title": "ScatterChart / BubbleChart"
+    },
+    {
+      "slug": "chart-radar-scatter-box",
+      "id": "chart-boxplot-demo",
+      "title": "BoxPlot 箱线图"
+    },
+    {
+      "slug": "chart-rose-funnel-liquid",
+      "id": "chart-rose-demo",
+      "title": "RoseChart 玫瑰图"
+    },
+    {
+      "slug": "chart-rose-funnel-liquid",
+      "id": "chart-funnel-demo",
+      "title": "FunnelChart 漏斗图"
+    },
+    {
+      "slug": "chart-rose-funnel-liquid",
+      "id": "chart-liquid-demo",
+      "title": "LiquidChart 水波球"
+    },
+    {
+      "slug": "chart-rose-funnel-liquid",
+      "id": "chart-radial-demo",
+      "title": "RadialBarChart 玉珏图"
+    },
+    {
+      "slug": "chart-treemap-sankey",
+      "id": "chart-treemap-demo",
+      "title": "TreemapChart 下钻矩形树图"
+    },
+    {
+      "slug": "chart-treemap-sankey",
+      "id": "chart-sankey-demo",
+      "title": "SankeyChart 桑基图"
+    },
+    {
+      "slug": "chart-stock",
+      "id": "chart-stock-demo",
+      "title": "StockChart / CandlestickChart"
+    },
+    {
+      "slug": "chart-relation-graph",
+      "id": "chart-relation-demo",
+      "title": "OrganizationChart / MindMap / FlowAnalysisGraph"
+    },
+    {
+      "slug": "chart-geo-map",
+      "id": "chart-geo-choro-demo",
+      "title": "ChoroplethMap 区域填色图"
+    },
+    {
+      "slug": "chart-geo-map",
+      "id": "chart-geo-scatter-demo",
+      "title": "GeoScatterMap 散点飞线图"
+    },
+    {
+      "slug": "dev-workbench",
+      "id": "dev-wb-flagship",
+      "title": "5 区原生 IDE 综合工作台"
+    },
+    {
+      "slug": "dev-diff-viewer",
+      "id": "dev-diff-split",
+      "title": "并排视图（语法色 / 斜线空行 / Hunk 暂存与还原）"
+    },
+    {
+      "slug": "dev-diff-viewer",
+      "id": "dev-diff-unified",
+      "title": "统一视图"
+    },
+    {
+      "slug": "dev-log-viewer",
+      "id": "dev-log-demo",
+      "title": "十万行虚拟滚动 + 正则高亮 + 详情抽屉"
+    },
+    {
+      "slug": "dev-json-tree",
+      "id": "dev-json-demo",
+      "title": "缩进参考线、内联编辑与 Raw JSON 切换"
+    },
+    {
+      "slug": "dev-kv-editor",
+      "id": "dev-kv-demo",
+      "title": "双向同步 / 排序 / 预设 / cURL 导出"
+    },
+    {
+      "slug": "dev-kanban",
+      "id": "dev-kanban-demo",
+      "title": "跨列拖拽、详情编辑抽屉与筛选条"
+    },
+    {
+      "slug": "dev-file-tree",
+      "id": "dev-ft-demo",
+      "title": "矢量文件图标、缩进线与内联增删重命名"
+    },
+    {
+      "slug": "dev-terminal",
+      "id": "dev-term-demo",
+      "title": "ANSI 彩色输出 + 历史召回 + 静止 0 FPS 光标"
+    },
+    {
+      "slug": "dev-diagnostics",
+      "id": "dev-diag-demo",
+      "title": "分级过滤、文件折叠分组与跳转回调"
+    },
+    {
+      "slug": "node-graph-canvas",
+      "id": "ng-flagship-canvas",
+      "title": "8 大旗舰创意节点编排工作台（纯矢量 Shape + 全交互）"
     }
   ]
 }

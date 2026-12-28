@@ -260,7 +260,7 @@
 "size" = "desc-size"
 "responsive" = "desc-responsive"
 "vertical" = "desc-vertical"
-"vertical-border" = "desc-vertical"
+"vertical-border" = "desc-vertical-border"
 "style-class" = { skip = "no-css-class-model" }
 "block" = "desc-block"
 "_semantic" = { skip = "no-css-class-model" }
@@ -351,14 +351,14 @@
 "layout" = "form-layout"
 "layout-multiple" = "form-layout-multiple"
 "disabled" = "form-disabled"
-"variant" = "form-variant-size"
+"variant" = "form-variant"
 "required-mark" = "form-required-mark"
-"size" = "form-variant-size"
+"size" = "form-size"
 "layout-can-wrap" = "form-layout-can-wrap"
 "warning-only" = "form-warning-only"
 "useWatch" = "form-useWatch"
 "validate-trigger" = "form-validate-trigger"
-"validate-only" = "form-validation"
+"validate-only" = "form-validate-only"
 "form-item-path" = "form-item-path"
 "dynamic-form-item" = { skip = "no-css-class-model" }
 "dynamic-form-items" = "form-dynamic-form-items"
@@ -376,11 +376,11 @@
 "form-in-modal" = "form-form-in-modal"
 "time-related-controls" = "form-time-related-controls"
 "without-form-create" = "form-without-form-create"
-"validate-static" = "form-validation"
+"validate-static" = "form-validate-static"
 "dynamic-rule" = "form-dynamic-rule"
 "form-dependencies" = "form-form-dependencies"
 "validate-scroll-to-field" = "form-validate-scroll-to-field"
-"validate-other" = "form-validation"
+"validate-other" = "form-validate-other"
 "style-class" = { skip = "no-css-class-model" }
 "getValueProps-normalize" = "form-getValueProps-normalize"
 "_semantic" = { skip = "no-css-class-model" }
@@ -470,12 +470,12 @@
 "top" = "layout-top"
 "top-side" = "layout-top-side"
 "top-side-2" = "layout-top-side-2"
-"side" = { rune = "layout-sider", iframe = 360 }
+"side" = { rune = "layout-side", iframe = 360 }
 "custom-trigger" = "layout-custom-trigger"
 "collapsible-overlay" = "layout-collapsible-overlay"
 "responsive" = "layout-responsive"
-"fixed" = "layout-fixed"
-"fixed-sider" = { rune = "layout-sider", iframe = 360 }
+"fixed" = { rune = "layout-fixed", iframe = 360 }
+"fixed-sider" = { rune = "layout-fixed-sider", iframe = 360 }
 "_semantic" = { skip = "no-css-class-model" }
 
 [listy]
@@ -1078,7 +1078,7 @@
 
 [tier2-desktop.desktop-data-grid]
 "ddg-virtual-100k" = { rune = "ddg-virtual-100k", gallery_slug = "desktop-data-grid", verify = "headless+dx12", reason = "100,000-row O(viewport) VirtualDataGrid with left/right pins, Escape-rollback resize, and TSV copy" }
-"ddg-finance-live" = { rune = "ddg-finance-live", gallery_slug = "desktop-data-grid", verify = "headless+dx12", reason = "AG Grid-style high-frequency live-updating 134-row Finance Dashboard with 24-bar sparklines, directional green/red delta flash pills, editable Quantity, dynamic Instrument grouping, and strict 0-FPS idle when paused" }
+"ddg-finance-live" = { rune = "ddg-finance-live", gallery_slug = "desktop-data-grid", verify = "headless+dx12", reason = "High-frequency live-updating 134-row Finance Dashboard with 24-bar sparklines, directional green/red delta flash pills, editable Quantity, dynamic Instrument grouping, and strict 0-FPS idle when paused" }
 "ddg-interactive-cells" = { rune = "ddg-interactive-cells", gallery_slug = "desktop-data-grid", verify = "headless+dx12", reason = "VirtualDataGrid interactive cell customization embedding Ant Design Select via &UiCtx" }
 
 [tier2-desktop.desktop-dock-workspace]
@@ -1086,11 +1086,11 @@
 "ddw-snapshot" = { rune = "ddw-snapshot", gallery_slug = "desktop-dock-workspace", verify = "headless+dx12", reason = "Standalone DockPanel tabs, close, collapse/expand, and single-panel maximize/restore" }
 
 [tier2-desktop.desktop-floating-block]
-"dfb-handy-presets" = { rune = "dfb-handy-presets", gallery_slug = "desktop-floating-block", verify = "headless+dx12", reason = "1:1 HandyControls FloatingBlock presets with default 2s -100px trajectory and 1s diagonal offset trajectory" }
+"dfb-classic-presets" = { rune = "dfb-classic-presets", gallery_slug = "desktop-floating-block", verify = "headless+dx12", reason = "Classic FloatingBlock presets with default 2s -100px trajectory and 1s diagonal offset trajectory" }
 "dfb-custom-motion" = { rune = "dfb-custom-motion", gallery_slug = "desktop-floating-block", verify = "headless+dx12", reason = "Rich Slot templates, EaseOut/PowerInOut curves, FloatingBlockExt, and FloatingBlockArea wrapper" }
 
 [tier2-desktop.desktop-confetti-cannon]
-"dcc-cannons" = { rune = "dcc-cannons", gallery_slug = "desktop-confetti-cannon", verify = "headless+dx12", reason = "HandyControls Basic, Random Direction, 5-layer Realistic Look, and 3-wave delayed Stars bursts" }
+"dcc-cannons" = { rune = "dcc-cannons", gallery_slug = "desktop-confetti-cannon", verify = "headless+dx12", reason = "Basic, Random Direction, 5-layer Realistic Look, and 3-wave delayed Stars bursts" }
 "dcc-shows" = { rune = "dcc-shows", gallery_slug = "desktop-confetti-cannon", verify = "headless+dx12", reason = "Continuous 15s Fireworks, Snow, and School Pride emitters driven by LiveRev with 0-FPS idle settle" }
 "dcc-custom-canvas" = { rune = "dcc-custom-canvas", gallery_slug = "desktop-confetti-cannon", verify = "headless+dx12", reason = "Token-isolated ConfettiCannonContainer clipping particles strictly inside container bounds" }
 
@@ -1104,6 +1104,9 @@
 
 [tier2-desktop.desktop-time-bar]
 "dtb-ruler-hotspots" = { rune = "dtb-ruler-hotspots", gallery_slug = "desktop-time-bar", verify = "headless+dx12", reason = "Zoomable TimeBar with pointer-anchored wheel span steps, clipped semantic hotspots, tabular timestamps, and 0-FPS idle" }
+"dtb-multi-apm" = { rune = "dtb-multi-apm", gallery_slug = "desktop-time-bar", verify = "headless+dx12", reason = "Multi-row APM trace swimlanes sharing a zoomable TimeBar ruler, pixel-aligned fixed left track headers, spanning hover/playhead hairlines, Up/Down keyboard row navigation, and per-lane TimeTrackHit callbacks" }
+"dtb-multi-nvr" = { rune = "dtb-multi-nvr", gallery_slug = "desktop-time-bar", verify = "headless+dx12", reason = "24-hour multi-channel NVR surveillance & IoT sensor playback TimeBar with continuous/motion/alarm segments and per-channel disabled state" }
+"dtb-multi-media" = { rune = "dtb-multi-media", gallery_slug = "desktop-time-bar", verify = "headless+dx12", reason = "Multi-track NLE video/FX/audio/subtitle TimeBar with heterogeneous per-track heights, sub-minute wheel zoom down to 10s span, and stem mute toggle" }
 "dtb-bounds-scrub" = { rune = "dtb-bounds-scrub", gallery_slug = "desktop-time-bar", verify = "headless+dx12", reason = "Bounded uncontrolled TimeBar supporting pan drag with Escape rollback and cursor scrubbing" }
 
 [tier2-desktop.desktop-magnifier-screenshot]
@@ -1114,17 +1117,36 @@
 "drb-command-bar" = { rune = "drb-command-bar", gallery_slug = "desktop-ribbon", verify = "headless+dx12", reason = "Multi-tab Ribbon command bar with QAT, large/compact/split/Slot commands, and zero-overshoot sliding indicator" }
 "drb-collapse-keytips" = { rune = "drb-collapse-keytips", gallery_slug = "desktop-ribbon", verify = "headless+dx12", reason = "Double-click collapsed PopupFrame Ribbon mode, TitleBar slot fusion, and F10/Alt KeyTips navigation" }
 
+[tier2-desktop.signal-dsp-lab]
+"dsp-lab-flagship" = { rune = "dsp-lab-flagship", gallery_slug = "signal-dsp-lab", verify = "headless+dx12", reason = "Flagship 4-in-1 Signal & DSP Lab uniting Oscilloscope, Radix-2 FFT SpectrumAnalyzer, 2D GPU Spectrogram, and LogicAnalyzer (strictly 0-FPS idle by default)" }
+
 [tier2-desktop.signal-plot-canvas]
-"spc-multi-layer" = { rune = "spc-multi-layer", gallery_slug = "signal-plot-canvas", verify = "headless+dx12", reason = "Composable PlotCanvas base with PlotLayer trait, independent LiveRev channels, preset switching, wheel zoom, and draggable A/B cursors" }
+"spc-multi-layer" = { rune = "spc-multi-layer", gallery_slug = "signal-plot-canvas", verify = "headless+dx12", reason = "Upgraded PlotCanvas with Dual Y-axis (Left/Right), independent Linear/Log10 scales, Box-Zoom drag with Escape rollback, and C1/C2 cursor slope HUD" }
 "spc-mipmap-lttb" = { rune = "spc-mipmap-lttb", gallery_slug = "signal-plot-canvas", verify = "headless+dx12", reason = "Hybrid GPU composition layering Pixels spectrogram heatmap, static WGSL vignette/scanline shader (clock=false), and MipmapSeries vector trace" }
 
 [tier2-desktop.signal-audio-waveform]
-"daw-audio-editor" = { rune = "daw-audio-editor", gallery_slug = "signal-audio-waveform", verify = "headless+dx12", reason = "1M-sample stereo AudioWaveform with 8-ary Min-Max-RMS mipmap pyramid, Mirror/Bars/Line modes, Stacked/Overlay layouts, regions, playhead scrubbing, Shift+Drag selection, and Escape rollback" }
+"daw-audio-editor" = { rune = "daw-audio-editor", gallery_slug = "signal-audio-waveform", verify = "headless+dx12", reason = "1M-sample stereo AudioWaveform with Peak+RMS envelopes, draggable Loop [A, B] handles & toggle, Cue Markers, Overview Minimap scrub bar, and right dB amplitude ruler" }
 "daw-live-stream" = { rune = "daw-live-stream", gallery_slug = "signal-audio-waveform", verify = "headless+dx12", reason = "Real-time MultiChannelRing streaming AudioWaveform driven by LiveRev with zero view() rebuilds and strict 0-FPS idle when paused" }
 
 [tier2-desktop.signal-oscilloscope]
-"osc-dual-channel" = { rune = "osc-dual-channel", gallery_slug = "signal-oscilloscope", verify = "headless+dx12", reason = "Dual-channel triggered industrial oscilloscope built on PlotCanvas with 10x8 graticule, custom AlarmBandLayer, phosphor glow, and draggable A/B delta cursors" }
+"osc-dual-channel" = { rune = "osc-dual-channel", gallery_slug = "signal-oscilloscope", verify = "headless+dx12", reason = "Full Oscilloscope widget with Math channel (CH1±CH2/CH1×CH2), draggable edge trigger handle & status pill, Vpp/Vrms/Freq/Duty auto-measurements, XY Lissajous, Time/div, V/div, and AC/DC/GND coupling" }
 "osc-stacked-lanes" = { rune = "osc-stacked-lanes", gallery_slug = "signal-oscilloscope", verify = "headless+dx12", reason = "Multi-lane stacked industrial trace monitor using ChannelLane::split with independent vertical ranges and zero baselines" }
+
+[tier2-desktop.signal-spectrum-fft]
+"fft-analyzer-main" = { rune = "fft-analyzer-main", gallery_slug = "signal-spectrum-fft", verify = "headless+dx12", reason = "Pure-Rust Radix-2 Cooley-Tukey SpectrumAnalyzer/FftPlot (256..2048 pts, 5 windows, dBFS/Log10, Peak-Hold, H1..H5 harmonics, THD/SNR)" }
+"fft-window-compare" = { rune = "fft-window-compare", gallery_slug = "signal-spectrum-fft", verify = "headless+dx12", reason = "Side-by-side Hann vs Rectangular spectral leakage comparison on Log10 frequency axis" }
+
+[tier2-desktop.signal-spectrogram]
+"sg-main-demo" = { rune = "sg-main-demo", gallery_slug = "signal-spectrogram", verify = "headless+dx12", reason = "2D GPU Spectrogram/WaterfallPlot with 5 scientific colormaps (Viridis/Magma/Inferno/Plasma/Turbo), dB colorbar, and zero-rebuild hover crosshair" }
+"sg-colormap-compare" = { rune = "sg-colormap-compare", gallery_slug = "signal-spectrogram", verify = "headless+dx12", reason = "Side-by-side Turbo vs Magma perceptual colormap comparison" }
+
+[tier2-desktop.signal-logic-analyzer]
+"la-protocol-decoder" = { rune = "la-protocol-decoder", gallery_slug = "signal-logic-analyzer", verify = "headless+dx12", reason = "8/16-channel LogicAnalyzer with pure-Rust SPI/I2C/UART colored bubble decoders and edge-snapping T1/T2 timing cursors" }
+"la-16ch-bus-hex" = { rune = "la-16ch-bus-hex", gallery_slug = "signal-logic-analyzer", verify = "headless+dx12", reason = "16-channel digital capture with collapsible parallel Bus Hex track and zoom/pan" }
+
+[tier2-desktop.signal-bode-rf]
+"bode-gm-pm-demo" = { rune = "bode-gm-pm-demo", gallery_slug = "signal-bode-rf", verify = "headless+dx12", reason = "Linked Magnitude (dB) + Phase (°) Log10 BodePlot with automatic GM/PM crossover detection and synced crosshair" }
+"rf-eye-constellation-demo" = { rune = "rf-eye-constellation-demo", gallery_slug = "signal-bode-rf", verify = "headless+dx12", reason = "2-UI SerDes EyeDiagram (height/width/jitter/mask) and QPSK/16-QAM/64-QAM ConstellationPlot (EVM/SNR)" }
 
 [tier2-desktop.desktop-notification]
 "ntf-desktop-modes" = { rune = "ntf-desktop-modes", gallery_slug = "notification", verify = "headless+dx12", reason = "Notification extended modes (Fatal/Ask), Prepend/Append ordering, 9 transitions, yyyy/MM/dd HH:mm:ss timestamps, hover close button, and ActionBeforeClose veto" }
@@ -1132,7 +1154,167 @@
 "ntf-canvas-window" = { rune = "ntf-canvas-window", gallery_slug = "notification", verify = "headless+dx12", reason = "Token-isolated clipped NotificationContainer canvases and designated multi-window routing via UiCtx::window_key() and SharedWindowSpec" }
 
 [tier2-desktop.desktop-mermaid]
-"dmm-playground" = { rune = "dmm-playground", gallery_slug = "desktop-mermaid", verify = "headless+dx12", reason = "17 native Rust Mermaid diagram types x 16 Lobe UI themes x 3 variants with shadow, hover modes, and lightbox preview" }
+"dmm-playground" = { rune = "dmm-playground", gallery_slug = "desktop-mermaid", verify = "headless+dx12", reason = "17 native Rust Mermaid diagram types x 16 built-in themes x 3 variants with shadow, hover modes, and lightbox preview" }
 "dmm-full-featured" = { rune = "dmm-full-featured", gallery_slug = "desktop-mermaid", verify = "headless+dx12", reason = "FullFeatured collapsible header with source/diagram toggle, custom actions_render, copy, and SVG export" }
 "dmm-streaming" = { rune = "dmm-streaming", gallery_slug = "desktop-mermaid", verify = "headless+dx12", reason = "Incremental streaming Mermaid fence preserving last valid diagram with zero flicker and 0-FPS idle settle" }
 "dmm-gallery-fallback" = { rune = "dmm-gallery-fallback", gallery_slug = "desktop-mermaid", verify = "headless+dx12", reason = "Responsive multi-diagram grid and graceful MermaidFallback alert for unsupported/invalid diagrams" }
+
+[tier2-desktop.desktop-markdown]
+"dmd-variants" = { rune = "dmd-variants", gallery_slug = "desktop-markdown", verify = "headless+dx12", reason = "Default and Chat Markdown typography variants wired to AntTheme" }
+"dmd-streaming" = { rune = "dmd-streaming", gallery_slug = "desktop-markdown", verify = "headless+dx12", reason = "Incremental streaming Markdown with reveal animations, flicker-free open code/Mermaid fences, and 0-FPS idle settle" }
+"dmd-code-mermaid" = { rune = "dmd-code-mermaid", gallery_slug = "desktop-markdown", verify = "headless+dx12", reason = "FullFeatured collapsible code blocks, syntax highlighting, wrap toggle, diff fences, copy actions, and embedded native Mermaid" }
+"dmd-gfm-latex" = { rune = "dmd-gfm-latex", gallery_slug = "desktop-markdown", verify = "headless+dx12", reason = "GFM Alerts ([!NOTE]..[!CAUTION]), interactive <details>, task checkboxes, Copy Table TSV, and sandboxed LaTeX math" }
+"dmd-citations-media" = { rune = "dmd-citations-media", gallery_slug = "desktop-markdown", verify = "headless+dx12", reason = "Inline footnotes, AI SearchResultCards citations, data:image/* decoding, and zoom/pan modal image preview lightbox" }
+"dmd-extensions" = { rune = "dmd-extensions", gallery_slug = "desktop-markdown", verify = "headless+dx12", reason = "Universal BlockChrome base and extensible MarkdownComponents registry (custom fence_renderer, <antThinking>/<antArtifact> tag_renderer, and code_actions_render)" }
+
+[tier2-desktop.desktop-brand-icons]
+"icon-brand-features" = { rune = "icon-brand-features", gallery_slug = "icon", verify = "headless+dx12", reason = "Unified AntIcon size presets, stroke_width scaling, multicolor gradients, Circle/Square brand avatars, spin toggle, and live model/provider lookup" }
+"icon-brand-catalog" = { rune = "icon-brand-catalog", gallery_slug = "icon", verify = "headless+dx12", reason = "382 vendored brand/AI/LLM/auth/messaging icons (&icons::*_COLOR / *_MONO) with live search, category filter, and mode toggle" }
+"icon-stroke-extra" = { rune = "icon-stroke-extra", gallery_slug = "icon", verify = "headless+dx12", reason = "All 37 vendored 24x24 stroke icons (&icons::STROKE_*) rendered via unified AntIcon with live stroke scaling" }
+
+[tier2-desktop.ai-workbench]
+"ai-wb-flagship" = { rune = "ai-wb-flagship", gallery_slug = "ai-workbench", verify = "headless+dx12", reason = "Flagship integrated AI Chat Workbench combining SideNav, SearchBar, DraggablePanel, EditableText, ModelBadge, TokenTag, WelcomeBanner, PromptSuggestions, ThoughtChain, ChatList/ChatBubble (Markdown/Mermaid/CodeBlock), ChatComposer, and ActionIcon" }
+
+[tier2-desktop.ai-chat]
+"ai-chat-stream" = { rune = "ai-chat-stream", gallery_slug = "ai-chat", verify = "headless+dx12", reason = "ChatBubble/ChatItem and ChatList with User/Assistant/System roles, Bubble/Docs layout, embedded Markdown/Mermaid/CodeBlock, streaming dots, citations, attachments, and back-to-bottom pill" }
+
+[tier2-desktop.ai-composer]
+"ai-composer-basic" = { rune = "ai-composer-basic", gallery_slug = "ai-composer", verify = "headless+dx12", reason = "Multi-line auto-growing ChatComposer/ChatInput with Enter send, Shift+Enter newline, Send/Stop streaming toggle, removable attachment chips, toolbar slots, and char/token counter" }
+
+[tier2-desktop.ai-thought-chain]
+"ai-thought-demo" = { rune = "ai-thought-demo", gallery_slug = "ai-thought-chain", verify = "headless+dx12", reason = "Collapsible ThoughtChain and ThinkingPanel with Pending/Running/Success/Error status icons, tabular durations, expandable input/output boxes, and 0-FPS idle once finished" }
+
+[tier2-desktop.ai-welcome]
+"ai-welcome-demo" = { rune = "ai-welcome-demo", gallery_slug = "ai-welcome", verify = "headless+dx12", reason = "Empty-state WelcomeBanner, responsive PromptSuggestions guide card grid, and wrapped follow-up chip bar" }
+
+[tier2-desktop.ai-code-snippet]
+"ai-code-demo" = { rune = "ai-code-demo", gallery_slug = "ai-code-snippet", verify = "headless+dx12", reason = "Standalone syntax-highlighted CodeBlock built directly on BlockChrome with language badge, line numbers toggle, line wrap toggle, collapse, and zero-timer copy reset" }
+"ai-snippet-demo" = { rune = "ai-snippet-demo", gallery_slug = "ai-code-snippet", verify = "headless+dx12", reason = "Single-line copyable command Snippet sharing BlockChrome surfaces and zero-timer pointer-leave copy reset" }
+
+[tier2-desktop.ai-workbench-primitives]
+"ai-prim-action-icon" = { rune = "ai-prim-action-icon", gallery_slug = "ai-workbench-primitives", verify = "headless+dx12", reason = "ActionIcon square button across Borderless/Text/Filled/Outlined variants, sizes, active/loading/danger states, and anchored tooltip popup" }
+"ai-prim-editable-search" = { rune = "ai-prim-editable-search", gallery_slug = "ai-workbench-primitives", verify = "headless+dx12", reason = "EditableText inline click/double-click renaming with Enter/Escape and SearchBar with shortcut badge, clear button, and filter slot" }
+"ai-prim-model-token" = { rune = "ai-prim-model-token", gallery_slug = "ai-workbench-primitives", verify = "headless+dx12", reason = "ModelBadge resolving vendored AI vendor logos and TokenTag displaying bar/ring/compact utilization with >=70% warning and >=90% danger thresholds" }
+
+[tier2-desktop.ai-nav-panel]
+"ai-nav-panel-demo" = { rune = "ai-nav-panel-demo", gallery_slug = "ai-nav-panel", verify = "headless+dx12", reason = "Compact vertical SideNav icon rail with active sliding indicator and Left/Right/Bottom DraggablePanel using zero-drift DragSession resizing and Escape rollback" }
+
+[tier2-desktop.chart-dashboard]
+"chart-dash-flagship" = { rune = "chart-dash-flagship", gallery_slug = "chart-dashboard", verify = "headless+dx12", reason = "Flagship GPU data charts dashboard uniting Sparkline, LineAreaChart, BarChart, PieDonutChart, and Heatmap at 0-FPS idle" }
+
+[tier2-desktop.chart-line-area]
+"chart-line-basic" = { rune = "chart-line-basic", gallery_slug = "chart-line-area", verify = "headless+dx12", reason = "Multi-series LineAreaChart with smooth/linear/step curves, gradient area fills, reference lines, legend toggles, and hover tooltip" }
+"chart-sparkline-basic" = { rune = "chart-sparkline-basic", gallery_slug = "chart-line-area", verify = "headless+dx12", reason = "Zero-axis inline Sparkline micro-charts in Line, Area, and Bar modes with end dot and extrema markers" }
+
+[tier2-desktop.chart-bar]
+"chart-bar-interactive" = { rune = "chart-bar-interactive", gallery_slug = "chart-bar", verify = "headless+dx12", reason = "Grouped/Stacked Vertical/Horizontal BarChart with rounded bar caps, data labels, legend toggles, and hover tooltip" }
+"chart-bar-horizontal" = { rune = "chart-bar-horizontal", gallery_slug = "chart-bar", verify = "headless+dx12", reason = "Horizontal stacked BarChart with rounded end caps" }
+
+[tier2-desktop.chart-pie-donut]
+"chart-donut-demo" = { rune = "chart-donut-demo", gallery_slug = "chart-pie-donut", verify = "headless+dx12", reason = "Donut chart built on 4x RGSS circular_arc with Pending CPU fallback, center total, polar hover explode, and clickable legend" }
+"chart-pie-demo" = { rune = "chart-pie-demo", gallery_slug = "chart-pie-donut", verify = "headless+dx12", reason = "Solid Pie mode filling inner fan seamlessly alongside outer circular_arc" }
+
+[tier2-desktop.chart-heatmap]
+"chart-heat-seq" = { rune = "chart-heat-seq", gallery_slug = "chart-heatmap", verify = "headless+dx12", reason = "Sequential matrix Heatmap with Calendar mode toggle and auto WCAG AA cell text contrast" }
+"chart-heat-div" = { rune = "chart-heat-div", gallery_slug = "chart-heatmap", verify = "headless+dx12", reason = "Contribution Calendar Heatmap with 5-level discrete scale" }
+
+[tier2-desktop.chart-dual-bullet-waterfall]
+"chart-dual-axes-demo" = { rune = "chart-dual-axes-demo", gallery_slug = "chart-dual-bullet-waterfall", verify = "headless+dx12", reason = "DualAxesChart combining left-axis bars and right-axis lines with interactive dual legend" }
+"chart-waterfall-demo" = { rune = "chart-waterfall-demo", gallery_slug = "chart-dual-bullet-waterfall", verify = "headless+dx12", reason = "Auto-accumulating WaterfallChart with dashed connector lines and semantic rise/fall colors" }
+"chart-bullet-demo" = { rune = "chart-bullet-demo", gallery_slug = "chart-dual-bullet-waterfall", verify = "headless+dx12", reason = "BulletChart with qualitative background bands, actual bar, and target tick mark" }
+
+[tier2-desktop.chart-radar-scatter-box]
+"chart-radar-demo" = { rune = "chart-radar-demo", gallery_slug = "chart-radar-scatter-box", verify = "headless+dx12", reason = "RadarChart with Polygon/Circle grid toggle, legend focus, and polar vertex tooltip" }
+"chart-scatter-demo" = { rune = "chart-scatter-demo", gallery_slug = "chart-radar-scatter-box", verify = "headless+dx12", reason = "ScatterChart / BubbleChart with 4-quadrant lines, size mapping, and nearest-point tooltip" }
+"chart-boxplot-demo" = { rune = "chart-boxplot-demo", gallery_slug = "chart-radar-scatter-box", verify = "headless+dx12", reason = "BoxPlot displaying Min/Q1/Median/Q3/Max five-number summary and outliers" }
+
+[tier2-desktop.chart-rose-funnel-liquid]
+"chart-rose-demo" = { rune = "chart-rose-demo", gallery_slug = "chart-rose-funnel-liquid", verify = "headless+dx12", reason = "Nightingale RoseChart with grouped/stacked polar wedges and hover tooltip" }
+"chart-funnel-demo" = { rune = "chart-funnel-demo", gallery_slug = "chart-rose-funnel-liquid", verify = "headless+dx12", reason = "FunnelChart with adjacent conversion rate badges and vertical/horizontal toggle" }
+"chart-liquid-demo" = { rune = "chart-liquid-demo", gallery_slug = "chart-rose-funnel-liquid", verify = "headless+dx12", reason = "LiquidChart WGSL dual sine-wave gauge defaulting to static 0 FPS with wave/shape toggles" }
+"chart-radial-demo" = { rune = "chart-radial-demo", gallery_slug = "chart-rose-funnel-liquid", verify = "headless+dx12", reason = "Concentric RadialBarChart reusing 4x RGSS circular_arc with Pending CPU fallback" }
+
+[tier2-desktop.chart-treemap-sankey]
+"chart-treemap-demo" = { rune = "chart-treemap-demo", gallery_slug = "chart-treemap-sankey", verify = "headless+dx12", reason = "Squarified TreemapChart with drilldown hierarchy navigation and breadcrumb return" }
+"chart-sankey-demo" = { rune = "chart-sankey-demo", gallery_slug = "chart-treemap-sankey", verify = "headless+dx12", reason = "SankeyChart with cubic Bezier ribbons and hover path highlighting/dimming" }
+
+[tier2-desktop.chart-stock]
+"chart-stock-demo" = { rune = "chart-stock-demo", gallery_slug = "chart-stock", verify = "headless+dx12", reason = "StockChart / CandlestickChart with OHLC bodies, MA5/MA10, volume sub-chart, and ChartSlider zoom" }
+
+[tier2-desktop.chart-relation-graph]
+"chart-relation-demo" = { rune = "chart-relation-demo", gallery_slug = "chart-relation-graph", verify = "headless+dx12", reason = "RelationGraph supporting OrganizationChart, MindMap, FlowAnalysisGraph, collapse, pan/zoom, and detail card" }
+
+[tier2-desktop.chart-geo-map]
+"chart-geo-choro-demo" = { rune = "chart-geo-choro-demo", gallery_slug = "chart-geo-map", verify = "headless+dx12", reason = "Offline pure-Rust ChoroplethMap with World/China polygons, zoom, and ray-cast tooltip" }
+"chart-geo-scatter-demo" = { rune = "chart-geo-scatter-demo", gallery_slug = "chart-geo-map", verify = "headless+dx12", reason = "Offline pure-Rust GeoScatterMap with bubbles, curved fly-lines, and World/China scope switch" }
+
+[tier2-desktop.dev-workbench]
+"dev-wb-flagship" = { rune = "dev-wb-flagship", gallery_slug = "dev-workbench", verify = "headless+dx12", reason = "5-zone SplitWorkspace native IDE uniting Activity Bar, FileTree/Search/Git/Env/Kanban sidebar, multi-tab Breadcrumb editor, Terminal/Logs 100k/Problems/Output bottom panel, and Status Bar" }
+
+[tier2-desktop.dev-diff-viewer]
+"dev-diff-split" = { rune = "dev-diff-split", gallery_slug = "dev-diff-viewer", verify = "headless+dx12", reason = "Split/Unified DiffViewer with syntax highlighting, hatched filler spacer rows, inline token diff, +N -M diffstat, interactive Stage/Revert Hunk, Word Wrap, and Ignore WS" }
+"dev-diff-unified" = { rune = "dev-diff-unified", gallery_slug = "dev-diff-viewer", verify = "headless+dx12", reason = "Unified compact DiffViewer mode" }
+
+[tier2-desktop.dev-log-viewer]
+"dev-log-demo" = { rune = "dev-log-demo", gallery_slug = "dev-log-viewer", verify = "headless+dx12", reason = "100,000-row O(visible) virtual LogViewer with tabular columns, Regex/Case highlighting, expandable JSON/Stacktrace detail drawer, opt-in burst simulator (paused = 0 FPS), Clear, and Copy Filtered" }
+
+[tier2-desktop.dev-json-tree]
+"dev-json-demo" = { rune = "dev-json-demo", gallery_slug = "dev-json-tree", verify = "headless+dx12", reason = "JsonTree / ObjectInspector with vertical indent guides, inline primitive editing (Enter/Escape), D1/D2/D3/All depth presets, search highlights + Prev/Next jump, and Tree <-> Raw JSON toggle" }
+
+[tier2-desktop.dev-kv-editor]
+"dev-kv-demo" = { rune = "dev-kv-demo", gallery_slug = "dev-kv-editor", verify = "headless+dx12", reason = "KeyValueEditor with bidirectional Table <-> Bulk .env sync, row reorder, validation badge, Rust Prod/LLM API/SCADA presets, secret mask, and .env/JSON/cURL/Headers export" }
+
+[tier2-desktop.dev-kanban]
+"dev-kanban-demo" = { rune = "dev-kanban-demo", gallery_slug = "dev-kanban", verify = "headless+dx12", reason = "Multi-column KanbanBoard with pointer cross-column drag-and-drop & glowing drop placeholder, card detail/edit drawer, filter bar, column collapse, WIP alerts, and + Add Column" }
+
+[tier2-desktop.dev-file-tree]
+"dev-ft-demo" = { rune = "dev-ft-demo", gallery_slug = "dev-file-tree", verify = "headless+dx12", reason = "IDE FileTree with crisp vector file icons, vertical indent guides, keyboard navigation, recursive Git change badges, and inline New File/Folder/Rename/Delete CRUD" }
+
+[tier2-desktop.dev-terminal]
+"dev-term-demo" = { rune = "dev-term-demo", gallery_slug = "dev-terminal", verify = "headless+dx12", reason = "Interactive ANSI SGR TerminalPanel / CommandConsole with built-in commands, Up/Down history recall, and strict 0-FPS idle static cursor" }
+
+[tier2-desktop.dev-diagnostics]
+"dev-diag-demo" = { rune = "dev-diag-demo", gallery_slug = "dev-diagnostics", verify = "headless+dx12", reason = "File-grouped collapsible DiagnosticsPanel / ProblemsList with Error/Warning/Info filter pills, search, vector icons, rule codes, and click-to-jump callbacks" }
+
+[tier2-desktop.node-graph-canvas]
+"ng-flagship-canvas" = { rune = "ng-flagship-canvas", gallery_slug = "node-graph-canvas", verify = "headless+dx12", reason = "NodeGraph / FlowCanvas with Handle drag/reconnect, 4 edge types, opt-in animated dashes, multi-select & SelectionBox, group drag with helper lines, Undo/Redo, MiniMap, Controls, Background, Panel slots, NodeResizer, NodeToolbar, SubFlow groups, layered LR/TB auto-layout, zoom-to-cursor, JSON snapshot, and strict 0-FPS idle" }
+
+[tier2-desktop.ind-scada-dashboard]
+"ind-scada-flagship" = { rune = "ind-scada-flagship", gallery_slug = "ind-scada-dashboard", verify = "headless+dx12", reason = "Flagship SCADA console uniting PIDFaceplate, P&ID mimic chain, physical-travel switches, RealtimeTrend, gauges, E-Stop, and BitRegister at 0-FPS idle" }
+
+[tier2-desktop.ind-mechanical-switches]
+"ind-sw-safety-estop" = { rune = "ind-sw-safety-estop", gallery_slug = "ind-mechanical-switches", verify = "headless+dx12", reason = "Continuous physical-travel SafetySwitch (>=65% cover latch, rocker >=50%) and sink+twist EStopButton (>=55° reset) with live telemetry" }
+"ind-sw-breaker-toggle" = { rune = "ind-sw-breaker-toggle", gallery_slug = "ind-mechanical-switches", verify = "headless+dx12", reason = "CircuitBreaker/KnifeSwitch (OFF/TRIP/ON with TRIP->OFF->ON reset interlock and LOTO lockout) and 2/3-position ToggleSwitch" }
+"ind-sw-selector-fader-key" = { rune = "ind-sw-selector-fader-key", gallery_slug = "ind-mechanical-switches", verify = "headless+dx12", reason = "SelectorSwitch rotary cam detents, Shift fine-tune LinearFader/ThrottleLever, and removable/momentary KeySwitch" }
+
+[tier2-desktop.ind-pid-mimics]
+"ind-pid-faceplate-demo" = { rune = "ind-pid-faceplate-demo", gallery_slug = "ind-pid-mimics", verify = "headless+dx12", reason = "ISA-101 PIDFaceplate with PV/SP/MV bars, AUTO/MAN/CAS modes, Kp/Ki/Kd gains, and opt-in step simulation (0-FPS paused)" }
+"ind-pid-mimics-chain" = { rune = "ind-pid-mimics-chain", gallery_slug = "ind-pid-mimics", verify = "headless+dx12", reason = "Static 0-FPS P&ID process mimics (ValveActuator, PumpMotor, PipeFlow) with opt-in animation toggle" }
+
+[tier2-desktop.ind-bargraph-thermometer]
+"ind-bargraph-demo" = { rune = "ind-bargraph-demo", gallery_slug = "ind-bargraph-thermometer", verify = "headless+dx12", reason = "Segmented LED BargraphMeter with Peak-Hold marker and warning/alarm bands" }
+"ind-thermometer-demo" = { rune = "ind-thermometer-demo", gallery_slug = "ind-bargraph-thermometer", verify = "headless+dx12", reason = "Glass-bulb dual °C/°F ThermometerGauge with meniscus highlight and Hi/Lo alarm flags" }
+
+[tier2-desktop.ind-compass-power]
+"ind-compass-adi-demo" = { rune = "ind-compass-adi-demo", gallery_slug = "ind-compass-power", verify = "headless+dx12", reason = "CompassHeading with draggable heading bug and clipped AttitudeIndicator (ADI)" }
+"ind-sync-multimeter-demo" = { rune = "ind-sync-multimeter-demo", gallery_slug = "ind-compass-power", verify = "headless+dx12", reason = "Synchroscope (SLOW <- 12 o'clock -> FAST) and AnalogMultimeter with anti-parallax mirror arc and rotary range knob" }
+
+[tier2-desktop.ind-realtime-trend]
+"ind-trend-ring" = { rune = "ind-trend-ring", gallery_slug = "ind-realtime-trend", verify = "headless+dx12", reason = "Multi-channel ring buffer RealtimeTrend defaulting to frozen 0-FPS idle" }
+"ind-trend-static" = { rune = "ind-trend-static", gallery_slug = "ind-realtime-trend", verify = "headless+dx12", reason = "Static MipmapSeries RealtimeTrend with alarm bands" }
+
+[tier2-desktop.ind-gauges-levels]
+"ind-dial-variants" = { rune = "ind-dial-variants", gallery_slug = "ind-gauges-levels", verify = "headless+dx12", reason = "270°/180° DialGauge and RadialGauge reusing 4x RGSS circular_arc shader with CPU fallback" }
+"ind-level-variants" = { rune = "ind-level-variants", gallery_slug = "ind-gauges-levels", verify = "headless+dx12", reason = "Vertical/horizontal LevelMeter and TankGauge with HH/H/L/LL alarm thresholds" }
+
+[tier2-desktop.ind-status-alarms]
+"ind-lamps-demo" = { rune = "ind-lamps-demo", gallery_slug = "ind-status-alarms", verify = "headless+dx12", reason = "5-state static StatusLamp LEDs with opt-in pulse/blink" }
+"ind-alarm-demo" = { rune = "ind-alarm-demo", gallery_slug = "ind-status-alarms", verify = "headless+dx12", reason = "Expandable multi-severity AlarmBanner with Ack/Silence/Clear" }
+
+[tier2-desktop.ind-readouts-knobs]
+"ind-seg-demo" = { rune = "ind-seg-demo", gallery_slug = "ind-readouts-knobs", verify = "headless+dx12", reason = "Vector 7-segment SevenSegment and DigitalReadout with alarm thresholds" }
+"ind-knob-demo" = { rune = "ind-knob-demo", gallery_slug = "ind-readouts-knobs", verify = "headless+dx12", reason = "Vertical/angular RotaryKnob with Escape rollback, wheel, and keyboard tuning" }
+
+[tier2-desktop.ind-safety-io]
+"ind-safety-demo" = { rune = "ind-safety-demo", gallery_slug = "ind-safety-io", verify = "headless+dx12", reason = "Physical-travel SafetySwitch and EStopButton safety interlock showcase" }
+"ind-reg-demo" = { rune = "ind-reg-demo", gallery_slug = "ind-safety-io", verify = "headless+dx12", reason = "8/16/32-bit PLC BitRegister matrix with HEX/DEC/BIN readouts" }

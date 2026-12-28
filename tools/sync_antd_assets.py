@@ -52,7 +52,7 @@ CRATE_SVG_DIR = ROOT / "crates" / "antd-widgets" / "assets" / "svg"
 GALLERY_COVERS_DIR = ROOT / "examples" / "antd-gallery" / "assets" / "covers"
 GALLERY_COVERS_RS = ROOT / "examples" / "antd-gallery" / "src" / "official_covers.rs"
 
-ANT_LOGO_URL = "https://gw.alipayobjects.com/zos/rmsportal/KDpgvguMpGfqaHPjicRK.svg"
+ANT_LOGO_URL = "https://ant.design/favicon.ico"
 
 # (RUST_CONST_NAME, antd_display_name, theme_dir, svg_stem)
 OUTLINED_SPECS: list[tuple[str, str, str, str]] = [
@@ -70,6 +70,7 @@ OUTLINED_SPECS: list[tuple[str, str, str, str]] = [
     ("MENU_FOLD", "MenuFoldOutlined", "outlined", "menu-fold"),
     ("MENU_UNFOLD", "MenuUnfoldOutlined", "outlined", "menu-unfold"),
     ("MENU", "MenuOutlined", "outlined", "menu"),
+    ("BARS", "BarsOutlined", "outlined", "bars"),
     ("SWAP", "SwapOutlined", "outlined", "swap"),
     ("SWAP_RIGHT", "SwapRightOutlined", "outlined", "swap-right"),
     ("FULLSCREEN", "FullscreenOutlined", "outlined", "fullscreen"),
@@ -122,6 +123,7 @@ OUTLINED_SPECS: list[tuple[str, str, str, str]] = [
     ("HEART", "HeartOutlined", "outlined", "heart"),
     ("FOLDER", "FolderOutlined", "outlined", "folder"),
     ("FOLDER_OPEN", "FolderOpenOutlined", "outlined", "folder-open"),
+    ("FILE", "FileOutlined", "outlined", "file"),
     ("FILE_TEXT", "FileTextOutlined", "outlined", "file-text"),
     ("TABLE_ICON", "TableOutlined", "outlined", "table"),
     ("FORM_ICON", "FormOutlined", "outlined", "form"),
@@ -163,6 +165,7 @@ OUTLINED_SPECS: list[tuple[str, str, str, str]] = [
     ("CONTAINER", "ContainerOutlined", "outlined", "container"),
     ("ENVIRONMENT", "EnvironmentOutlined", "outlined", "environment"),
     ("PHONE", "PhoneOutlined", "outlined", "phone"),
+    ("SHOP", "ShopOutlined", "outlined", "shop"),
     ("SHOPPING_CART", "ShoppingCartOutlined", "outlined", "shopping-cart"),
     ("GIFT", "GiftOutlined", "outlined", "gift"),
     ("TROPHY", "TrophyOutlined", "outlined", "trophy"),
@@ -176,6 +179,7 @@ OUTLINED_SPECS: list[tuple[str, str, str, str]] = [
     ("DESKTOP", "DesktopOutlined", "outlined", "desktop"),
     ("LAPTOP", "LaptopOutlined", "outlined", "laptop"),
     ("MOBILE", "MobileOutlined", "outlined", "mobile"),
+    ("VIDEO_CAMERA", "VideoCameraOutlined", "outlined", "video-camera"),
     ("SAFETY", "SafetyOutlined", "outlined", "safety"),
     ("KEY", "KeyOutlined", "outlined", "key"),
     ("PRINTER", "PrinterOutlined", "outlined", "printer"),
@@ -271,6 +275,7 @@ TWO_TONE_SPECS: list[tuple[str, str, str, str, str, str]] = [
 # Non-core icons required by internal widget chrome even when `full-icons` is disabled.
 WIDGET_CHROME_ICONS: set[str] = {
     # Outlined chrome
+    "BARS",
     "CALENDAR",
     "CHECK_CIRCLE",
     "CLOSE_CIRCLE",

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Capture showcase PNGs, all 71 Tier-1 component PNGs, and all 13 Tier-2 desktop suite PNGs for README."""
+"""Capture showcase PNGs, 38 flagship pillar PNGs, all 71 Tier-1 component PNGs, and all 15 Tier-2 desktop suite PNGs for README."""
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "examples/antd-gallery/src/catalog.rs"
 DESKTOP_MOD = ROOT / "examples/antd-gallery/src/desktop_docs/mod.rs"
 SHOWCASE_DIR = ROOT / "docs/assets/showcase"
+PILLARS_DIR = ROOT / "docs/assets/pillars"
 COMPONENT_DIR = ROOT / "docs/assets/components"
 DESKTOP_DIR = ROOT / "docs/assets/desktop"
 
@@ -26,7 +28,17 @@ EXPECTED_COUNTS = {
     "feedback": 11,
     "other": 4,
 }
-EXPECTED_DESKTOP_COUNT = 13
+EXPECTED_DESKTOP_COUNT = 15
+
+
+def default_exe_dir() -> str:
+    env_dir = os.environ.get("CARGO_TARGET_DIR")
+    if env_dir:
+        return str(Path(env_dir) / "test-quick")
+    ext_dir = Path(r"E:\cargo-target\test-quick")
+    if ext_dir.exists():
+        return str(ext_dir)
+    return str(ROOT / "target/test-quick")
 
 ENTRY_RE = re.compile(
     r'ComponentMeta\s*\{\s*'
@@ -123,8 +135,9 @@ def run_snap(exe: Path, args: list[str], out_path: Path) -> tuple[int, int, int]
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Capture DX12 showcase and component snapshots.")
-    parser.add_argument("--exe-dir", default=r"E:\cargo-target\test-quick", help="Directory with test-quick binaries")
+    parser.add_argument("--exe-dir", default=default_exe_dir(), help="Directory with test-quick binaries")
     parser.add_argument("--only-showcase", action="store_true")
+    parser.add_argument("--only-pillars", action="store_true")
     parser.add_argument("--only-components", action="store_true")
     parser.add_argument("--only-desktop", action="store_true")
     parser.add_argument("--slug", help="Capture only one component or desktop suite slug")
@@ -145,7 +158,13 @@ def main() -> int:
             slug_filter.add(args.slug)
         if args.slugs:
             slug_filter.update(s.strip() for s in args.slugs.split(",") if s.strip())
-    want_all = not (args.only_showcase or args.only_components or args.only_desktop or slug_filter)
+    want_all = not (
+        args.only_showcase
+        or args.only_pillars
+        or args.only_components
+        or args.only_desktop
+        or slug_filter
+    )
     need_pro = (want_all or args.only_showcase)
     if need_pro and not pro_exe.exists():
         print(f"Missing {pro_exe}", file=sys.stderr)
@@ -188,6 +207,66 @@ def main() -> int:
             except Exception as exc:
                 failures.append((filename, str(exc)))
                 print(f"[ERROR showcase] {filename}: {exc}", file=sys.stderr, flush=True)
+
+    if want_all or args.only_pillars:
+        pillar_jobs = [
+            # NodeGraph / FlowCanvas (6)
+            ("node-graph-video.png", gallery_exe, ["--scene", "node-graph-video-dark", "--demo", "node-graph-canvas/ng-flagship-canvas", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("node-graph-3d.png", gallery_exe, ["--scene", "node-graph-3d-dark", "--demo", "node-graph-canvas/ng-flagship-canvas", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("node-graph-whiteboard.png", gallery_exe, ["--scene", "node-graph-whiteboard", "--demo", "node-graph-canvas/ng-flagship-canvas", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("node-graph-subflow.png", gallery_exe, ["--scene", "node-graph-subflow-dark", "--demo", "node-graph-canvas/ng-flagship-canvas", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("node-graph-blueprint.png", gallery_exe, ["--scene", "node-graph-blueprint-dark", "--demo", "node-graph-canvas/ng-flagship-canvas", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("node-graph-120.png", gallery_exe, ["--scene", "node-graph-120-dark", "--demo", "node-graph-canvas/ng-flagship-canvas", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            # Ant Design Charts (GPU, 8)
+            ("charts-dashboard.png", gallery_exe, ["--scene", "chart-dashboard-dark", "--demo", "chart-dashboard/chart-dash-flagship", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-stock.png", gallery_exe, ["--scene", "chart-stock-dark", "--demo", "chart-stock/chart-stock-demo", "--size", "1280x430", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-relation.png", gallery_exe, ["--scene", "chart-relation-graph-dark", "--demo", "chart-relation-graph/chart-relation-demo", "--size", "1280x460", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-geo-map.png", gallery_exe, ["--scene", "chart-geo-map-dark", "--demo", "chart-geo-map/chart-geo-choro-demo", "--size", "1280x430", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-treemap.png", gallery_exe, ["--scene", "chart-treemap-sankey-dark", "--demo", "chart-treemap-sankey/chart-treemap-demo", "--size", "1280x420", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-sankey.png", gallery_exe, ["--scene", "chart-treemap-sankey-dark", "--demo", "chart-treemap-sankey/chart-sankey-demo", "--size", "1280x420", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-liquid.png", gallery_exe, ["--scene", "chart-rose-funnel-liquid-dark", "--demo", "chart-rose-funnel-liquid/chart-liquid-demo", "--size", "1280x295", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-radar.png", gallery_exe, ["--scene", "chart-radar-scatter-box-dark", "--demo", "chart-radar-scatter-box/chart-radar-demo", "--size", "1280x420", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            # Developer Workbench IDE (6)
+            ("devtools-workbench.png", gallery_exe, ["--scene", "dev-workbench-dark", "--demo", "dev-workbench/dev-wb-flagship", "--size", "1440x820", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("devtools-diff-viewer.png", gallery_exe, ["--scene", "dev-diff-viewer-dark", "--demo", "dev-diff-viewer/dev-diff-split", "--size", "1280x430", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("devtools-kanban.png", gallery_exe, ["--scene", "dev-kanban-drawer-dark", "--demo", "dev-kanban/dev-kanban-demo", "--size", "1440x510", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("devtools-log-viewer.png", gallery_exe, ["--scene", "dev-log-viewer-dark", "--demo", "dev-log-viewer/dev-log-demo", "--size", "1440x560", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("devtools-json-tree.png", gallery_exe, ["--scene", "dev-json-tree-dark", "--demo", "dev-json-tree/dev-json-demo", "--size", "1280x455", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("devtools-kv-editor.png", gallery_exe, ["--scene", "dev-kv-editor-dark", "--demo", "dev-kv-editor/dev-kv-demo", "--size", "1280x320", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            # Industrial & SCADA (6)
+            ("industrial-scada.png", gallery_exe, ["--scene", "ind-scada-dashboard-dark", "--demo", "ind-scada-dashboard/ind-scada-flagship", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("industrial-switches.png", gallery_exe, ["--scene", "ind-mechanical-switches-dark", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("industrial-pid-faceplate.png", gallery_exe, ["--scene", "ind-pid-mimics-dark", "--demo", "ind-pid-mimics/ind-pid-faceplate-demo", "--size", "540x430", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("industrial-compass-adi.png", gallery_exe, ["--scene", "ind-compass-power-dark", "--demo", "ind-compass-power/ind-compass-adi-demo", "--size", "780x355", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("industrial-sync-multimeter.png", gallery_exe, ["--scene", "ind-compass-power-dark", "--demo", "ind-compass-power/ind-sync-multimeter-demo", "--size", "820x375", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("industrial-bit-register.png", gallery_exe, ["--dark", "--demo", "ind-safety-io/ind-reg-demo", "--size", "1280x420", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            # Signal & GPU DSP Suite (8)
+            ("signal-dsp-lab.png", gallery_exe, ["--dark", "--demo", "signal-dsp-lab/dsp-lab-flagship", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("signal-logic-analyzer.png", gallery_exe, ["--dark", "--demo", "signal-logic-analyzer/la-protocol-decoder", "--size", "1280x430", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("signal-oscilloscope.png", gallery_exe, ["--scene", "signal-oscilloscope-dark", "--demo", "signal-oscilloscope/osc-dual-channel", "--size", "1280x500", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("signal-spectrum-fft.png", gallery_exe, ["--dark", "--demo", "signal-spectrum-fft/fft-analyzer-main", "--size", "1280x460", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("signal-spectrogram.png", gallery_exe, ["--dark", "--demo", "signal-spectrogram/sg-main-demo", "--size", "1280x460", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("signal-audio-waveform.png", gallery_exe, ["--dark", "--demo", "signal-audio-waveform/daw-audio-editor", "--size", "1280x390", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("signal-bode-plot.png", gallery_exe, ["--dark", "--demo", "signal-bode-rf/bode-gm-pm-demo", "--size", "1280x500", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("signal-rf-eye-constellation.png", gallery_exe, ["--dark", "--demo", "signal-bode-rf/rf-eye-constellation-demo", "--size", "1280x375", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            # AI & Chat Workbench (4)
+            ("ai-workbench.png", gallery_exe, ["--scene", "ai-workbench-dark", "--demo", "ai-workbench/ai-wb-flagship", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("ai-chat.png", gallery_exe, ["--scene", "ai-chat", "--demo", "ai-chat/ai-chat-stream", "--size", "1280x640", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("ai-thought-chain.png", gallery_exe, ["--dark", "--demo", "ai-thought-chain/ai-thought-demo", "--size", "1280x500", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("ai-welcome.png", gallery_exe, ["--dark", "--demo", "ai-welcome/ai-welcome-demo", "--size", "1280x520", "--scale", "1.25", "--settle", "--at", "0.25"]),
+        ]
+        for filename, exe, cli_args in pillar_jobs:
+            out_path = PILLARS_DIR / filename
+            if args.skip_existing and out_path.exists():
+                continue
+            try:
+                sz, w, h = run_snap(exe, cli_args, out_path)
+                captured += 1
+                total_bytes += sz
+                print(f"[pillar] {filename} -> {sz / 1024:.1f} KB ({w}x{h})", flush=True)
+            except Exception as exc:
+                failures.append((filename, str(exc)))
+                print(f"[ERROR pillar] {filename}: {exc}", file=sys.stderr, flush=True)
 
     if want_all or args.only_components or slug_filter:
         targets = [c for c in items if not slug_filter or c["slug"] in slug_filter]

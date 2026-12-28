@@ -11,3 +11,10 @@ layout/custom-trigger:
       - capture: expanded
       - click: { web_selector: "button", index: 0, rune_key: "lay-ct-btn" }
       - capture: collapsed
+
+layout/collapsible-overlay:
+  - name: toggle_overlay_sider
+    steps:
+      - capture: expanded
+      - click: { web_selector: ".ant-layout-sider-zero-width-trigger", index: 0, rune_key: "lay-ov-sider/zero-trigger" }
+      - capture: { name: collapsed, at_ms: [0, 120, 280] }

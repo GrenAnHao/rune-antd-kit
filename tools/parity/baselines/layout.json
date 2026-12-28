@@ -3,13 +3,13 @@
   "mapped_demos": 10,
   "missing_demos": 0,
   "passed_scenarios": 0,
-  "total_scenarios": 12,
-  "total_findings": 211,
+  "total_scenarios": 13,
+  "total_findings": 382,
   "findings_by_category": {
-    "layout-major": 80,
-    "color": 8,
-    "layout-minor": 9,
-    "missing-element": 65,
-    "extra-element": 49
+    "layout-major": 180,
+    "color": 12,
+    "layout-minor": 110,
+    "extra-element": 76,
+    "missing-element": 4
   }
 }
