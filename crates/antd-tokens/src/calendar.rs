@@ -1,6 +1,30 @@
 //! Pure-Rust proleptic Gregorian calendar date arithmetic, week/quarter calculation,
 //! Buddhist Era (+543) conversion, and dayjs-compatible pattern formatting/parsing.
 
+fn system_time_to_epoch_ms(now: rune::time::SystemTime) -> i64 {
+    match now.duration_since(rune::time::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
+        Err(err) => {
+            let d = err.duration();
+            let sub_nanos = d.subsec_nanos();
+            let ms = d
+                .as_secs()
+                .saturating_mul(1_000)
+                .saturating_add(u64::from(sub_nanos / 1_000_000))
+                .saturating_add(u64::from(sub_nanos % 1_000_000 != 0));
+            -(i64::try_from(ms).unwrap_or(i64::MAX))
+        }
+    }
+}
+
+fn current_local_time() -> rune::LocalTime {
+    rune::LocalTime::at(system_time_to_epoch_ms(rune::time::system_now()))
+}
+
+fn current_utc_time() -> rune::LocalTime {
+    rune::LocalTime::at_offset(system_time_to_epoch_ms(rune::time::system_now()), 0)
+}
+
 /// Pure-Rust `HH:MM:SS` value for `TimePicker` and `TimeRangePicker`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TimeValue {
@@ -12,6 +36,20 @@ pub struct TimeValue {
 impl TimeValue {
     pub const fn new(hour: u8, minute: u8, second: u8) -> Self {
         Self { hour: hour % 24, minute: minute % 60, second: second % 60 }
+    }
+
+    pub const fn from_local_time(lt: rune::LocalTime) -> Self {
+        Self::new(lt.hour as u8, lt.minute as u8, lt.second as u8)
+    }
+
+    /// Current local wall-clock time using the OS time zone and DST rules.
+    pub fn now() -> Self {
+        Self::from_local_time(current_local_time())
+    }
+
+    /// Current UTC wall-clock time.
+    pub fn now_utc() -> Self {
+        Self::from_local_time(current_utc_time())
     }
     pub fn format_hms(self) -> String { format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second) }
     pub fn format_hm(self) -> String { format!("{:02}:{:02}", self.hour, self.minute) }
@@ -38,6 +76,31 @@ pub struct CalendarDate {
 impl CalendarDate {
     pub const fn new(year: i32, month: u8, day: u8) -> Self {
         Self { year, month, day }
+    }
+
+    pub const fn from_local_time(lt: rune::LocalTime) -> Self {
+        Self::new(lt.year, lt.month as u8, lt.day as u8)
+    }
+
+    /// Today's date in the OS local time zone (respecting DST).
+    pub fn today() -> Self {
+        Self::from_local_time(current_local_time())
+    }
+
+    /// Today's date in UTC.
+    pub fn today_utc() -> Self {
+        Self::from_local_time(current_utc_time())
+    }
+
+    /// Reads the OS local wall clock once so `(date, time)` never split across midnight.
+    pub fn now_local() -> (Self, TimeValue) {
+        let lt = current_local_time();
+        (Self::from_local_time(lt), TimeValue::from_local_time(lt))
+    }
+
+    /// First day of this date's month (`YYYY-MM-01`).
+    pub const fn first_of_month(self) -> Self {
+        Self::new(self.year, self.month, 1)
     }
 
     pub const fn is_leap_year(year: i32) -> bool {
@@ -199,13 +262,12 @@ impl CalendarDate {
         let bytes = pattern.as_bytes();
         let mut i = 0usize;
         while i < bytes.len() {
-            if bytes[i] == b'[' {
-                if let Some(end_rel) = pattern[i + 1..].find(']') {
+            if bytes[i] == b'['
+                && let Some(end_rel) = pattern[i + 1..].find(']') {
                     out.push_str(&pattern[i + 1..i + 1 + end_rel]);
                     i += end_rel + 2;
                     continue;
                 }
-            }
             let rest = &pattern[i..];
             if rest.starts_with("BBBB") {
                 out.push_str(&format!("{:04}", self.buddhist_year()));
@@ -320,8 +382,8 @@ fn parse_single_pattern(
     let mut si = 0usize;
     let pbytes = pattern.as_bytes();
     while pi < pbytes.len() {
-        if pbytes[pi] == b'[' {
-            if let Some(end_rel) = pattern[pi + 1..].find(']') {
+        if pbytes[pi] == b'['
+            && let Some(end_rel) = pattern[pi + 1..].find(']') {
                 let lit = &pattern[pi + 1..pi + 1 + end_rel];
                 if !input[si..].starts_with(lit) {
                     return None;
@@ -330,7 +392,6 @@ fn parse_single_pattern(
                 si += lit.len();
                 continue;
             }
-        }
         let prest = &pattern[pi..];
         let srest = &input[si..];
         if prest.starts_with("BBBB") {
@@ -458,5 +519,58 @@ mod tests {
         assert_eq!(t.format_hms(), "01:05:10");
         assert_eq!(t.format_hm_12(), "01:05 AM");
         assert_eq!(TimeValue::new(15, 4, 9).format_hms_12(), "03:04:09 PM");
+    }
+
+    #[test]
+    fn local_time_conversion_and_system_clock_helpers() {
+        use std::time::Duration;
+
+        // 2026-12-22T20:30:45Z
+        let base_secs = CalendarDate::new(2026, 12, 22).to_days() * 86_400 + 20 * 3_600 + 30 * 60 + 45;
+        let epoch_ms = base_secs * 1_000;
+
+        let utc = rune::LocalTime::at_offset(epoch_ms, 0);
+        assert_eq!(CalendarDate::from_local_time(utc), CalendarDate::new(2026, 12, 22));
+        assert_eq!(TimeValue::from_local_time(utc), TimeValue::new(20, 30, 45));
+
+        let plus8 = rune::LocalTime::at_offset(epoch_ms, 8 * 3_600);
+        assert_eq!(CalendarDate::from_local_time(plus8), CalendarDate::new(2026, 12, 23));
+        assert_eq!(TimeValue::from_local_time(plus8), TimeValue::new(4, 30, 45));
+
+        let minus8 = rune::LocalTime::at_offset(epoch_ms, -8 * 3_600);
+        assert_eq!(CalendarDate::from_local_time(minus8), CalendarDate::new(2026, 12, 22));
+        assert_eq!(TimeValue::from_local_time(minus8), TimeValue::new(12, 30, 45));
+
+        assert_eq!(
+            system_time_to_epoch_ms(rune::time::UNIX_EPOCH + Duration::new(12, 345_678_901)),
+            12_345
+        );
+        assert_eq!(
+            system_time_to_epoch_ms(rune::time::UNIX_EPOCH - Duration::new(1, 0)),
+            -1_000
+        );
+        // Sub-millisecond pre-epoch duration floors to the preceding millisecond (use 100 ns for Windows FILETIME).
+        assert_eq!(
+            system_time_to_epoch_ms(rune::time::UNIX_EPOCH - Duration::new(0, 100)),
+            -1
+        );
+        assert_eq!(
+            system_time_to_epoch_ms(rune::time::UNIX_EPOCH - Duration::new(1, 500_000)),
+            -1_001
+        );
+
+        let today = CalendarDate::today();
+        let today_utc = CalendarDate::today_utc();
+        let (now_d, now_t) = CalendarDate::now_local();
+        let t_now = TimeValue::now();
+        let t_utc = TimeValue::now_utc();
+        assert!(today.month >= 1 && today.month <= 12);
+        assert!(today.day >= 1 && today.day <= CalendarDate::days_in_month(today.year, today.month));
+        assert!(today.diff_days(today_utc).abs() <= 1);
+        assert!(now_d.diff_days(today).abs() <= 1);
+        assert!(now_t.hour < 24 && now_t.minute < 60 && now_t.second < 60);
+        assert!(t_now.hour < 24 && t_now.minute < 60 && t_now.second < 60);
+        assert!(t_utc.hour < 24 && t_utc.minute < 60 && t_utc.second < 60);
+        assert_eq!(today.first_of_month(), CalendarDate::new(today.year, today.month, 1));
     }
 }

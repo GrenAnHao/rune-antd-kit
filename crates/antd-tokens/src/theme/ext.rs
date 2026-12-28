@@ -239,7 +239,7 @@ impl ThemeExtensions {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use rune::Color;
 
@@ -247,9 +247,7 @@ mod tests {
     use crate::theme::{ConfigProvider, DensityProfile, SeedToken, ThemeAlgorithm, ThemeConfig};
     use crate::types::{PresetColor, to_hex};
 
-    thread_local! {
-        static DERIVE_CALLS: Cell<usize> = const { Cell::new(0) };
-    }
+    static DERIVE_CALLS: AtomicUsize = AtomicUsize::new(0);
 
     #[derive(Clone, Debug, PartialEq)]
     struct WorkbenchTokens {
@@ -262,7 +260,7 @@ mod tests {
 
     impl CustomToken for WorkbenchTokens {
         fn derive(theme: &AntTheme) -> Self {
-            DERIVE_CALLS.with(|c| c.set(c.get() + 1));
+            DERIVE_CALLS.fetch_add(1, Ordering::Relaxed);
             Self {
                 sidebar_bg: if theme.dark {
                     theme.color_bg_elevated
@@ -278,6 +276,21 @@ mod tests {
     }
 
     #[derive(Clone, Debug, PartialEq)]
+    struct BasePanelTokens {
+        accent_soft: Color,
+        row_height: f32,
+    }
+
+    impl CustomToken for BasePanelTokens {
+        fn derive(theme: &AntTheme) -> Self {
+            Self {
+                accent_soft: theme.primary.bg,
+                row_height: theme.control_height_sm,
+            }
+        }
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
     struct DependentPanelTokens {
         header_bg: Color,
         double_row: f32,
@@ -285,10 +298,10 @@ mod tests {
 
     impl CustomToken for DependentPanelTokens {
         fn derive(theme: &AntTheme) -> Self {
-            let wb = theme.ext::<WorkbenchTokens>();
+            let base = theme.ext::<BasePanelTokens>();
             Self {
-                header_bg: wb.accent_soft,
-                double_row: wb.row_height * 2.0,
+                header_bg: base.accent_soft,
+                double_row: base.row_height * 2.0,
             }
         }
     }
@@ -310,7 +323,7 @@ mod tests {
 
     #[test]
     fn registered_tokens_derive_and_rederive_across_light_dark_and_primary() {
-        let before = DERIVE_CALLS.with(|c| c.get());
+        let before = DERIVE_CALLS.load(Ordering::Relaxed);
 
         let light_blue_cfg = ThemeConfig::default()
             .register_token::<WorkbenchTokens>()
@@ -319,14 +332,14 @@ mod tests {
         assert!(light_blue_cfg.extensions.contains::<WorkbenchTokens>());
 
         let light_blue = AntTheme::from_config(&light_blue_cfg);
-        assert_eq!(DERIVE_CALLS.with(|c| c.get()), before + 1);
+        assert_eq!(DERIVE_CALLS.load(Ordering::Relaxed), before + 1);
         assert!(light_blue.extensions.contains::<WorkbenchTokens>());
 
         let wb_light_a = light_blue.ext::<WorkbenchTokens>();
         let wb_light_b = light_blue.ext::<WorkbenchTokens>();
         assert!(Rc::ptr_eq(&wb_light_a, &wb_light_b));
         // Repeated ext() reads reuse the cached Rc without re-deriving.
-        assert_eq!(DERIVE_CALLS.with(|c| c.get()), before + 1);
+        assert_eq!(DERIVE_CALLS.load(Ordering::Relaxed), before + 1);
         assert!(!wb_light_a.dark);
         assert_eq!(to_hex(wb_light_a.sidebar_bg), "#F5F5F5");
         assert_eq!(to_hex(wb_light_a.accent), "#1677FF");
@@ -384,12 +397,12 @@ mod tests {
     #[test]
     fn dependent_custom_tokens_derive_in_registration_order() {
         let mut cfg = ThemeConfig::default();
-        cfg.register_token_mut::<WorkbenchTokens>()
+        cfg.register_token_mut::<BasePanelTokens>()
             .register_token_mut::<DependentPanelTokens>();
         let theme = ConfigProvider::new()
             .primary(PresetColor::Cyan.seed())
             .density(DensityProfile::DesktopCompact)
-            .register_token::<WorkbenchTokens>()
+            .register_token::<BasePanelTokens>()
             .register_token::<DependentPanelTokens>()
             .resolve();
 

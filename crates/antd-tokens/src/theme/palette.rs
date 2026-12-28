@@ -2,7 +2,7 @@
 
 use rune::Color;
 
-use crate::types::{PresetColor, hex, linear_to_srgb, mix, srgb_to_linear};
+use crate::types::{PresetColor, contrast_ratio, hex, linear_to_srgb, mix, srgb_to_linear};
 
 const HUE_STEP: f32 = 2.0;
 const SATURATION_STEP: f32 = 0.16;
@@ -82,7 +82,7 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Color {
 fn get_hue(h: f32, i: usize, light: bool) -> f32 {
     let h_round = h.round();
     let offset = HUE_STEP * i as f32;
-    let mut hue = if h_round >= 60.0 && h_round <= 240.0 {
+    let mut hue = if (60.0..=240.0).contains(&h_round) {
         if light { h_round - offset } else { h_round + offset }
     } else if light {
         h_round + offset
@@ -198,7 +198,7 @@ pub struct ColorRamp {
 }
 
 impl ColorRamp {
-    /// Wraps a 10-step palette array into named Ant Design semantic roles.
+    /// Wraps a 10-step palette array into named Ant Design semantic roles (light mapping).
     pub const fn from_steps(steps: [Color; 10]) -> Self {
         Self {
             steps,
@@ -212,6 +212,50 @@ impl ColorRamp {
             text_hover: steps[7],
             text: steps[8],
             text_active: steps[9],
+        }
+    }
+
+    /// Wraps a 10-step palette array using Ant Design v6 light or dark semantic role mappings.
+    ///
+    /// In light mode, `hover/base/active` and `text_hover/text/text_active` follow `5/6/7`
+    /// (`steps[4]/steps[5]/steps[6]`). In dark mode, `hover/base/active` flip to
+    /// `steps[6]/steps[5]/steps[4]` (brighter on hover, solid fill at `base`), and `text` picks
+    /// the lowest step in `6..=9` satisfying WCAG AA (`>= 4.5:1`) against both `surface_bg` and
+    /// `steps[0]`.
+    pub fn from_steps_for_mode(steps: [Color; 10], dark: bool, surface_bg: Color) -> Self {
+        if !dark {
+            return Self {
+                steps,
+                bg: steps[0],
+                bg_hover: steps[1],
+                border: steps[2],
+                border_hover: steps[3],
+                hover: steps[4],
+                base: steps[5],
+                active: steps[6],
+                text_hover: steps[4],
+                text: steps[5],
+                text_active: steps[6],
+            };
+        }
+        let text_idx = (6..=9)
+            .find(|&i| {
+                contrast_ratio(steps[i], surface_bg) >= 4.5
+                    && contrast_ratio(steps[i], steps[0]) >= 4.5
+            })
+            .unwrap_or(9);
+        Self {
+            steps,
+            bg: steps[0],
+            bg_hover: steps[1],
+            border: steps[2],
+            border_hover: steps[3],
+            hover: steps[6],
+            base: steps[5],
+            active: steps[4],
+            text_hover: steps[(text_idx + 1).min(9)],
+            text: steps[text_idx],
+            text_active: steps[text_idx.saturating_sub(1)],
         }
     }
 }
@@ -283,6 +327,46 @@ mod tests {
             let (h, s, v) = rgb_to_hsv(seed);
             let rt = hsv_to_rgb(h, s, v);
             assert_eq!(to_hex(rt), to_hex(seed), "preset {name} HSV round-trip mismatch");
+        }
+    }
+
+    #[test]
+    fn dark_theme_ramps_meet_wcag_aa_and_invert_hover_active() {
+        let dark = crate::theme::AntTheme::dark();
+        let bg = hex(0x141414);
+        assert!(
+            crate::types::relative_luminance(dark.primary.hover)
+                > crate::types::relative_luminance(dark.primary.base)
+                && crate::types::relative_luminance(dark.primary.base)
+                    > crate::types::relative_luminance(dark.primary.active),
+            "dark hover > base > active luminance expected"
+        );
+        for (name, ramp) in [
+            ("link.base", dark.link),
+            ("primary", dark.primary),
+            ("success", dark.success),
+            ("warning", dark.warning),
+            ("error", dark.error),
+            ("info", dark.info),
+        ] {
+            let fg = if name == "link.base" { ramp.base } else { ramp.text };
+            let cr_surface = contrast_ratio(fg, bg);
+            let cr_tint = contrast_ratio(fg, ramp.bg);
+            assert!(
+                cr_surface >= 4.5 && cr_tint >= 4.5,
+                "dark {name} fg {} contrast too low: surface={cr_surface:.2}, tint={cr_tint:.2}",
+                to_hex(fg)
+            );
+        }
+        for &(preset, name) in PresetColor::ALL {
+            let ramp = dark.preset(preset);
+            let cr_surface = contrast_ratio(ramp.text, bg);
+            let cr_tint = contrast_ratio(ramp.text, ramp.bg);
+            assert!(
+                cr_surface >= 4.5 && cr_tint >= 4.5,
+                "dark preset {name} text {} contrast too low: surface={cr_surface:.2}, tint={cr_tint:.2}",
+                to_hex(ramp.text)
+            );
         }
     }
 }

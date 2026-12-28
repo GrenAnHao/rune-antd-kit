@@ -20,5 +20,6 @@ pub use theme::{
 };
 pub use types::{
     ComponentSize, Placement, PresetColor, SRGB_U8_TO_LINEAR, ValidateStatus, Variant, alpha_over,
-    hex, linear_to_srgb, mix, parse_hex, relative_luminance, rgba, srgb_to_linear, to_hex,
+    contrast_ratio, hex, linear_to_srgb, mix, parse_hex, relative_luminance, rgba, srgb_to_linear,
+    to_hex,
 };

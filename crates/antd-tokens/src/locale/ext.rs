@@ -98,10 +98,12 @@ pub fn is_zh_cn_tag(lang_tag: &str) -> bool {
 /// exts.insert(StatusBarLocale { ready: "Custom Ready" });
 /// assert_eq!(exts.get_or_derive::<StatusBarLocale>("zh-CN").ready, "Custom Ready");
 /// ```
+type DerivedLocaleCache = HashMap<TypeId, (String, Rc<dyn Any>)>;
+
 #[derive(Default)]
 pub struct LocaleExtensions {
     entries: HashMap<TypeId, Rc<dyn Any>>,
-    derived_cache: RefCell<HashMap<TypeId, (String, Rc<dyn Any>)>>,
+    derived_cache: RefCell<DerivedLocaleCache>,
 }
 
 impl Clone for LocaleExtensions {

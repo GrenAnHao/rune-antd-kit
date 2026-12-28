@@ -306,6 +306,15 @@ pub fn relative_luminance(c: Color) -> f32 {
     0.2126 * c.r.clamp(0.0, 1.0) + 0.7152 * c.g.clamp(0.0, 1.0) + 0.0722 * c.b.clamp(0.0, 1.0)
 }
 
+/// Computes the WCAG 2.1 contrast ratio (`1.0..=21.0`) between two linear-sRGB colors.
+#[inline]
+pub fn contrast_ratio(a: Color, b: Color) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

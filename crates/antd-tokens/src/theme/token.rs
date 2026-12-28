@@ -163,9 +163,23 @@ pub struct ResolvedComponentTokens {
     pub menu_dark_item_bg: Color,
     pub menu_item_height: f32,
     pub tabs_ink_bar_color: Color,
+    pub layout_body_bg: Color,
     pub layout_sider_bg: Color,
     pub layout_header_bg: Color,
     pub layout_header_height: f32,
+    pub layout_header_padding_inline: f32,
+    pub layout_header_color: Color,
+    pub layout_footer_bg: Color,
+    pub layout_footer_padding_block: f32,
+    pub layout_footer_padding_inline: f32,
+    pub layout_trigger_height: f32,
+    pub layout_trigger_bg: Color,
+    pub layout_trigger_color: Color,
+    pub layout_zero_trigger_width: f32,
+    pub layout_zero_trigger_height: f32,
+    pub layout_light_sider_bg: Color,
+    pub layout_light_trigger_bg: Color,
+    pub layout_light_trigger_color: Color,
     pub listy_item_padding_block: f32,
     pub listy_item_padding_inline: f32,
     pub button_default_bg_disabled: Option<Color>,
@@ -235,13 +249,42 @@ impl AntTheme {
         let surf = SurfaceTokens::derive(dark, &seed);
 
         let bg_for_dark = Some(surf.color_bg_container);
-        let primary = ColorRamp::from_steps(generate_palette(seed.color_primary, dark, bg_for_dark));
-        let success = ColorRamp::from_steps(generate_palette(seed.color_success, dark, bg_for_dark));
-        let warning = ColorRamp::from_steps(generate_palette(seed.color_warning, dark, bg_for_dark));
-        let error = ColorRamp::from_steps(generate_palette(seed.color_error, dark, bg_for_dark));
-        let info = ColorRamp::from_steps(generate_palette(seed.color_info, dark, bg_for_dark));
+        let primary = ColorRamp::from_steps_for_mode(
+            generate_palette(seed.color_primary, dark, bg_for_dark),
+            dark,
+            surf.color_bg_container,
+        );
+        let success = ColorRamp::from_steps_for_mode(
+            generate_palette(seed.color_success, dark, bg_for_dark),
+            dark,
+            surf.color_bg_container,
+        );
+        let warning = ColorRamp::from_steps_for_mode(
+            generate_palette(seed.color_warning, dark, bg_for_dark),
+            dark,
+            surf.color_bg_container,
+        );
+        let error = ColorRamp::from_steps_for_mode(
+            generate_palette(seed.color_error, dark, bg_for_dark),
+            dark,
+            surf.color_bg_container,
+        );
+        let info = ColorRamp::from_steps_for_mode(
+            generate_palette(seed.color_info, dark, bg_for_dark),
+            dark,
+            surf.color_bg_container,
+        );
         let link_seed = seed.color_link.unwrap_or(seed.color_primary);
-        let link = ColorRamp::from_steps(generate_palette(link_seed, dark, bg_for_dark));
+        let mut link = ColorRamp::from_steps_for_mode(
+            generate_palette(link_seed, dark, bg_for_dark),
+            dark,
+            surf.color_bg_container,
+        );
+        if dark {
+            link.base = link.text;
+            link.hover = link.text_hover;
+            link.active = link.text_active;
+        }
 
         let m = density.resolve_metrics(&seed);
         let (box_shadow, box_shadow_secondary, box_shadow_tertiary, box_shadow_card) =
@@ -265,10 +308,30 @@ impl AntTheme {
             menu_dark_bg: ov.menu_dark_bg.unwrap_or_else(|| hex(0x001529)),
             menu_dark_item_bg: hex(0x000C17),
             menu_item_height: ov.menu_item_height.unwrap_or(m.menu_item_height),
-            tabs_ink_bar_color: ov.tabs_ink_bar_color.unwrap_or(primary.base),
+            tabs_ink_bar_color: ov.tabs_ink_bar_color.unwrap_or(primary.text),
+            layout_body_bg: ov.layout_body_bg.unwrap_or(surf.color_bg_layout),
             layout_sider_bg: ov.layout_sider_bg.unwrap_or_else(|| hex(0x001529)),
-            layout_header_bg: ov.layout_header_bg.unwrap_or(surf.color_bg_container),
+            layout_header_bg: ov.layout_header_bg.unwrap_or_else(|| hex(0x001529)),
             layout_header_height: ov.layout_header_height.unwrap_or(m.layout_header_height),
+            layout_header_padding_inline: ov
+                .layout_header_padding_inline
+                .unwrap_or_else(|| (m.control_height_lg * 1.25).round()),
+            layout_header_color: ov.layout_header_color.unwrap_or(surf.color_text),
+            layout_footer_bg: ov.layout_footer_bg.unwrap_or(surf.color_bg_layout),
+            layout_footer_padding_block: ov.layout_footer_padding_block.unwrap_or(m.control_height_sm),
+            layout_footer_padding_inline: ov
+                .layout_footer_padding_inline
+                .unwrap_or_else(|| (m.control_height_lg * 1.25).round()),
+            layout_trigger_height: ov
+                .layout_trigger_height
+                .unwrap_or(m.control_height_lg + m.padding_xxs * 2.0),
+            layout_trigger_bg: ov.layout_trigger_bg.unwrap_or_else(|| hex(0x002140)),
+            layout_trigger_color: ov.layout_trigger_color.unwrap_or_else(|| hex(0xFFFFFF)),
+            layout_zero_trigger_width: ov.layout_zero_trigger_width.unwrap_or(m.control_height_lg),
+            layout_zero_trigger_height: ov.layout_zero_trigger_height.unwrap_or(m.control_height_lg),
+            layout_light_sider_bg: ov.layout_light_sider_bg.unwrap_or(surf.color_bg_container),
+            layout_light_trigger_bg: ov.layout_light_trigger_bg.unwrap_or(surf.color_bg_container),
+            layout_light_trigger_color: ov.layout_light_trigger_color.unwrap_or(surf.color_text),
             listy_item_padding_block: ov.listy_item_padding_block.unwrap_or(m.padding_sm),
             listy_item_padding_inline: ov.listy_item_padding_inline.unwrap_or(m.padding),
             button_default_bg_disabled: None,
@@ -472,7 +535,11 @@ impl AntTheme {
 
     /// Resolves the 10-step ramp for a `PresetColor` under this theme's appearance.
     pub fn preset(&self, color: PresetColor) -> ColorRamp {
-        ColorRamp::from_steps(color.palette(self.dark, Some(self.color_bg_container)))
+        ColorRamp::from_steps_for_mode(
+            color.palette(self.dark, Some(self.color_bg_container)),
+            self.dark,
+            self.color_bg_container,
+        )
     }
 }
 
