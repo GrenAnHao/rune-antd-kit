@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture showcase PNGs, 38 flagship pillar PNGs, all 71 Tier-1 component PNGs, and all 15 Tier-2 desktop suite PNGs for README."""
+"""Capture showcase PNGs, 56 flagship pillar PNGs, all 71 Tier-1 component PNGs, and all 16 Tier-2 desktop suite PNGs for README."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ EXPECTED_COUNTS = {
     "feedback": 11,
     "other": 4,
 }
-EXPECTED_DESKTOP_COUNT = 15
+EXPECTED_DESKTOP_COUNT = 16
 
 
 def default_exe_dir() -> str:
@@ -142,6 +142,7 @@ def main() -> int:
     parser.add_argument("--only-desktop", action="store_true")
     parser.add_argument("--slug", help="Capture only one component or desktop suite slug")
     parser.add_argument("--slugs", help="Comma-separated list of component or desktop suite slugs")
+    parser.add_argument("--match", help="Comma-separated filename substrings to filter showcase/pillar jobs")
     parser.add_argument("--skip-existing", action="store_true")
     args = parser.parse_args()
 
@@ -158,6 +159,15 @@ def main() -> int:
             slug_filter.add(args.slug)
         if args.slugs:
             slug_filter.update(s.strip() for s in args.slugs.split(",") if s.strip())
+    match_filter: tuple[str, ...] | None = None
+    if args.match:
+        tokens = tuple(s.strip() for s in args.match.split(",") if s.strip())
+        if tokens:
+            match_filter = tokens
+
+    def matches_name(filename: str) -> bool:
+        return not match_filter or any(tok in filename for tok in match_filter)
+
     want_all = not (
         args.only_showcase
         or args.only_pillars
@@ -165,7 +175,19 @@ def main() -> int:
         or args.only_desktop
         or slug_filter
     )
-    need_pro = (want_all or args.only_showcase)
+    showcase_jobs = [
+        ("overview-light.png", gallery_exe, ["--scene", "overview", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
+        ("overview-dark.png", gallery_exe, ["--scene", "dark", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
+        ("overview-mobile.png", gallery_exe, ["--scene", "overview", "--size", "480x820", "--scale", "1.5", "--settle", "--at", "0.25"]),
+        ("spec-introduce.png", gallery_exe, ["--scene", "spec", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
+        ("desktop-workbench.png", gallery_exe, ["--scene", "desktop", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
+        ("data-grid-finance.png", gallery_exe, ["--scene", "desktop-data-grid-finance", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
+        ("pro-dashboard.png", pro_exe, ["--scene", "dashboard", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
+        ("pro-table.png", pro_exe, ["--scene", "table", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
+    ]
+    need_pro = (want_all or args.only_showcase) and any(
+        exe == pro_exe and matches_name(name) for name, exe, _ in showcase_jobs
+    )
     if need_pro and not pro_exe.exists():
         print(f"Missing {pro_exe}", file=sys.stderr)
         return 2
@@ -185,17 +207,9 @@ def main() -> int:
     failures: list[tuple[str, str]] = []
 
     if want_all or args.only_showcase:
-        showcase_jobs = [
-            ("overview-light.png", gallery_exe, ["--scene", "overview", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
-            ("overview-dark.png", gallery_exe, ["--scene", "dark", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
-            ("overview-mobile.png", gallery_exe, ["--scene", "overview", "--size", "480x820", "--scale", "1.5", "--settle", "--at", "0.25"]),
-            ("spec-introduce.png", gallery_exe, ["--scene", "spec", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
-            ("desktop-workbench.png", gallery_exe, ["--scene", "desktop", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
-            ("data-grid-finance.png", gallery_exe, ["--scene", "desktop-data-grid-finance", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
-            ("pro-dashboard.png", pro_exe, ["--scene", "dashboard", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
-            ("pro-table.png", pro_exe, ["--scene", "table", "--size", "1440x900", "--scale", "1.5", "--settle", "--at", "0.25"]),
-        ]
         for filename, exe, cli_args in showcase_jobs:
+            if not matches_name(filename):
+                continue
             out_path = SHOWCASE_DIR / filename
             if args.skip_existing and out_path.exists():
                 continue
@@ -210,6 +224,9 @@ def main() -> int:
 
     if want_all or args.only_pillars:
         pillar_jobs = [
+            # BlocklyWorkspace (2)
+            ("blockly-ide.png", gallery_exe, ["--scene", "blockly-workspace-dark", "--demo", "blockly-workspace/blk-ide-workbench", "--size", "1440x760", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("blockly-renderer-styles.png", gallery_exe, ["--scene", "blockly-workspace", "--demo", "blockly-workspace/blk-renderer-styles", "--size", "1440x560", "--scale", "1.25", "--settle", "--at", "0.25"]),
             # NodeGraph / FlowCanvas (6)
             ("node-graph-video.png", gallery_exe, ["--scene", "node-graph-video-dark", "--demo", "node-graph-canvas/ng-flagship-canvas", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
             ("node-graph-3d.png", gallery_exe, ["--scene", "node-graph-3d-dark", "--demo", "node-graph-canvas/ng-flagship-canvas", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
@@ -217,15 +234,31 @@ def main() -> int:
             ("node-graph-subflow.png", gallery_exe, ["--scene", "node-graph-subflow-dark", "--demo", "node-graph-canvas/ng-flagship-canvas", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
             ("node-graph-blueprint.png", gallery_exe, ["--scene", "node-graph-blueprint-dark", "--demo", "node-graph-canvas/ng-flagship-canvas", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
             ("node-graph-120.png", gallery_exe, ["--scene", "node-graph-120-dark", "--demo", "node-graph-canvas/ng-flagship-canvas", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
-            # Ant Design Charts (GPU, 8)
+            # Ant Design Charts (GPU, 24)
             ("charts-dashboard.png", gallery_exe, ["--scene", "chart-dashboard-dark", "--demo", "chart-dashboard/chart-dash-flagship", "--size", "1440x860", "--scale", "1.25", "--settle", "--at", "0.25"]),
-            ("charts-stock.png", gallery_exe, ["--scene", "chart-stock-dark", "--demo", "chart-stock/chart-stock-demo", "--size", "1280x430", "--scale", "1.25", "--settle", "--at", "0.25"]),
-            ("charts-relation.png", gallery_exe, ["--scene", "chart-relation-graph-dark", "--demo", "chart-relation-graph/chart-relation-demo", "--size", "1280x460", "--scale", "1.25", "--settle", "--at", "0.25"]),
-            ("charts-geo-map.png", gallery_exe, ["--scene", "chart-geo-map-dark", "--demo", "chart-geo-map/chart-geo-choro-demo", "--size", "1280x430", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-stock.png", gallery_exe, ["--scene", "chart-stock-dark", "--demo", "chart-stock/chart-stock-demo", "--size", "1280x450", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-relation.png", gallery_exe, ["--scene", "chart-relation-graph-dark", "--demo", "chart-relation-graph/chart-relation-demo", "--size", "1280x500", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-geo-map.png", gallery_exe, ["--scene", "chart-geo-map-dark", "--demo", "chart-geo-map/chart-geo-choro-demo", "--size", "1280x580", "--scale", "1.25", "--settle", "--at", "0.25"]),
             ("charts-treemap.png", gallery_exe, ["--scene", "chart-treemap-sankey-dark", "--demo", "chart-treemap-sankey/chart-treemap-demo", "--size", "1280x420", "--scale", "1.25", "--settle", "--at", "0.25"]),
             ("charts-sankey.png", gallery_exe, ["--scene", "chart-treemap-sankey-dark", "--demo", "chart-treemap-sankey/chart-sankey-demo", "--size", "1280x420", "--scale", "1.25", "--settle", "--at", "0.25"]),
             ("charts-liquid.png", gallery_exe, ["--scene", "chart-rose-funnel-liquid-dark", "--demo", "chart-rose-funnel-liquid/chart-liquid-demo", "--size", "1280x295", "--scale", "1.25", "--settle", "--at", "0.25"]),
             ("charts-radar.png", gallery_exe, ["--scene", "chart-radar-scatter-box-dark", "--demo", "chart-radar-scatter-box/chart-radar-demo", "--size", "1280x420", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-geo-scatter.png", gallery_exe, ["--scene", "chart-geo-map-dark", "--demo", "chart-geo-map/chart-geo-scatter-demo", "--size", "1280x550", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-flow-dir.png", gallery_exe, ["--scene", "chart-relation-graph-dark", "--demo", "chart-relation-graph/chart-flow-dir-demo", "--size", "1280x500", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-violin.png", gallery_exe, ["--scene", "chart-violin-histogram-dark", "--demo", "chart-violin-histogram/chart-violin-demo", "--size", "1280x420", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-histogram.png", gallery_exe, ["--scene", "chart-violin-histogram-dark", "--demo", "chart-violin-histogram/chart-histogram-fd", "--size", "1280x400", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-bidirectional-bar.png", gallery_exe, ["--scene", "chart-bidirectional-mix-dark", "--demo", "chart-bidirectional-mix/chart-bibar-demo", "--size", "1280x400", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-mix.png", gallery_exe, ["--scene", "chart-bidirectional-mix-dark", "--demo", "chart-bidirectional-mix/chart-mix-demo", "--size", "1280x760", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-gauge.png", gallery_exe, ["--scene", "chart-gauge-venn-dark", "--demo", "chart-gauge-venn/chart-gauge-demo", "--size", "1280x360", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-venn.png", gallery_exe, ["--scene", "chart-gauge-venn-dark", "--demo", "chart-gauge-venn/chart-venn-3-demo", "--size", "1280x420", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-wordcloud.png", gallery_exe, ["--scene", "chart-wordcloud-packing-dark", "--demo", "chart-wordcloud-packing/chart-wordcloud-demo", "--size", "1280x430", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-circle-packing.png", gallery_exe, ["--scene", "chart-wordcloud-packing-dark", "--demo", "chart-wordcloud-packing/chart-circle-packing-demo", "--size", "1280x450", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-sunburst.png", gallery_exe, ["--scene", "chart-sunburst-chord-dark", "--demo", "chart-sunburst-chord/chart-sunburst-demo", "--size", "1280x480", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-chord.png", gallery_exe, ["--scene", "chart-sunburst-chord-dark", "--demo", "chart-sunburst-chord/chart-chord-directed-demo", "--size", "1280x500", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-indented-tree.png", gallery_exe, ["--scene", "chart-tree-graphs-dark", "--demo", "chart-tree-graphs/chart-indented-tree-demo", "--size", "1280x520", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-fishbone.png", gallery_exe, ["--scene", "chart-tree-graphs-dark", "--demo", "chart-tree-graphs/chart-fishbone-demo", "--size", "1280x530", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-dendrogram.png", gallery_exe, ["--scene", "chart-tree-graphs-dark", "--demo", "chart-tree-graphs/chart-dendrogram-demo", "--size", "1280x540", "--scale", "1.25", "--settle", "--at", "0.25"]),
+            ("charts-network-graph.png", gallery_exe, ["--scene", "chart-network-graph-dark", "--demo", "chart-network-graph/chart-network-demo", "--size", "1280x640", "--scale", "1.25", "--settle", "--at", "0.25"]),
             # Developer Workbench IDE (6)
             ("devtools-workbench.png", gallery_exe, ["--scene", "dev-workbench-dark", "--demo", "dev-workbench/dev-wb-flagship", "--size", "1440x820", "--scale", "1.25", "--settle", "--at", "0.25"]),
             ("devtools-diff-viewer.png", gallery_exe, ["--scene", "dev-diff-viewer-dark", "--demo", "dev-diff-viewer/dev-diff-split", "--size", "1280x430", "--scale", "1.25", "--settle", "--at", "0.25"]),
@@ -256,6 +289,8 @@ def main() -> int:
             ("ai-welcome.png", gallery_exe, ["--dark", "--demo", "ai-welcome/ai-welcome-demo", "--size", "1280x520", "--scale", "1.25", "--settle", "--at", "0.25"]),
         ]
         for filename, exe, cli_args in pillar_jobs:
+            if not matches_name(filename):
+                continue
             out_path = PILLARS_DIR / filename
             if args.skip_existing and out_path.exists():
                 continue
