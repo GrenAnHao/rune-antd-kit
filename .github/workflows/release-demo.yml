@@ -1,0 +1,256 @@
+name: Release 3-Platform Demo
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0). Defaults to v<Cargo.toml version> when omitted.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset_platform: windows-x86_64
+            archive_ext: zip
+            bin_ext: ".exe"
+          - label: macOS aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            asset_platform: macos-aarch64
+            archive_ext: tar.gz
+            bin_ext: ""
+          - label: Linux x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset_platform: linux-x86_64
+            archive_ext: tar.gz
+            bin_ext: ""
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            if [ "${{ github.ref_type }}" = "tag" ]; then
+              TAG="${{ github.ref_name }}"
+            else
+              VER="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1 | tr -d '\r')"
+              TAG="v${VER}"
+            fi
+          fi
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Resolve release tag (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag }}"
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            if ("${{ github.ref_type }}" -eq "tag") {
+              $tag = "${{ github.ref_name }}"
+            } else {
+              $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value.Trim()
+              $tag = "v$ver"
+            }
+          }
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Resolved release tag: $tag"
+
+      - name: Install Linux GUI/GPU build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            pkg-config \
+            libx11-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libvulkan-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-demo-${{ matrix.target }}
+
+      - name: Build release demo binaries
+        run: cargo build --locked --release --target ${{ matrix.target }} -p antd-gallery -p antd-pro
+
+      - name: Package archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_NAME="antd-rune-demo-${RELEASE_TAG}-${{ matrix.asset_platform }}"
+          STAGE_DIR="stage/${PKG_NAME}"
+          mkdir -p "$STAGE_DIR" dist
+          cp "target/${{ matrix.target }}/release/antd-gallery${{ matrix.bin_ext }}" "$STAGE_DIR/"
+          cp "target/${{ matrix.target }}/release/antd-pro${{ matrix.bin_ext }}" "$STAGE_DIR/"
+          chmod +x "$STAGE_DIR/antd-gallery" "$STAGE_DIR/antd-pro"
+          for doc in README.md CHANGELOG.md LICENSE LICENSE-MIT; do
+            if [ -f "$doc" ]; then
+              cp "$doc" "$STAGE_DIR/"
+            fi
+          done
+          ls -lh "$STAGE_DIR"
+          tar -czf "dist/${PKG_NAME}.tar.gz" -C stage "${PKG_NAME}"
+          ls -lh "dist/${PKG_NAME}.tar.gz"
+
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pkgName = "antd-rune-demo-$env:RELEASE_TAG-${{ matrix.asset_platform }}"
+          $stageDir = "stage\$pkgName"
+          New-Item -ItemType Directory -Force -Path $stageDir, "dist" | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\antd-gallery${{ matrix.bin_ext }}" "$stageDir\"
+          Copy-Item "target\${{ matrix.target }}\release\antd-pro${{ matrix.bin_ext }}" "$stageDir\"
+          foreach ($doc in @("README.md", "CHANGELOG.md", "LICENSE", "LICENSE-MIT")) {
+            if (Test-Path $doc) {
+              Copy-Item $doc "$stageDir\"
+            }
+          }
+          Get-ChildItem $stageDir | Format-Table Name, Length
+          Compress-Archive -Path $stageDir -DestinationPath "dist\$pkgName.zip" -CompressionLevel Optimal
+          Get-Item "dist\$pkgName.zip" | Format-Table Name, Length
+
+      - name: Upload platform archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-${{ matrix.asset_platform }}
+          path: dist/antd-rune-demo-*.${{ matrix.archive_ext }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            if [ "${{ github.ref_type }}" = "tag" ]; then
+              TAG="${{ github.ref_name }}"
+            else
+              VER="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1 | tr -d '\r')"
+              TAG="v${VER}"
+            fi
+          fi
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Download all platform archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: demo-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify archives and generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          test -s "antd-rune-demo-${RELEASE_TAG}-windows-x86_64.zip"
+          test -s "antd-rune-demo-${RELEASE_TAG}-macos-aarch64.tar.gz"
+          test -s "antd-rune-demo-${RELEASE_TAG}-linux-x86_64.tar.gz"
+          sha256sum \
+            "antd-rune-demo-${RELEASE_TAG}-windows-x86_64.zip" \
+            "antd-rune-demo-${RELEASE_TAG}-macos-aarch64.tar.gz" \
+            "antd-rune-demo-${RELEASE_TAG}-linux-x86_64.tar.gz" \
+            > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Generate release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat <<EOF > release-notes.md
+          ## Ant Design Rune ${RELEASE_TAG} — 3-Platform Native GPU Demo Binaries
+
+          Prebuilt \`--release\` desktop binaries for **Windows (\`x86_64\`)**, **macOS (\`aarch64\` Apple Silicon)**, and **Linux (\`x86_64\`)**, compiled directly from pure Safe Rust (\`#![forbid(unsafe_code)]\`, zero production \`thread_local!\`, strict \`0 FPS\` idle) powered by Rune WGPU.
+
+          ### Included Binaries
+          - **\`antd-gallery\`** — Interactive kitchen-sink explorer with **145 Gallery routes** (71 Ant Design v6.7.3 Tier-1 components + 71 Tier-2 desktop, charts, AI, industrial SCADA, DevTools, signal/DSP & node-graph suites + 3 framework pages)
+          - **\`antd-pro\`** — Enterprise admin console (\`antd-pro-kit\`) featuring Dashboard, CRUD Work Orders, 100k-row \`VirtualDataGrid\`, and Release Wizard
+
+          ### Highlights
+          - **Charts v2 Parity & Offline Vector Maps**: 19 native GPU chart pages (\`LineAreaChart\`, \`BarChart\`, \`PieDonutChart\`, \`Heatmap\`, \`DualAxes\`, \`Waterfall\`, \`Bullet\`, \`Radar\`, \`Scatter\`/\`Bubble\`, \`BoxPlot\`, \`Rose\`, \`Funnel\`, \`Liquid\`, \`RadialBar\`, \`Treemap\`, \`Sankey\`, \`Stock\`, \`RelationGraph\`) plus embedded offline World & China vector maps (\`ChoroplethMap\`, \`GeoScatterMap\`).
+          - **\`BlocklyWorkspace\`**: Native visual block-programming editor with toolbox, block renderer, interactive runtime execution, and multi-language code generation.
+          - **\`NodeGraph\` / \`FlowCanvas\` (ReactFlow Parity)**: Border-mounted handles, 4 edge geometries (\`Bezier\`/\`SmoothStep\`/\`Step\`/\`Straight\`), interactive edge labels, \`MiniMap\`, \`Controls\`, marquee selection, \`SubFlow\` groups, layered auto-layout, undo/redo, and built-in presets (\`AI Agent\`, \`SCADA\`, \`SubFlowPipeline\`).
+          - **145 Gallery Routes & Strict \`0 FPS\` Idle**: Acyclic 6-crate workspace, \`WidgetStore\` epoch GC, Light/Dark × Density × \`en-US\`/\`zh-CN\` live switching, and zero background redraws when static.
+
+          ### Downloads & Verification
+          | Platform | Architecture | Archive |
+          | --- | --- | --- |
+          | Windows | \`x86_64-pc-windows-msvc\` | \`antd-rune-demo-${RELEASE_TAG}-windows-x86_64.zip\` |
+          | macOS | \`aarch64-apple-darwin\` | \`antd-rune-demo-${RELEASE_TAG}-macos-aarch64.tar.gz\` |
+          | Linux | \`x86_64-unknown-linux-gnu\` | \`antd-rune-demo-${RELEASE_TAG}-linux-x86_64.tar.gz\` |
+          | Checksums | SHA-256 | \`SHA256SUMS.txt\` |
+
+          > **Note (macOS)**: Binaries are unsigned. If Gatekeeper blocks first launch, clear quarantine on the extracted directory with \`xattr -cr antd-rune-demo-${RELEASE_TAG}-macos-aarch64\`.
+          EOF
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Ant Design Rune ${{ steps.meta.outputs.tag }}
+          body_path: release-notes.md
+          files: |
+            dist/antd-rune-demo-*.zip
+            dist/antd-rune-demo-*.tar.gz
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
