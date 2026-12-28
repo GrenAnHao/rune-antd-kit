@@ -35,6 +35,8 @@ pub use layers::{
 };
 pub use ticks::{
     AxisTick, AxisUnit, format_axis_value, format_timecode, generate_division_ticks,
-    generate_linear_ticks, nice_step,
+    generate_linear_ticks, generate_log10_ticks, nice_step,
 };
-pub use viewport::{AxisRange, AxisScale, ChannelLane, PlotBounds, PlotTransform, PlotViewport};
+pub use viewport::{
+    AxisRange, AxisScale, ChannelLane, PlotBounds, PlotTransform, PlotViewport, YAxisSide,
+};

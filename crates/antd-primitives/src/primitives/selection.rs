@@ -490,6 +490,7 @@ impl SelectionModel {
     /// Decodes desktop keyboard navigation (`Up`/`Down`/`Home`/`End`/`PageUp`/`PageDown`,
     /// `Shift` extension, `Ctrl/Cmd+A`, `Space` toggle, `Enter` activate, and printable
     /// typeahead) against items `0..len`.
+    #[allow(clippy::too_many_arguments)]
     pub fn handle_key<'a>(
         &mut self,
         ev: &KeyEvent,
@@ -559,11 +560,10 @@ impl SelectionModel {
             }
             return SelectionKeyOutcome::Ignored;
         }
-        if !ev.mods.shift && ev.key == Key::Enter {
-            if let Some(cur) = self.cursor.filter(|&i| i < len && !is_disabled(i)) {
+        if !ev.mods.shift && ev.key == Key::Enter
+            && let Some(cur) = self.cursor.filter(|&i| i < len && !is_disabled(i)) {
                 return SelectionKeyOutcome::Activated(cur);
             }
-        }
         SelectionKeyOutcome::Ignored
     }
 }

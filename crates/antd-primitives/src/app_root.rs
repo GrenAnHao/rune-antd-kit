@@ -64,9 +64,13 @@ pub fn configure_cx<S: 'static>(cx: &mut Cx<S>, theme: &AntTheme) {
     cx.focus_ring(3.0, 1.0, theme.primary.border);
     cx.press_cursor(Cursor::Pointer);
     cx.disabled_cursor(Cursor::NotAllowed);
+    let help_bg = rune::Color {
+        a: 1.0,
+        ..antd_tokens::types::alpha_over(theme.color_bg_spotlight, theme.color_bg_elevated)
+    };
     cx.help_look(
         HelpLook::system(theme.dark)
-            .fill(theme.color_bg_spotlight)
+            .fill(help_bg)
             .ink(theme.color_text_light_solid)
             .ring(0.0, rune::Color::TRANSPARENT)
             .radius(theme.border_radius)
@@ -145,6 +149,24 @@ impl AntApp {
                     }
                 }),
             )
+        };
+        let wf_handlers = cx.drain_window_focus_handlers();
+        let built = if wf_handlers.is_empty() {
+            built
+        } else {
+            built.on_window_focus_handler(rune::BoolHandler::from_erased(
+                move |mut state, focused, tx| {
+                    let mut needs_rebuild = false;
+                    for h in &wf_handlers {
+                        if h(state.reborrow(), focused, tx) {
+                            needs_rebuild = true;
+                        }
+                    }
+                    if !needs_rebuild {
+                        tx.live_only();
+                    }
+                },
+            ))
         };
         let _ = cx.finish_frame();
         built

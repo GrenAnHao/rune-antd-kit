@@ -213,15 +213,14 @@ impl OverlayCollector {
     }
 
     pub(crate) fn record_nested_memo_key(&mut self, scope: Rc<str>, store_key: String) {
-        if let Some(parent) = self.capture_stack.last_mut() {
-            if !parent
+        if let Some(parent) = self.capture_stack.last_mut()
+            && !parent
                 .nested_keys
                 .iter()
                 .any(|(s, k)| s.as_ref() == scope.as_ref() && k == &store_key)
             {
                 parent.nested_keys.push((scope, store_key));
             }
-        }
     }
 
     /// Current nesting depth of active memo capture frames.

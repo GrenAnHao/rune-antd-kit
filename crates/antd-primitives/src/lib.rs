@@ -231,7 +231,7 @@ pub use antd_tokens::{
     ComponentTokenOverrides, ConfigProvider, CustomLocale, CustomToken, DensityMetrics,
     DensityProfile, LocaleExtensions, OpaqueHook, Placement, PresetColor, ResolvedComponentTokens,
     ScreenMap, SeedToken, ThemeAlgorithm, ThemeConfig, ThemeExtensions, TimeValue, ValidateStatus,
-    Variant, active_breakpoints, alpha_over, generate_palette, hex, mix, parse_hex,
+    Variant, active_breakpoints, alpha_over, generate_palette, hex, is_zh_cn_tag, mix, parse_hex,
     relative_luminance, rgba, to_hex,
 };
 pub use app_root::{AntApp, configure_cx, default_font_families, default_font_smoothing};
@@ -245,12 +245,17 @@ pub use dnd::{
     array_move, array_move_vec, reorder_keys_at, resolve_vertical_drop_zone, sortable_curve,
 };
 pub use drawer::DrawerPlacement;
+#[cfg(feature = "native-host")]
+pub use host::native::{NativeHost, RuneNativeHost};
 pub use host::{
     ClipboardData, ClipboardProvider, DesktopHost, FileDialogOptions, FileDialogProvider,
     FileDropHooks, FileFilter, HeadlessHost, HostState, NoopHost, WindowAction,
     WindowControlProvider,
 };
-pub use icons::AntIcon;
+pub use icons::{
+    AntIcon, BrandIconCategory, BrandIconMeta, BrandIconVariant, DEFAULT_STROKE_WIDTH,
+    IconAvatarShape, IconSizePreset,
+};
 pub use motion::{SLIDE_DURATION, SLIDE_EASING, slide_anim};
 pub use overlay::{OverlayCollector, OverlayLayer, OverlaySink, OverlaySlice, OverlayTier};
 pub use plot::{
@@ -261,21 +266,48 @@ pub use plot::{
     PlotPart, PlotRegion, PlotTheme, PlotTransform, PlotViewport, PlotVisualPreset, RegionLayer,
     SampleBin, SelectionChangeFn, SignalRingBuffer, TraceLayer, TraceSource, TriggerChangeFn,
     TriggerConfig, TriggerEdge, TriggerMode, TriggerResult, ViewportChangeFn,
-    WaveformEnvelopeLayer, WaveformSource, WaveformStyle, decimate_lttb, decimate_minmax_slice,
-    format_axis_value, format_timecode, generate_division_ticks, generate_linear_ticks, nice_step,
+    WaveformEnvelopeLayer, WaveformSource, WaveformStyle, YAxisSide, decimate_lttb,
+    decimate_minmax_slice, format_axis_value, format_timecode, generate_division_ticks,
+    generate_linear_ticks, generate_log10_ticks, nice_step,
 };
 pub use primitives::{
     CheckIndicator, CheckIndicatorHover, CheckIndicatorState, CircularArc, CircularArcCap,
     CloseIconButton, ConcentricRing, DragAxis, DragOutcome, DragSession, DrawerEdge,
     DrawerTransition, FieldChrome, FieldChromePalette, FieldClearButton, IconSource,
     MenuFocusState, MenuKeyOutcome, MenuNavItem, MenuNavKind, MenuRow, MenuRowPalette,
-    MenuSurfaceCard, ModalTransition, MotionPrimitives, OpenChangeFn, POPUP_ARROW_ALONG_PT,
-    POPUP_ARROW_OUT_EXT_PT, POPUP_SURFACE_APRON_PT, PartModifierFn, PartModifiers, PopupArrow,
-    PopupDismiss, PopupFrame, PopupSearchBox, PopupSurface, PopupTriggerController,
-    PopupTriggerMode, PopupTriggerState, PopupWidthMode, SelectionKeyOutcome, SelectionMode,
-    SelectionModel, SelectionOverflowTag, SelectionTag, Slot, attach_menu_kb_pointer_exit,
-    find_interactive_item, first_enabled_id, handle_menu_key, items_at_path, menu_divider,
-    menu_group_header, resolve_popup_arrow_cross_offset, step_active_id,
+    MenuSurfaceCard, ModalTransition, MotionPrimitives, OVERLAY_SCROLLBAR_SIZE, OpenChangeFn,
+    OverlayScrollBarHandles, OverlayScrollBarInsets, OverlayScrollBarStyle,
+    POPUP_ARROW_ALONG_PT, POPUP_ARROW_OUT_EXT_PT, POPUP_SURFACE_APRON_PT, PartModifierFn,
+    PartModifiers, PopupArrow, PopupDismiss, PopupFrame, PopupSearchBox, PopupSurface,
+    PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode, ScrollBarConfig,
+    ScrollBarVisibility, SelectionKeyOutcome, SelectionMode, SelectionModel, SelectionOverflowTag,
+    SelectionTag, Slot, attach_menu_kb_pointer_exit, build_overlay_scrollbar_track,
+    find_interactive_item, first_enabled_id, get_or_init_overlay_scrollbar_handles,
+    handle_menu_key, items_at_path, menu_divider, menu_group_header,
+    resolve_popup_arrow_cross_offset, step_active_id,
 };
 pub use store::WidgetStore;
 pub use theme_ext::{AntThemeExt, ConfigProviderCtxExt, RenderEmptyHook};
+
+pub(crate) fn builtin_shaders_slice() -> &'static [rune::ShaderSpec] {
+    static SPECS: std::sync::OnceLock<Vec<rune::ShaderSpec>> = std::sync::OnceLock::new();
+    SPECS.get_or_init(|| {
+        let mut out = Vec::with_capacity(3);
+        for spec in [
+            circular_arc::shader_spec(),
+            primitives::popup_arrow::shader_spec(),
+            primitives::popup_surface::shader_spec(),
+        ] {
+            if !out.iter().any(|s: &rune::ShaderSpec| s.content_hash() == spec.content_hash()) {
+                out.push(spec);
+            }
+        }
+        out
+    })
+}
+
+/// Returns all custom WGSL [`rune::ShaderSpec`]s used by `antd-primitives`, deduplicated by
+/// `content_hash()` for `rune::App::prewarm_shaders(...)`.
+pub fn builtin_shaders() -> Vec<rune::ShaderSpec> {
+    builtin_shaders_slice().to_vec()
+}

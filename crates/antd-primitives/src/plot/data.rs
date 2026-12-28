@@ -223,7 +223,7 @@ impl MipmapSeries {
             let rem = hi - pos;
             while stack_lvl > 0 {
                 let stride = MIP_BRANCH.pow(stack_lvl as u32);
-                if rem >= stride && pos % stride == 0 {
+                if rem >= stride && pos.is_multiple_of(stride) {
                     let b = self.levels[stack_lvl - 1][pos / stride];
                     if b.min < mn {
                         mn = b.min;
@@ -1049,8 +1049,7 @@ pub fn decimate_lttb(points: &[[f64; 2]], threshold: usize, out: &mut Vec<[f64; 
         let [ax, ay] = points[a];
         let mut max_area = -1.0_f64;
         let mut next_a = range_offs;
-        for j in range_offs..range_to {
-            let [px, py] = points[j];
+        for (j, &[px, py]) in points.iter().enumerate().take(range_to).skip(range_offs) {
             let area = ((ax - avg_x) * (py - ay) - (ax - px) * (avg_y - ay)).abs();
             if area > max_area {
                 max_area = area;

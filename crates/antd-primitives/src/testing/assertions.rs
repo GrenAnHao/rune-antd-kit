@@ -370,12 +370,11 @@ impl<S: 'static> RuneTestHarness<S> {
         trigger(self);
         let motion_enabled = self.theme().motion;
         sample_presented_motion_impl(self.runtime_mut(), spec, motion_enabled);
-        if !motion_enabled {
-            if let Some(before) = pre {
+        if !motion_enabled
+            && let Some(before) = pre {
                 // Ensure `assert_motion_transition` succeeded cleanly without intermediate frames.
                 let _ = before;
             }
-        }
     }
 
     /// Verify BOTH animated curve (`theme.motion = true`) and reduced-motion instant jump
@@ -459,7 +458,7 @@ mod tests {
         let theme = ui.theme();
         let spacer_w = if state.tab == 0 { 10.0 } else { 150.0 };
         let ink_anim = if theme.motion {
-            slide_anim(&theme)
+            slide_anim(theme)
         } else {
             Anim::INSTANT
         };

@@ -221,6 +221,46 @@ pub fn generate_division_ticks(
     ticks
 }
 
+/// Generates base-10 logarithmic decade major ticks (`10^d`, plus `2×`/`5×` labels when
+/// the span is narrow) and logarithmic minor ticks (`2..=9`) over `range`.
+pub fn generate_log10_ticks(range: AxisRange, unit: &AxisUnit) -> Vec<AxisTick> {
+    let lo_val = range.min.max(1e-12);
+    let hi_val = range.max.max(lo_val * 1.001);
+    let lo_log = lo_val.log10();
+    let hi_log = hi_val.log10();
+    let log_span = (hi_log - lo_log).max(1e-9);
+    let d_start = lo_log.floor() as i32;
+    let d_end = hi_log.ceil() as i32;
+    let show_sub_labels = log_span < 1.35;
+    let mut ticks = Vec::new();
+    for d in d_start..=d_end {
+        if !(-12..=12).contains(&d) {
+            continue;
+        }
+        let base = 10.0_f64.powi(d);
+        for m in 1..=9 {
+            let v = base * m as f64;
+            if v < lo_val * 0.999 || v > hi_val * 1.001 {
+                continue;
+            }
+            let norm = ((v.log10() - lo_log) / log_span).clamp(0.0, 1.0) as f32;
+            let major = m == 1 || (show_sub_labels && (m == 2 || m == 5));
+            let label = if major {
+                format_axis_value(v, hi_val - lo_val, unit)
+            } else {
+                String::new()
+            };
+            ticks.push(AxisTick {
+                value: v,
+                norm,
+                label,
+                major,
+            });
+        }
+    }
+    ticks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -416,11 +416,10 @@ impl ScriptBuilder {
     #[must_use = "script file write errors must be checked"]
     pub fn write_utf8_no_bom(&self, path: impl AsRef<Path>) -> io::Result<()> {
         let path = path.as_ref();
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)?;
             }
-        }
         fs::write(path, self.to_json_bytes())
     }
 

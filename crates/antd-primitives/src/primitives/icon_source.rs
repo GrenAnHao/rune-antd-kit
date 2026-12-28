@@ -49,6 +49,8 @@ use crate::context::UiCtx;
 /// let custom_src = IconSource::custom(|_cx, size, color| el().size(size, size).fill(color));
 /// let _el3 = custom_src.render(&cx, 16.0, Color::BLACK);
 /// ```
+type CustomIconFn = Rc<dyn Fn(&UiCtx, f32, Color) -> El>;
+
 #[derive(Clone)]
 pub enum IconSource {
     /// Static compile-time icon catalog reference (zero heap allocation).
@@ -56,7 +58,7 @@ pub enum IconSource {
     /// Runtime-owned vector icon backed by `Arc<str>` name and SVG body (`rune::OwnedIcon`).
     Dynamic(OwnedIcon),
     /// Arbitrary custom icon element builder `(&UiCtx, size, color) -> El`.
-    Custom(Rc<dyn Fn(&UiCtx, f32, Color) -> El>),
+    Custom(CustomIconFn),
 }
 
 impl fmt::Debug for IconSource {
@@ -195,6 +197,15 @@ impl IconSource {
         match self {
             Self::Static(ic) => Some(ic.name),
             Self::Dynamic(ow) => Some(ow.name()),
+            Self::Custom(_) => None,
+        }
+    }
+
+    /// Underlying SVG markup when backed by [`Self::Static`] or [`Self::Dynamic`].
+    pub fn body(&self) -> Option<&str> {
+        match self {
+            Self::Static(ic) => Some(ic.body),
+            Self::Dynamic(ow) => Some(ow.body()),
             Self::Custom(_) => None,
         }
     }

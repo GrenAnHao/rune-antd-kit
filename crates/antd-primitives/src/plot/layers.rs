@@ -13,7 +13,8 @@ use super::data::{
     MipmapSeries, MultiChannelRing, SampleBin, SignalRingBuffer, TriggerConfig, TriggerMode,
 };
 use super::layer::{LayerChannel, PlotLayer, PlotPaintCtx};
-use super::viewport::{AxisRange, ChannelLane};
+use super::ticks::{AxisUnit, generate_log10_ticks};
+use super::viewport::{AxisRange, AxisScale, ChannelLane, YAxisSide};
 
 /// Grid style drawn by [`GridLayer`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,13 +92,27 @@ impl PlotLayer for GridLayer {
         match self.style {
             GridStyle::None => {}
             GridStyle::Standard { x_lines, y_lines } => {
-                if x_lines > 0 {
+                if ctx.viewport.x_scale == AxisScale::Log10 {
+                    for tick in generate_log10_ticks(ctx.viewport.x, &AxisUnit::Plain) {
+                        let x = tick.norm * w;
+                        let c = if tick.major { t.grid_major } else { t.grid_minor };
+                        let lw = if tick.major { 0.95 } else { 0.7 };
+                        shape = shape.segment([x, 0.0], [x, h], lw, LineCap::Butt, c);
+                    }
+                } else if x_lines > 0 {
                     for i in 1..x_lines {
                         let x = (i as f32 / x_lines as f32) * w;
                         shape = shape.segment([x, 0.0], [x, h], 1.0, LineCap::Butt, t.grid_minor);
                     }
                 }
-                if y_lines > 0 {
+                if ctx.viewport.y_scale == AxisScale::Log10 {
+                    for tick in generate_log10_ticks(ctx.viewport.y, &AxisUnit::Plain) {
+                        let y = (1.0 - tick.norm) * h;
+                        let c = if tick.major { t.grid_major } else { t.grid_minor };
+                        let lw = if tick.major { 0.95 } else { 0.7 };
+                        shape = shape.segment([0.0, y], [w, y], lw, LineCap::Butt, c);
+                    }
+                } else if y_lines > 0 {
                     for j in 1..y_lines {
                         let y = (j as f32 / y_lines as f32) * h;
                         shape = shape.segment([0.0, y], [w, y], 1.0, LineCap::Butt, t.grid_minor);
@@ -254,7 +269,9 @@ impl PlotLayer for RegionLayer {
 
 /// Rendering style for [`WaveformEnvelopeLayer`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Default)]
 pub enum WaveformStyle {
+    #[default]
     MirrorEnvelope,
     Bars {
         bar_width: f32,
@@ -266,11 +283,6 @@ pub enum WaveformStyle {
     },
 }
 
-impl Default for WaveformStyle {
-    fn default() -> Self {
-        Self::MirrorEnvelope
-    }
-}
 
 /// Signal backing for [`WaveformEnvelopeLayer`].
 #[derive(Clone)]
@@ -603,6 +615,7 @@ pub struct TraceLayer {
     source: TraceSource,
     lane: ChannelLane,
     y_range: Option<AxisRange>,
+    y_axis: YAxisSide,
     color: Option<Color>,
     stroke_width: f32,
     glow_alpha: f32,
@@ -624,6 +637,7 @@ impl TraceLayer {
             source,
             lane: ChannelLane::full(),
             y_range: None,
+            y_axis: YAxisSide::Left,
             color: None,
             stroke_width: 1.75,
             glow_alpha: 0.0,
@@ -673,6 +687,11 @@ impl TraceLayer {
         self.fill_alpha = alpha.clamp(0.0, 0.8);
         self
     }
+
+    pub fn y_axis(mut self, side: YAxisSide) -> Self {
+        self.y_axis = side;
+        self
+    }
 }
 
 impl PlotLayer for TraceLayer {
@@ -694,7 +713,20 @@ impl PlotLayer for TraceLayer {
 
     fn paint(&self, ctx: &PlotPaintCtx<'_>, mut shape: Shape) -> Shape {
         let [w, _] = ctx.size;
-        let y_range = self.y_range.unwrap_or(ctx.viewport.y);
+        let (y_range, y_scale) = match self.y_axis {
+            YAxisSide::Left => (
+                self.y_range.unwrap_or(ctx.viewport.y),
+                ctx.viewport.y_scale,
+            ),
+            YAxisSide::Right => (
+                self.y_range.or(ctx.y_right).unwrap_or(ctx.viewport.y),
+                if ctx.y_right.is_some() {
+                    ctx.y_right_scale
+                } else {
+                    ctx.viewport.y_scale
+                },
+            ),
+        };
         let color = self.color.unwrap_or(ctx.theme.channel_palette[0]);
         let eff_scale = ctx.scale.clamp(1.0, 2.0);
         let target_bins = ((w * eff_scale).ceil() as usize).clamp(64, 2400);
@@ -711,7 +743,7 @@ impl PlotLayer for TraceLayer {
                     for &[x, y] in raw_pts.iter() {
                         poly.push([
                             ctx.transform.x_to_px(x),
-                            ctx.transform.y_to_px_in_lane(y, y_range, self.lane),
+                            ctx.transform.y_to_px_in_lane_scaled(y, y_range, self.lane, y_scale),
                         ]);
                     }
                 } else {
@@ -722,13 +754,15 @@ impl PlotLayer for TraceLayer {
                         target_bins,
                         &mut bins,
                     );
+                    let mut tmp_ctx = *ctx;
+                    tmp_ctx.viewport.y_scale = y_scale;
                     let _ = bins_to_screen_polyline(
                         &bins,
                         false,
                         w,
                         y_range,
                         self.lane,
-                        ctx,
+                        &tmp_ctx,
                         &mut poly,
                     );
                 }
@@ -881,9 +915,27 @@ impl PlotLayer for CursorOverlayLayer {
             if x1 - x0 >= 1.0 {
                 shape = shape
                     .rect([x0, 0.0, x1 - x0, h], t.selection_fill)
-                    .segment([x0, 0.0], [x0, h], 1.25, LineCap::Butt, t.selection_border)
-                    .segment([x1, 0.0], [x1, h], 1.25, LineCap::Butt, t.selection_border);
+                    .segment([x0, 0.0], [x0, h], 1.5, LineCap::Butt, t.selection_border)
+                    .segment([x1, 0.0], [x1, h], 1.5, LineCap::Butt, t.selection_border);
+                // Draggable edge grip tabs (`A` / `B`) on left and right selection boundaries.
+                let grip_h = 18.0_f32.min(h * 0.35);
+                let grip_y = (h * 0.5 - grip_h * 0.5).max(0.0);
+                shape = shape
+                    .rounded_rect([x0 - 3.0, grip_y, 6.0, grip_h], 2.0, t.selection_border)
+                    .rounded_rect([x1 - 3.0, grip_y, 6.0, grip_h], 2.0, t.selection_border);
             }
+        }
+
+        if let Some([bx, by, bw, bh]) = ctx.zoom_box_px
+            && bw > 1.0
+            && bh > 1.0
+        {
+            shape = shape
+                .rect([bx, by, bw, bh], t.selection_fill.alpha(0.28))
+                .segment([bx, by], [bx + bw, by], 1.25, LineCap::Butt, t.selection_border)
+                .segment([bx, by + bh], [bx + bw, by + bh], 1.25, LineCap::Butt, t.selection_border)
+                .segment([bx, by], [bx, by + bh], 1.25, LineCap::Butt, t.selection_border)
+                .segment([bx + bw, by], [bx + bw, by + bh], 1.25, LineCap::Butt, t.selection_border);
         }
 
         if self.show_trigger
@@ -915,8 +967,9 @@ impl PlotLayer for CursorOverlayLayer {
                     let x = ctx.transform.x_to_px(x_val);
                     if x >= -1.0 && x <= w + 1.0 {
                         s = s
-                            .segment([x, 0.0], [x, h], 1.35, LineCap::Butt, c)
-                            .fill(vec![[x - 4.5, 0.0], [x + 4.5, 0.0], [x, 6.5]], c);
+                            .segment([x, 0.0], [x, h], 1.4, LineCap::Butt, c)
+                            .fill(vec![[x - 5.0, 0.0], [x + 5.0, 0.0], [x, 7.5]], c)
+                            .fill(vec![[x - 4.0, h], [x + 4.0, h], [x, h - 6.0]], c);
                     }
                 }
                 s
@@ -927,7 +980,7 @@ impl PlotLayer for CursorOverlayLayer {
                     if y >= -1.0 && y <= h + 1.0 {
                         s = s
                             .segment([0.0, y], [w, y], 1.35, LineCap::Butt, c)
-                            .fill(vec![[0.0, y - 4.5], [0.0, y + 4.5], [6.5, y]], c);
+                            .fill(vec![[0.0, y - 5.0], [0.0, y + 5.0], [7.5, y]], c);
                     }
                 }
                 s

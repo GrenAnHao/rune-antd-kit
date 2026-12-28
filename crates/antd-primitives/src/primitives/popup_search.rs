@@ -346,7 +346,7 @@ mod tests {
         rt.pointer_down(sx, sy);
         rt.pointer_up(sx, sy);
         rt.frame(0.016);
-        assert_eq!(rt.presented_focus_key().as_deref(), Some("psb"));
+        assert_eq!(rt.presented_focus_key(), Some("psb"));
         assert!(rt.find("psb-clr").is_none());
 
         rt.key(KeyEvent::from(Key::Text("a".into())));

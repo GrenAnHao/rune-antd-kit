@@ -287,10 +287,14 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
 
 static POPUP_SURFACE_SHADER: OnceLock<ShaderSpec> = OnceLock::new();
 
-fn surface_shader_spec() -> ShaderSpec {
+pub fn shader_spec() -> ShaderSpec {
     POPUP_SURFACE_SHADER
         .get_or_init(|| ShaderSpec::new(POPUP_SURFACE_WGSL))
         .clone()
+}
+
+fn surface_shader_spec() -> ShaderSpec {
+    shader_spec()
 }
 
 #[inline]

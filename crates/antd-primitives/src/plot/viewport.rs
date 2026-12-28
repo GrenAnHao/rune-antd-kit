@@ -9,6 +9,14 @@ pub enum AxisScale {
     Log10,
 }
 
+/// Which vertical axis a [`super::TraceLayer`] binds to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum YAxisSide {
+    #[default]
+    Left,
+    Right,
+}
+
 const LOG_EPS: f64 = 1e-12;
 
 /// Closed numeric interval `[min, max]` along a single plot axis.
@@ -167,6 +175,38 @@ impl AxisRange {
             shifted.clamp_within(b)
         } else {
             shifted
+        }
+    }
+
+    /// Shifts this range by normalized fraction `delta_norm` in screen space under `scale`,
+    /// preserving logarithmic decade span when `scale == AxisScale::Log10`.
+    pub fn pan_by_scaled(self, delta_norm: f64, bounds: Option<AxisRange>, scale: AxisScale) -> Self {
+        if !delta_norm.is_finite() {
+            return self;
+        }
+        match scale {
+            AxisScale::Linear => self.pan_by(delta_norm * self.span(), bounds),
+            AxisScale::Log10 => {
+                let lo = self.min.max(LOG_EPS).log10();
+                let hi = self.max.max(LOG_EPS * 10.0).log10();
+                let shift = delta_norm * (hi - lo);
+                let mut n_lo = lo + shift;
+                let mut n_hi = hi + shift;
+                if let Some(b) = bounds {
+                    let b_lo = b.min.max(LOG_EPS).log10();
+                    let b_hi = b.max.max(LOG_EPS * 10.0).log10();
+                    let span = (n_hi - n_lo).min((b_hi - b_lo).max(1e-9));
+                    if n_lo < b_lo {
+                        n_lo = b_lo;
+                        n_hi = n_lo + span;
+                    }
+                    if n_hi > b_hi {
+                        n_hi = b_hi;
+                        n_lo = (n_hi - span).max(b_lo);
+                    }
+                }
+                Self::new(10.0_f64.powf(n_lo), 10.0_f64.powf(n_hi))
+            }
         }
     }
 }
@@ -362,11 +402,30 @@ impl PlotTransform {
         [0.0, top, self.size[0], (bot - top).max(1.0)]
     }
 
+    /// Maps a Y data value in `y_range` under `scale` to local logical pixel space.
+    #[inline]
+    pub fn y_to_px_scaled(&self, y: f64, y_range: AxisRange, scale: AxisScale) -> f32 {
+        let u = y_range.normalize(y, scale);
+        ((1.0 - u) * f64::from(self.size[1])) as f32
+    }
+
     /// Maps a channel-local Y value in `y_range` into vertical pixel space inside `lane`.
     #[inline]
     pub fn y_to_px_in_lane(&self, y: f64, y_range: AxisRange, lane: ChannelLane) -> f32 {
+        self.y_to_px_in_lane_scaled(y, y_range, lane, self.viewport.y_scale)
+    }
+
+    /// Maps a channel-local Y value in `y_range` under `scale` into vertical pixel space inside `lane`.
+    #[inline]
+    pub fn y_to_px_in_lane_scaled(
+        &self,
+        y: f64,
+        y_range: AxisRange,
+        lane: ChannelLane,
+        scale: AxisScale,
+    ) -> f32 {
         let [_, top, _, h] = self.lane_rect(lane);
-        let u = y_range.normalize(y, self.viewport.y_scale);
+        let u = y_range.normalize(y, scale);
         top + ((1.0 - u) * f64::from(h)) as f32
     }
 }

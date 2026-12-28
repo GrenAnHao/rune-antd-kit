@@ -3,7 +3,9 @@
 
 use std::sync::OnceLock;
 
-use rune::{Color, ElementShader, El, ShaderSpec, ShaderUniforms, el};
+use rune::{Color, El, ElementShader, LineCap, Path, ShaderSpec, ShaderStatus, ShaderUniforms, Shape, el};
+
+use crate::context::UiCtx;
 
 use antd_tokens::types::{linear_to_srgb, mix};
 
@@ -269,7 +271,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
 
 static CIRCULAR_ARC_SHADER: OnceLock<ShaderSpec> = OnceLock::new();
 
-fn shader_spec() -> ShaderSpec {
+pub fn shader_spec() -> ShaderSpec {
     CIRCULAR_ARC_SHADER
         .get_or_init(|| ShaderSpec::new(CIRCULAR_ARC_WGSL))
         .clone()
@@ -332,8 +334,96 @@ fn pack_gradient_stops(stops: Option<&[(f32, Color)]>) -> (usize, [[f32; 4]; 6],
     (6, colors, pos)
 }
 
-/// Renders an antialiased 4× RGSS WGSL circular arc / progress / dashboard / stepped ring.
-pub fn build_circular_arc(spec: CircularArcSpec) -> El {
+fn arc_cap_to_line_cap(cap: ArcCap) -> LineCap {
+    match cap {
+        ArcCap::Round => LineCap::Round,
+        ArcCap::Butt => LineCap::Butt,
+        ArcCap::Square => LineCap::Square,
+    }
+}
+
+fn build_fallback_arc_shape(spec: &CircularArcSpec, sz: f32, rad_pt: f32, sw: f32) -> Shape {
+    let center = [sz * 0.5, sz * 0.5];
+    let cap = arc_cap_to_line_cap(spec.cap);
+    let frac = spec.frac.clamp(0.0, 1.0);
+    let succ_frac = spec.success_frac.map_or(0.0, |v| v.clamp(0.0, 1.0));
+    let mut shape = Shape::new().view_box(sz, sz);
+
+    let add_seg = |mut s: Shape, a0: f32, a1: f32, color: Color| -> Shape {
+        if color.a <= 0.001 || (a1 - a0).abs() <= 1e-4 {
+            return s;
+        }
+        let path = Path::arc(center, rad_pt, a0, a1);
+        for sub in path.subpaths {
+            if sub.points.len() >= 2 {
+                s = s.stroke_with(sub.points, false, sw, cap, color);
+            }
+        }
+        s
+    };
+
+    if let Some(n) = spec.steps.filter(|&n| n >= 2) {
+        let n_f = n as f32;
+        let sweep_deg = spec.sweep_rad.to_degrees().max(1.0);
+        let gap_frac = (4.0 / sweep_deg).min(0.45 / n_f);
+        let step_frac = (1.0 / n_f - gap_frac).max(0.01);
+        let filled = ((frac * n_f).round() as usize).min(n);
+        for i in 0..n {
+            let f0 = i as f32 / n_f + gap_frac * 0.5;
+            let f1 = (f0 + step_frac).min(1.0);
+            let a0 = spec.start_rad + f0 * spec.sweep_rad;
+            let a1 = spec.start_rad + f1 * spec.sweep_rad;
+            let color = if i < filled {
+                spec.active_color
+            } else {
+                spec.trail_color
+            };
+            shape = add_seg(shape, a0, a1, color);
+        }
+        return shape;
+    }
+
+    shape = add_seg(
+        shape,
+        spec.start_rad,
+        spec.start_rad + spec.sweep_rad,
+        spec.trail_color,
+    );
+
+    if frac > 0.002 {
+        if let Some(stops) = spec.gradient_stops.as_deref().filter(|s| s.len() >= 2) {
+            let segs = 12usize;
+            for i in 0..segs {
+                let t0 = i as f32 / segs as f32;
+                let t1 = (i + 1) as f32 / segs as f32;
+                let tm = (t0 + t1) * 0.5;
+                let c = sample_stops_linear_srgb(stops, tm);
+                let a0 = spec.start_rad + t0 * frac * spec.sweep_rad;
+                let a1 = spec.start_rad + t1 * frac * spec.sweep_rad;
+                shape = add_seg(shape, a0, a1, c);
+            }
+        } else {
+            shape = add_seg(
+                shape,
+                spec.start_rad,
+                spec.start_rad + frac * spec.sweep_rad,
+                spec.active_color,
+            );
+        }
+    }
+
+    if succ_frac > 0.002 {
+        shape = add_seg(
+            shape,
+            spec.start_rad,
+            spec.start_rad + succ_frac * spec.sweep_rad,
+            spec.success_color,
+        );
+    }
+    shape
+}
+
+fn build_circular_arc_inner(spec: CircularArcSpec, shader_status: Option<ShaderStatus>) -> El {
     let sz = spec.size.max(8.0);
     let sw = spec.stroke_width.clamp(1.0, sz * 0.45);
     let margin = if sz >= 28.0 { 1.0 } else { 0.75 };
@@ -351,6 +441,11 @@ pub fn build_circular_arc(spec: CircularArcSpec) -> El {
         _ => (0.0, 0.0, 0.0),
     };
     let (grad_count, grad_colors, grad_pos) = pack_gradient_stops(spec.gradient_stops.as_deref());
+    let ready_bit = if shader_status == Some(ShaderStatus::Ready) {
+        1.0
+    } else {
+        0.0
+    };
 
     let mut uniforms = ShaderUniforms::new()
         .vec4([rad_pt, sw, spec.start_rad, spec.sweep_rad])
@@ -358,7 +453,7 @@ pub fn build_circular_arc(spec: CircularArcSpec) -> El {
         .vec4(color_to_srgb_vec4(spec.trail_color))
         .vec4(color_to_srgb_vec4(spec.active_color))
         .vec4(color_to_srgb_vec4(spec.success_color))
-        .vec4([grad_count as f32, step_gap_frac, step_filled, 0.0]);
+        .vec4([grad_count as f32, step_gap_frac, step_filled, ready_bit]);
     for c in grad_colors {
         uniforms = uniforms.vec4(c);
     }
@@ -366,8 +461,30 @@ pub fn build_circular_arc(spec: CircularArcSpec) -> El {
         .vec4([grad_pos[0], grad_pos[1], grad_pos[2], grad_pos[3]])
         .vec4([grad_pos[4], grad_pos[5], 0.0, 0.0]);
 
-    el().w(sz)
+    let mut node = el()
+        .w(sz)
         .h(sz)
         .inert()
-        .shader(ElementShader::new(shader_spec()).uniforms(uniforms))
+        .shader(ElementShader::new(shader_spec()).uniforms(uniforms));
+    if matches!(
+        shader_status,
+        Some(ShaderStatus::Pending | ShaderStatus::Failed)
+    ) {
+        node = node.shape(build_fallback_arc_shape(&spec, sz, rad_pt, sw));
+    }
+    node
+}
+
+/// Renders an antialiased 4× RGSS WGSL circular arc / progress / dashboard / stepped ring.
+pub fn build_circular_arc(spec: CircularArcSpec) -> El {
+    build_circular_arc_inner(spec, None)
+}
+
+/// Context-aware variant of [`build_circular_arc`] that reads [`UiCtx::shader_status`]:
+/// while `CIRCULAR_ARC_WGSL` is `Pending` or `Failed`, attaches a single-node vector `Shape`
+/// fallback on the same element so frame 1 is never blank; once `Ready`, drops the fallback and
+/// flips `params[5u].w` to `1.0` so Rune cannot freeze on the pre-shader surface.
+pub fn build_circular_arc_ctx(cx: &UiCtx, spec: CircularArcSpec) -> El {
+    let status = cx.shader_status(&shader_spec());
+    build_circular_arc_inner(spec, status)
 }

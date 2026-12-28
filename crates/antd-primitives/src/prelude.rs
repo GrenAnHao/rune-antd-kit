@@ -13,22 +13,32 @@ pub use crate::dnd::{
     array_move, array_move_vec, reorder_keys_at, resolve_vertical_drop_zone, sortable_curve,
 };
 pub use crate::drawer::DrawerPlacement;
+pub use antd_tokens::locale::is_zh_cn_tag;
+pub use antd_tokens::types::{alpha_over, mix};
+#[cfg(feature = "native-host")]
+pub use crate::host::native::{NativeHost, RuneNativeHost};
 pub use crate::host::{
     ClipboardData, ClipboardProvider, DesktopHost, FileDialogOptions, FileDialogProvider,
-    FileDropHooks, FileFilter, HeadlessHost, HostState, WindowAction, WindowControlProvider,
+    FileDropHooks, FileFilter, HeadlessHost, HostState, NoopHost, WindowAction,
+    WindowControlProvider,
 };
-pub use crate::icons::{self, AntIcon};
+pub use crate::icons::{
+    self, AntIcon, BrandIconCategory, BrandIconMeta, BrandIconVariant, DEFAULT_STROKE_WIDTH,
+    IconAvatarShape, IconSizePreset,
+};
 pub use crate::motion::{SLIDE_DURATION, SLIDE_EASING, slide_anim};
 pub use crate::overlay::{OverlayCollector, OverlayLayer, OverlaySink, OverlaySlice, OverlayTier};
 pub use crate::plot::{
     AxisConfig, AxisRange, AxisScale, AxisTick, AxisUnit, ChannelLane, CursorOverlayLayer,
-    CurveInterpolation, GridLayer, GridStyle, LayerChannel, MipmapSeries, MultiChannelRing,
-    PlotBounds, PlotCanvas, PlotController, PlotCursorPair, PlotDragMode, PlotInteraction,
-    PlotLayer, PlotLayerEntry, PlotPaintCtx, PlotPart, PlotRegion, PlotTheme, PlotTransform,
-    PlotViewport, PlotVisualPreset, RegionLayer, SampleBin, SignalRingBuffer, TraceLayer,
-    TraceSource, TriggerConfig, TriggerEdge, TriggerMode, TriggerResult, WaveformEnvelopeLayer,
-    WaveformSource, WaveformStyle, decimate_lttb, decimate_minmax_slice, format_axis_value,
-    format_timecode, generate_division_ticks, generate_linear_ticks, nice_step,
+    CursorsChangeFn, CurveInterpolation, GridLayer, GridStyle, HoverChangeFn, LayerChannel,
+    MipmapSeries, MultiChannelRing, PlayheadChangeFn, PlotBounds, PlotCanvas, PlotController,
+    PlotCursorPair, PlotDragMode, PlotInteraction, PlotLayer, PlotLayerEntry, PlotPaintCtx,
+    PlotPart, PlotRegion, PlotTheme, PlotTransform, PlotViewport, PlotVisualPreset, RegionLayer,
+    SampleBin, SelectionChangeFn, SignalRingBuffer, TraceLayer, TraceSource, TriggerChangeFn,
+    TriggerConfig, TriggerEdge, TriggerMode, TriggerResult, ViewportChangeFn,
+    WaveformEnvelopeLayer, WaveformSource, WaveformStyle, YAxisSide, decimate_lttb,
+    decimate_minmax_slice, format_axis_value, format_timecode, generate_division_ticks,
+    generate_linear_ticks, generate_log10_ticks, nice_step,
 };
 pub use crate::primitives::{
     CheckIndicator, CheckIndicatorHover, CheckIndicatorState, CircularArc, CircularArcCap,

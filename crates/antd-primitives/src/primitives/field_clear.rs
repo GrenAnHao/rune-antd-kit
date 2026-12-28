@@ -247,7 +247,7 @@ mod tests {
         rt.pointer_down(ix, iy);
         rt.pointer_up(ix, iy);
         rt.frame(0.016);
-        assert_eq!(rt.presented_focus_key().as_deref(), Some("clr-input"));
+        assert_eq!(rt.presented_focus_key(), Some("clr-input"));
 
         let (bx, by) = rt.find("clr-btn").expect("clear button");
         rt.pointer_down(bx, by);
@@ -255,7 +255,7 @@ mod tests {
         rt.frame(0.016);
         assert_eq!(rt.state.clears, 1);
         assert_eq!(rt.state.ed.text, "");
-        assert_eq!(rt.presented_focus_key().as_deref(), Some("clr-input"));
+        assert_eq!(rt.presented_focus_key(), Some("clr-input"));
         assert!(!rt.elements().into_iter().any(|e| e.key.as_deref() == Some("clr-btn") && e.focused));
     }
 }

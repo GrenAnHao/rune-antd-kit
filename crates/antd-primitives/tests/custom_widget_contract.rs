@@ -326,7 +326,7 @@ impl ScopedPicker {
                         });
                     }
                     if let Some(idx) = meta.iter().position(|(_, _, d)| !*d) {
-                        tx.focus(&format!("{key_owned}/opt-{idx}"), true);
+                        tx.focus(format!("{key_owned}/opt-{idx}"), true);
                     }
                     return true;
                 }
@@ -339,7 +339,7 @@ impl ScopedPicker {
             });
             match outcome {
                 SelectionKeyOutcome::Moved(idx) | SelectionKeyOutcome::SelectionChanged(idx) => {
-                    tx.focus(&format!("{key_owned}/opt-{idx}"), true);
+                    tx.focus(format!("{key_owned}/opt-{idx}"), true);
                     true
                 }
                 SelectionKeyOutcome::Activated(idx) | SelectionKeyOutcome::Toggled(idx) => {

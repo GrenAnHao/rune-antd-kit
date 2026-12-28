@@ -57,14 +57,27 @@ pub struct ClipboardData {
     pub image_png: Option<Vec<u8>>,
 }
 
+/// Callback type for dropped/rejected file path lists.
+pub type FilePathsHook = Rc<dyn Fn(HostState<'_>, &[PathBuf], &mut Tx)>;
+/// Callback type for file-drop hover state changes.
+pub type FileDropHoverHook = Rc<dyn Fn(HostState<'_>, bool, &mut Tx)>;
+/// One-shot callback type returning picked file path lists.
+pub type PickFilesCallback = Box<dyn FnOnce(HostState<'_>, Vec<PathBuf>, &mut Tx)>;
+/// One-shot callback type returning a single optional file/folder path.
+pub type PickPathCallback = Box<dyn FnOnce(HostState<'_>, Option<PathBuf>, &mut Tx)>;
+/// One-shot callback type returning clipboard payloads.
+pub type ClipboardReadCallback = Box<dyn FnOnce(HostState<'_>, ClipboardData, &mut Tx)>;
+/// Callback type for root-level clipboard paste observers.
+pub type PasteObserverHook = Rc<dyn Fn(HostState<'_>, ClipboardData, &mut Tx)>;
+
 /// Callback bundle passed to [`FileDialogProvider::attach_file_drop`].
 #[derive(Clone)]
 pub struct FileDropHooks {
     pub accept_extensions: Vec<String>,
-    pub on_drop: Rc<dyn Fn(HostState<'_>, &[PathBuf], &mut Tx)>,
-    pub on_rejected: Option<Rc<dyn Fn(HostState<'_>, &[PathBuf], &mut Tx)>>,
-    pub on_hover: Option<Rc<dyn Fn(HostState<'_>, bool, &mut Tx)>>,
-    pub on_rejected_hover: Option<Rc<dyn Fn(HostState<'_>, bool, &mut Tx)>>,
+    pub on_drop: FilePathsHook,
+    pub on_rejected: Option<FilePathsHook>,
+    pub on_hover: Option<FileDropHoverHook>,
+    pub on_rejected_hover: Option<FileDropHoverHook>,
 }
 
 /// Extension filter entry passed to [`FileDialogOptions`] (e.g. `("Images", ["png", "jpg"])`).
@@ -162,7 +175,7 @@ pub trait FileDialogProvider {
         state: HostState<'_>,
         options: &FileDialogOptions,
         tx: &mut Tx,
-        on_result: Box<dyn FnOnce(HostState<'_>, Vec<PathBuf>, &mut Tx)>,
+        on_result: PickFilesCallback,
     ) {
         let picked = self.pick_files(options);
         on_result(state, picked, tx);
@@ -174,7 +187,7 @@ pub trait FileDialogProvider {
         state: HostState<'_>,
         options: &FileDialogOptions,
         tx: &mut Tx,
-        on_result: Box<dyn FnOnce(HostState<'_>, Option<PathBuf>, &mut Tx)>,
+        on_result: PickPathCallback,
     ) {
         let picked = self.pick_folder(options);
         on_result(state, picked, tx);
@@ -186,7 +199,7 @@ pub trait FileDialogProvider {
         state: HostState<'_>,
         options: &FileDialogOptions,
         tx: &mut Tx,
-        on_result: Box<dyn FnOnce(HostState<'_>, Option<PathBuf>, &mut Tx)>,
+        on_result: PickPathCallback,
     ) {
         let picked = self.save_file(options);
         on_result(state, picked, tx);
@@ -221,7 +234,7 @@ pub trait ClipboardProvider {
         &self,
         state: HostState<'_>,
         tx: &mut Tx,
-        on_result: Box<dyn FnOnce(HostState<'_>, ClipboardData, &mut Tx)>,
+        on_result: ClipboardReadCallback,
     ) {
         on_result(
             state,
@@ -243,7 +256,7 @@ pub trait ClipboardProvider {
     fn attach_root_paste(
         &self,
         el: El,
-        _on_paste: Rc<dyn Fn(HostState<'_>, ClipboardData, &mut Tx)>,
+        _on_paste: PasteObserverHook,
     ) -> El {
         el
     }

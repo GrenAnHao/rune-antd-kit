@@ -24,9 +24,9 @@ impl MenuRowPalette {
         let fg = if disabled {
             theme.color_text_disabled
         } else if danger {
-            theme.error.base
+            theme.error.text
         } else if selected {
-            theme.primary.base
+            theme.primary.text
         } else {
             theme.color_text
         };
@@ -53,12 +53,12 @@ impl MenuRowPalette {
     }
 
     /// Desktop `ContextMenu` item colors (`color_bg_text_hover` active/hover, `error.bg_hover`
-    /// danger tint with `error.base` ink across both pointer hover and keyboard focus).
+    /// danger tint with `error.text` ink across both pointer hover and keyboard focus).
     pub fn context_menu(theme: &AntTheme, danger: bool, disabled: bool) -> Self {
         let fg = if disabled {
             theme.color_text_disabled
         } else if danger {
-            theme.error.base
+            theme.error.text
         } else {
             theme.color_text
         };
@@ -119,7 +119,7 @@ impl MenuRowPalette {
                         bg: theme.error.bg,
                         active_bg: theme.error.bg,
                         press_bg: theme.error.bg,
-                        fg: theme.error.base,
+                        fg: theme.error.text,
                         active_fg: None,
                     }
                 };
@@ -137,7 +137,7 @@ impl MenuRowPalette {
                     bg: theme.primary.bg,
                     active_bg: theme.primary.bg,
                     press_bg: theme.primary.bg,
-                    fg: theme.primary.base,
+                    fg: theme.primary.text,
                     active_fg: None,
                 }
             };
@@ -156,7 +156,7 @@ impl MenuRowPalette {
                     bg: Color::TRANSPARENT,
                     active_bg: theme.color_bg_text_hover,
                     press_bg: theme.primary.bg,
-                    fg: theme.primary.base,
+                    fg: theme.primary.text,
                     active_fg: None,
                 }
             };
@@ -176,15 +176,15 @@ impl MenuRowPalette {
                     bg: Color::TRANSPARENT,
                     active_bg: Color::TRANSPARENT,
                     press_bg: theme.error.base,
-                    fg: theme.error.base,
-                    active_fg: Some(theme.error.hover),
+                    fg: theme.error.text,
+                    active_fg: Some(theme.error.text_hover),
                 }
             } else {
                 Self {
                     bg: Color::TRANSPARENT,
                     active_bg: theme.color_bg_text_hover,
                     press_bg: theme.error.bg,
-                    fg: theme.error.base,
+                    fg: theme.error.text,
                     active_fg: None,
                 }
             };
@@ -229,7 +229,7 @@ impl MenuRowPalette {
             }
         } else if selected {
             Self {
-                fg: theme.primary.base,
+                fg: theme.primary.text,
                 bg: theme.primary.bg,
                 active_bg: theme.primary.bg_hover,
                 active_fg: None,

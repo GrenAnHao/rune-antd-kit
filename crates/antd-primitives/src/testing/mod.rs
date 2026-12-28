@@ -76,9 +76,11 @@ impl HarnessShared {
     }
 }
 
+type HarnessViewFn<S> = Rc<dyn Fn(&S, &mut Cx<S>, &UiCtx) -> El>;
+
 struct HarnessSlot<S: 'static> {
     shared: RefCell<HarnessShared>,
-    view: Rc<dyn Fn(&S, &mut Cx<S>, &UiCtx) -> El>,
+    view: HarnessViewFn<S>,
 }
 
 fn harness_view<S: 'static>(state: &S, cx: &mut Cx<S>) -> El {

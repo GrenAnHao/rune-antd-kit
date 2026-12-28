@@ -4,11 +4,12 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::fmt;
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use rune::{El, IntoMemoKey, Tx};
+use rune::{El, IntoMemoKey, ShaderSpec, ShaderStatus, Tx};
 
 use crate::host::{ClipboardData, DesktopHost, HostState, NoopHost};
 use antd_tokens::locale::{AntLocale, CustomLocale};
@@ -18,6 +19,7 @@ use antd_tokens::theme::{AntTheme, CustomToken};
 use antd_tokens::types::{ComponentSize, ValidateStatus};
 
 pub type PasteTargetFn = Rc<dyn Fn(HostState<'_>, &ClipboardData, &mut Tx)>;
+pub type WindowFocusFn = Rc<dyn Fn(rune::StateAccess<'_>, bool, &mut Tx) -> bool>;
 
 /// Form / Space / Field-group inherited control defaults carried across [`UiCtx`] boundaries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -163,12 +165,15 @@ pub struct UiCtx {
     locale: Rc<AntLocale>,
     overlays: Rc<RefCell<OverlayCollector>>,
     paste_handlers: Rc<RefCell<Vec<PasteTargetFn>>>,
+    window_focus_handlers: Rc<RefCell<Vec<WindowFocusFn>>>,
     store: WidgetStore,
     host: Rc<dyn DesktopHost>,
     scope: Rc<str>,
     window_key: Option<Rc<str>>,
     window_chrome: Option<WindowChromeState>,
     field_scope: FieldScope,
+    shader_statuses: Option<Rc<[(u64, ShaderStatus)]>>,
+    shader_status_fingerprint: u64,
 }
 
 impl fmt::Debug for UiCtx {
@@ -206,12 +211,15 @@ impl UiCtx {
             locale: Rc::new(locale),
             overlays: Rc::new(RefCell::new(OverlayCollector::new())),
             paste_handlers: Rc::new(RefCell::new(Vec::new())),
+            window_focus_handlers: Rc::new(RefCell::new(Vec::new())),
             store,
             host,
             scope: Rc::from(""),
             window_key: None,
             window_chrome: None,
             field_scope: FieldScope::default(),
+            shader_statuses: None,
+            shader_status_fingerprint: 0,
         }
     }
 
@@ -229,12 +237,15 @@ impl UiCtx {
             locale,
             overlays,
             paste_handlers: Rc::new(RefCell::new(Vec::new())),
+            window_focus_handlers: Rc::new(RefCell::new(Vec::new())),
             store,
             host,
             scope: scope.into(),
             window_key: None,
             window_chrome: None,
             field_scope: FieldScope::default(),
+            shader_statuses: None,
+            shader_status_fingerprint: 0,
         }
     }
 
@@ -332,12 +343,15 @@ impl UiCtx {
             locale: Rc::clone(&self.locale),
             overlays: Rc::clone(&self.overlays),
             paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
             store: self.store.clone(),
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: self.window_key.clone(),
             window_chrome: self.window_chrome,
             field_scope: self.field_scope,
+            shader_statuses: self.shader_statuses.clone(),
+            shader_status_fingerprint: self.shader_status_fingerprint,
         }
     }
 
@@ -353,12 +367,15 @@ impl UiCtx {
             locale,
             overlays: Rc::clone(&self.overlays),
             paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
             store: self.store.clone(),
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: self.window_key.clone(),
             window_chrome: self.window_chrome,
             field_scope: self.field_scope,
+            shader_statuses: self.shader_statuses.clone(),
+            shader_status_fingerprint: self.shader_status_fingerprint,
         }
     }
 
@@ -369,12 +386,15 @@ impl UiCtx {
             locale: Rc::clone(&self.locale),
             overlays: Rc::clone(&self.overlays),
             paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
             store: self.store.clone(),
             host,
             scope: Rc::clone(&self.scope),
             window_key: self.window_key.clone(),
             window_chrome: self.window_chrome,
             field_scope: self.field_scope,
+            shader_statuses: self.shader_statuses.clone(),
+            shader_status_fingerprint: self.shader_status_fingerprint,
         }
     }
 
@@ -395,12 +415,15 @@ impl UiCtx {
             locale: Rc::clone(&self.locale),
             overlays: Rc::clone(&self.overlays),
             paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
             store: self.store.clone(),
             host: Rc::clone(&self.host),
             scope: next_scope,
             window_key: self.window_key.clone(),
             window_chrome: self.window_chrome,
             field_scope: self.field_scope,
+            shader_statuses: self.shader_statuses.clone(),
+            shader_status_fingerprint: self.shader_status_fingerprint,
         }
     }
 
@@ -417,12 +440,15 @@ impl UiCtx {
             locale: Rc::clone(&self.locale),
             overlays: Rc::clone(&self.overlays),
             paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
             store: self.store.clone(),
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: Some(key.into()),
             window_chrome: self.window_chrome,
             field_scope: self.field_scope,
+            shader_statuses: self.shader_statuses.clone(),
+            shader_status_fingerprint: self.shader_status_fingerprint,
         }
     }
 
@@ -433,12 +459,15 @@ impl UiCtx {
             locale: Rc::clone(&self.locale),
             overlays: Rc::clone(&self.overlays),
             paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
             store: self.store.clone(),
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: key.map(Rc::from),
             window_chrome: self.window_chrome,
             field_scope: self.field_scope,
+            shader_statuses: self.shader_statuses.clone(),
+            shader_status_fingerprint: self.shader_status_fingerprint,
         }
     }
 
@@ -448,6 +477,14 @@ impl UiCtx {
         self.window_chrome
     }
 
+    /// Active frameless custom titlebar top inset in logical points (`0.0` when native OS chrome is used).
+    pub fn titlebar_top_inset(&self) -> f32 {
+        self.window_chrome
+            .map(|wc| wc.insets.height.max(0.0))
+            .filter(|h| h.is_finite())
+            .unwrap_or(0.0)
+    }
+
     /// Derives a child [`UiCtx`] carrying an explicit [`WindowChromeState`].
     pub fn with_window_chrome(&self, chrome: WindowChromeState) -> Self {
         Self {
@@ -455,12 +492,15 @@ impl UiCtx {
             locale: Rc::clone(&self.locale),
             overlays: Rc::clone(&self.overlays),
             paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
             store: self.store.clone(),
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: self.window_key.clone(),
             window_chrome: Some(chrome),
             field_scope: self.field_scope,
+            shader_statuses: self.shader_statuses.clone(),
+            shader_status_fingerprint: self.shader_status_fingerprint,
         }
     }
 
@@ -472,16 +512,79 @@ impl UiCtx {
             locale: Rc::clone(&self.locale),
             overlays: Rc::clone(&self.overlays),
             paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
             store: self.store.clone(),
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: self.window_key.clone(),
             window_chrome: None,
             field_scope: self.field_scope,
+            shader_statuses: self.shader_statuses.clone(),
+            shader_status_fingerprint: self.shader_status_fingerprint,
         }
     }
 
-    /// Syncs caption symbol colour, `window_key`, and live [`WindowChromeState`] from Rune's `cx`.
+    /// Queries Rune's reactive element-shader compilation status for each spec in `specs`
+    /// (deduplicated by `content_hash()`), registering lazy dependencies on `cx` so async
+    /// `Pending -> Ready` completion forces a view rebuild and invalidates `UiCtx::memo`.
+    pub fn with_rune_shader_statuses<S: 'static>(
+        &self,
+        cx: &rune::Cx<S>,
+        specs: &[ShaderSpec],
+    ) -> Self {
+        let mut entries: Vec<(u64, ShaderStatus)> = self
+            .shader_statuses
+            .as_deref()
+            .map(<[(u64, ShaderStatus)]>::to_vec)
+            .unwrap_or_default();
+        for spec in specs {
+            let h = spec.content_hash();
+            let status = cx.shader_status(spec);
+            if let Some(slot) = entries.iter_mut().find(|(k, _)| *k == h) {
+                slot.1 = status;
+            } else {
+                entries.push((h, status));
+            }
+        }
+        let mut hasher = DefaultHasher::new();
+        for (h, st) in &entries {
+            h.hash(&mut hasher);
+            let code = match st {
+                ShaderStatus::Pending => 0u8,
+                ShaderStatus::Ready => 1u8,
+                ShaderStatus::Failed => 2u8,
+            };
+            code.hash(&mut hasher);
+        }
+        let fingerprint = hasher.finish();
+        Self {
+            theme: Rc::clone(&self.theme),
+            locale: Rc::clone(&self.locale),
+            overlays: Rc::clone(&self.overlays),
+            paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
+            store: self.store.clone(),
+            host: Rc::clone(&self.host),
+            scope: Rc::clone(&self.scope),
+            window_key: self.window_key.clone(),
+            window_chrome: self.window_chrome,
+            field_scope: self.field_scope,
+            shader_statuses: Some(Rc::from(entries)),
+            shader_status_fingerprint: fingerprint,
+        }
+    }
+
+    /// Returns the synced [`ShaderStatus`] for `spec`, or `None` when shader statuses have not
+    /// been synced from a live `rune::Cx`.
+    pub fn shader_status(&self, spec: &ShaderSpec) -> Option<ShaderStatus> {
+        let target = spec.content_hash();
+        self.shader_statuses
+            .as_deref()
+            .and_then(|list| list.iter().find_map(|&(h, st)| (h == target).then_some(st)))
+    }
+
+    /// Syncs caption symbol colour, `window_key`, live [`WindowChromeState`], and core primitive
+    /// element-shader statuses from Rune's `cx`.
     pub fn with_rune_window<S: 'static>(&self, cx: &mut rune::Cx<S>) -> Self {
         cx.caption_color(self.theme.color_text);
         let chrome = WindowChromeState::from_cx(cx);
@@ -489,17 +592,25 @@ impl UiCtx {
             .window_key()
             .map(Rc::from)
             .or_else(|| self.window_key.clone());
-        Self {
+        let base = Self {
             theme: Rc::clone(&self.theme),
             locale: Rc::clone(&self.locale),
             overlays: Rc::clone(&self.overlays),
             paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
             store: self.store.clone(),
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key,
             window_chrome: Some(chrome),
             field_scope: self.field_scope,
+            shader_statuses: self.shader_statuses.clone(),
+            shader_status_fingerprint: self.shader_status_fingerprint,
+        };
+        if base.shader_statuses.is_none() {
+            base.with_rune_shader_statuses(cx, crate::builtin_shaders_slice())
+        } else {
+            base
         }
     }
 
@@ -524,12 +635,15 @@ impl UiCtx {
             locale: Rc::clone(&self.locale),
             overlays: Rc::clone(&self.overlays),
             paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
             store: self.store.clone(),
             host: Rc::clone(&self.host),
             scope: Rc::clone(&self.scope),
             window_key: self.window_key.clone(),
             window_chrome: self.window_chrome,
             field_scope: FieldScope::merge(self.field_scope, scope),
+            shader_statuses: self.shader_statuses.clone(),
+            shader_status_fingerprint: self.shader_status_fingerprint,
         }
     }
 
@@ -606,6 +720,20 @@ impl UiCtx {
         std::mem::take(&mut *self.paste_handlers.borrow_mut())
     }
 
+    /// Registers a frame-scoped window focus observer attached to the root [`AntApp`] element
+    /// (Rune delivers `Action::WindowFocus` exclusively to `app_root()`).
+    pub fn register_window_focus_handler(
+        &self,
+        f: impl Fn(rune::StateAccess<'_>, bool, &mut Tx) -> bool + 'static,
+    ) {
+        self.window_focus_handlers.borrow_mut().push(Rc::new(f));
+    }
+
+    /// Drains all registered window focus handlers for the current frame.
+    pub fn drain_window_focus_handlers(&self) -> Vec<WindowFocusFn> {
+        std::mem::take(&mut *self.window_focus_handlers.borrow_mut())
+    }
+
     /// Advances the [`WidgetStore`] frame epoch and sweeps expired unmounted entries.
     pub fn finish_frame(&self) -> usize {
         self.store.finish_frame()
@@ -631,7 +759,7 @@ impl UiCtx {
         let store_key = self.overlays.borrow().child_memo_store_key(local_id);
 
         let mut captured: Option<CaptureFrame> = None;
-        let el = rune::memo(rune_key.as_ref(), deps, || {
+        let el = rune::memo(rune_key.as_ref(), (deps, self.shader_status_fingerprint), || {
             let guard = CaptureGuard::begin(Rc::clone(&self.overlays), store_key.clone());
             let _rev_guard = self.store.suppress_rev_bumps();
             let built = build(self);

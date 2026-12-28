@@ -12,7 +12,7 @@ use crate::context::UiCtx;
 
 use super::layer::PlotCursorPair;
 use super::ticks::{AxisUnit, format_axis_value};
-use super::viewport::{AxisRange, PlotBounds, PlotTransform, PlotViewport};
+use super::viewport::{AxisRange, AxisScale, PlotBounds, PlotTransform, PlotViewport};
 
 pub(crate) const X_TICK_SLOTS: usize = 6;
 pub(crate) const Y_TICK_SLOTS: usize = 5;
@@ -20,8 +20,11 @@ pub(crate) const Y_TICK_SLOTS: usize = 5;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ActiveDragKind {
     Pan { start_vp: PlotViewport },
+    BoxZoom { start_px: [f32; 2], cur_px: [f32; 2], start_vp: PlotViewport },
     ScrubPlayhead { start_ph: Option<f64> },
     SelectRange { anchor_x: f64, prev_sel: Option<(f64, f64)> },
+    SelectionStart { start_sel: (f64, f64) },
+    SelectionEnd { start_sel: (f64, f64) },
     CursorXA { start: f64 },
     CursorXB { start: f64 },
     CursorYA { start: f64 },
@@ -35,17 +38,36 @@ pub(crate) struct PlotRuntime {
     pub bounds: PlotBounds,
     pub x_unit: AxisUnit,
     pub y_unit: AxisUnit,
+    pub y_right_range: Option<AxisRange>,
+    pub y_right_scale: AxisScale,
+    pub y_right_unit: AxisUnit,
+    pub zoom_box_px: Option<[f32; 4]>,
     pub playhead_x: Option<f64>,
     pub selection_x: Option<(f64, f64)>,
     pub cursors: PlotCursorPair,
     pub trigger_level: Option<f32>,
     pub trigger_y_range: Option<AxisRange>,
     pub hover_px: Option<[f32; 2]>,
+    pub hover_placeholder: String,
     pub canvas_size: [f32; 2],
     pub drag: Option<ActiveDragKind>,
     pub playhead_tints_data: bool,
     pub linked_revs: Vec<LiveRev>,
 }
+
+pub(crate) type PlotRuntimeSnapshot = (
+    PlotViewport,
+    PlotBounds,
+    [f32; 2],
+    PlotCursorPair,
+    Option<f64>,
+    Option<(f64, f64)>,
+    Option<f32>,
+    Option<AxisRange>,
+    Option<AxisRange>,
+    AxisScale,
+    Option<[f32; 4]>,
+);
 
 struct PlotControllerInner {
     rt: RefCell<PlotRuntime>,
@@ -54,6 +76,7 @@ struct PlotControllerInner {
     overlay_rev: LiveRev,
     x_tick_labels: [LiveText; X_TICK_SLOTS],
     y_tick_labels: [LiveText; Y_TICK_SLOTS],
+    y_right_tick_labels: [LiveText; Y_TICK_SLOTS],
     hover_readout: LiveText,
     playhead_readout: LiveText,
     delta_readout: LiveText,
@@ -84,12 +107,17 @@ impl PlotController {
                     bounds: PlotBounds::default(),
                     x_unit: AxisUnit::Plain,
                     y_unit: AxisUnit::Plain,
+                    y_right_range: None,
+                    y_right_scale: AxisScale::Linear,
+                    y_right_unit: AxisUnit::Plain,
+                    zoom_box_px: None,
                     playhead_x: None,
                     selection_x: None,
                     cursors: PlotCursorPair::default(),
                     trigger_level: None,
                     trigger_y_range: None,
                     hover_px: None,
+                    hover_placeholder: String::new(),
                     canvas_size: [480.0, 180.0],
                     drag: None,
                     playhead_tints_data: false,
@@ -100,6 +128,7 @@ impl PlotController {
                 overlay_rev: LiveRev::new(),
                 x_tick_labels: std::array::from_fn(|_| LiveText::new("")),
                 y_tick_labels: std::array::from_fn(|_| LiveText::new("")),
+                y_right_tick_labels: std::array::from_fn(|_| LiveText::new("")),
                 hover_readout: LiveText::new(""),
                 playhead_readout: LiveText::new(""),
                 delta_readout: LiveText::new(""),
@@ -112,7 +141,7 @@ impl PlotController {
     /// Retrieves or lazily creates a scoped [`PlotController`] inside `cx.store()`.
     pub fn for_key(cx: &UiCtx, key: &str, initial: PlotViewport) -> Self {
         cx.store()
-            .get_or_insert_with(cx.scope(), &format!("{key}::plot_ctrl"), || Self::new(initial))
+            .get_or_insert_with(cx.scope(), format!("{key}::plot_ctrl"), || Self::new(initial))
     }
 
     pub fn bg_rev(&self) -> &LiveRev {
@@ -133,6 +162,95 @@ impl PlotController {
 
     pub fn y_tick_label(&self, idx: usize) -> &LiveText {
         &self.inner.y_tick_labels[idx.min(Y_TICK_SLOTS - 1)]
+    }
+
+    pub fn y_right_tick_label(&self, idx: usize) -> &LiveText {
+        &self.inner.y_right_tick_labels[idx.min(Y_TICK_SLOTS - 1)]
+    }
+
+    pub fn y_right_range(&self) -> Option<AxisRange> {
+        self.inner.rt.borrow().y_right_range
+    }
+
+    pub fn y_right_scale(&self) -> AxisScale {
+        self.inner.rt.borrow().y_right_scale
+    }
+
+    pub fn zoom_box_px(&self) -> Option<[f32; 4]> {
+        self.inner.rt.borrow().zoom_box_px
+    }
+
+    pub fn set_zoom_box_px(&self, rect: Option<[f32; 4]>) {
+        let changed = {
+            let mut rt = self.inner.rt.borrow_mut();
+            if rt.zoom_box_px == rect {
+                false
+            } else {
+                rt.zoom_box_px = rect;
+                true
+            }
+        };
+        if changed {
+            self.inner.overlay_rev.bump();
+        }
+    }
+
+    /// Configures the optional secondary right Y-axis (`range = None` disables it).
+    pub fn set_y_right(&self, range: Option<AxisRange>, scale: AxisScale, unit: AxisUnit) {
+        let changed = {
+            let mut rt = self.inner.rt.borrow_mut();
+            let same_r = rt.y_right_range == range;
+            let same_s = rt.y_right_scale == scale;
+            rt.y_right_range = range;
+            rt.y_right_scale = scale;
+            rt.y_right_unit = unit;
+            !(same_r && same_s)
+        };
+        self.sync_axis_labels();
+        if changed {
+            self.bump_all();
+        }
+    }
+
+    /// Switches X-axis scale between `Linear` and `Log10`, safely clamping positive bounds when needed.
+    pub fn set_x_scale(&self, scale: AxisScale) {
+        let y_scale = self.inner.rt.borrow().viewport.y_scale;
+        self.set_scales(scale, y_scale);
+    }
+
+    /// Switches Y-axis scale between `Linear` and `Log10`, safely clamping positive bounds when needed.
+    pub fn set_y_scale(&self, scale: AxisScale) {
+        let x_scale = self.inner.rt.borrow().viewport.x_scale;
+        self.set_scales(x_scale, scale);
+    }
+
+    /// Switches both axis scales atomically and refreshes ticks and layers.
+    pub fn set_scales(&self, x_scale: AxisScale, y_scale: AxisScale) {
+        let changed = {
+            let mut rt = self.inner.rt.borrow_mut();
+            let mut vp = rt.viewport;
+            if x_scale == AxisScale::Log10 && vp.x.min <= 0.0 {
+                let hi = vp.x.max.max(10.0);
+                vp.x = AxisRange::new((hi * 1e-3).max(1e-3), hi);
+            }
+            if y_scale == AxisScale::Log10 && vp.y.min <= 0.0 {
+                let hi = vp.y.max.max(10.0);
+                vp.y = AxisRange::new((hi * 1e-3).max(1e-3), hi);
+            }
+            vp.x_scale = x_scale;
+            vp.y_scale = y_scale;
+            if rt.viewport == vp {
+                false
+            } else {
+                rt.viewport = vp;
+                true
+            }
+        };
+        if changed {
+            self.sync_axis_labels();
+            self.sync_hover_readout();
+            self.bump_all();
+        }
     }
 
     pub fn hover_readout(&self) -> &LiveText {
@@ -165,8 +283,29 @@ impl PlotController {
         rt.bounds = bounds;
     }
 
+    pub fn default_viewport(&self) -> PlotViewport {
+        self.inner.rt.borrow().default_viewport
+    }
+
     pub fn set_default_viewport(&self, vp: PlotViewport) {
         self.inner.rt.borrow_mut().default_viewport = vp;
+    }
+
+    pub fn set_hover_placeholder(&self, placeholder: impl Into<String>) {
+        let next = placeholder.into();
+        let update_live = {
+            let mut rt = self.inner.rt.borrow_mut();
+            if rt.hover_placeholder == next {
+                false
+            } else {
+                rt.hover_placeholder = next;
+                rt.hover_px.is_none()
+            }
+        };
+        if update_live {
+            let ph = self.inner.rt.borrow().hover_placeholder.clone();
+            self.inner.hover_readout.set(ph);
+        }
     }
 
     pub fn set_units(&self, x_unit: AxisUnit, y_unit: AxisUnit) {
@@ -237,7 +376,7 @@ impl PlotController {
         self.inner.rt.borrow_mut().drag = drag;
     }
 
-    pub(crate) fn runtime_snapshot(&self) -> (PlotViewport, PlotBounds, [f32; 2], PlotCursorPair, Option<f64>, Option<(f64, f64)>, Option<f32>, Option<AxisRange>) {
+    pub(crate) fn runtime_snapshot(&self) -> PlotRuntimeSnapshot {
         let rt = self.inner.rt.borrow();
         (
             rt.viewport,
@@ -248,6 +387,9 @@ impl PlotController {
             rt.selection_x,
             rt.trigger_level,
             rt.trigger_y_range,
+            rt.y_right_range,
+            rt.y_right_scale,
+            rt.zoom_box_px,
         )
     }
 
@@ -463,28 +605,54 @@ impl PlotController {
     }
 
     pub fn sync_axis_labels(&self) {
-        let (vp, x_unit, y_unit) = {
+        let (vp, x_unit, y_unit, yr_range, yr_scale, yr_unit) = {
             let rt = self.inner.rt.borrow();
-            (rt.viewport, rt.x_unit.clone(), rt.y_unit.clone())
+            (
+                rt.viewport,
+                rt.x_unit.clone(),
+                rt.y_unit.clone(),
+                rt.y_right_range,
+                rt.y_right_scale,
+                rt.y_right_unit.clone(),
+            )
         };
         let x_span = vp.x.span();
-        for i in 0..X_TICK_SLOTS {
+        for (i, slot) in self.inner.x_tick_labels.iter().enumerate() {
             let u = i as f64 / (X_TICK_SLOTS - 1) as f64;
             let val = vp.x.denormalize(u, vp.x_scale);
-            self.inner.x_tick_labels[i].set(format_axis_value(val, x_span, &x_unit));
+            slot.set(format_axis_value(val, x_span, &x_unit));
         }
         let y_span = vp.y.span();
-        for j in 0..Y_TICK_SLOTS {
+        for (j, slot) in self.inner.y_tick_labels.iter().enumerate() {
             let u = 1.0 - (j as f64 / (Y_TICK_SLOTS - 1) as f64);
             let val = vp.y.denormalize(u, vp.y_scale);
-            self.inner.y_tick_labels[j].set(format_axis_value(val, y_span, &y_unit));
+            slot.set(format_axis_value(val, y_span, &y_unit));
+        }
+        if let Some(rr) = yr_range {
+            let r_span = rr.span();
+            for (j, slot) in self.inner.y_right_tick_labels.iter().enumerate() {
+                let u = 1.0 - (j as f64 / (Y_TICK_SLOTS - 1) as f64);
+                let val = rr.denormalize(u, yr_scale);
+                slot.set(format_axis_value(val, r_span, &yr_unit));
+            }
+        } else {
+            for slot in &self.inner.y_right_tick_labels {
+                slot.set("");
+            }
         }
     }
 
     fn sync_hover_readout(&self) {
-        let (hover_px, size, vp, x_unit, y_unit) = {
+        let (hover_px, size, vp, x_unit, y_unit, placeholder) = {
             let rt = self.inner.rt.borrow();
-            (rt.hover_px, rt.canvas_size, rt.viewport, rt.x_unit.clone(), rt.y_unit.clone())
+            (
+                rt.hover_px,
+                rt.canvas_size,
+                rt.viewport,
+                rt.x_unit.clone(),
+                rt.y_unit.clone(),
+                rt.hover_placeholder.clone(),
+            )
         };
         if let Some([hx, hy]) = hover_px {
             let tx = PlotTransform::new(size, vp);
@@ -494,7 +662,7 @@ impl PlotController {
             let ys = format_axis_value(yd, vp.y.span(), &y_unit);
             self.inner.hover_readout.set(format!("{xs}  |  {ys}"));
         } else {
-            self.inner.hover_readout.set("");
+            self.inner.hover_readout.set(placeholder);
         }
     }
 
@@ -518,26 +686,39 @@ impl PlotController {
             let rt = self.inner.rt.borrow();
             (rt.cursors, rt.selection_x, rt.x_unit.clone(), rt.y_unit.clone(), rt.viewport)
         };
-        let mut parts: Vec<String> = Vec::with_capacity(3);
+        let mut parts: Vec<String> = Vec::with_capacity(4);
         if let Some(dx) = cursors.delta_x() {
             parts.push(format!("ΔX {}", format_axis_value(dx, dx.max(vp.x.span() * 0.1), &x_unit)));
             if matches!(x_unit, AxisUnit::Seconds | AxisUnit::Timecode)
                 && let Some(hz) = cursors.freq_hz()
             {
-                parts.push(format!("f {}", format_axis_value(hz, hz, &AxisUnit::FrequencyHz)));
+                parts.push(format!("1/ΔX {}", format_axis_value(hz, hz, &AxisUnit::FrequencyHz)));
             }
         }
         if let Some(dy) = cursors.delta_y() {
             parts.push(format!("ΔY {}", format_axis_value(dy, vp.y.span(), &y_unit)));
         }
+        if let Some(slope) = cursors.slope() {
+            let mag = slope.abs();
+            let s_txt = if mag >= 1000.0 {
+                format!("{slope:.0}")
+            } else if mag >= 10.0 {
+                format!("{slope:.2}")
+            } else {
+                format!("{slope:.3}")
+            };
+            parts.push(format!("ΔY/ΔX {s_txt}"));
+        }
         if parts.is_empty()
             && let Some((a, b)) = sel
             && (b - a).abs() > 1e-6
         {
+            let dur = (b - a).abs();
             parts.push(format!(
-                "{} – {}",
+                "{} – {} (Δ {})",
                 format_axis_value(a, vp.x.span(), &x_unit),
-                format_axis_value(b, vp.x.span(), &x_unit)
+                format_axis_value(b, vp.x.span(), &x_unit),
+                format_axis_value(dur, vp.x.span(), &x_unit),
             ));
         }
         self.inner.delta_readout.set(parts.join("  ·  "));

@@ -97,7 +97,7 @@ pub fn array_move_vec<T: Clone>(items: &[T], from: usize, to: usize) -> Vec<T> {
 }
 
 /// Moves `item_key` inside `order` to `target_idx` in-place when present.
-pub fn reorder_keys_at(order: &mut Vec<String>, item_key: &str, target_idx: usize) {
+pub fn reorder_keys_at(order: &mut [String], item_key: &str, target_idx: usize) {
     let Some(cur_idx) = order.iter().position(|k| k == item_key) else {
         return;
     };

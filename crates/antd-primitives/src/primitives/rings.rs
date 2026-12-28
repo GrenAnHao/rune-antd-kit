@@ -6,7 +6,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use rune::{Color, El, el};
 
 use crate::context::UiCtx;
-use crate::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc};
+use crate::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc, build_circular_arc_ctx};
 use antd_tokens::theme::AntTheme;
 use antd_tokens::types::alpha_over;
 
@@ -350,9 +350,31 @@ impl CircularArc {
         el
     }
 
-    /// Builds the circular arc using [`UiCtx::theme`].
+    /// Builds the circular arc using [`UiCtx::theme`] and reactive [`UiCtx::shader_status`]
+    /// so uncompiled first frames keep a crisp single-node vector fallback.
     pub fn build_ctx(self, cx: &UiCtx) -> El {
-        self.build(cx.theme())
+        let theme = cx.theme();
+        let mut el = build_circular_arc_ctx(
+            cx,
+            CircularArcSpec {
+                size: self.size,
+                stroke_width: self.stroke_width,
+                start_rad: self.start_rad,
+                sweep_rad: self.sweep_rad,
+                frac: self.frac,
+                success_frac: self.success_frac,
+                cap: self.cap.to_internal(),
+                steps: self.steps,
+                trail_color: self.trail_color.unwrap_or(theme.color_fill_secondary),
+                active_color: self.active_color.unwrap_or(theme.primary.base),
+                success_color: self.success_color.unwrap_or(theme.success.base),
+                gradient_stops: self.gradient_stops,
+            },
+        );
+        if let Some(k) = self.key {
+            el = el.key(k);
+        }
+        el
     }
 }
 

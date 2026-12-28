@@ -20,7 +20,7 @@ use super::layer::{
     PlotVisualPreset,
 };
 use super::ticks::AxisUnit;
-use super::viewport::{AxisRange, ChannelLane, PlotBounds, PlotTransform, PlotViewport};
+use super::viewport::{AxisRange, AxisScale, ChannelLane, PlotBounds, PlotTransform, PlotViewport};
 
 /// Primary or modifier drag behavior on [`PlotCanvas`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -28,6 +28,7 @@ pub enum PlotDragMode {
     None,
     #[default]
     Pan,
+    BoxZoom,
     ScrubPlayhead,
     SelectRange,
 }
@@ -66,6 +67,8 @@ pub struct AxisConfig {
     pub visible: bool,
     pub unit: AxisUnit,
     pub label: Option<String>,
+    pub scale: AxisScale,
+    pub range: Option<AxisRange>,
 }
 
 impl Default for AxisConfig {
@@ -74,6 +77,8 @@ impl Default for AxisConfig {
             visible: true,
             unit: AxisUnit::Plain,
             label: None,
+            scale: AxisScale::Linear,
+            range: None,
         }
     }
 }
@@ -84,6 +89,8 @@ impl AxisConfig {
             visible: false,
             unit: AxisUnit::Plain,
             label: None,
+            scale: AxisScale::Linear,
+            range: None,
         }
     }
 
@@ -101,6 +108,16 @@ impl AxisConfig {
         self.label = Some(label.into());
         self
     }
+
+    pub fn scale(mut self, scale: AxisScale) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    pub fn range(mut self, range: AxisRange) -> Self {
+        self.range = Some(range);
+        self
+    }
 }
 
 /// Semantic sub-parts exposed by [`PlotCanvas`] for [`PartModifiers<PlotPart>`].
@@ -110,6 +127,8 @@ pub enum PlotPart {
     Surface,
     XAxis,
     YAxis,
+    YAxisRight,
+    CursorBar,
     Readout,
 }
 
@@ -131,6 +150,8 @@ pub struct PlotCanvas {
     preset: PlotVisualPreset,
     x_axis: AxisConfig,
     y_axis: AxisConfig,
+    y_axis_right: AxisConfig,
+    show_cursor_bar: bool,
     interaction: PlotInteraction,
     layers: Vec<PlotLayerEntry>,
     playhead_tints_data: bool,
@@ -157,6 +178,8 @@ impl PlotCanvas {
             preset: PlotVisualPreset::AntStandard,
             x_axis: AxisConfig::default(),
             y_axis: AxisConfig::default(),
+            y_axis_right: AxisConfig::hidden(),
+            show_cursor_bar: false,
             interaction: PlotInteraction::default(),
             layers: Vec::new(),
             playhead_tints_data: false,
@@ -209,6 +232,18 @@ impl PlotCanvas {
 
     pub fn y_axis(mut self, cfg: AxisConfig) -> Self {
         self.y_axis = cfg;
+        self
+    }
+
+    /// Configures an optional independent secondary right Y-axis.
+    pub fn y_axis_right(mut self, cfg: AxisConfig) -> Self {
+        self.y_axis_right = cfg;
+        self
+    }
+
+    /// Shows a compact measurement strip above the plot displaying `C1`/`C2` delta & slope readouts.
+    pub fn show_cursor_bar(mut self, show: bool) -> Self {
+        self.show_cursor_bar = show;
         self
     }
 
@@ -380,6 +415,12 @@ impl PlotCanvas {
         }
         ctrl.set_playhead_tints_data(self.playhead_tints_data);
         ctrl.set_units(self.x_axis.unit.clone(), self.y_axis.unit.clone());
+        if self.y_axis_right.visible {
+            let rr = self.y_axis_right.range.unwrap_or_else(|| ctrl.viewport().y);
+            ctrl.set_y_right(Some(rr), self.y_axis_right.scale, self.y_axis_right.unit.clone());
+        } else {
+            ctrl.set_y_right(None, AxisScale::Linear, AxisUnit::Plain);
+        }
 
         // Partition vector layers by channel while preserving user Z-order, and link external revs.
         let mut layer_els: Vec<El> = Vec::with_capacity(self.layers.len() + 2);
@@ -422,7 +463,7 @@ impl PlotCanvas {
                     let sel = el()
                         .key(format!("{}/sh-{id}", self.key))
                         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                        .shader(shader)
+                        .shader(*shader)
                         .inert();
                     media_els.push((LayerChannel::Data, sel));
                 }
@@ -476,7 +517,9 @@ impl PlotCanvas {
         } else {
             match inter.primary_drag {
                 PlotDragMode::Pan => Cursor::Move,
-                PlotDragMode::ScrubPlayhead | PlotDragMode::SelectRange => Cursor::Crosshair,
+                PlotDragMode::BoxZoom | PlotDragMode::ScrubPlayhead | PlotDragMode::SelectRange => {
+                    Cursor::Crosshair
+                }
                 PlotDragMode::None => Cursor::Default,
             }
         };
@@ -588,7 +631,7 @@ impl PlotCanvas {
             let cb_trg_d = self.on_trigger_change.clone();
             surface = surface.on_drag_handler(DragHandler::from_erased(
                 move |mut sa, d: &mut Drag, tx| {
-                    let (vp, bounds, sz, cursors, playhead, selection, trigger, trig_yr) =
+                    let (vp, bounds, sz, cursors, playhead, selection, trigger, trig_yr, ..) =
                         ctrl_d.runtime_snapshot();
                     let w = d.w.max(sz[0]).max(1.0);
                     let h = d.h.max(sz[1]).max(1.0);
@@ -597,6 +640,7 @@ impl PlotCanvas {
                     match d.phase {
                         Phase::Down => {
                             if d.clicks == 2 && inter.double_click_reset {
+                                ctrl_d.set_zoom_box_px(None);
                                 let reset = ctrl_d.reset_viewport();
                                 if let Some(cb) = &cb_vp_d {
                                     cb(sa, reset, tx);
@@ -605,11 +649,22 @@ impl PlotCanvas {
                                 }
                                 return;
                             }
-                            let hit_drag = if inter.enable_cursor_drag {
-                                hit_test_handles(d.start_x, d.start_y, w, &tf, cursors, trigger, trig_yr)
-                            } else {
-                                None
-                            };
+                            let sel_hit = hit_test_selection(d.start_x, &tf, selection);
+                            let hit_drag = sel_hit.or_else(|| {
+                                if inter.enable_cursor_drag {
+                                    hit_test_handles(
+                                        d.start_x,
+                                        d.start_y,
+                                        w,
+                                        &tf,
+                                        cursors,
+                                        trigger,
+                                        trig_yr,
+                                    )
+                                } else {
+                                    None
+                                }
+                            });
                             let kind = if let Some(h_kind) = hit_drag {
                                 h_kind
                             } else {
@@ -620,6 +675,11 @@ impl PlotCanvas {
                                 };
                                 match mode {
                                     PlotDragMode::Pan => ActiveDragKind::Pan { start_vp: vp },
+                                    PlotDragMode::BoxZoom => ActiveDragKind::BoxZoom {
+                                        start_px: [d.start_x.clamp(0.0, w), d.start_y.clamp(0.0, h)],
+                                        cur_px: [d.start_x.clamp(0.0, w), d.start_y.clamp(0.0, h)],
+                                        start_vp: vp,
+                                    },
                                     PlotDragMode::ScrubPlayhead => {
                                         let next_x = clamp_x_opt(tf.px_to_x(d.start_x), bounds.x);
                                         ctrl_d.set_playhead(Some(next_x));
@@ -649,11 +709,11 @@ impl PlotCanvas {
                             };
                             match kind {
                                 ActiveDragKind::Pan { start_vp } => {
-                                    let s_dx = -(f64::from(d.dx) / f64::from(w)) * start_vp.x.span();
-                                    let s_dy = (f64::from(d.dy) / f64::from(h)) * start_vp.y.span();
+                                    let du_x = -f64::from(d.dx) / f64::from(w);
+                                    let du_y = f64::from(d.dy) / f64::from(h);
                                     let next_vp = PlotViewport {
-                                        x: start_vp.x.pan_by(s_dx, bounds.x),
-                                        y: start_vp.y.pan_by(s_dy, bounds.y),
+                                        x: start_vp.x.pan_by_scaled(du_x, bounds.x, start_vp.x_scale),
+                                        y: start_vp.y.pan_by_scaled(du_y, bounds.y, start_vp.y_scale),
                                         ..start_vp
                                     };
                                     ctrl_d.set_viewport(next_vp);
@@ -662,6 +722,21 @@ impl PlotCanvas {
                                     } else {
                                         tx.live_only();
                                     }
+                                }
+                                ActiveDragKind::BoxZoom { start_px, start_vp, .. } => {
+                                    let cx_px = d.x.clamp(0.0, w);
+                                    let cy_px = d.y.clamp(0.0, h);
+                                    let bx = start_px[0].min(cx_px);
+                                    let by = start_px[1].min(cy_px);
+                                    let bw = (cx_px - start_px[0]).abs();
+                                    let bh = (cy_px - start_px[1]).abs();
+                                    ctrl_d.set_active_drag(Some(ActiveDragKind::BoxZoom {
+                                        start_px,
+                                        cur_px: [cx_px, cy_px],
+                                        start_vp,
+                                    }));
+                                    ctrl_d.set_zoom_box_px(Some([bx, by, bw, bh]));
+                                    tx.live_only();
                                 }
                                 ActiveDragKind::ScrubPlayhead { .. } => {
                                     let next_x = clamp_x_opt(tf.px_to_x(d.x), bounds.x);
@@ -686,6 +761,30 @@ impl PlotCanvas {
                                         } else {
                                             tx.live_only();
                                         }
+                                    } else {
+                                        tx.live_only();
+                                    }
+                                }
+                                ActiveDragKind::SelectionStart { start_sel } => {
+                                    let min_gap = vp.x.span() * 0.005;
+                                    let next_a = clamp_x_opt(tf.px_to_x(d.x), bounds.x)
+                                        .min(start_sel.1 - min_gap);
+                                    let next_sel = Some((next_a, start_sel.1));
+                                    ctrl_d.set_selection(next_sel);
+                                    if let Some(cb) = &cb_sel_d {
+                                        cb(sa, next_sel, tx);
+                                    } else {
+                                        tx.live_only();
+                                    }
+                                }
+                                ActiveDragKind::SelectionEnd { start_sel } => {
+                                    let min_gap = vp.x.span() * 0.005;
+                                    let next_b = clamp_x_opt(tf.px_to_x(d.x), bounds.x)
+                                        .max(start_sel.0 + min_gap);
+                                    let next_sel = Some((start_sel.0, next_b));
+                                    ctrl_d.set_selection(next_sel);
+                                    if let Some(cb) = &cb_sel_d {
+                                        cb(sa, next_sel, tx);
                                     } else {
                                         tx.live_only();
                                     }
@@ -754,58 +853,94 @@ impl PlotCanvas {
                         Phase::Up => {
                             let kind = ctrl_d.active_drag();
                             ctrl_d.set_active_drag(None);
-                            if let Some(k) = kind
-                                && d.cancelled()
-                            {
-                                match k {
-                                    ActiveDragKind::Pan { start_vp } => {
-                                        ctrl_d.set_viewport(start_vp);
+                            ctrl_d.set_zoom_box_px(None);
+                            if let Some(k) = kind {
+                                if d.cancelled() {
+                                    match k {
+                                        ActiveDragKind::Pan { start_vp }
+                                        | ActiveDragKind::BoxZoom { start_vp, .. } => {
+                                            ctrl_d.set_viewport(start_vp);
+                                            if let Some(cb) = &cb_vp_d {
+                                                cb(sa, start_vp, tx);
+                                            } else {
+                                                tx.live_only();
+                                            }
+                                        }
+                                        ActiveDragKind::ScrubPlayhead { start_ph } => {
+                                            ctrl_d.set_playhead(start_ph);
+                                            if let (Some(cb), Some(orig)) = (&cb_ph_d, start_ph) {
+                                                cb(sa, orig, tx);
+                                            } else {
+                                                tx.live_only();
+                                            }
+                                        }
+                                        ActiveDragKind::SelectRange { prev_sel, .. } => {
+                                            ctrl_d.set_selection(prev_sel);
+                                            if let Some(cb) = &cb_sel_d {
+                                                cb(sa, prev_sel, tx);
+                                            } else {
+                                                tx.live_only();
+                                            }
+                                        }
+                                        ActiveDragKind::SelectionStart { start_sel }
+                                        | ActiveDragKind::SelectionEnd { start_sel } => {
+                                            ctrl_d.set_selection(Some(start_sel));
+                                            if let Some(cb) = &cb_sel_d {
+                                                cb(sa, Some(start_sel), tx);
+                                            } else {
+                                                tx.live_only();
+                                            }
+                                        }
+                                        ActiveDragKind::CursorXA { start } => {
+                                            let next = PlotCursorPair { x_a: Some(start), ..cursors };
+                                            ctrl_d.set_cursors(next);
+                                            if let Some(cb) = &cb_cur_d { cb(sa, next, tx); } else { tx.live_only(); }
+                                        }
+                                        ActiveDragKind::CursorXB { start } => {
+                                            let next = PlotCursorPair { x_b: Some(start), ..cursors };
+                                            ctrl_d.set_cursors(next);
+                                            if let Some(cb) = &cb_cur_d { cb(sa, next, tx); } else { tx.live_only(); }
+                                        }
+                                        ActiveDragKind::CursorYA { start } => {
+                                            let next = PlotCursorPair { y_a: Some(start), ..cursors };
+                                            ctrl_d.set_cursors(next);
+                                            if let Some(cb) = &cb_cur_d { cb(sa, next, tx); } else { tx.live_only(); }
+                                        }
+                                        ActiveDragKind::CursorYB { start } => {
+                                            let next = PlotCursorPair { y_b: Some(start), ..cursors };
+                                            ctrl_d.set_cursors(next);
+                                            if let Some(cb) = &cb_cur_d { cb(sa, next, tx); } else { tx.live_only(); }
+                                        }
+                                        ActiveDragKind::TriggerLevel { start } => {
+                                            ctrl_d.set_trigger_level(Some(start));
+                                            if let Some(cb) = &cb_trg_d { cb(sa, start, tx); } else { tx.live_only(); }
+                                        }
+                                    }
+                                } else if let ActiveDragKind::BoxZoom { start_px, cur_px, start_vp } = k {
+                                    let x0 = start_px[0].min(cur_px[0]);
+                                    let x1 = start_px[0].max(cur_px[0]);
+                                    let y0 = start_px[1].min(cur_px[1]);
+                                    let y1 = start_px[1].max(cur_px[1]);
+                                    if x1 - x0 >= 8.0 && y1 - y0 >= 8.0 {
+                                        let stf = PlotTransform::new([w, h], start_vp);
+                                        let next_x = AxisRange::new(stf.px_to_x(x0), stf.px_to_x(x1));
+                                        let next_y = AxisRange::new(stf.px_to_y(y1), stf.px_to_y(y0));
+                                        let next_vp = PlotViewport {
+                                            x: next_x,
+                                            y: next_y,
+                                            ..start_vp
+                                        };
+                                        ctrl_d.set_viewport(next_vp);
                                         if let Some(cb) = &cb_vp_d {
-                                            cb(sa, start_vp, tx);
+                                            cb(sa, next_vp, tx);
                                         } else {
                                             tx.live_only();
                                         }
+                                    } else {
+                                        tx.live_only();
                                     }
-                                    ActiveDragKind::ScrubPlayhead { start_ph } => {
-                                        ctrl_d.set_playhead(start_ph);
-                                        if let (Some(cb), Some(orig)) = (&cb_ph_d, start_ph) {
-                                            cb(sa, orig, tx);
-                                        } else {
-                                            tx.live_only();
-                                        }
-                                    }
-                                    ActiveDragKind::SelectRange { prev_sel, .. } => {
-                                        ctrl_d.set_selection(prev_sel);
-                                        if let Some(cb) = &cb_sel_d {
-                                            cb(sa, prev_sel, tx);
-                                        } else {
-                                            tx.live_only();
-                                        }
-                                    }
-                                    ActiveDragKind::CursorXA { start } => {
-                                        let next = PlotCursorPair { x_a: Some(start), ..cursors };
-                                        ctrl_d.set_cursors(next);
-                                        if let Some(cb) = &cb_cur_d { cb(sa, next, tx); } else { tx.live_only(); }
-                                    }
-                                    ActiveDragKind::CursorXB { start } => {
-                                        let next = PlotCursorPair { x_b: Some(start), ..cursors };
-                                        ctrl_d.set_cursors(next);
-                                        if let Some(cb) = &cb_cur_d { cb(sa, next, tx); } else { tx.live_only(); }
-                                    }
-                                    ActiveDragKind::CursorYA { start } => {
-                                        let next = PlotCursorPair { y_a: Some(start), ..cursors };
-                                        ctrl_d.set_cursors(next);
-                                        if let Some(cb) = &cb_cur_d { cb(sa, next, tx); } else { tx.live_only(); }
-                                    }
-                                    ActiveDragKind::CursorYB { start } => {
-                                        let next = PlotCursorPair { y_b: Some(start), ..cursors };
-                                        ctrl_d.set_cursors(next);
-                                        if let Some(cb) = &cb_cur_d { cb(sa, next, tx); } else { tx.live_only(); }
-                                    }
-                                    ActiveDragKind::TriggerLevel { start } => {
-                                        ctrl_d.set_trigger_level(Some(start));
-                                        if let Some(cb) = &cb_trg_d { cb(sa, start, tx); } else { tx.live_only(); }
-                                    }
+                                } else {
+                                    tx.live_only();
                                 }
                             } else {
                                 tx.live_only();
@@ -890,6 +1025,7 @@ impl PlotCanvas {
 
         // Fixed-width tabular `LiveText` axis strips (zero view rebuilds during zoom/pan!)
         let y_axis_w = if self.y_axis.visible { 56.0 } else { 0.0 };
+        let y_right_w = if self.y_axis_right.visible { 56.0 } else { 0.0 };
         let tick_font = theme.font_tabular((theme.font_size_sm - 1.0).max(10.0)).lh(14.0);
         let tick_fg = plot_theme.text_secondary;
 
@@ -906,7 +1042,7 @@ impl PlotCanvas {
                     text("")
                         .key(format!("{}/y-tick-{j}", self.key))
                         .w(y_axis_w)
-                        .font(tick_font.clone())
+                        .font(tick_font)
                         .color(tick_fg)
                         .align(rune::Align::End)
                         .truncate()
@@ -915,8 +1051,110 @@ impl PlotCanvas {
             main_row = main_row.child(self.parts.apply_part(PlotPart::YAxis, y_col, theme));
         }
         main_row = main_row.child(surface);
+        if self.y_axis_right.visible {
+            let yr_fg = {
+                let bg = plot_theme.surface_bg;
+                let mut c = plot_theme.cursor_b;
+                if antd_tokens::types::contrast_ratio(c, bg) < 4.5 {
+                    let target = if antd_tokens::types::contrast_ratio(rune::Color::BLACK, bg)
+                        >= antd_tokens::types::contrast_ratio(rune::Color::WHITE, bg)
+                    {
+                        rune::Color::BLACK
+                    } else {
+                        rune::Color::WHITE
+                    };
+                    for step in 1..=10 {
+                        let cand = antd_tokens::types::mix(plot_theme.cursor_b, target, step as f32 / 10.0);
+                        if antd_tokens::types::contrast_ratio(cand, bg) >= 4.5 {
+                            c = cand;
+                            break;
+                        }
+                    }
+                }
+                c
+            };
+            let yr_col = col()
+                .key(format!("{}/y-axis-right", self.key))
+                .w(y_right_w)
+                .h(self.height)
+                .justify_between()
+                .items_start()
+                .shrink_by(0.0)
+                .children((0..Y_TICK_SLOTS).map(|j| {
+                    text("")
+                        .key(format!("{}/yr-tick-{j}", self.key))
+                        .w(y_right_w)
+                        .font(tick_font)
+                        .color(yr_fg)
+                        .align(rune::Align::Start)
+                        .truncate()
+                        .live_text(ctrl.y_right_tick_label(j))
+                }));
+            main_row = main_row.child(self.parts.apply_part(PlotPart::YAxisRight, yr_col, theme));
+        }
 
-        let mut root_col = col().key(self.key.clone()).gap(2.0).child(main_row);
+        let mut root_col = col().key(self.key.clone()).gap(2.0);
+        if self.show_cursor_bar {
+            let bar_bg = if plot_theme.surface_bg.r < 0.15 {
+                plot_theme.surface_bg
+            } else {
+                theme.color_fill_quaternary
+            };
+            let bar_fg = if plot_theme.surface_bg.r < 0.15 {
+                plot_theme.text_primary
+            } else {
+                theme.color_text
+            };
+            let bar_el = row()
+                .key(format!("{}/cursor-bar", self.key))
+                .w_full()
+                .min_w(0.0)
+                .px(8.0)
+                .h(22.0)
+                .gap(6.0)
+                .center_y()
+                .justify_between()
+                .radius(theme.border_radius_sm)
+                .fill(bar_bg)
+                .border(1.0, plot_theme.border)
+                .clip_x()
+                .child(
+                    row()
+                        .gap(6.0)
+                        .center_y()
+                        .min_w(0.0)
+                        .grow(1.0)
+                        .child(
+                            text("C1/C2")
+                                .font(theme.font_tabular((theme.font_size_sm - 2.0).max(9.5)))
+                                .color(plot_theme.text_secondary)
+                                .shrink_by(0.0),
+                        )
+                        .child(
+                            text("")
+                                .key(format!("{}/cursor-delta", self.key))
+                                .min_w(0.0)
+                                .grow(1.0)
+                                .font(theme.font_tabular((theme.font_size_sm - 1.0).max(10.0)))
+                                .color(bar_fg)
+                                .truncate()
+                                .live_text(ctrl.delta_readout()),
+                        ),
+                )
+                .child(
+                    text("")
+                        .key(format!("{}/cursor-hover", self.key))
+                        .min_w(0.0)
+                        .shrink_by(1.0)
+                        .font(theme.font_tabular((theme.font_size_sm - 1.0).max(10.0)))
+                        .color(plot_theme.text_secondary)
+                        .align(rune::Align::End)
+                        .truncate()
+                        .live_text(ctrl.hover_readout()),
+                );
+            root_col = root_col.child(self.parts.apply_part(PlotPart::CursorBar, bar_el, theme));
+        }
+        root_col = root_col.child(main_row);
         if self.x_axis.visible {
             let x_inner = el()
                 .key(format!("{}/x-axis-inner", self.key))
@@ -926,7 +1164,7 @@ impl PlotCanvas {
                     let u = i as f32 / (X_TICK_SLOTS - 1) as f32;
                     let lbl = text("")
                         .key(format!("{}/x-tick-{i}", self.key))
-                        .font(tick_font.clone())
+                        .font(tick_font)
                         .color(tick_fg)
                         .truncate()
                         .live_text(ctrl.x_tick_label(i));
@@ -957,6 +1195,7 @@ impl PlotCanvas {
                 .w_full()
                 .min_w(0.0)
                 .pl(if self.y_axis.visible { y_axis_w + 4.0 } else { 0.0 })
+                .pr(if self.y_axis_right.visible { y_right_w + 4.0 } else { 0.0 })
                 .h(18.0)
                 .child(x_inner);
             root_col = root_col.child(self.parts.apply_part(PlotPart::XAxis, x_row, theme));
@@ -980,7 +1219,8 @@ fn mount_vector_group(
     layers: Vec<Rc<dyn PlotLayer>>,
 ) -> El {
     canvas_with_live(rev, move |box_sz, scale, mut shape| {
-        let (vp, _, _, cursors, playhead, selection, trigger, _) = ctrl.runtime_snapshot();
+        let (vp, _, _, cursors, playhead, selection, trigger, _, y_right, y_right_scale, zoom_box_px) =
+            ctrl.runtime_snapshot();
         let hover_px = ctrl.hover_px();
         let transform = PlotTransform::new(box_sz, vp);
         let hover_data = hover_px.map(|[hx, hy]| [transform.px_to_x(hx), transform.px_to_y(hy)]);
@@ -990,6 +1230,9 @@ fn mount_vector_group(
             scale,
             viewport: vp,
             transform,
+            y_right,
+            y_right_scale,
+            zoom_box_px,
             hover_px,
             hover_data,
             playhead_x: playhead,
@@ -1015,6 +1258,26 @@ fn clamp_x_opt(v: f64, bounds: Option<AxisRange>) -> f64 {
         Some(b) => v.clamp(b.min, b.max),
         None => v,
     }
+}
+
+fn hit_test_selection(
+    x: f32,
+    tf: &PlotTransform,
+    selection: Option<(f64, f64)>,
+) -> Option<ActiveDragKind> {
+    const TOL: f32 = 8.0;
+    if let Some((s0, s1)) = selection {
+        let (lo, hi) = if s0 <= s1 { (s0, s1) } else { (s1, s0) };
+        if (hi - lo) > tf.viewport.x.span() * 0.005 {
+            if (x - tf.x_to_px(lo)).abs() <= TOL {
+                return Some(ActiveDragKind::SelectionStart { start_sel: (lo, hi) });
+            }
+            if (x - tf.x_to_px(hi)).abs() <= TOL {
+                return Some(ActiveDragKind::SelectionEnd { start_sel: (lo, hi) });
+            }
+        }
+    }
+    None
 }
 
 fn hit_test_handles(

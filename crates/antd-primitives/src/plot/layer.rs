@@ -7,7 +7,7 @@ use rune::{Color, ElementShader, ImageFilter, LiveRev, Pixels, Shape};
 use antd_tokens::theme::AntTheme;
 use antd_tokens::types::hex;
 
-use super::viewport::{PlotTransform, PlotViewport};
+use super::viewport::{AxisRange, AxisScale, PlotTransform, PlotViewport};
 
 /// Built-in visual preset for [`PlotTheme`] derivation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -143,17 +143,37 @@ pub struct PlotCursorPair {
 }
 
 impl PlotCursorPair {
+    /// Absolute horizontal delta `|x_b - x_a|`.
     pub fn delta_x(&self) -> Option<f64> {
         Some((self.x_b? - self.x_a?).abs())
     }
 
+    /// Signed horizontal delta `x_b - x_a`.
+    pub fn signed_delta_x(&self) -> Option<f64> {
+        Some(self.x_b? - self.x_a?)
+    }
+
+    /// Equivalent frequency `1 / |ΔX|` in Hz when `|ΔX| > 1e-12`.
     pub fn freq_hz(&self) -> Option<f64> {
         let dx = self.delta_x()?;
         (dx > 1e-12).then_some(1.0 / dx)
     }
 
+    /// Absolute vertical delta `|y_b - y_a|`.
     pub fn delta_y(&self) -> Option<f64> {
         Some((self.y_b? - self.y_a?).abs())
+    }
+
+    /// Signed vertical delta `y_b - y_a`.
+    pub fn signed_delta_y(&self) -> Option<f64> {
+        Some(self.y_b? - self.y_a?)
+    }
+
+    /// Slope `(y_b - y_a) / (x_b - x_a)` when both cursor pairs are set and `|ΔX| > 1e-12`.
+    pub fn slope(&self) -> Option<f64> {
+        let dx = self.signed_delta_x()?;
+        let dy = self.signed_delta_y()?;
+        (dx.abs() > 1e-12).then_some(dy / dx)
     }
 
     pub fn has_any(&self) -> bool {
@@ -168,6 +188,9 @@ pub struct PlotPaintCtx<'a> {
     pub scale: f32,
     pub viewport: PlotViewport,
     pub transform: PlotTransform,
+    pub y_right: Option<AxisRange>,
+    pub y_right_scale: AxisScale,
+    pub zoom_box_px: Option<[f32; 4]>,
     pub hover_px: Option<[f32; 2]>,
     pub hover_data: Option<[f64; 2]>,
     pub playhead_x: Option<f64>,
@@ -201,7 +224,7 @@ pub enum PlotLayerEntry {
     },
     Shader {
         id: String,
-        shader: ElementShader,
+        shader: Box<ElementShader>,
     },
 }
 
@@ -236,7 +259,7 @@ impl PlotLayerEntry {
     pub fn shader(id: impl Into<String>, shader: ElementShader) -> Self {
         Self::Shader {
             id: id.into(),
-            shader,
+            shader: Box::new(shader),
         }
     }
 }

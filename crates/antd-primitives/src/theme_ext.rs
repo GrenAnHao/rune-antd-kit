@@ -10,10 +10,12 @@ use crate::context::UiCtx;
 use crate::host::DesktopHost;
 use crate::store::WidgetStore;
 
+type RenderEmptyFn = Rc<dyn Fn(&str, &UiCtx) -> El>;
+
 /// Callback hook invoked by empty-aware components when `<ConfigProvider renderEmpty={...}>`
 /// overrides the built-in `Empty` state.
 #[derive(Clone)]
-pub struct RenderEmptyHook(Rc<dyn Fn(&str, &UiCtx) -> El>);
+pub struct RenderEmptyHook(RenderEmptyFn);
 
 impl std::fmt::Debug for RenderEmptyHook {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
