@@ -1,4 +1,4 @@
-//! Lobe UI-parity Mermaid color themes (`lobe-theme` plus 15 named palettes).
+//! Mermaid color themes (`default` plus 15 named palettes).
 //!
 //! All color mixes are performed in sRGB via [`antd_tokens::types::mix`] to match CSS
 //! `color-mix(in srgb, fg p%, bg)` 1:1, and [`ResolvedMermaidTheme::style`]'s `surface` color is
@@ -15,12 +15,12 @@ use super::MermaidVariant;
 
 /// Theme preset for [`super::Mermaid`] and [`super::SyntaxMermaid`].
 ///
-/// Mirrors `@lobehub/ui`'s `MermaidThemeName` (`lobe-theme` plus all 15 built-in palettes).
+/// Built-in theme presets (`default` plus 15 named palettes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MermaidTheme {
     /// Adapts dynamically to the active [`AntTheme`] (Light / Dark / primary seed).
     #[default]
-    LobeTheme,
+    Default,
     ZincLight,
     ZincDark,
     TokyoNight,
@@ -31,20 +31,20 @@ pub enum MermaidTheme {
     Nord,
     NordLight,
     Dracula,
-    GithubLight,
-    GithubDark,
+    ClassicLight,
+    ClassicDark,
     SolarizedLight,
     SolarizedDark,
     OneDark,
 }
 
-/// Public metadata for one [`MermaidTheme`] option (mirrors `mermaidThemes` in Lobe UI).
+/// Public metadata for one [`MermaidTheme`] option.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MermaidThemeMeta {
     pub theme: MermaidTheme,
     pub id: &'static str,
     pub display_name: &'static str,
-    /// Fixed background swatch color for preset palettes (`None` for dynamic `LobeTheme`).
+    /// Fixed background swatch color for preset palettes (`None` for dynamic `Default`).
     pub background: Option<Color>,
 }
 
@@ -59,7 +59,7 @@ struct PresetPalette {
 
 const fn palette_of(theme: MermaidTheme) -> Option<PresetPalette> {
     match theme {
-        MermaidTheme::LobeTheme => None,
+        MermaidTheme::Default => None,
         MermaidTheme::ZincLight => Some(PresetPalette {
             bg: 0xFFFFFF,
             fg: 0x27272A,
@@ -130,14 +130,14 @@ const fn palette_of(theme: MermaidTheme) -> Option<PresetPalette> {
             line: Some(0x6272A4),
             muted: Some(0x6272A4),
         }),
-        MermaidTheme::GithubLight => Some(PresetPalette {
+        MermaidTheme::ClassicLight => Some(PresetPalette {
             bg: 0xFFFFFF,
             fg: 0x1F2328,
             accent: Some(0x0969DA),
             line: Some(0xD1D9E0),
             muted: Some(0x59636E),
         }),
-        MermaidTheme::GithubDark => Some(PresetPalette {
+        MermaidTheme::ClassicDark => Some(PresetPalette {
             bg: 0x0D1117,
             fg: 0xE6EDF3,
             accent: Some(0x4493F8),
@@ -174,7 +174,7 @@ pub fn mermaid_themes() -> &'static [MermaidThemeMeta] {
     static THEMES: OnceLock<[MermaidThemeMeta; 16]> = OnceLock::new();
     THEMES.get_or_init(|| {
         [
-            MermaidTheme::LobeTheme,
+            MermaidTheme::Default,
             MermaidTheme::ZincLight,
             MermaidTheme::ZincDark,
             MermaidTheme::TokyoNight,
@@ -185,8 +185,8 @@ pub fn mermaid_themes() -> &'static [MermaidThemeMeta] {
             MermaidTheme::Nord,
             MermaidTheme::NordLight,
             MermaidTheme::Dracula,
-            MermaidTheme::GithubLight,
-            MermaidTheme::GithubDark,
+            MermaidTheme::ClassicLight,
+            MermaidTheme::ClassicDark,
             MermaidTheme::SolarizedLight,
             MermaidTheme::SolarizedDark,
             MermaidTheme::OneDark,
@@ -201,10 +201,10 @@ pub fn mermaid_themes() -> &'static [MermaidThemeMeta] {
 }
 
 impl MermaidTheme {
-    /// Canonical string identifier matching Lobe UI's `mermaidThemes[].id`.
+    /// Canonical string identifier for this theme preset.
     pub const fn id(self) -> &'static str {
         match self {
-            Self::LobeTheme => "lobe-theme",
+            Self::Default => "default",
             Self::ZincLight => "zinc-light",
             Self::ZincDark => "zinc-dark",
             Self::TokyoNight => "tokyo-night",
@@ -215,18 +215,18 @@ impl MermaidTheme {
             Self::Nord => "nord",
             Self::NordLight => "nord-light",
             Self::Dracula => "dracula",
-            Self::GithubLight => "github-light",
-            Self::GithubDark => "github-dark",
+            Self::ClassicLight => "classic-light",
+            Self::ClassicDark => "classic-dark",
             Self::SolarizedLight => "solarized-light",
             Self::SolarizedDark => "solarized-dark",
             Self::OneDark => "one-dark",
         }
     }
 
-    /// Human-readable display label matching Lobe UI's `mermaidThemes[].displayName`.
+    /// Human-readable display label for this theme preset.
     pub const fn display_name(self) -> &'static str {
         match self {
-            Self::LobeTheme => "Lobe Theme",
+            Self::Default => "Default",
             Self::ZincLight => "Zinc Light",
             Self::ZincDark => "Zinc Dark",
             Self::TokyoNight => "Tokyo Night",
@@ -237,23 +237,23 @@ impl MermaidTheme {
             Self::Nord => "Nord",
             Self::NordLight => "Nord Light",
             Self::Dracula => "Dracula",
-            Self::GithubLight => "Github Light",
-            Self::GithubDark => "Github Dark",
+            Self::ClassicLight => "Classic Light",
+            Self::ClassicDark => "Classic Dark",
             Self::SolarizedLight => "Solarized Light",
             Self::SolarizedDark => "Solarized Dark",
             Self::OneDark => "One Dark",
         }
     }
 
-    /// Fixed background swatch color for preset palettes (`None` for dynamic `LobeTheme`).
+    /// Fixed background swatch color for preset palettes (`None` for dynamic `Default`).
     pub fn background(self) -> Option<Color> {
         palette_of(self).map(|p| hex(p.bg))
     }
 
-    /// Parses a Lobe UI theme identifier string into a [`MermaidTheme`].
+    /// Parses a theme identifier string into a [`MermaidTheme`].
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
-            "lobe-theme" => Some(Self::LobeTheme),
+            "default" => Some(Self::Default),
             "zinc-light" => Some(Self::ZincLight),
             "zinc-dark" => Some(Self::ZincDark),
             "tokyo-night" => Some(Self::TokyoNight),
@@ -264,8 +264,8 @@ impl MermaidTheme {
             "nord" => Some(Self::Nord),
             "nord-light" => Some(Self::NordLight),
             "dracula" => Some(Self::Dracula),
-            "github-light" => Some(Self::GithubLight),
-            "github-dark" => Some(Self::GithubDark),
+            "classic-light" => Some(Self::ClassicLight),
+            "classic-dark" => Some(Self::ClassicDark),
             "solarized-light" => Some(Self::SolarizedLight),
             "solarized-dark" => Some(Self::SolarizedDark),
             "one-dark" => Some(Self::OneDark),

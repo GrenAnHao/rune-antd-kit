@@ -12,6 +12,6 @@ pub mod fill_series;
 pub mod undo_redo;
 pub mod clipboard;
 pub mod keyboard;
-pub(in crate::data_grid) mod excel_keys;
+pub(in crate::data_grid) mod sheet_keys;
 pub mod column_dnd;
 pub mod notes;

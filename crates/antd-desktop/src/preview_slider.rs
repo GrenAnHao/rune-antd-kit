@@ -180,7 +180,7 @@ impl PreviewSlider {
 
         let committed_raw = store.resolve_state(
             &scope,
-            &value_store_key(&self.key),
+            value_store_key(&self.key),
             self.value.as_ref(),
             || self.default_value,
         );

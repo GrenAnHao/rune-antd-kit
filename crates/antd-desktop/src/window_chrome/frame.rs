@@ -31,6 +31,7 @@ impl Default for WindowFocusRtState {
 pub struct WindowFrame {
     key: String,
     title_bar: Option<TitleBar>,
+    show_title_bar: bool,
     title: Option<Slot>,
     caption_style: CaptionStyle,
     native_window: Option<bool>,
@@ -50,6 +51,7 @@ impl WindowFrame {
         Self {
             key: key.into(),
             title_bar: None,
+            show_title_bar: true,
             title: None,
             caption_style: CaptionStyle::Auto,
             native_window: None,
@@ -65,6 +67,9 @@ impl WindowFrame {
     }
 
     pub fn title_bar(mut self, bar: TitleBar) -> Self { self.title_bar = Some(bar); self }
+    /// Controls whether [`WindowFrame`] renders a [`TitleBar`] above its body (`true` by default).
+    /// Set to `false` when the app embeds its own [`TitleBar`] inside a split layout or memoized header.
+    pub fn show_title_bar(mut self, show: bool) -> Self { self.show_title_bar = show; self }
     pub fn title(mut self, title: impl Into<Slot>) -> Self { self.title = Some(title.into()); self }
     pub fn caption_style(mut self, style: CaptionStyle) -> Self { self.caption_style = style; self }
     /// Overrides auto-detection of whether this frame represents a real Rune host window.
@@ -125,34 +130,38 @@ impl WindowFrame {
                     .is_some_and(|st| st.maximized)
             });
 
-        let bar = match self.title_bar {
-            Some(mut tb) => {
-                if tb.focused.is_none() {
-                    tb.focused = Some(is_focused);
+        let bar = if self.show_title_bar {
+            Some(match self.title_bar {
+                Some(mut tb) => {
+                    if tb.focused.is_none() {
+                        tb.focused = Some(is_focused);
+                    }
+                    if tb.maximized.is_none() && self.maximized.is_some() {
+                        tb.maximized = self.maximized;
+                    }
+                    if tb.native_window.is_none() && self.native_window.is_some() {
+                        tb.native_window = self.native_window;
+                    }
+                    tb
                 }
-                if tb.maximized.is_none() && self.maximized.is_some() {
-                    tb.maximized = self.maximized;
+                None => {
+                    let mut tb = TitleBar::new(format!("{}/title-bar", self.key))
+                        .caption_style(self.caption_style)
+                        .focused(is_focused);
+                    if let Some(title) = self.title {
+                        tb = tb.title(title);
+                    }
+                    if let Some(max) = self.maximized {
+                        tb = tb.maximized(max);
+                    }
+                    if let Some(native) = self.native_window {
+                        tb = tb.native_window(native);
+                    }
+                    tb
                 }
-                if tb.native_window.is_none() && self.native_window.is_some() {
-                    tb.native_window = self.native_window;
-                }
-                tb
-            }
-            None => {
-                let mut tb = TitleBar::new(format!("{}/title-bar", self.key))
-                    .caption_style(self.caption_style)
-                    .focused(is_focused);
-                if let Some(title) = self.title {
-                    tb = tb.title(title);
-                }
-                if let Some(max) = self.maximized {
-                    tb = tb.maximized(max);
-                }
-                if let Some(native) = self.native_window {
-                    tb = tb.native_window(native);
-                }
-                tb
-            }
+            })
+        } else {
+            None
         };
 
         let radius = if is_maximized || is_full_screen || is_tiled {
@@ -176,6 +185,7 @@ impl WindowFrame {
             col()
                 .key(format!("{}/body", self.key))
                 .w_full()
+                .min_w(0.0)
                 .grow(1.0)
                 .min_h(0.0)
                 .children(self.body),
@@ -185,6 +195,7 @@ impl WindowFrame {
         let mut frame = col()
             .key(self.key.clone())
             .w_full()
+            .min_w(0.0)
             .h_full()
             .min_h(0.0)
             .radius(radius)
@@ -208,7 +219,10 @@ impl WindowFrame {
             }));
         }
 
-        frame = frame.child(bar.build(cx)).child(body_wrap);
+        if let Some(tb) = bar {
+            frame = frame.child(tb.build(cx));
+        }
+        frame = frame.child(body_wrap);
 
         let mount_resize = self
             .resizable_edges

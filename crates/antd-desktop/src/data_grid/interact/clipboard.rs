@@ -12,7 +12,7 @@ use antd_tokens::types::ComponentSize;
 use crate::action_button::DesktopActionButton;
 use crate::data_grid::export::data::push_tsv_cell;
 use crate::data_grid::interact::batch::{batch_pending_count, commit_batch_store, reset_batch_state};
-use crate::data_grid::interact::excel_keys::is_primary_char;
+use crate::data_grid::interact::sheet_keys::is_primary_char;
 use crate::data_grid::interact::range_selection::serialize_selection_tsv_for;
 use crate::data_grid::types::GridStatusBarItem;
 use crate::data_grid::view::status_bar::{build_agg_strip, compute_selection_agg, format_row_count};
@@ -153,13 +153,13 @@ pub(in crate::data_grid) fn build_grid_footer<T: 'static>(
     for item in &shared.status_bar {
         match item {
             GridStatusBarItem::TotalRowCount => {
-                bar = bar.child(text(format!("{}: {}", dl.status_total_rows, shared.rows.len())).font(tab_font.clone()).color(theme.color_text_secondary));
+                bar = bar.child(text(format!("{}: {}", dl.status_total_rows, shared.rows.len())).font(tab_font).color(theme.color_text_secondary));
             }
             GridStatusBarItem::FilteredRowCount => {
-                bar = bar.child(text(format!("{}: {}", dl.status_filtered_rows, shared.display.data_row_count())).font(tab_font.clone()).color(theme.color_text_secondary));
+                bar = bar.child(text(format!("{}: {}", dl.status_filtered_rows, shared.display.data_row_count())).font(tab_font).color(theme.color_text_secondary));
             }
             GridStatusBarItem::SelectedRowCount => {
-                bar = bar.child(text(format!("{}: {}", dl.status_selected_rows, row_count)).font(tab_font.clone()).color(theme.color_text_secondary));
+                bar = bar.child(text(format!("{}: {}", dl.status_selected_rows, row_count)).font(tab_font).color(theme.color_text_secondary));
             }
             GridStatusBarItem::SelectionAggregations => {
                 if let Some(agg) = compute_selection_agg(shared, state) {
@@ -175,7 +175,7 @@ pub(in crate::data_grid) fn build_grid_footer<T: 'static>(
         let pending = batch_pending_count(&state.batch_edits);
         bar = bar.child(
             text(dl.batch_pending_template.replace("{count}", &pending.to_string()))
-                .key(format!("{}-batch-count", shared.key)).font(tab_font.clone()).color(theme.warning.base).truncate(),
+                .key(format!("{}-batch-count", shared.key)).font(tab_font).color(theme.warning.base).truncate(),
         );
         let (sh_save, sh_cancel) = (Rc::clone(shared), Rc::clone(shared));
         bar = bar
@@ -201,7 +201,7 @@ pub(in crate::data_grid) fn build_grid_footer<T: 'static>(
     }
     let has_summary = !summary_text.is_empty();
     if has_summary {
-        bar = bar.child(text(summary_text).key(format!("{}-selection-summary", shared.key)).font(tab_font.clone()).color(theme.color_text_secondary).truncate());
+        bar = bar.child(text(summary_text).key(format!("{}-selection-summary", shared.key)).font(tab_font).color(theme.color_text_secondary).truncate());
     }
     let has_status_agg = shared.status_bar.iter().any(|it| matches!(it, GridStatusBarItem::SelectionAggregations));
     if !has_status_agg && let Some(agg) = compute_selection_agg(shared, state) {

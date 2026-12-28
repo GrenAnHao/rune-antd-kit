@@ -17,6 +17,8 @@ use super::commands::{
 };
 use super::{Ribbon, RibbonCollapseChangeFn, RibbonPart, RibbonTabChangeFn};
 
+// Private tab-selection callback helper carrying controlled/uncontrolled ribbon wiring.
+#[allow(clippy::too_many_arguments)]
 fn select_tab(
     mut sa: StateAccess<'_>,
     tx: &mut Tx,
@@ -197,25 +199,24 @@ pub(crate) fn build_ribbon(rb: Ribbon, cx: &UiCtx) -> El {
             .color(if tab.disabled {
                 theme.color_text_disabled
             } else if is_active {
-                theme.primary.base
+                theme.primary.text
             } else {
                 theme.color_text
             });
-        if state.keytips_active {
-            if let Some(tip) = &tab.keytip {
+        if state.keytips_active
+            && let Some(tip) = &tab.keytip {
                 lbl = row()
                     .gap(4.0)
                     .items_center()
                     .child(lbl)
                     .child(render_keytip_badge(&rb.key, &format!("tab-{}", tab.key), tip, theme, &rb.parts));
             }
-        }
         let mut ind_slot = el().w_full().h(2.0);
         if is_active {
             let mut ind = el()
                 .key(format!("{}/ink-{}", rb.key, tab.key))
                 .matched(format!("ribbon-ink:{}", rb.key))
-                .matched_motion(ink_anim.clone())
+                .matched_motion(ink_anim)
                 .w_full()
                 .h(2.0)
                 .radius(1.0)
@@ -358,8 +359,8 @@ pub(crate) fn build_ribbon(rb: Ribbon, cx: &UiCtx) -> El {
                 state.open_split_cmd.as_deref(),
             ));
         }
-    } else if let Some(pop_tab_key) = &state.popup_open_tab {
-        if let Some(tab) = rb.tabs.iter().find(|t| &t.key == pop_tab_key) {
+    } else if let Some(pop_tab_key) = &state.popup_open_tab
+        && let Some(tab) = rb.tabs.iter().find(|t| &t.key == pop_tab_key) {
             let (st_pc, sc_pc, sk_pc) = (store.clone(), scope.clone(), st_key.clone());
             let close_popup = TxHandler::from_erased(move |_, _| {
                 if let Some(cur) = st_pc.get::<RibbonState>(&sc_pc, &sk_pc) {
@@ -396,7 +397,6 @@ pub(crate) fn build_ribbon(rb: Ribbon, cx: &UiCtx) -> El {
                 .build(cx);
             cx.push_popup(card);
         }
-    }
 
     let (st_kl, sc_kl, sk_kl, ct_kl, ot_kl, oc_kl) = (
         store,
@@ -452,12 +452,11 @@ pub(crate) fn build_ribbon(rb: Ribbon, cx: &UiCtx) -> El {
                 Key::Text(ch) if cur.keytips_active || ev.mods.alt => {
                     let needle = ch.to_uppercase();
                     let cur_tab_key = ct_kl.as_deref().unwrap_or(cur.active_tab.as_str());
-                    if let Some((_, cmds)) = tab_cmd_tips.iter().find(|(tk, _)| tk == cur_tab_key) {
-                        if let Some((_, cmd_key)) = cmds.iter().find(|(tip, _)| tip == &needle) {
+                    if let Some((_, cmds)) = tab_cmd_tips.iter().find(|(tk, _)| tk == cur_tab_key)
+                        && let Some((_, cmd_key)) = cmds.iter().find(|(tip, _)| tip == &needle) {
                             dispatch_command(sa, tx, &st_kl, &sc_kl, &sk_kl, &oc_kl, cmd_key);
                             return true;
                         }
-                    }
                     if let Some((_, next_tab)) = tab_tips.iter().find(|(tip, _)| tip == &needle) {
                         select_tab(sa, tx, &st_kl, &sc_kl, &sk_kl, &ct_kl, &ot_kl, next_tab, true);
                         return true;

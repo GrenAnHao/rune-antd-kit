@@ -163,11 +163,18 @@ pub enum GridNavDecision { #[default] Default, Suppress, Redirect(usize, usize) 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GridNoteTrigger { #[default] Click, Hover }
 
+/// Cross-grid row drop callback.
+pub(crate) type GridRowDropFn = Rc<dyn Fn(StateAccess<'_>, &[String], &mut Tx)>;
+/// Normalized inclusive `(row, col)` cell range pair.
+pub(crate) type CellRange = ((usize, usize), (usize, usize));
+/// Evaluated formula cell cache map keyed by `(orig_idx, column_id)`.
+pub(crate) type FormulaEvalMap = HashMap<(usize, String), Result<GridCellValue, FormulaError>>;
+
 /// Cross-grid row drop zone registered in `WidgetStore`.
 #[derive(Clone)]
 pub struct GridRowDropZone {
     pub target_grid_key: String,
-    pub on_drop: Rc<dyn Fn(StateAccess<'_>, &[String], &mut Tx)>,
+    pub on_drop: GridRowDropFn,
 }
 impl std::fmt::Debug for GridRowDropZone {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -216,7 +223,7 @@ pub type GridContextMenuItemsFn = Rc<dyn Fn(Option<(usize, &str)>) -> Vec<Contex
 pub type GridMainMenuItemsFn = Rc<dyn Fn(&str) -> Vec<ContextMenuItem>>;
 pub type GridPasteErrorsFn = Rc<dyn Fn(StateAccess<'_>, &[GridPasteError], &mut Tx)>;
 pub type GridExportCsvFn = Rc<dyn Fn(StateAccess<'_>, &str, &mut Tx)>;
-pub type GridExportExcelFn = Rc<dyn Fn(StateAccess<'_>, &[u8], &mut Tx)>;
+pub type GridExportXlsxFn = Rc<dyn Fn(StateAccess<'_>, &[u8], &mut Tx)>;
 pub type GridExportPdfFn = Rc<dyn Fn(StateAccess<'_>, &[u8], &mut Tx)>;
 
 #[derive(Clone)]
@@ -281,7 +288,7 @@ pub(crate) struct GridCallbacks {
     pub on_copy: Option<GridCopyFn>,
     pub on_cell_change: Option<GridCellChangeFn>,
     pub on_export_csv: Option<GridExportCsvFn>,
-    pub on_export_excel: Option<GridExportExcelFn>,
+    pub on_export_xlsx: Option<GridExportXlsxFn>,
     pub on_export_pdf: Option<GridExportPdfFn>,
     pub on_note_change: Option<GridNoteChangeFn>,
     pub on_pagination_change: Option<GridPaginationChangeFn>,
@@ -449,7 +456,7 @@ pub(in crate::data_grid) enum RowBandMode { Full, Left, Center, Right }
 pub(crate) struct RowRenderSnap {
     pub selected_ids: Option<Rc<BTreeSet<String>>>,
     pub active_cell: Option<(usize, usize)>,
-    pub cell_ranges: Rc<[((usize, usize), (usize, usize))]>,
+    pub cell_ranges: Rc<[CellRange]>,
     pub editing: Option<(usize, Rc<str>)>,
     pub row_edit_row: Option<usize>,
     pub range_drag: Option<RangeDragState>,
@@ -512,7 +519,7 @@ pub(crate) struct GridShared<T: 'static> {
     pub infinite_cache: Option<Rc<RefCell<InfiniteCache>>>,
     pub find: Option<Rc<FindRender>>,
     pub notes: Rc<RefCell<NotesMap>>,
-    pub formula_eval: Option<Rc<HashMap<(usize, String), Result<GridCellValue, FormulaError>>>>,
+    pub formula_eval: Option<Rc<FormulaEvalMap>>,
     pub effective_group_columns: Vec<String>,
     pub effective_aggregations: Vec<GridAggregation>,
     pub pagination_page_offset: usize,
@@ -769,7 +776,7 @@ pub(crate) fn grid_cell_key(grid_key: &str, row_id: &str, col_id: &str) -> Strin
 }
 
 pub(crate) fn is_select_all_shortcut(ev: &KeyEvent) -> bool {
-    !ev.mods.shift && !ev.mods.alt && crate::data_grid::interact::excel_keys::is_primary_char(ev, 'a')
+    !ev.mods.shift && !ev.mods.alt && crate::data_grid::interact::sheet_keys::is_primary_char(ev, 'a')
 }
 
 pub(crate) fn selected_cell_count(state: &GridStoreState) -> usize {

@@ -1,6 +1,107 @@
-//! Timeline window math, ruler step selection, and locale-aware timestamp formatting.
+//! Timeline window math, ruler step selection, multi-track row geometry, and locale-aware
+//! timestamp formatting.
 
 use crate::locale::TimeBarLocale;
+
+use super::{TimeHotspot, TimeTrack};
+
+pub(crate) const RULER_HEIGHT: f32 = 22.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TrackRowSpan {
+    pub top: f32,
+    pub height: f32,
+}
+
+/// Computes `(rows, total_track_height)` for a multi-track [`super::TimeBar`], positioning row `0`
+/// flush beneath the `22px` top ruler strip.
+pub(crate) fn compute_track_rows(tracks: &[TimeTrack], default_row_h: f32) -> (Vec<TrackRowSpan>, f32) {
+    let base_h = default_row_h.max(22.0);
+    let mut cur_y = RULER_HEIGHT;
+    let mut rows = Vec::with_capacity(tracks.len());
+    for tr in tracks {
+        let h = tr.height.unwrap_or(base_h).max(22.0);
+        rows.push(TrackRowSpan { top: cur_y, height: h });
+        cur_y += h;
+    }
+    (rows, cur_y.max(RULER_HEIGHT + 18.0))
+}
+
+/// Resolves which track row index covers `local_y` (in `track`-local coordinates, where
+/// `0.0..RULER_HEIGHT` is the top ruler).
+pub(crate) fn track_index_at_y(rows: &[TrackRowSpan], local_y: f32) -> Option<usize> {
+    if rows.is_empty() || !local_y.is_finite() || local_y < RULER_HEIGHT {
+        return None;
+    }
+    for (idx, span) in rows.iter().enumerate() {
+        if local_y >= span.top && local_y < span.top + span.height {
+            return Some(idx);
+        }
+    }
+    let last_idx = rows.len() - 1;
+    let last = rows[last_idx];
+    if local_y >= last.top && local_y <= last.top + last.height + 1.5 {
+        Some(last_idx)
+    } else {
+        None
+    }
+}
+
+/// Returns the widest sub-interval of `visible` that is not covered by any of `covers`.
+///
+/// Used to place a hotspot label only where the band is actually visible, i.e. not occluded by
+/// later (higher z-order) hotspots drawn on top of it within the same row.
+pub(crate) fn largest_uncovered_span<I>(visible: (i64, i64), covers: I) -> Option<(i64, i64)>
+where
+    I: IntoIterator<Item = (i64, i64)>,
+{
+    let (vs, ve) = visible;
+    if ve <= vs {
+        return None;
+    }
+    let mut cov: Vec<(i64, i64)> = covers
+        .into_iter()
+        .filter_map(|(a, b)| {
+            let s = a.max(vs);
+            let e = b.min(ve);
+            (e > s).then_some((s, e))
+        })
+        .collect();
+    cov.sort_unstable();
+
+    fn consider(best: &mut Option<(i64, i64)>, s: i64, e: i64) {
+        if e > s && best.is_none_or(|(bs, be)| e - s > be - bs) {
+            *best = Some((s, e));
+        }
+    }
+
+    let mut best = None;
+    let mut cursor = vs;
+    for (s, e) in cov {
+        if s > cursor {
+            consider(&mut best, cursor, s);
+        }
+        cursor = cursor.max(e);
+    }
+    consider(&mut best, cursor, ve);
+    best
+}
+
+/// Label span for `list[idx]` inside the visible window: its clipped range minus every later
+/// hotspot in the same row (later hotspots are drawn on top and occlude earlier ones).
+pub(crate) fn hotspot_label_span(
+    list: &[TimeHotspot],
+    idx: usize,
+    win_start: i64,
+    win_end: i64,
+) -> Option<(i64, i64)> {
+    let hs = list.get(idx)?;
+    let visible = (hs.start_ms.max(win_start), hs.end_ms.min(win_end));
+    largest_uncovered_span(
+        visible,
+        list[idx + 1..].iter().map(|o| (o.start_ms, o.end_ms)),
+    )
+}
 
 pub(crate) const SPAN_PRESETS_MS: &[i64] = &[
     10_000,          // 10s

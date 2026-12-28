@@ -1,0 +1,441 @@
+//! Shared chart visual & interaction primitives: opaque multi-series tooltip card,
+//! interactive legend with click-toggle AND hover series focus/dimming, chip toggle buttons,
+//! and vector `Shape` geometry helpers (crosshairs, dashed lines, discs, cubic splines).
+
+use std::f32::consts::TAU;
+use std::rc::Rc;
+
+use antd_primitives::store::WidgetStore;
+use antd_tokens::theme::AntTheme;
+use rune::{
+    Color, Cursor, El, LineCap, LineJoin, Shape, StrokeStyle, TextStyle, Tx, TxHandler, col, el,
+    row, text,
+};
+
+use super::theme::{chart_recessed, chart_tooltip_surface, ensure_chart_aa_contrast};
+
+/// One key-value metric row rendered inside an opaque chart tooltip card.
+#[derive(Clone, Debug)]
+pub struct ChartTooltipRow {
+    pub label: String,
+    pub value: String,
+    pub color: Option<Color>,
+}
+
+impl ChartTooltipRow {
+    pub fn new(label: impl Into<String>, value: impl Into<String>, color: Option<Color>) -> Self {
+        Self {
+            label: label.into(),
+            value: value.into(),
+            color,
+        }
+    }
+}
+
+/// Builds an opaque elevated multi-series tooltip card with WCAG AA contrast.
+pub(crate) fn build_tooltip_card(
+    key: String,
+    title: impl Into<String>,
+    rows: Vec<ChartTooltipRow>,
+    theme: &AntTheme,
+) -> El {
+    let tip_bg = chart_tooltip_surface(theme);
+    let lbl_fg = ensure_chart_aa_contrast(theme.color_text_secondary, tip_bg, theme.dark);
+    let mut tip = col()
+        .key(key)
+        .px(10.0)
+        .py(7.0)
+        .gap(4.0)
+        .radius(theme.border_radius_sm)
+        .fill(tip_bg)
+        .border(1.0, theme.color_border)
+        .inert()
+        .child(
+            text(title.into())
+                .font(TextStyle::new(11.0, 600.0).lh(14.0))
+                .color(theme.color_text),
+        );
+    for item in rows {
+        let mut r = row().gap(6.0).center_y();
+        if let Some(c) = item.color {
+            r = r.child(el().size(7.0, 7.0).radius(3.5).shrink_by(0.0).fill(c));
+        }
+        r = r
+            .child(
+                text(item.label)
+                    .font(TextStyle::new(11.0, 400.0).lh(14.0))
+                    .color(lbl_fg),
+            )
+            .child(
+                text(item.value)
+                    .font(theme.font_tabular(11.0).lh(14.0))
+                    .color(theme.color_text),
+            );
+        tip = tip.child(r);
+    }
+    tip
+}
+
+/// Swatch shape rendered beside a legend label.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LegendMarkerKind {
+    #[default]
+    Square,
+    Circle,
+    Line,
+    Dash,
+}
+
+/// Descriptor for one interactive legend pill.
+#[derive(Clone, Debug)]
+pub(crate) struct ChartLegendEntry {
+    pub id: String,
+    pub label: String,
+    pub color: Color,
+    pub visible: bool,
+    pub focused: bool,
+    pub dimmed: bool,
+    pub suffix: Option<String>,
+    pub marker: LegendMarkerKind,
+}
+
+pub(crate) type LegendToggleFn = Rc<dyn Fn(rune::StateAccess<'_>, String, bool, &mut Tx)>;
+
+/// Builds a wrapping row of interactive legend pills supporting click-to-toggle AND
+/// hover-to-focus/dim callbacks.
+pub(crate) fn build_interactive_legend(
+    chart_key: &str,
+    entries: Vec<ChartLegendEntry>,
+    theme: &AntTheme,
+    on_toggle: LegendToggleFn,
+    on_hover: Rc<dyn Fn(Option<String>)>,
+) -> El {
+    let rec = chart_recessed(theme);
+    let mut legend = row().w_full().flex_wrap().gap(6.0).center_y();
+    for entry in entries {
+        let id_t = entry.id.clone();
+        let id_h = entry.id.clone();
+        let next_vis = !entry.visible;
+        let on_t = on_toggle.clone();
+        let on_h = on_hover.clone();
+        let fg = ensure_chart_aa_contrast(theme.color_text, rec, theme.dark);
+        let swatch = match entry.marker {
+            LegendMarkerKind::Square => el()
+                .size(9.0, 9.0)
+                .radius(2.0)
+                .shrink_by(0.0)
+                .fill(if entry.visible {
+                    entry.color
+                } else {
+                    theme.color_text_quaternary
+                }),
+            LegendMarkerKind::Circle => el()
+                .size(8.0, 8.0)
+                .radius(4.0)
+                .shrink_by(0.0)
+                .fill(if entry.visible {
+                    entry.color
+                } else {
+                    theme.color_text_quaternary
+                }),
+            LegendMarkerKind::Line => el()
+                .w(12.0)
+                .h(3.0)
+                .radius(1.5)
+                .shrink_by(0.0)
+                .fill(if entry.visible {
+                    entry.color
+                } else {
+                    theme.color_text_quaternary
+                }),
+            LegendMarkerKind::Dash => row()
+                .gap(2.0)
+                .center_y()
+                .shrink_by(0.0)
+                .child(el().w(5.0).h(2.5).radius(1.0).fill(if entry.visible {
+                    entry.color
+                } else {
+                    theme.color_text_quaternary
+                }))
+                .child(el().w(5.0).h(2.5).radius(1.0).fill(if entry.visible {
+                    entry.color
+                } else {
+                    theme.color_text_quaternary
+                })),
+        };
+        let pill_op = if !entry.visible {
+            0.48
+        } else if entry.dimmed {
+            0.58
+        } else {
+            1.0
+        };
+        let border_c = if entry.focused {
+            entry.color
+        } else if entry.visible {
+            entry.color.alpha(0.55)
+        } else {
+            theme.color_border_secondary
+        };
+        let a11y = match &entry.suffix {
+            Some(suf) => format!("{} {suf}", entry.label),
+            None => entry.label.clone(),
+        };
+        let mut pill = row()
+            .key(format!("{chart_key}/legend-{}", entry.id))
+            .role("button")
+            .label(a11y)
+            .checked(entry.visible)
+            .px(8.0)
+            .h(24.0)
+            .gap(6.0)
+            .radius(theme.border_radius_sm)
+            .fill(rec)
+            .border(1.0, border_c)
+            .opacity(pill_op)
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .keyboard_focus_only()
+            .press_on_return()
+            .center_y()
+            .on_hover_change_any(move |inside, _tx| {
+                if inside {
+                    on_h(Some(id_h.clone()));
+                } else {
+                    on_h(None);
+                }
+            })
+            .on_press(TxHandler::from_erased(move |sa, tx| {
+                on_t(sa, id_t.clone(), next_vis, tx);
+            }))
+            .child(swatch)
+            .child(
+                text(entry.label)
+                    .font(TextStyle::new(11.5, 500.0).lh(15.0))
+                    .color(fg),
+            );
+        if let Some(suf) = entry.suffix {
+            let suf_fg = ensure_chart_aa_contrast(theme.color_text_secondary, rec, theme.dark);
+            pill = pill.child(
+                text(suf)
+                    .font(theme.font_tabular(10.5).lh(14.0))
+                    .color(suf_fg),
+            );
+        }
+        legend = legend.child(pill);
+    }
+    legend
+}
+
+/// Builds a compact accessible chip button for mode/sort/shape/scope toggles.
+pub(crate) fn build_chip_button(
+    key: String,
+    label: &str,
+    active: bool,
+    theme: &AntTheme,
+    handler: TxHandler,
+) -> El {
+    let rec = chart_recessed(theme);
+    let fill = if active { theme.primary.bg } else { rec };
+    let fg = if active {
+        ensure_chart_aa_contrast(theme.primary.text, fill, theme.dark)
+    } else {
+        ensure_chart_aa_contrast(theme.color_text_secondary, fill, theme.dark)
+    };
+    el().key(key)
+        .role("button")
+        .label(label.to_owned())
+        .px(8.0)
+        .h(22.0)
+        .radius(theme.border_radius_sm)
+        .fill(fill)
+        .border(
+            1.0,
+            if active {
+                theme.primary.border
+            } else {
+                theme.color_border_secondary
+            },
+        )
+        .cursor(Cursor::Pointer)
+        .focusable(true)
+        .keyboard_focus_only()
+        .press_on_return()
+        .center()
+        .on_press(handler)
+        .child(text(label.to_owned()).font(TextStyle::new(11.0, 500.0).lh(14.0)).color(fg))
+}
+
+/// Convenience helper returning `store.update` closure for hovered series tracking.
+pub(crate) fn update_hover_series<S: Clone + Default + 'static>(
+    store: &WidgetStore,
+    scope: &str,
+    key: &str,
+    next: Option<String>,
+    read_cur: impl FnOnce(&S) -> &Option<String>,
+    write: impl FnOnce(&mut S, Option<String>),
+) {
+    let cur = store.get::<S>(scope, key).unwrap_or_default();
+    if read_cur(&cur) != &next {
+        store.update(scope, key, S::default, |u| write(u, next));
+    }
+}
+
+/// Draws a dashed line segment using `StrokeStyle`.
+pub(crate) fn paint_dashed_segment(
+    shape: Shape,
+    p0: [f32; 2],
+    p1: [f32; 2],
+    width: f32,
+    dash: [f32; 2],
+    color: Color,
+) -> Shape {
+    let style = StrokeStyle::new()
+        .with_cap(LineCap::Butt)
+        .with_join(LineJoin::Miter)
+        .with_dash_array(dash);
+    shape.stroke_styled(vec![p0, p1], false, width, style, color)
+}
+
+/// Draws vertical and optional horizontal crosshair guide lines.
+pub(crate) fn paint_crosshair(
+    mut shape: Shape,
+    x: Option<f32>,
+    y: Option<f32>,
+    bounds: [f32; 4],
+    color: Color,
+) -> Shape {
+    let [bx, by, bw, bh] = bounds;
+    if let Some(cx) = x {
+        shape = paint_dashed_segment(shape, [cx, by], [cx, by + bh], 1.0, [4.0, 3.0], color);
+    }
+    if let Some(cy) = y {
+        shape = paint_dashed_segment(shape, [bx, cy], [bx + bw, cy], 1.0, [4.0, 3.0], color);
+    }
+    shape
+}
+
+/// Draws a smooth anti-aliased filled polygon disc.
+pub(crate) fn paint_disc(shape: Shape, cx: f32, cy: f32, r: f32, color: Color) -> Shape {
+    let segs = if r >= 12.0 { 28usize } else { 16usize };
+    let mut poly = Vec::with_capacity(segs);
+    for k in 0..segs {
+        let a = TAU * (k as f32 / segs as f32);
+        poly.push([cx + a.cos() * r, cy + a.sin() * r]);
+    }
+    shape.fill(poly, color)
+}
+
+/// Draws a circular ring stroke as a closed polyline.
+pub(crate) fn paint_ring_stroke(
+    shape: Shape,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    width: f32,
+    color: Color,
+) -> Shape {
+    let segs = if r >= 60.0 { 48usize } else { 28usize };
+    let mut poly = Vec::with_capacity(segs);
+    for k in 0..segs {
+        let a = TAU * (k as f32 / segs as f32);
+        poly.push([cx + a.cos() * r, cy + a.sin() * r]);
+    }
+    shape.stroke_with(poly, true, width, LineCap::Round, color)
+}
+
+/// Samples a cubic Bezier curve `p0..p3` into `steps + 1` points.
+pub(crate) fn sample_cubic_points(
+    p0: [f32; 2],
+    p1: [f32; 2],
+    p2: [f32; 2],
+    p3: [f32; 2],
+    steps: usize,
+) -> Vec<[f32; 2]> {
+    let n = steps.max(4);
+    let mut out = Vec::with_capacity(n + 1);
+    for i in 0..=n {
+        let t = i as f32 / n as f32;
+        let mt = 1.0 - t;
+        let c0 = mt * mt * mt;
+        let c1 = 3.0 * mt * mt * t;
+        let c2 = 3.0 * mt * t * t;
+        let c3 = t * t * t;
+        out.push([
+            c0 * p0[0] + c1 * p1[0] + c2 * p2[0] + c3 * p3[0],
+            c0 * p0[1] + c1 * p1[1] + c2 * p2[1] + c3 * p3[1],
+        ]);
+    }
+    out
+}
+
+/// Evaluates Fritsch-Carlson monotone cubic Hermite spline points between control points.
+pub(crate) fn smooth_monotone_points(pts: &[[f32; 2]], segs_per_span: usize) -> Vec<[f32; 2]> {
+    let n = pts.len();
+    if n <= 2 {
+        return pts.to_vec();
+    }
+    let mut dx = Vec::with_capacity(n - 1);
+    let mut m = Vec::with_capacity(n - 1);
+    for i in 0..(n - 1) {
+        let dxi = (pts[i + 1][0] - pts[i][0]).max(1e-4);
+        let dyi = pts[i + 1][1] - pts[i][1];
+        dx.push(dxi);
+        m.push(dyi / dxi);
+    }
+    let mut tangents = vec![0.0_f32; n];
+    tangents[0] = m[0];
+    tangents[n - 1] = m[n - 2];
+    for i in 1..(n - 1) {
+        if m[i - 1] * m[i] <= 0.0 {
+            tangents[i] = 0.0;
+        } else {
+            tangents[i] = 0.5 * (m[i - 1] + m[i]);
+        }
+    }
+    for i in 0..(n - 1) {
+        if m[i].abs() < 1e-6 {
+            tangents[i] = 0.0;
+            tangents[i + 1] = 0.0;
+        } else {
+            let a = tangents[i] / m[i];
+            let b = tangents[i + 1] / m[i];
+            let h = a * a + b * b;
+            if h > 9.0 {
+                let s = 3.0 / h.sqrt();
+                tangents[i] = s * a * m[i];
+                tangents[i + 1] = s * b * m[i];
+            }
+        }
+    }
+    let segs = segs_per_span.max(2);
+    let mut out = Vec::with_capacity((n - 1) * segs + 1);
+    for i in 0..(n - 1) {
+        let p0 = pts[i];
+        let p1 = pts[i + 1];
+        let h = dx[i];
+        let m0 = tangents[i] * h;
+        let m1 = tangents[i + 1] * h;
+        for s in 0..segs {
+            let t = s as f32 / segs as f32;
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+            let h10 = t3 - 2.0 * t2 + t;
+            let h01 = -2.0 * t3 + 3.0 * t2;
+            let h11 = t3 - t2;
+            out.push([p0[0] + h * t, h00 * p0[1] + h10 * m0 + h01 * p1[1] + h11 * m1]);
+        }
+    }
+    out.push(pts[n - 1]);
+    out
+}
+
+/// Computes standard tooltip X coordinate placed inside `[4, plot_w - tip_w - 4]` avoiding cursor.
+pub(crate) fn place_tooltip_x(anchor_x: f32, plot_w: f32, tip_w: f32) -> f32 {
+    if anchor_x > plot_w * 0.58 {
+        (anchor_x - tip_w - 10.0).max(4.0)
+    } else {
+        (anchor_x + 12.0).min((plot_w - tip_w - 4.0).max(4.0))
+    }
+}

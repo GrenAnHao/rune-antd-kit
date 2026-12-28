@@ -249,7 +249,7 @@ impl CommandPalette {
     pub fn is_open(cx: &UiCtx, key: &str) -> bool { cx.store().get::<bool>(cx.scope(), &open_store_key(key)).unwrap_or(false) }
     pub fn recent_ids(cx: &UiCtx, key: &str) -> Vec<String> { cx.store().get::<PaletteSessionState>(cx.scope(), key).map_or_else(Vec::new, |st| st.recent_ids) }
     pub fn set_open(store: &WidgetStore, scope: &str, key: &str, open: bool) {
-        store.set(scope, &open_store_key(key), open);
+        store.set(scope, open_store_key(key), open);
         store.update(scope, key, PaletteSessionState::default, |st| { st.query = TextEdit::default(); st.selected_index = 0; });
     }
     pub fn open_palette(cx: &UiCtx, key: &str) { Self::set_open(cx.store(), cx.scope(), key, true); }
@@ -259,7 +259,7 @@ impl CommandPalette {
         let (theme, dl, scope, store) = (cx.theme(), cx.locale_ext::<DesktopLocale>(), cx.scope().to_owned(), cx.store().clone());
         let pl = &dl.command_palette;
 
-        let effective_open = store.resolve_state(&scope, &open_store_key(&self.key), self.open.as_ref(), || self.default_open);
+        let effective_open = store.resolve_state(&scope, open_store_key(&self.key), self.open.as_ref(), || self.default_open);
         let session = store.get_or_insert_with(&scope, &self.key, PaletteSessionState::default);
         let host = self.build_host(&store, &scope, effective_open);
         if !effective_open { return host; }
@@ -320,8 +320,10 @@ impl CommandPalette {
 
         let vp_w = theme.viewport_width;
         let vp_h = theme.viewport_height.max(360.0);
+        let top_inset = cx.titlebar_top_inset();
+        let avail_h = (vp_h - top_inset).max(240.0);
         let dialog_w = self.width.unwrap_or(560.0).min((vp_w - 32.0).max(280.0));
-        let max_h = (vp_h - 96.0).max(240.0);
+        let max_h = (avail_h - 80.0).max(200.0);
 
         let mut dialog = col().key(format!("{}-dialog", self.key)).w(dialog_w).max_h(max_h)
             .fill(theme.color_bg_elevated).border(1.0, theme.color_border_secondary).radius(theme.border_radius_lg).clip_x()
@@ -334,8 +336,8 @@ impl CommandPalette {
         if let Some(ret) = &self.focus_return { dialog = dialog.focus_return(ret.clone()); }
         let dialog = motion.apply_dialog(dialog);
 
-        let mut backdrop = col().key(format!("{}-backdrop", self.key)).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(theme.color_bg_mask).items_center().pt((vp_h * 0.14).clamp(24.0, 96.0)).px(16.0);
+        let mut backdrop = col().key(format!("{}-backdrop", self.key)).pin(Some(0.0), Some(top_inset), Some(0.0), Some(0.0))
+            .fill(theme.color_bg_mask).items_center().pt((avail_h * 0.14).clamp(20.0, 96.0)).px(16.0);
         if self.mask_closable {
             backdrop = backdrop.child(rune_headless::scrim_handler(format!("{}-scrim", self.key), close_tx));
         }
@@ -665,7 +667,7 @@ fn execute_entry(
         st.selected_index = 0;
     });
     if !controlled {
-        store.set(scope, &open_store_key(key), false);
+        store.set(scope, open_store_key(key), false);
     }
     if let Some(cb) = on_open_change {
         cb.call(state.reborrow(), false, tx);

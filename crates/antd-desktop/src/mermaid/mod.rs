@@ -1,7 +1,7 @@
-//! Lobe UI-parity Mermaid diagram viewer ([`Mermaid`] and [`SyntaxMermaid`]).
+//! Native Mermaid diagram viewer ([`Mermaid`] and [`SyntaxMermaid`]).
 //!
 //! Powered natively in pure Rust by `rune-mermaid` (17 diagram types, zero JS/WebView/network),
-//! exposing all 16 Lobe UI themes (`lobe-theme` + 15 palettes), `Filled` / `Outlined` /
+//! exposing all 16 built-in themes (`default` + 15 palettes), `Filled` / `Outlined` /
 //! `Borderless` variants, `full_featured` collapsible chrome with source toggle & SVG export,
 //! zero-flicker incremental streaming (`animated`), graceful `MermaidFallback`, and a zoomable /
 //! pannable lightbox preview modal.
@@ -20,7 +20,7 @@ use rune::{El, StateAccess, Tx, TxHandler};
 pub use rune_mermaid::MermaidError;
 pub use themes::{MermaidTheme, MermaidThemeMeta, mermaid_themes};
 
-/// Visual container style variant matching Lobe UI's `MermaidProps['variant']`.
+/// Visual container style variant for [`Mermaid`] and [`SyntaxMermaid`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MermaidVariant {
     #[default]
@@ -81,6 +81,11 @@ pub fn is_mermaid_supported(src: &str) -> bool {
     rune_mermaid::supported(src.trim())
 }
 
+/// Returns only complete newline-terminated lines from an actively streaming Mermaid source.
+pub(crate) fn complete_streaming_prefix(src: &str) -> &str {
+    render::complete_streaming_prefix(src)
+}
+
 /// Renders `src` to a self-contained framed-card SVG document using `theme` and `ant`.
 pub fn render_mermaid_svg(
     src: &str,
@@ -117,7 +122,7 @@ pub fn render_mermaid_svg_bare(
     rune_mermaid::try_render_svg_bare(src.trim(), &resolved.style)
 }
 
-/// Minimal bare Mermaid diagram canvas mirroring Lobe UI's `<SyntaxMermaid />`.
+/// Minimal bare Mermaid diagram canvas ([`SyntaxMermaid`]).
 pub struct SyntaxMermaid {
     key: String,
     source: String,
@@ -140,7 +145,7 @@ impl SyntaxMermaid {
         Self {
             key: key.into(),
             source: source.into(),
-            theme: MermaidTheme::LobeTheme,
+            theme: MermaidTheme::Default,
             variant: MermaidVariant::Borderless,
             animated: false,
             hover: MermaidHover::Edges,
@@ -306,7 +311,7 @@ impl SyntaxMermaid {
     }
 }
 
-/// Full Lobe UI-parity `<Mermaid />` component with hover actions, collapsible `full_featured`
+/// Full `<Mermaid />` component with hover actions, collapsible `full_featured`
 /// header, streaming fence preservation, source toggle, SVG export, and interactive lightbox.
 pub struct Mermaid {
     key: String,
@@ -344,7 +349,7 @@ impl Mermaid {
         Self {
             key: key.into(),
             source: source.into(),
-            theme: MermaidTheme::LobeTheme,
+            theme: MermaidTheme::Default,
             variant: MermaidVariant::Filled,
             animated: false,
             full_featured: false,
@@ -620,8 +625,8 @@ mod tests {
     fn all_16_themes_roundtrip_and_keep_opaque_surface() {
         let list = mermaid_themes();
         assert_eq!(list.len(), 16);
-        assert_eq!(list[0].theme, MermaidTheme::LobeTheme);
-        assert_eq!(list[0].id, "lobe-theme");
+        assert_eq!(list[0].theme, MermaidTheme::Default);
+        assert_eq!(list[0].id, "default");
         assert!(list[0].background.is_none());
 
         for ant in [AntTheme::light(), AntTheme::dark()] {
@@ -676,7 +681,7 @@ mod tests {
         let ant = AntTheme::light();
         for src in samples {
             assert!(is_mermaid_supported(src), "expected supported: {src}");
-            let svg = render_mermaid_svg(src, MermaidTheme::LobeTheme, &ant)
+            let svg = render_mermaid_svg(src, MermaidTheme::Default, &ant)
                 .unwrap_or_else(|e| panic!("failed for `{src}`: {e}"));
             assert!(svg.starts_with("<svg"), "invalid svg for `{src}`");
             let bare = render_mermaid_svg_bare(src, MermaidTheme::TokyoNight, &ant)
@@ -686,7 +691,7 @@ mod tests {
         assert!(!is_mermaid_supported("kanban\n  todo[Task]"));
         assert!(!is_mermaid_supported("architecture-beta\n  service db(database)[DB]"));
         assert!(matches!(
-            render_mermaid_svg("", MermaidTheme::LobeTheme, &ant),
+            render_mermaid_svg("", MermaidTheme::Default, &ant),
             Err(MermaidError::Empty)
         ));
     }
@@ -707,5 +712,21 @@ mod tests {
             render::complete_streaming_prefix("flowchart TD\n  A --> B\n  B --> C{"),
             "flowchart TD\n  A --> B"
         );
+    }
+
+    #[test]
+    fn ui_state_defaults_zoom_to_one_and_fence_id_distinguishes_keys() {
+        let st = render::MermaidUiState::default();
+        assert!((st.zoom - 1.0).abs() < f32::EPSILON);
+        assert_eq!(st.pan, [0.0, 0.0]);
+        assert!(!st.was_streaming);
+        assert!(st.settled_sig.is_none());
+
+        let f_a = render::make_fence_id("scope-a", "mm-1");
+        let f_b = render::make_fence_id("scope-a", "mm-2");
+        let f_c = render::make_fence_id("scope-b", "mm-1");
+        assert_ne!(f_a, f_b);
+        assert_ne!(f_a, f_c);
+        assert_ne!(f_b, f_c);
     }
 }

@@ -1,4 +1,4 @@
-//! AG Grid Enterprise Formula & Calculated Columns subset: thin adapter exposing
+//! Formula & Calculated Columns module: thin adapter exposing
 //! [`GridFormula`] / [`GridFormulaValue`] over the unified expression engine in [`dag`].
 
 pub mod autocomplete;

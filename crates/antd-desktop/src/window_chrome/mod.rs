@@ -151,6 +151,8 @@ pub(super) struct TitleBarRtState {
     pub(super) maximized: bool,
 }
 
+// Private caption button helper carrying layout, hover/press palette, and action handler.
+#[allow(clippy::too_many_arguments)]
 fn win_caption_btn(
     key: String,
     tip: &str,
@@ -386,6 +388,8 @@ impl TitleBar {
         }
     }
 
+    // Private title-bar drag spacer builder parameterized by host mode and maximize flags.
+    #[allow(clippy::too_many_arguments)]
     fn build_drag_spacer(
         &self,
         cx: &UiCtx,
@@ -651,7 +655,7 @@ impl TitleBar {
                 Self::default_height(theme)
             }
         });
-        let focused = self.focused.unwrap_or_else(|| wc.map_or(true, |w| w.focused));
+        let focused = self.focused.unwrap_or_else(|| wc.is_none_or(|w| w.focused));
 
         let effective_max_prop = self.maximized.or_else(|| wc.map(|w| w.maximized));
         let controlled_max = effective_max_prop.is_some();

@@ -10,7 +10,7 @@ use antd_tokens::types::{Placement, ValidateStatus};
 use crate::data_grid::formula::autocomplete::suggest_formula_completions;
 use crate::data_grid::formula::dag::{extract_referenced_ranges, is_formula_text};
 use crate::data_grid::interact::drag_scroll::{begin_drag_scroll_session, clear_drag_scroll_session, step_drag_scroll};
-use crate::data_grid::interact::excel_keys::{commit_edit_fill_range, note_cell_click, scroll_cell_into_view};
+use crate::data_grid::interact::sheet_keys::{commit_edit_fill_range, note_cell_click, scroll_cell_into_view};
 use crate::data_grid::interact::row_edit::{
     GridEditType, attach_row_edit_focus, build_large_text_anchor, commit_row_edit, editor_focus_key,
     focus_col_in_row_edit, row_edit_key_handler, set_row_edit_cell_value, start_row_edit,
@@ -154,6 +154,8 @@ fn write_parsed_to_row<T: 'static>(shared: &GridShared<T>, orig: usize, col_res:
     }
 }
 
+// Private helper committing a pinned-row inline edit with full cell coordinates and undo context.
+#[allow(clippy::too_many_arguments)]
 fn commit_pinned_cell_change<T: 'static>(
     shared: &Rc<GridShared<T>>, orig_idx: usize, col_idx: usize, col_id: String, old_value: String, new_text: &str, mut sa: StateAccess<'_>, tx: &mut Tx,
 ) {
@@ -391,7 +393,7 @@ pub(in crate::data_grid) fn edit_key_handler<T: 'static>(shared: Rc<GridShared<T
             }
             _ => {}
         }
-        let handled = crate::data_grid::types::apply_editing_key(&shared, &ev, |ed| { ed.error = validate_draft(&shared, &ed.column_id, &ed.draft.text); });
+        let handled = crate::data_grid::types::apply_editing_key(&shared, ev, |ed| { ed.error = validate_draft(&shared, &ed.column_id, &ed.draft.text); });
         if handled {
             if shared.enable_cell_formulas {
                 let refs = shared.store.read_with::<GridStoreState, _>(&shared.scope, &shared.key, |st| st.editing.as_ref().map(|e| e.draft.text.clone()))
@@ -420,7 +422,7 @@ pub(in crate::data_grid) fn push_formula_autocomplete_if_editing<T: 'static>(cx:
             .child(text(label).font(theme.font_sm()).color(theme.color_text).truncate())
             .on_press(TxHandler::from_erased(move |_, tx| {
                 sh.update(|st| if let Some(ed) = st.editing.as_mut() {
-                    let split = ed.draft.text.rfind(|c: char| matches!(c, '=' | '(' | ')' | ',' | '+' | '-' | '*' | '/' | ':' | ' ' | '&' | '<' | '>')).map_or(0, |idx| idx + 1);
+                    let split = ed.draft.text.rfind(['=', '(', ')', ',', '+', '-', '*', '/', ':', ' ', '&', '<', '>']).map_or(0, |idx| idx + 1);
                     let next = format!("{}{insert}", &ed.draft.text[..split]);
                     ed.draft = focused_draft(&next, true);
                     st.active_formula_refs = extract_referenced_ranges(&next);

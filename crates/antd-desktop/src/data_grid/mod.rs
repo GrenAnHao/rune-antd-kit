@@ -123,7 +123,7 @@ pub use crate::data_grid::query::filter_expr::{
 };
 pub use state::{GridStoreState, data_grid_has_active_projection, snapshot_column_state};
 pub use export::pdf_font::{GridPdfExportOptions, GridPdfExportResult, GridPdfFont};
-pub use export::excel::{GridExcelExportOptions, GridExcelSheet, export_excel_multi_sheet};
+pub use export::xlsx::{GridXlsxExportOptions, GridXlsxSheet, export_xlsx_multi_sheet};
 pub use state_snapshot::{GridState, apply_grid_state, snapshot_grid_state};
 pub use status_bar::SelectionAgg;
 
@@ -133,7 +133,7 @@ pub use types::{
     GridCellChangeFn, GridCellClickEvent, GridCellClickFn, GridCellEditEvent, GridCellEditEventFn,
     GridCellEditRequest, GridCellEditRequestFn, GridCellSelectionChangeFn, GridChartEvent,
     GridChartEventKind, GridChartEventFn, GridColumnResizeFn, GridColumnVisibleFn,
-    GridContextMenuItemsFn, GridCopyFn, GridEditSource, GridExportCsvFn, GridExportExcelFn,
+    GridContextMenuItemsFn, GridCopyFn, GridEditSource, GridExportCsvFn, GridExportXlsxFn,
     GridExportPdfFn, GridFilterChangeFn, GridFindChangeFn, GridFindTextFn, GridGroupOpenedFn,
     GridLoseFocusPolicy, GridMainMenuItemsFn, GridNavDecision, GridNavigateCellFn,
     GridNavigateCellParams, GridNoteTrigger, GridPanelTab, GridPasteError, GridPasteErrorsFn,
@@ -736,9 +736,9 @@ impl<T: 'static> VirtualDataGrid<T> {
             .grow(1.0).min_w(0.0);
         if shared.bordered { frame = frame.border(1.0, palette.border_color); }
         let mut bands = Vec::with_capacity(7);
-        for opt in [toolbar_el, row_group_panel_el, find_bar_el] { if let Some(b) = opt { bands.push(b); } }
+        for b in [toolbar_el, row_group_panel_el, find_bar_el].into_iter().flatten() { bands.push(b); }
         bands.push(body_el);
-        for opt in [chart_panel_el, pagination_el, footer_el] { if let Some(b) = opt { bands.push(b); } }
+        for b in [chart_panel_el, pagination_el, footer_el].into_iter().flatten() { bands.push(b); }
         let last_band = bands.len().saturating_sub(1);
         for (bi, mut b) in bands.into_iter().enumerate() {
             if inner_r > 0.0 && (bi == 0 || bi == last_band) {
@@ -773,4 +773,4 @@ impl<T: 'static> VirtualDataGrid<T> {
 }
 
 #[cfg(test)]
-mod tests;
+mod unit_tests;

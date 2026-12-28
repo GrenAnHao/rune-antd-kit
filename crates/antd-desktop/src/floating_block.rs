@@ -1,5 +1,5 @@
 //! Pointer-triggered floating feedback overlay (`FloatingBlock`, `FloatingBlockArea`,
-//! `FloatingBlockExt`), ported 1:1 from HandyControls `FloatingBlock`.
+//! `FloatingBlockExt`).
 //!
 //! Attaches onto any interactive or wrapped element so each click (or keyboard activation) spawns
 //! a non-hitting (`inert`), non-accessible (`a11y_hidden`) floating block at the click origin
@@ -40,7 +40,7 @@ pub enum FloatingBlockPart {
 /// Easing curve driving [`FloatingBlock`] translation and opacity fade.
 ///
 /// Defaults to [`FloatingEasing::PowerInOut(2.0)`], matching WPF's `PowerEase`
-/// (`EasingMode.EaseInOut`, exponent `2.0`) used in HandyControls `AnimationHelper`.
+/// (`EasingMode.EaseInOut`, exponent `2.0`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FloatingEasing {
     /// Symmetric power ease-in-out `(t < 0.5 ? 0.5*(2t)^p : 1 - 0.5*(2(1-t))^p)`.
@@ -132,6 +132,8 @@ impl FloatingRegistry {
         self.instances.len() != before
     }
 
+    // Private helper spawning a floating animation instance from full config parameters.
+    #[allow(clippy::too_many_arguments)]
     fn spawn(
         &mut self,
         scoped_key: String,
@@ -206,6 +208,8 @@ fn scoped_block_key(scope: &str, key: &str) -> String {
     }
 }
 
+// Private store-backed spawner forwarding all floating-block animation options.
+#[allow(clippy::too_many_arguments)]
 fn spawn_with_config(
     store: &WidgetStore,
     scoped_key: String,
@@ -238,9 +242,9 @@ fn spawn_with_config(
     }
 }
 
-/// Click-triggered floating feedback overlay matching HandyControls `FloatingBlock`.
+/// Click-triggered floating feedback overlay.
 ///
-/// Defaults match HandyControls 1:1 (`to_x = 0.0`, `to_y = -100.0`, `duration = 2s`,
+/// Defaults (`to_x = 0.0`, `to_y = -100.0`, `duration = 2s`,
 /// `horizontal_offset = 0.0`, `vertical_offset = 0.0`, `PowerInOut(2.0)` easing).
 #[derive(Clone)]
 pub struct FloatingBlock {

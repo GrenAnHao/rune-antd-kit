@@ -214,7 +214,7 @@ impl GridStoreState {
         }
         let len = self.cell_ranges.len();
         let last = self.cell_ranges[len - 1];
-        self.cell_ranges = append_disjoint(&self.cell_ranges[..len - 1].to_vec(), last);
+        self.cell_ranges = append_disjoint(&self.cell_ranges[..len - 1], last);
         self.cell_range = Some(self.cell_ranges.last().copied().unwrap_or(last));
     }
     pub fn normalized_cell_ranges(&self) -> Vec<GridCellRange> {

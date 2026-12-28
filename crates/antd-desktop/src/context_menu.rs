@@ -73,7 +73,7 @@ impl StandardEditAction {
             Self::SelectAll => "edit-select-all", Self::Delete => "edit-delete", Self::Rename => "edit-rename",
         }
     }
-    fn resolve_label<'a>(self, dl: &'a DesktopLocale) -> &'a str {
+    fn resolve_label(self, dl: &DesktopLocale) -> &str {
         match self {
             Self::Cut => &dl.context_menu.cut, Self::Copy => &dl.context_menu.copy, Self::Paste => &dl.context_menu.paste,
             Self::SelectAll => &dl.context_menu.select_all, Self::Delete => &dl.context_menu.delete, Self::Rename => &dl.context_menu.rename,
@@ -259,6 +259,8 @@ fn is_checked_effective(item: &ContextMenuItem, siblings: &[ContextMenuItem], se
     }
 }
 
+// Private helper closing a context menu and restoring focus to the triggering element.
+#[allow(clippy::too_many_arguments)]
 fn finish_menu_close(
     store: &WidgetStore, scope: &str, menu_key: &str, controlled: Option<bool>,
     on_open: &Option<ContextMenuOpenFn>, mut s: StateAccess<'_>, tx: &mut Tx, restore_focus: bool,
@@ -292,17 +294,17 @@ fn activate_menu_item(
         ContextMenuItemKind::Checkbox { on_change, .. } => {
             let sel = store.get::<ContextMenuSelectionRt>(scope, &sel_store_key(menu_key)).unwrap_or_default();
             let next = !is_checked_effective(item, siblings, &sel);
-            store.update(scope, &sel_store_key(menu_key), ContextMenuSelectionRt::default, |sel| { sel.checks.insert(item.id.clone(), next); });
+            store.update(scope, sel_store_key(menu_key), ContextMenuSelectionRt::default, |sel| { sel.checks.insert(item.id.clone(), next); });
             if let Some(cb) = on_change { cb(s.reborrow(), next, tx); }
         }
         ContextMenuItemKind::Radio { group, on_change, .. } => {
-            store.update(scope, &sel_store_key(menu_key), ContextMenuSelectionRt::default, |sel| { sel.radios.insert(group.clone(), item.id.clone()); });
+            store.update(scope, sel_store_key(menu_key), ContextMenuSelectionRt::default, |sel| { sel.radios.insert(group.clone(), item.id.clone()); });
             if let Some(cb) = on_change { cb(s.reborrow(), true, tx); }
         }
         ContextMenuItemKind::Edit(action) => match action {
             StandardEditAction::Cut | StandardEditAction::Copy => {
                 if let Some(txt) = tx.text_selection().map(|sel| sel.text()).filter(|t| !t.is_empty()) {
-                    let _ = host.write_clipboard_text(&txt);
+                    let _ = host.write_clipboard_text(txt);
                 }
             }
             StandardEditAction::Paste => { let _ = host.read_clipboard_text(); }

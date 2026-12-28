@@ -19,13 +19,13 @@ use crate::data_grid::model::pivot::CachedLivePivot;
 use crate::data_grid::model::row_group::GroupRowCache;
 use crate::data_grid::model::row_heights::RowHeightLayout;
 use crate::data_grid::model::row_model::{GridAggFunc, GridAggregation, ProjectedRows};
-use crate::data_grid::model::value::{GridCellValue, GridRowPin};
+use crate::data_grid::model::value::GridRowPin;
 use crate::data_grid::query::filter_expr::GridMultiFilter;
 use crate::data_grid::query::find::{FindCache, GridFindOptions};
 use crate::data_grid::query::search_cache::SearchTextCache;
 use crate::data_grid::view::range_chart::GridActiveChart;
 use crate::data_grid::view::status_bar::SelectionAgg;
-use super::types::{GridCellChangeFn, GridRowReorderFn};
+use super::types::{CellRange, FormulaEvalMap, GridCellChangeFn, GridRowReorderFn};
 use super::{GridPanelTab, GridPin, GridSortState};
 
 macro_rules! debug_wrapper {
@@ -38,13 +38,20 @@ macro_rules! debug_wrapper {
 }
 debug_wrapper!(StoredCellChange, pub(crate) cb: GridCellChangeFn,);
 impl StoredCellChange { pub(crate) fn new(cb: GridCellChangeFn) -> Self { Self { cb } } }
-debug_wrapper!(StoredRowReorder, pub(crate) apply_managed: Option<Rc<dyn Fn(&[usize]) -> bool>>, pub(crate) cb: Option<GridRowReorderFn>,);
+type ApplyManagedReorderFn = Rc<dyn Fn(&[usize]) -> bool>;
+type RowValueSetterFn = Rc<dyn Fn(usize, &str, &str) -> bool>;
+type RowIdLookupFn = Rc<dyn Fn(&str) -> Option<usize>>;
+type SetFilterOptionsCacheMap = HashMap<(String, u64, u64), Rc<Vec<GridFilterOption>>>;
+type TreeDescendantsCache = (u64, Rc<HashMap<usize, Vec<usize>>>);
+type GroupIntervalsCache = (u64, Rc<Vec<(usize, usize, u32)>>);
 
-#[derive(Clone)] pub(crate) struct StoredValueSetter(pub(crate) Rc<dyn Fn(usize, &str, &str) -> bool>);
+debug_wrapper!(StoredRowReorder, pub(crate) apply_managed: Option<ApplyManagedReorderFn>, pub(crate) cb: Option<GridRowReorderFn>,);
+
+#[derive(Clone)] pub(crate) struct StoredValueSetter(pub(crate) RowValueSetterFn);
 impl std::fmt::Debug for StoredValueSetter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("StoredValueSetter(..)") }
 }
-#[derive(Clone)] pub(crate) struct StoredRowIdLookup(pub(crate) Rc<dyn Fn(&str) -> Option<usize>>);
+#[derive(Clone)] pub(crate) struct StoredRowIdLookup(pub(crate) RowIdLookupFn);
 impl std::fmt::Debug for StoredRowIdLookup {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("StoredRowIdLookup(..)") }
 }
@@ -75,14 +82,14 @@ pub struct RangeDragState {
     pub drag_multi: bool,
     pub drag_shift: bool,
     pub drag_anchor: Option<(usize, usize)>,
-    pub saved_ranges: Option<Vec<((usize, usize), (usize, usize))>>,
+    pub saved_ranges: Option<Vec<CellRange>>,
     pub saved_active_cell: Option<(usize, usize)>,
     pub moved: bool,
     pub fill_axis: Option<crate::data_grid::interact::fill_series::FillAxis>,
     pub fill_alt: bool,
 }
 
-/// Bounded flat-hash value-change tracker for AG Grid-style cell flashes.
+/// Bounded flat-hash value-change tracker for directional cell flashes.
 #[derive(Debug, Default)]
 pub struct CellChangeTracker {
     last_values: HashMap<u128, (usize, u128)>,
@@ -173,8 +180,6 @@ impl CellChangeTracker {
     }
 }
 
-type FormulaEvalMap = HashMap<(usize, String), Result<GridCellValue, crate::data_grid::formula::dag::FormulaError>>;
-
 /// Durable per-grid state held in `WidgetStore` at `(scope, grid_key)`.
 #[derive(Clone, Debug)]
 pub struct GridStoreState {
@@ -223,12 +228,12 @@ pub struct GridStoreState {
     pub id_to_orig_cache: Option<(u64, Rc<HashMap<String, usize>>)>,
     pub(crate) row_height_cache: Option<(u64, Rc<RowHeightLayout>)>,
     pub(crate) formula_eval_cache: Option<((u64, u64, u64), Rc<FormulaEvalMap>)>,
-    pub(crate) set_filter_options_cache: Option<Rc<RefCell<HashMap<(String, u64, u64), Rc<Vec<GridFilterOption>>>>>>,
-    pub(crate) tree_descendants_cache: Option<(u64, Rc<HashMap<usize, Vec<usize>>>)>,
-    pub(crate) group_intervals_cache: Option<(u64, Rc<Vec<(usize, usize, u32)>>)>,
+    pub(crate) set_filter_options_cache: Option<Rc<RefCell<SetFilterOptionsCacheMap>>>,
+    pub(crate) tree_descendants_cache: Option<TreeDescendantsCache>,
+    pub(crate) group_intervals_cache: Option<GroupIntervalsCache>,
     pub active_cell: Option<(usize, usize)>,
-    pub cell_range: Option<((usize, usize), (usize, usize))>,
-    pub cell_ranges: Vec<((usize, usize), (usize, usize))>,
+    pub cell_range: Option<CellRange>,
+    pub cell_ranges: Vec<CellRange>,
     pub range_drag: RangeDragState,
     pub expanded_groups: HashSet<String>,
     pub expanded_tree: HashSet<String>,

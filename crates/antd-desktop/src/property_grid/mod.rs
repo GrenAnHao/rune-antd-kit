@@ -216,6 +216,8 @@ impl PropertyGrid {
     }
 }
 
+// Internal helper committing a property edit into store state and firing callbacks.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn commit_property_value(
     store: &WidgetStore,
     scope: &str,

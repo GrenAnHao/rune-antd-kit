@@ -155,21 +155,31 @@ impl GridSchema {
     }
 }
 
+type BridgeRowNodeAt = Rc<dyn Fn(usize, &GridStoreState) -> Option<GridRowNode>>;
+type BridgeRowNodeById = Rc<dyn Fn(&str, &GridStoreState) -> Option<GridRowNode>>;
+type BridgeCellValueAt = Rc<dyn Fn(usize, &str) -> Option<String>>;
+type BridgeColumnsInfo = Rc<dyn Fn(&GridStoreState) -> Vec<GridColumnInfo>>;
+type BridgeColumnGroupsInfo = Rc<dyn Fn(&GridStoreState) -> Vec<GridColumnGroupInfo>>;
+type BridgeSelectableRowIds = Rc<dyn Fn(GridSelectAllScope, &GridStoreState) -> Vec<String>>;
+type BridgeAutoSizeCols = Rc<dyn Fn(&[String], bool) -> Vec<(String, f32)>>;
+type BridgeStartEdit = Rc<dyn Fn(usize, &str, Option<&str>, StateAccess<'_>, &mut Tx) -> bool>;
+type BridgeStopEdit = Rc<dyn Fn(bool, StateAccess<'_>, &mut Tx) -> bool>;
+
 /// Type-erased `O(1)` lazy bridge installed in `GridStoreState` during `VirtualDataGrid::build`.
 /// Avoids eagerly materializing `Vec<GridRowNode>` on 100k-row grids.
 #[derive(Clone)]
 pub(crate) struct StoredRuntimeBridge {
     pub displayed_row_count: Rc<dyn Fn() -> usize>,
-    pub row_node_at: Rc<dyn Fn(usize, &GridStoreState) -> Option<GridRowNode>>,
-    pub row_node_by_id: Rc<dyn Fn(&str, &GridStoreState) -> Option<GridRowNode>>,
-    pub cell_value_at: Rc<dyn Fn(usize, &str) -> Option<String>>,
-    pub columns_info: Rc<dyn Fn(&GridStoreState) -> Vec<GridColumnInfo>>,
-    pub column_groups_info: Rc<dyn Fn(&GridStoreState) -> Vec<GridColumnGroupInfo>>,
-    pub all_selectable_row_ids: Rc<dyn Fn(GridSelectAllScope, &GridStoreState) -> Vec<String>>,
-    pub auto_size_cols: Rc<dyn Fn(&[String], bool) -> Vec<(String, f32)>>,
+    pub row_node_at: BridgeRowNodeAt,
+    pub row_node_by_id: BridgeRowNodeById,
+    pub cell_value_at: BridgeCellValueAt,
+    pub columns_info: BridgeColumnsInfo,
+    pub column_groups_info: BridgeColumnGroupsInfo,
+    pub all_selectable_row_ids: BridgeSelectableRowIds,
+    pub auto_size_cols: BridgeAutoSizeCols,
     pub size_to_fit: Rc<dyn Fn(f32) -> Vec<(String, f32)>>,
-    pub start_edit: Rc<dyn Fn(usize, &str, Option<&str>, StateAccess<'_>, &mut Tx) -> bool>,
-    pub stop_edit: Rc<dyn Fn(bool, StateAccess<'_>, &mut Tx) -> bool>,
+    pub start_edit: BridgeStartEdit,
+    pub stop_edit: BridgeStopEdit,
     pub fire_store_refreshed: Option<GridStoreRefreshedFn>,
     pub fire_state_updated: Option<GridStateUpdatedFn>,
     pub fire_chart_event: Option<GridChartEventFn>,

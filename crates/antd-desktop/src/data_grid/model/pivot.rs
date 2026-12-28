@@ -1,4 +1,4 @@
-//! AG Grid Enterprise Pivot subset: flat single-pass pivoting with live in-grid pivot view.
+//! Pivot module: flat single-pass pivoting with live in-grid pivot view.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet, hash_map::DefaultHasher};
@@ -26,7 +26,13 @@ impl<T: 'static> GridPivotField<T> {
     pub fn width(mut self, w: f32) -> Self { if w.is_finite() && w > 0.0 { self.width = w; } self }
 }
 
-pub struct GridPivotValue<T: 'static> { pub id: String, pub title: String, pub extract: Rc<dyn Fn(&T) -> Option<f64>>, pub agg: GridAggFunc, pub width: f32, pub decimals: Option<usize> }
+type PivotValueExtractFn<T> = Rc<dyn Fn(&T) -> Option<f64>>;
+type PivotFilterFn<T> = Rc<dyn Fn(&T) -> bool>;
+type PivotGroupEntry = (Vec<String>, Vec<String>);
+type PivotAggKey = (usize, usize);
+type PivotAggMap = HashMap<PivotAggKey, AggAcc>;
+
+pub struct GridPivotValue<T: 'static> { pub id: String, pub title: String, pub extract: PivotValueExtractFn<T>, pub agg: GridAggFunc, pub width: f32, pub decimals: Option<usize> }
 impl<T: 'static> GridPivotValue<T> {
     pub fn new(id: impl Into<String>, title: impl Into<String>, extract: impl Fn(&T) -> Option<f64> + 'static, agg: GridAggFunc) -> Self {
         Self { id: id.into(), title: title.into(), extract: Rc::new(extract), agg, width: 110.0, decimals: None }
@@ -39,7 +45,7 @@ pub struct GridPivotSpec<T: 'static> {
     pub row_fields: Vec<GridPivotField<T>>,
     pub pivot_fields: Vec<GridPivotField<T>>,
     pub values: Vec<GridPivotValue<T>>,
-    pub filter: Option<Rc<dyn Fn(&T) -> bool>>,
+    pub filter: Option<PivotFilterFn<T>>,
     pub include_totals: bool,
     pub remove_pivot_header_row_when_single_value: bool,
     pub max_generated_columns: Option<usize>,
@@ -99,8 +105,8 @@ fn unique_col_id(desired: &str, seed: usize, used: &mut HashSet<String>) -> Stri
     }
 }
 
-fn build_nested_groups(entries: &[(Vec<String>, Vec<String>)], depth: usize, prefix: &str) -> Vec<GridColumnGroup> {
-    let mut by_key: BTreeMap<String, Vec<(Vec<String>, Vec<String>)>> = BTreeMap::new();
+fn build_nested_groups(entries: &[PivotGroupEntry], depth: usize, prefix: &str) -> Vec<GridColumnGroup> {
+    let mut by_key: BTreeMap<String, Vec<PivotGroupEntry>> = BTreeMap::new();
     for (p, ids) in entries {
         if let Some(seg) = p.get(depth) { by_key.entry(seg.clone()).or_default().push((p.clone(), ids.clone())); }
     }
@@ -126,7 +132,7 @@ fn build_pivot_core<T: 'static>(spec: &GridPivotSpec<T>, mut for_each: impl FnMu
     let max_pivot_groups = spec.max_generated_columns.map(|m| (m.max(1) / values_len.max(1)).max(1));
     let want_totals = spec.include_totals && !spec.row_fields.is_empty();
 
-    let (mut grouped, mut global): (HashMap<Vec<String>, HashMap<(usize, usize), AggAcc>>, HashMap<(usize, usize), AggAcc>) = (HashMap::new(), HashMap::new());
+    let (mut grouped, mut global): (HashMap<Vec<String>, PivotAggMap>, PivotAggMap) = (HashMap::new(), HashMap::new());
     let mut pivot_path_map: HashMap<Vec<String>, usize> = HashMap::new();
     let mut pivot_paths_raw: Vec<Vec<String>> = if pivot_enabled { Vec::new() } else { vec![Vec::new()] };
     let (mut overflow_keys, mut capped, mut any_data) = (HashSet::new(), false, false);

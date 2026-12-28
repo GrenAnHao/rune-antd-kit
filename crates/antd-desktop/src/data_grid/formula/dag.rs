@@ -399,7 +399,9 @@ pub fn evaluate_formula_dag(
     formulas: &HashMap<A1Coord, String>, col_to_idx: &HashMap<String, usize>,
     row_count: usize, col_count: usize, base_value: impl Fn(A1Coord) -> GridCellValue,
 ) -> HashMap<A1Coord, Result<GridCellValue, FormulaError>> {
-    let (mut parsed, mut dependents, mut in_degree): (HashMap<A1Coord, Result<FExpr, FormulaError>>, HashMap<A1Coord, Vec<A1Coord>>, HashMap<A1Coord, usize>) = (HashMap::new(), HashMap::new(), HashMap::new());
+    type ParsedFormulaMap = HashMap<A1Coord, Result<FExpr, FormulaError>>;
+    type DependentsMap = HashMap<A1Coord, Vec<A1Coord>>;
+    let (mut parsed, mut dependents, mut in_degree): (ParsedFormulaMap, DependentsMap, HashMap<A1Coord, usize>) = (HashMap::new(), HashMap::new(), HashMap::new());
     for (&coord, raw) in formulas {
         let (mut p, mut dset) = (parse_formula_expr(raw, true, false), HashSet::new());
         if let Ok(ref expr) = p && let Err(e) = collect_deps(expr, coord.row, col_to_idx, row_count, col_count, &mut dset) { p = Err(e); }

@@ -6,21 +6,33 @@
 //! or supply custom languages via [`AntLocale::with_ext`](antd_tokens::AntLocale::with_ext) and
 //! [`ConfigProvider::locale`](antd_tokens::ConfigProvider::locale).
 
+mod ai;
+mod charts;
 mod core;
 mod data_grid;
+mod devtools;
+mod industrial;
+mod node_graph;
 mod productivity;
+mod signal;
 
 use antd_tokens::locale::{CustomLocale, is_zh_cn_tag};
 
+pub use ai::AiLocale;
+pub use charts::ChartsLocale;
 pub use core::{
     CommandPaletteLocale, ContextMenuLocale, DockWorkspaceLocale, FilePickerLocale,
     ShortcutLocale, WindowChromeLocale,
 };
 pub use data_grid::DataGridLocale;
+pub use devtools::DevtoolsLocale;
+pub use industrial::IndustrialLocale;
+pub use node_graph::NodeGraphLocale;
 pub use productivity::{
-    AudioWaveformLocale, CompareSliderLocale, MagnifierLocale, MermaidLocale, PropertyGridLocale,
-    RibbonLocale, ScreenshotLocale, TimeBarLocale,
+    AudioWaveformLocale, CompareSliderLocale, MagnifierLocale, MarkdownLocale, MermaidLocale,
+    PropertyGridLocale, RibbonLocale, ScreenshotLocale, TimeBarLocale,
 };
+pub use signal::SignalLocale;
 
 pub(crate) fn format_count_template(one: &str, many: &str, count: usize) -> String {
     let template = if count == 1 { one } else { many };
@@ -85,6 +97,13 @@ pub struct DesktopLocale {
     pub ribbon: RibbonLocale,
     pub audio_waveform: AudioWaveformLocale,
     pub mermaid: MermaidLocale,
+    pub markdown: MarkdownLocale,
+    pub ai: AiLocale,
+    pub industrial: IndustrialLocale,
+    pub charts: ChartsLocale,
+    pub devtools: DevtoolsLocale,
+    pub node_graph: NodeGraphLocale,
+    pub signal: SignalLocale,
 }
 
 impl Default for DesktopLocale {
@@ -112,6 +131,13 @@ impl DesktopLocale {
             ribbon: RibbonLocale::en_us(),
             audio_waveform: AudioWaveformLocale::en_us(),
             mermaid: MermaidLocale::en_us(),
+            markdown: MarkdownLocale::en_us(),
+            ai: AiLocale::en_us(),
+            industrial: IndustrialLocale::en_us(),
+            charts: ChartsLocale::en_us(),
+            devtools: DevtoolsLocale::en_us(),
+            node_graph: NodeGraphLocale::en_us(),
+            signal: SignalLocale::en_us(),
         }
     }
 
@@ -133,6 +159,13 @@ impl DesktopLocale {
             ribbon: RibbonLocale::zh_cn(),
             audio_waveform: AudioWaveformLocale::zh_cn(),
             mermaid: MermaidLocale::zh_cn(),
+            markdown: MarkdownLocale::zh_cn(),
+            ai: AiLocale::zh_cn(),
+            industrial: IndustrialLocale::zh_cn(),
+            charts: ChartsLocale::zh_cn(),
+            devtools: DevtoolsLocale::zh_cn(),
+            node_graph: NodeGraphLocale::zh_cn(),
+            signal: SignalLocale::zh_cn(),
         }
     }
 }

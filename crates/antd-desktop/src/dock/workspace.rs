@@ -88,6 +88,8 @@ impl ActionEnv {
         Rc::new(move |s, tab_id, tx| env.commit(s, tx, |tree| mutate(tree, &dock_id, tab_id)))
     }
 
+    // Private sash drag callback helper carrying drag context and split coordinates.
+    #[allow(clippy::too_many_arguments)]
     fn apply_sash_step(
         &self,
         s: StateAccess<'_>,

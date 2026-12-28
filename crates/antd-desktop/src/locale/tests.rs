@@ -27,6 +27,32 @@ fn default_and_builtin_packs_cover_all_desktop_subtables() {
     assert_eq!(RibbonLocale::default(), en.ribbon);
     assert_eq!(AudioWaveformLocale::default(), en.audio_waveform);
     assert_eq!(MermaidLocale::default(), en.mermaid);
+    assert_eq!(MarkdownLocale::default(), en.markdown);
+    assert_eq!(AiLocale::default(), en.ai);
+    assert_eq!(en.ai.back_to_bottom, "Back to bottom");
+    assert_eq!(zh.ai.back_to_bottom, "回到底部");
+    assert_eq!(en.ai.stop, "Stop generating");
+    assert_eq!(zh.ai.stop, "停止生成");
+    assert_eq!(ChartsLocale::default(), en.charts);
+    assert_eq!(DevtoolsLocale::default(), en.devtools);
+    assert_eq!(NodeGraphLocale::default(), en.node_graph);
+    assert_eq!(SignalLocale::default(), en.signal);
+    assert_eq!(zh.signal.drag_box_zoom, "框选缩放");
+    assert_eq!(en.signal.drag_box_zoom, "Box Zoom");
+    assert_eq!(zh.signal.frozen_idle, "静止 · 0 FPS");
+    assert_eq!(en.signal.frozen_idle, "Frozen · 0 FPS");
+    assert_eq!(zh.industrial.estop_latched_cap, "已急停");
+    assert_eq!(en.industrial.estop_latched_cap, "STOP");
+    assert_eq!(zh.industrial.trend_hover_hint, "悬停读数");
+    assert_eq!(en.industrial.trend_hover_hint, "Hover");
+    assert_eq!(zh.charts.total, "总计");
+    assert_eq!(zh.charts.mode_stacked_percent, "百分比堆叠");
+    assert_eq!(zh.charts.heatmap_calendar, "日历");
+    assert_eq!(zh.charts.graph_org, "组织架构");
+    assert_eq!(zh.charts.map_china, "中国");
+    assert_eq!(en.charts.wave_off, "Static 0 FPS");
+    assert_eq!(zh.devtools.diff_split, "并排");
+    assert_eq!(zh.node_graph.preset_ai, "AI Agent 流程");
 
     let pairs: &[(&str, &str, &str, &str)] = &[
         ("window.min", &en.window_chrome.minimize, &zh.window_chrome.minimize, "Minimize|最小化"),
@@ -78,6 +104,7 @@ fn default_and_builtin_packs_cover_all_desktop_subtables() {
         ("cs.after", &en.compare_slider.after_label, &zh.compare_slider.after_label, "After|修改后"),
         ("tb.sel", &en.time_bar.selected_time_label, &zh.time_bar.selected_time_label, "Selected|当前时间"),
         ("tb.cur", &en.time_bar.hover_time_label, &zh.time_bar.hover_time_label, "Hover|悬停"),
+        ("tb.trk", &en.time_bar.tracks_column_label, &zh.time_bar.tracks_column_label, "Tracks|轨道"),
         ("tb.empty", &en.time_bar.no_hotspots, &zh.time_bar.no_hotspots, "No events in range|当前区间无热区事件"),
         ("ss.ok", &en.screenshot.confirm, &zh.screenshot.confirm, "Capture|完成"),
         ("ss.copy", &en.screenshot.copy, &zh.screenshot.copy, "Copy|复制"),
@@ -96,6 +123,16 @@ fn default_and_builtin_packs_cover_all_desktop_subtables() {
         ("mm.export", &en.mermaid.export_svg, &zh.mermaid.export_svg, "Export SVG|导出 SVG"),
         ("mm.render", &en.mermaid.rendering, &zh.mermaid.rendering, "Rendering diagram...|正在渲染图表..."),
         ("mm.empty", &en.mermaid.empty_text, &zh.mermaid.empty_text, "Empty diagram|空图表"),
+        ("md.copy", &en.markdown.copy_code, &zh.markdown.copy_code, "Copy code|复制代码"),
+        ("md.copied", &en.markdown.copied, &zh.markdown.copied, "Copied|已复制"),
+        ("md.tbl", &en.markdown.copy_table, &zh.markdown.copy_table, "Copy table|复制表格"),
+        ("md.note", &en.markdown.alert_note, &zh.markdown.alert_note, "Note|说明"),
+        ("md.tip", &en.markdown.alert_tip, &zh.markdown.alert_tip, "Tip|提示"),
+        ("md.imp", &en.markdown.alert_important, &zh.markdown.alert_important, "Important|重要"),
+        ("md.warn", &en.markdown.alert_warning, &zh.markdown.alert_warning, "Warning|警告"),
+        ("md.caut", &en.markdown.alert_caution, &zh.markdown.alert_caution, "Caution|注意"),
+        ("md.refs", &en.markdown.footnotes_title, &zh.markdown.footnotes_title, "References|参考来源"),
+        ("md.det", &en.markdown.details_summary, &zh.markdown.details_summary, "Details|展开详情"),
     ];
     for (name, got_en, got_zh, expected) in pairs {
         let (exp_en, exp_zh) = expected.split_once('|').unwrap();

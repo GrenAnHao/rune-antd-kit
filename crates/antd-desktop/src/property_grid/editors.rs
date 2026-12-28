@@ -333,6 +333,8 @@ fn render_number_editor(
             ectx.callbacks.clone(),
         );
         chrome = chrome
+            .role("group")
+            .label(item.label.clone())
             .cursor(Cursor::Default)
             .on_press(TxHandler::from_erased(move |sa, tx| {
                 select_active_property(&st, &sc, &gk, &ik, &cb, sa, tx);
@@ -499,6 +501,8 @@ fn render_text_editor(
             ectx.callbacks.clone(),
         );
         out = out
+            .role("group")
+            .label(item.label.clone())
             .cursor(Cursor::Default)
             .on_press(TxHandler::from_erased(move |sa, tx| {
                 select_active_property(&st, &sc, &gk, &ik, &cb, sa, tx);
@@ -935,6 +939,8 @@ fn render_path_editor(
             ectx.callbacks.clone(),
         );
         chrome = chrome
+            .role("group")
+            .label(item.label.clone())
             .cursor(Cursor::Default)
             .on_press(TxHandler::from_erased(move |sa, tx| {
                 select_active_property(&st, &sc, &gk, &ik, &cb, sa, tx);
@@ -1057,7 +1063,7 @@ fn render_align_editor(
                     .color(if locked {
                         theme.color_text_disabled
                     } else if active {
-                        theme.primary.base
+                        theme.primary.text
                     } else {
                         theme.color_text_secondary
                     })

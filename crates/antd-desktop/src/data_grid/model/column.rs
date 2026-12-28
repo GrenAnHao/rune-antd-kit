@@ -43,6 +43,7 @@ pub type GridCellValidator = Rc<dyn Fn(&str) -> Option<String>>;
 pub type GridRowStyleFn<T> = Rc<dyn Fn(&T, usize) -> Option<GridCellStyle>>;
 pub type GridCellStyleFn<T> = Rc<dyn Fn(&T, usize, &str) -> Option<GridCellStyle>>;
 pub type GridColumnEditorSelector<T> = Rc<dyn Fn(&T, usize) -> Option<GridCellEditorKind>>;
+pub(crate) type GridCustomEditorFn = Rc<dyn Fn(&str, &UiCtx) -> El>;
 pub type GridHeaderValueGetter = Rc<dyn Fn(&str) -> String>;
 
 /// Automatic column-sizing strategy applied when grid width or data changes.
@@ -144,7 +145,7 @@ pub struct GridColumn<T: 'static> {
     pub editable_fn: Option<GridEditableFn<T>>, pub allow_formula: bool,
     pub wrap_text: bool, pub auto_height: bool,
     pub col_span_fn: Option<GridColSpanFn<T>>, pub row_span_fn: Option<GridRowSpanFn<T>>,
-    pub auto_merge_row_span: bool, pub custom_editor: Option<Rc<dyn Fn(&str, &UiCtx) -> El>>,
+    pub auto_merge_row_span: bool, pub custom_editor: Option<GridCustomEditorFn>,
     pub editor_options: Vec<GridEditorOption>, pub number_editor: GridNumberEditorSpec,
     pub large_text_editor: GridLargeTextEditorSpec, pub date_editor: GridDateEditorSpec,
     pub validator: Option<GridCellValidator>, pub show_overflow_tooltip: bool,
@@ -607,7 +608,7 @@ pub(in crate::data_grid) fn apply_default_col_group_def(
 /// Parses the first numeric token (e.g. `"142 ms"`, `"$1,280.5"`, `".5"`, `"1e5"`),
 /// rejecting non-numeric prefixes like `"foo-bar 42"` and stopping at interior whitespace.
 pub(crate) fn parse_leading_f64(text: &str) -> Option<f64> {
-    let s = text.trim().trim_start_matches(|c: char| matches!(c, '$' | '€' | '£' | '¥')).trim_start();
+    let s = text.trim().trim_start_matches(['$', '€', '£', '¥']).trim_start();
     if s.is_empty() { return None; }
     let (mut chars, mut token) = (s.chars().peekable(), String::with_capacity(24));
     if let Some(&c @ ('-' | '+')) = chars.peek() { token.push(c); chars.next(); }

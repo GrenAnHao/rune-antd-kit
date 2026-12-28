@@ -40,7 +40,9 @@ pub fn close_grid_chart(cx: &UiCtx, grid_key: &str, tx: &mut Tx) {
     tx.instant();
 }
 
-fn emit_chart_event(cx_store: &antd_primitives::store::WidgetStore, scope: &str, key: &str, kind: GridChartEventKind, chart_kind: GridChartKind, source_range: Option<((usize, usize), (usize, usize))>, sa: StateAccess<'_>, tx: &mut Tx) {
+// Private helper forwarding a chart lifecycle event into the bound store callback.
+#[allow(clippy::too_many_arguments)]
+fn emit_chart_event(cx_store: &antd_primitives::store::WidgetStore, scope: &str, key: &str, kind: GridChartEventKind, chart_kind: GridChartKind, source_range: Option<crate::data_grid::types::CellRange>, sa: StateAccess<'_>, tx: &mut Tx) {
     crate::data_grid::handle::fire_chart_event_if_bound(cx_store, scope, key, &GridChartEvent { kind, chart_kind, source_range }, sa, tx);
 }
 

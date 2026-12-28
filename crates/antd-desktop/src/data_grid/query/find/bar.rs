@@ -1,4 +1,4 @@
-//! Localized Find bar modeled on AG Grid `agFindToolbarItem`.
+//! Localized Find toolbar item.
 
 use std::rc::Rc;
 

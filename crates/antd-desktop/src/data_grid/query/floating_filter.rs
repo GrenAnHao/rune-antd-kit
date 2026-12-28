@@ -30,7 +30,7 @@ pub(crate) fn build_state_text_input<T: 'static>(
             on_key: KeyHandler::any(move |ev, tx| {
                 if matches!(ev.key, Key::Escape | Key::Tab) { return false; }
                 let mut handled = false;
-                sh_key.update(|st| handled = on_edit(st, &ev));
+                sh_key.update(|st| handled = on_edit(st, ev));
                 if handled { tx.instant(); }
                 handled
             }),

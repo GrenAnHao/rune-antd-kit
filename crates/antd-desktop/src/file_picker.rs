@@ -26,6 +26,8 @@ type DirChangeCallback = Rc<dyn Fn(HostState<'_>, Option<&Path>, &mut Tx) + 'sta
 type PathTextCallback = Rc<dyn Fn(HostState<'_>, &str, &mut Tx) + 'static>;
 type ErrorCallback = Rc<dyn Fn(HostState<'_>, &str, &mut Tx) + 'static>;
 type DropWireFn = Rc<dyn Fn(El, &DropWireCtx) -> El>;
+type PickerPathsTypedFn<S> = Rc<dyn Fn(&mut S, &[PathBuf], &mut Tx)>;
+type PickerErrorTypedFn<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
 
 /// Lexically normalizes `.` and `..` path segments without touching the host filesystem.
 pub fn normalize_path(path: &Path) -> PathBuf {
@@ -139,7 +141,7 @@ fn apply_picked_paths(
     match validate_paths(picked, allowed, max_count) {
         Ok(norm) => {
             if !controlled {
-                store.set(scope, &files_store_key(key), norm.clone());
+                store.set(scope, files_store_key(key), norm.clone());
             }
             store.update(scope, key, PickerExtraState::default, |ex| ex.error = None);
             if let Some(cb) = on_change {
@@ -228,7 +230,7 @@ impl FilePicker {
     pub fn build(self, cx: &UiCtx) -> El {
         let (theme, dl, scope, store) = (cx.theme(), cx.locale_ext::<DesktopLocale>(), cx.scope().to_owned(), cx.store().clone());
         let (fl, host) = (&dl.file_picker, cx.host().clone());
-        let effective_files = store.resolve_state(&scope, &files_store_key(&self.key), self.files.as_ref(), || self.default_files.clone());
+        let effective_files = store.resolve_state(&scope, files_store_key(&self.key), self.files.as_ref(), || self.default_files.clone());
         let extra = store.get_or_insert_with(&scope, &self.key, PickerExtraState::default);
 
         let fallback_label = if self.multiple { &fl.choose_files } else { &fl.choose_file };
@@ -257,7 +259,7 @@ impl FilePicker {
         if self.allow_clear && !self.disabled && !effective_files.is_empty() {
             let (s_c, sc_c, k_c, oc_c) = (store.clone(), scope.clone(), self.key.clone(), self.on_change.clone());
             bar = bar.child(DesktopActionButton::new(clear_label).key(format!("{}-clear", self.key)).size(self.size).on_press_handler(TxHandler::from_erased(move |state, tx| {
-                if !controlled { s_c.set(&sc_c, &files_store_key(&k_c), Vec::<PathBuf>::new()); }
+                if !controlled { s_c.set(&sc_c, files_store_key(&k_c), Vec::<PathBuf>::new()); }
                 s_c.update(&sc_c, &k_c, PickerExtraState::default, |ex| ex.error = None);
                 if let Some(cb) = &oc_c { cb(HostState::Access(state), &[], tx); }
             })).build(cx));
@@ -547,7 +549,7 @@ fn make_drop_wire<S: 'static>() -> DropWireFn {
             s_a.update(&sc_a, &k_a, PickerExtraState::default, |ex| ex.hover = DropHoverState::None);
             match validate_paths(raw_paths, &al_a, mx_a) {
                 Ok(norm) => {
-                    if !ctrl { s_a.set(&sc_a, &files_store_key(&k_a), norm.clone()); }
+                    if !ctrl { s_a.set(&sc_a, files_store_key(&k_a), norm.clone()); }
                     s_a.update(&sc_a, &k_a, PickerExtraState::default, |ex| ex.error = None);
                     if let Some(f) = &cb_files { f(state, &norm, tx); }
                     if let Some(f) = &cb_chg_a { f(state, &norm, tx); }
@@ -627,21 +629,21 @@ impl FileDropZone {
     pub fn default_files(mut self, files: Vec<PathBuf>) -> Self { self.default_files = files; self }
 
     pub fn on_drop_files<S: 'static>(mut self, f: impl Fn(&mut S, &[PathBuf], &mut Tx) + 'static) -> Self {
-        let rc: Rc<dyn Fn(&mut S, &[PathBuf], &mut Tx)> = Rc::new(f);
+        let rc: PickerPathsTypedFn<S> = Rc::new(f);
         self.on_drop_files = Some(Rc::new(rc));
         self.drop_wire = Some(make_drop_wire::<S>());
         self
     }
 
     pub fn on_drop_rejected<S: 'static>(mut self, f: impl Fn(&mut S, &[PathBuf], &mut Tx) + 'static) -> Self {
-        let rc: Rc<dyn Fn(&mut S, &[PathBuf], &mut Tx)> = Rc::new(f);
+        let rc: PickerPathsTypedFn<S> = Rc::new(f);
         self.on_drop_rejected = Some(Rc::new(rc));
         self.drop_wire = Some(make_drop_wire::<S>());
         self
     }
 
     pub fn on_change<S: 'static>(mut self, f: impl Fn(&mut S, &[PathBuf], &mut Tx) + 'static) -> Self {
-        let rc: Rc<dyn Fn(&mut S, &[PathBuf], &mut Tx)> = Rc::new(f);
+        let rc: PickerPathsTypedFn<S> = Rc::new(f);
         self.on_change_typed = Some(Rc::new(rc.clone()));
         self.on_change = Some(Rc::new(move |state, paths, tx| { if let Some(s) = state.cast::<S>() { rc(s, paths, tx); } }));
         self.drop_wire = Some(make_drop_wire::<S>());
@@ -649,7 +651,7 @@ impl FileDropZone {
     }
 
     pub fn on_error<S: 'static>(mut self, f: impl Fn(&mut S, &str, &mut Tx) + 'static) -> Self {
-        let rc: Rc<dyn Fn(&mut S, &str, &mut Tx)> = Rc::new(f);
+        let rc: PickerErrorTypedFn<S> = Rc::new(f);
         self.on_error_typed = Some(Rc::new(rc.clone()));
         self.on_error = Some(Rc::new(move |state, msg, tx| { if let Some(s) = state.cast::<S>() { rc(s, msg, tx); } }));
         self.drop_wire = Some(make_drop_wire::<S>());
@@ -666,7 +668,7 @@ impl FileDropZone {
     pub fn build(self, cx: &UiCtx) -> El {
         let (theme, dl, scope, store) = (cx.theme(), cx.locale_ext::<DesktopLocale>(), cx.scope().to_owned(), cx.store().clone());
         let (fl, host) = (&dl.file_picker, cx.host().clone());
-        let effective_files = store.resolve_state(&scope, &files_store_key(&self.key), self.files.as_ref(), || self.default_files.clone());
+        let effective_files = store.resolve_state(&scope, files_store_key(&self.key), self.files.as_ref(), || self.default_files.clone());
         let extra = store.get_or_insert_with(&scope, &self.key, PickerExtraState::default);
 
         let title = self.title.as_deref().unwrap_or(&fl.drop_title).to_owned();

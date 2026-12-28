@@ -1,0 +1,843 @@
+//! GPU-antialiased [`PieDonutChart`] reusing `antd_primitives::circular_arc::build_circular_arc_ctx`
+//! (4× RGSS WGSL `sd_arc` shader + automatic `ShaderStatus::Pending | Failed` CPU fallback),
+//! crisp 1px background-colored radial dividers, anti-overlap Spider / Leader-Line percentage labels,
+//! hover & click-to-select outward slice highlight, and clickable legend toggling.
+
+use std::collections::HashSet;
+use std::f32::consts::{FRAC_PI_2, TAU};
+use std::rc::Rc;
+
+use antd_primitives::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc_ctx};
+use antd_primitives::context::UiCtx;
+use antd_primitives::primitives::PartModifiers;
+use rune::{
+    Color, Cursor, El, LineCap, PointerEvent, PointerHandler, Shape, StateAccess, TextStyle, Tx,
+    TxHandler, col, el, row, text,
+};
+
+use super::theme::{
+    chart_palette_10, best_contrast_ink, chart_recessed, chart_surface, ensure_chart_aa_contrast,
+    format_chart_number,
+};
+use crate::locale::DesktopLocale;
+
+/// Label rendering mode for [`PieDonutChart`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PieLabelMode {
+    None,
+    #[default]
+    Spider,
+    Inside,
+}
+
+/// One wedge/slice displayed in [`PieDonutChart`].
+#[derive(Clone, Debug)]
+pub struct PieSlice {
+    pub id: String,
+    pub label: String,
+    pub value: f64,
+    pub color: Option<Color>,
+    pub visible: bool,
+}
+
+impl PieSlice {
+    pub fn new(id: impl Into<String>, label: impl Into<String>, value: f64) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            value: value.max(0.0),
+            color: None,
+            visible: true,
+        }
+    }
+
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    pub fn visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct PieUiState {
+    hidden_ids: HashSet<String>,
+    hovered_id: Option<String>,
+    selected_id: Option<String>,
+}
+
+/// Semantic sub-parts exposed by [`PieDonutChart`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PieDonutChartPart {
+    Root,
+    Header,
+    Ring,
+    Center,
+    Legend,
+}
+
+pub type PieSliceToggleFn = Rc<dyn Fn(StateAccess<'_>, &str, bool, &mut Tx)>;
+
+#[derive(Clone, Debug)]
+struct SliceGeom {
+    id: String,
+    label: String,
+    value: f64,
+    pct: f64,
+    color: Color,
+    start_rad: f32,
+    sweep_rad: f32,
+    mid_rad: f32,
+}
+
+/// Relaxes vertical label Y coordinates so adjacent labels keep at least `min_gap` px separation.
+fn relax_label_ys(items: &mut [(usize, f32)], min_y: f32, max_y: f32, min_gap: f32) {
+    items.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let n = items.len();
+    if n == 0 {
+        return;
+    }
+    for i in 0..n {
+        items[i].1 = items[i].1.clamp(min_y, max_y);
+        if i > 0 && items[i].1 < items[i - 1].1 + min_gap {
+            items[i].1 = items[i - 1].1 + min_gap;
+        }
+    }
+    if items[n - 1].1 > max_y {
+        items[n - 1].1 = max_y;
+        for i in (0..(n - 1)).rev() {
+            if items[i].1 > items[i + 1].1 - min_gap {
+                items[i].1 = (items[i + 1].1 - min_gap).max(min_y);
+            }
+        }
+    }
+}
+
+/// Pie / Donut chart built on `circular_arc::build_circular_arc_ctx` with crisp 1px background
+/// separators, Spider / Leader-Line percentage labels, click/hover slice explode, and legend
+/// visibility toggling with percentage recalculation.
+pub struct PieDonutChart {
+    key: String,
+    title: Option<String>,
+    slices: Vec<PieSlice>,
+    size: f32,
+    inner_ratio: f32,
+    center_label: Option<String>,
+    decimals: usize,
+    show_legend: bool,
+    label_mode: PieLabelMode,
+    on_toggle_slice: Option<PieSliceToggleFn>,
+    parts: PartModifiers<PieDonutChartPart>,
+}
+
+impl PieDonutChart {
+    pub fn new(key: impl Into<String>, slices: Vec<PieSlice>) -> Self {
+        Self {
+            key: key.into(),
+            title: None,
+            slices,
+            size: 184.0,
+            inner_ratio: 0.58,
+            center_label: None,
+            decimals: 0,
+            show_legend: true,
+            label_mode: PieLabelMode::Spider,
+            on_toggle_slice: None,
+            parts: PartModifiers::new(),
+        }
+    }
+
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size.clamp(112.0, 320.0);
+        self
+    }
+
+    /// Ratio of inner hole diameter to outer diameter (`0.0` = solid Pie, `0.45..0.78` = Donut).
+    pub fn inner_ratio(mut self, ratio: f32) -> Self {
+        self.inner_ratio = ratio.clamp(0.0, 0.82);
+        self
+    }
+
+    pub fn donut(mut self) -> Self {
+        if self.inner_ratio < 0.2 {
+            self.inner_ratio = 0.58;
+        }
+        self
+    }
+
+    pub fn pie(mut self) -> Self {
+        self.inner_ratio = 0.0;
+        self
+    }
+
+    pub fn center_label(mut self, label: impl Into<String>) -> Self {
+        self.center_label = Some(label.into());
+        self
+    }
+
+    pub fn decimals(mut self, decimals: usize) -> Self {
+        self.decimals = decimals.min(3);
+        self
+    }
+
+    pub fn show_legend(mut self, show: bool) -> Self {
+        self.show_legend = show;
+        self
+    }
+
+    pub fn label_mode(mut self, mode: PieLabelMode) -> Self {
+        self.label_mode = mode;
+        self
+    }
+
+    pub fn show_spider_labels(mut self, show: bool) -> Self {
+        self.label_mode = if show {
+            PieLabelMode::Spider
+        } else {
+            PieLabelMode::None
+        };
+        self
+    }
+
+    pub fn on_toggle_slice<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, &str, bool, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_toggle_slice = Some(Rc::new(move |sa, id, vis, tx| {
+            f(sa.downcast::<S>(), id, vis, tx);
+        }));
+        self
+    }
+
+    pub fn parts(mut self, parts: PartModifiers<PieDonutChartPart>) -> Self {
+        self.parts = parts;
+        self
+    }
+
+    pub fn build(self, cx: &UiCtx) -> El {
+        let theme = cx.theme();
+        let loc = &cx.locale_ext::<DesktopLocale>().charts;
+        let palette = chart_palette_10(theme);
+        let store = cx.store().clone();
+        let scope = cx.scope().to_owned();
+        let ui = store
+            .get::<PieUiState>(&scope, &self.key)
+            .unwrap_or_default();
+
+        let bg = chart_surface(theme);
+        let rec = chart_recessed(theme);
+        let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
+        let ctrl_toggle = self.on_toggle_slice.is_some();
+
+        let active_total: f64 = self
+            .slices
+            .iter()
+            .filter(|s| {
+                let vis = if ctrl_toggle {
+                    s.visible
+                } else {
+                    s.visible && !ui.hidden_ids.contains(&s.id)
+                };
+                vis && s.value > 0.0
+            })
+            .map(|s| s.value)
+            .sum();
+
+        let mut geoms: Vec<SliceGeom> = Vec::new();
+        let mut cursor = -FRAC_PI_2;
+        for (i, s) in self.slices.iter().enumerate() {
+            let vis = if ctrl_toggle {
+                s.visible
+            } else {
+                s.visible && !ui.hidden_ids.contains(&s.id)
+            };
+            if !vis || s.value <= 0.0 || active_total <= 0.0 {
+                continue;
+            }
+            let frac = (s.value / active_total).clamp(0.0, 1.0);
+            let sweep = (frac as f32) * TAU;
+            let color = s.color.unwrap_or(palette[i % palette.len()]);
+            geoms.push(SliceGeom {
+                id: s.id.clone(),
+                label: s.label.clone(),
+                value: s.value,
+                pct: frac * 100.0,
+                color,
+                start_rad: cursor,
+                sweep_rad: sweep,
+                mid_rad: cursor + sweep * 0.5,
+            });
+            cursor += sweep;
+        }
+
+        let sz = self.size;
+        let show_spider = self.label_mode == PieLabelMode::Spider && !geoms.is_empty();
+        let side_w = if show_spider { 92.0_f32 } else { 0.0 };
+        let pad_x = if show_spider { 12.0_f32 } else { 10.0 };
+        let pad_y = if show_spider { 20.0_f32 } else { 10.0 };
+        let box_w = sz + pad_x * 2.0 + side_w * 2.0;
+        let box_h = sz + pad_y * 2.0;
+        let origin_x = side_w + pad_x;
+        let origin_y = pad_y;
+        let cx_p = box_w * 0.5;
+        let cy_p = box_h * 0.5;
+        let outer_r = sz * 0.5;
+        let inner_r = if self.inner_ratio > 0.01 {
+            (outer_r * self.inner_ratio).max(16.0)
+        } else {
+            0.0
+        };
+        let stroke_w = (outer_r - inner_r).max(8.0).min(sz * 0.44);
+
+        let active_id_ref = ui.hovered_id.as_deref().or(ui.selected_id.as_deref());
+
+        let mut ring_box = el()
+            .key(format!("{}/ring", self.key))
+            .size(box_w, box_h)
+            .shrink_by(0.0)
+            .role("img")
+            .label(self.title.clone().unwrap_or_else(|| self.key.clone()));
+
+        if geoms.is_empty() {
+            let empty_arc = build_circular_arc_ctx(
+                cx,
+                CircularArcSpec {
+                    size: sz,
+                    stroke_width: stroke_w.min(sz * 0.25),
+                    start_rad: -FRAC_PI_2,
+                    sweep_rad: TAU,
+                    frac: 0.0,
+                    success_frac: None,
+                    cap: ArcCap::Butt,
+                    steps: None,
+                    trail_color: theme.color_fill_secondary,
+                    active_color: theme.color_fill_secondary,
+                    success_color: theme.success.base,
+                    gradient_stops: None,
+                },
+            );
+            ring_box = ring_box.child(
+                el().pin(Some(origin_x), Some(origin_y), None, None)
+                    .child(empty_arc),
+            );
+        } else {
+            let is_solid_pie = self.inner_ratio <= 0.01;
+            for g in &geoms {
+                let is_active = active_id_ref == Some(g.id.as_str());
+                let explode = if is_active { 6.0_f32 } else { 0.0 };
+                let ox = g.mid_rad.cos() * explode;
+                let oy = g.mid_rad.sin() * explode;
+                let alpha = if active_id_ref.is_some() && !is_active {
+                    0.50
+                } else {
+                    1.0
+                };
+                let slice_color = g.color.alpha(alpha);
+                let arc_el = build_circular_arc_ctx(
+                    cx,
+                    CircularArcSpec {
+                        size: sz,
+                        stroke_width: stroke_w,
+                        start_rad: g.start_rad,
+                        sweep_rad: g.sweep_rad,
+                        frac: 1.0,
+                        success_frac: None,
+                        cap: ArcCap::Butt,
+                        steps: None,
+                        trail_color: Color::TRANSPARENT,
+                        active_color: slice_color,
+                        success_color: theme.success.base,
+                        gradient_stops: None,
+                    },
+                );
+                let mut holder = el()
+                    .key(format!("{}/slice-{}", self.key, g.id))
+                    .pin(Some(origin_x + ox), Some(origin_y + oy), None, None)
+                    .size(sz, sz)
+                    .inert()
+                    .child(arc_el);
+                if is_solid_pie {
+                    let c = sz * 0.5;
+                    let fan_r = (sz * 0.5 - stroke_w + 4.0).max(4.0);
+                    let steps = ((g.sweep_rad / 0.14).ceil() as usize).clamp(3, 28);
+                    let mut pts = Vec::with_capacity(steps + 2);
+                    pts.push([c, c]);
+                    for k in 0..=steps {
+                        let a = g.start_rad + g.sweep_rad * (k as f32 / steps as f32);
+                        pts.push([c + a.cos() * fan_r, c + a.sin() * fan_r]);
+                    }
+                    holder = holder.child(
+                        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                            .inert()
+                            .shape(Shape::with_capacity(1).view_box(sz, sz).fill(pts, slice_color)),
+                    );
+                }
+                ring_box = ring_box.child(holder);
+            }
+
+            // Crisp 1px background-colored radial dividers separating adjacent wedges (replaces
+            // coarse angular dark gaps).
+            if geoms.len() > 1 {
+                let mut div_shape = Shape::with_capacity(geoms.len()).view_box(box_w, box_h);
+                let r_in = if is_solid_pie { 0.0 } else { (inner_r - 2.0).max(0.0) };
+                let r_out = outer_r + 8.0;
+                for g in &geoms {
+                    let dx = g.start_rad.cos();
+                    let dy = g.start_rad.sin();
+                    div_shape = div_shape.segment(
+                        [cx_p + dx * r_in, cy_p + dy * r_in],
+                        [cx_p + dx * r_out, cy_p + dy * r_out],
+                        1.25,
+                        LineCap::Butt,
+                        bg,
+                    );
+                }
+                ring_box = ring_box.child(
+                    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .inert()
+                        .shape(div_shape),
+                );
+            }
+        }
+
+        // Spider / Leader-line percentage labels with vertical collision relaxation
+        if show_spider {
+            let mut right_items: Vec<(usize, f32)> = Vec::new();
+            let mut left_items: Vec<(usize, f32)> = Vec::new();
+            for (i, g) in geoms.iter().enumerate() {
+                if g.pct < 1.5 {
+                    continue;
+                }
+                let ey = cy_p + g.mid_rad.sin() * (outer_r + 12.0);
+                if g.mid_rad.cos() >= 0.0 {
+                    right_items.push((i, ey));
+                } else {
+                    left_items.push((i, ey));
+                }
+            }
+            let min_y = 10.0_f32;
+            let max_y = (box_h - 14.0).max(min_y + 18.0);
+            relax_label_ys(&mut right_items, min_y, max_y, 18.0);
+            relax_label_ys(&mut left_items, min_y, max_y, 18.0);
+
+            let mut spider_shape = Shape::with_capacity(geoms.len() * 2).view_box(box_w, box_h);
+            for (side_is_right, list) in [(true, right_items), (false, left_items)] {
+                for (gi, lbl_y) in list {
+                    let g = &geoms[gi];
+                    let is_active = active_id_ref == Some(g.id.as_str());
+                    let explode = if is_active { 6.0_f32 } else { 0.0 };
+                    let p0 = [
+                        cx_p + g.mid_rad.cos() * (outer_r + explode + 1.0),
+                        cy_p + g.mid_rad.sin() * (outer_r + explode + 1.0),
+                    ];
+                    let elbow_x = if side_is_right {
+                        cx_p + outer_r + 13.0
+                    } else {
+                        cx_p - outer_r - 13.0
+                    };
+                    let shelf_x = if side_is_right {
+                        box_w - side_w + 10.0
+                    } else {
+                        side_w - 10.0
+                    };
+                    let lc = g.color.alpha(if active_id_ref.is_some() && !is_active {
+                        0.32
+                    } else {
+                        0.85
+                    });
+                    spider_shape = spider_shape.stroke_with(
+                        vec![p0, [elbow_x, lbl_y], [shelf_x, lbl_y]],
+                        false,
+                        1.0,
+                        LineCap::Round,
+                        lc,
+                    );
+                    let lbl_txt = format!("{} {:.1}%", g.label, g.pct);
+                    let lbl_fg = ensure_chart_aa_contrast(
+                        if is_active { g.color } else { theme.color_text },
+                        bg,
+                        theme.dark,
+                    );
+                    let (lx, align_right) = if side_is_right {
+                        (shelf_x + 4.0, false)
+                    } else {
+                        (2.0, true)
+                    };
+                    let lbl_el = el()
+                        .key(format!("{}/spider-{}", self.key, g.id))
+                        .pin(Some(lx), Some((lbl_y - 8.0).clamp(0.0, (box_h - 16.0).max(0.0))), None, None)
+                        .w((side_w - 16.0).max(52.0))
+                        .h(16.0)
+                        .center_y()
+                        .inert();
+                    let lbl_el = if align_right {
+                        lbl_el.justify_end()
+                    } else {
+                        lbl_el.justify_start()
+                    };
+                    ring_box = ring_box.child(
+                        lbl_el.child(
+                            text(lbl_txt)
+                                .font(theme.font_tabular(10.0).lh(13.0))
+                                .color(lbl_fg)
+                                .truncate(),
+                        ),
+                    );
+                }
+            }
+            ring_box = ring_box.child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .inert()
+                    .shape(spider_shape),
+            );
+        } else if self.label_mode == PieLabelMode::Inside {
+            for g in &geoms {
+                if g.pct < 7.0 {
+                    continue;
+                }
+                let mid_r = if self.inner_ratio > 0.01 {
+                    (inner_r + outer_r) * 0.5
+                } else {
+                    outer_r * 0.62
+                };
+                let tx = cx_p + g.mid_rad.cos() * mid_r - 18.0;
+                let ty = cy_p + g.mid_rad.sin() * mid_r - 7.0;
+                ring_box = ring_box.child(
+                    el().key(format!("{}/inlbl-{}", self.key, g.id))
+                        .pin(Some(tx), Some(ty), None, None)
+                        .w(36.0)
+                        .h(14.0)
+                        .fill(g.color)
+                        .radius(3.0)
+                        .center()
+                        .inert()
+                        .child(
+                            text(format!("{:.0}%", g.pct))
+                                .font(theme.font_tabular(9.5).lh(12.0))
+                                .color(best_contrast_ink(g.color)),
+                        ),
+                );
+            }
+        }
+
+        // Donut center label
+        if self.inner_ratio > 0.01 {
+            let active_geom = active_id_ref.and_then(|id| geoms.iter().find(|g| g.id == id));
+            let (top_lbl, big_val, sub_lbl) = if let Some(hg) = active_geom {
+                (
+                    hg.label.clone(),
+                    format_chart_number(hg.value, self.decimals),
+                    format!("{:.1}%", hg.pct),
+                )
+            } else {
+                (
+                    self.center_label
+                        .clone()
+                        .unwrap_or_else(|| loc.total.clone()),
+                    if geoms.is_empty() {
+                        "0".into()
+                    } else {
+                        format_chart_number(active_total, self.decimals)
+                    },
+                    if geoms.is_empty() {
+                        loc.hidden_series_hint.clone()
+                    } else {
+                        String::new()
+                    },
+                )
+            };
+            let hole_d = inner_r * 1.9;
+            let mut center_col = col()
+                .key(format!("{}/center", self.key))
+                .pin(
+                    Some(cx_p - hole_d * 0.5),
+                    Some(cy_p - hole_d * 0.5),
+                    None,
+                    None,
+                )
+                .size(hole_d, hole_d)
+                .center()
+                .gap(1.0)
+                .inert()
+                .child(
+                    text(top_lbl)
+                        .font(TextStyle::new(11.0, 500.0).lh(14.0))
+                        .color(sec_fg)
+                        .truncate(),
+                )
+                .child(
+                    text(big_val)
+                        .font(theme.font_tabular((sz * 0.115).clamp(15.0, 22.0)).lh(26.0))
+                        .color(theme.color_text),
+                );
+            if !sub_lbl.is_empty() {
+                center_col = center_col.child(
+                    text(sub_lbl)
+                        .font(theme.font_tabular(10.5).lh(13.0))
+                        .color(sec_fg),
+                );
+            }
+            ring_box = ring_box.child(
+                self.parts
+                    .apply_part(PieDonutChartPart::Center, center_col, theme),
+            );
+        }
+
+        // Polar hover & click-to-select hit-testing over the ring/pie
+        let geoms_hit = geoms.clone();
+        let hit_inner = (inner_r - 4.0).max(0.0);
+        let hit_outer = outer_r + 8.0;
+        let hit_test = move |ev: &PointerEvent, list: &[SliceGeom]| -> Option<String> {
+            let dx = ev.x - ev.w * 0.5;
+            let dy = ev.y - ev.h * 0.5;
+            let r = (dx * dx + dy * dy).sqrt();
+            if r >= hit_inner && r <= hit_outer {
+                let mut ang = dy.atan2(dx);
+                if ang < -FRAC_PI_2 {
+                    ang += TAU;
+                }
+                list.iter()
+                    .find(|g| ang >= g.start_rad && ang <= g.start_rad + g.sweep_rad)
+                    .map(|g| g.id.clone())
+            } else {
+                None
+            }
+        };
+        let st_mv = store.clone();
+        let sc_mv = scope.clone();
+        let k_mv = self.key.clone();
+        let st_dn = store.clone();
+        let sc_dn = scope.clone();
+        let k_dn = self.key.clone();
+        let geoms_click = geoms.clone();
+        let st_ex = store.clone();
+        let sc_ex = scope.clone();
+        let k_ex = self.key.clone();
+
+        ring_box = ring_box
+            .on_pointer_move_local_handler(PointerHandler::from_erased(
+                move |_, ev: PointerEvent, _tx| {
+                    let next_id = hit_test(&ev, &geoms_hit);
+                    let cur = st_mv
+                        .get::<PieUiState>(&sc_mv, &k_mv)
+                        .unwrap_or_default()
+                        .hovered_id;
+                    if cur != next_id {
+                        st_mv.update(&sc_mv, &k_mv, PieUiState::default, |u| {
+                            u.hovered_id = next_id;
+                        });
+                    }
+                },
+            ))
+            .on_drag_handler(rune::DragHandler::from_erased(
+                move |_, d: &mut rune::Drag, _tx| {
+                    if d.phase != rune::Phase::Down {
+                        return;
+                    }
+                    let dx = d.x - d.w * 0.5;
+                    let dy = d.y - d.h * 0.5;
+                    let r = (dx * dx + dy * dy).sqrt();
+                    let hit = if r >= hit_inner && r <= hit_outer {
+                        let mut ang = dy.atan2(dx);
+                        if ang < -FRAC_PI_2 {
+                            ang += TAU;
+                        }
+                        geoms_click
+                            .iter()
+                            .find(|g| ang >= g.start_rad && ang <= g.start_rad + g.sweep_rad)
+                            .map(|g| g.id.clone())
+                    } else {
+                        None
+                    };
+                    if let Some(id) = hit {
+                        st_dn.update(&sc_dn, &k_dn, PieUiState::default, |u| {
+                            if u.selected_id.as_deref() == Some(id.as_str()) {
+                                u.selected_id = None;
+                            } else {
+                                u.selected_id = Some(id);
+                            }
+                        });
+                    }
+                },
+            ))
+            .on_hover_change_any(move |inside, _tx| {
+                if !inside {
+                    let cur = st_ex
+                        .get::<PieUiState>(&sc_ex, &k_ex)
+                        .unwrap_or_default()
+                        .hovered_id;
+                    if cur.is_some() {
+                        st_ex.update(&sc_ex, &k_ex, PieUiState::default, |u| {
+                            u.hovered_id = None;
+                        });
+                    }
+                }
+            });
+        let ring_box = self.parts.apply_part(PieDonutChartPart::Ring, ring_box, theme);
+
+        let mut root = col()
+            .key(self.key.clone())
+            .w_full()
+            .min_w(0.0)
+            .padding(14.0)
+            .gap(12.0)
+            .radius(theme.border_radius_lg)
+            .fill(bg)
+            .border(1.0, theme.color_border_secondary);
+
+        if let Some(t) = self.title {
+            let hdr = row().w_full().justify_between().center_y().child(
+                text(t)
+                    .font(theme.font_strong())
+                    .color(theme.color_text)
+                    .truncate(),
+            );
+            root = root.child(self.parts.apply_part(PieDonutChartPart::Header, hdr, theme));
+        }
+
+        if self.show_legend {
+            let mut legend = col().grow(1.0).min_w(160.0).gap(6.0);
+            for (i, s) in self.slices.iter().enumerate() {
+                let is_vis = if ctrl_toggle {
+                    s.visible
+                } else {
+                    s.visible && !ui.hidden_ids.contains(&s.id)
+                };
+                let slice_color = s.color.unwrap_or(palette[i % palette.len()]);
+                let pct = if is_vis && active_total > 0.0 {
+                    (s.value / active_total) * 100.0
+                } else {
+                    0.0
+                };
+                let is_active = active_id_ref == Some(s.id.as_str());
+                let sid = s.id.clone();
+                let st_t = store.clone();
+                let sc_t = scope.clone();
+                let k_t = self.key.clone();
+                let cb_t = self.on_toggle_slice.clone();
+                let st_lh = store.clone();
+                let sc_lh = scope.clone();
+                let k_lh = self.key.clone();
+                let sid_lh = s.id.clone();
+
+                let pill_fill = if is_active { rec } else { Color::TRANSPARENT };
+                let row_el = row()
+                    .key(format!("{}/legend-{}", self.key, s.id))
+                    .role("button")
+                    .label(format!(
+                        "{} {} ({:.1}%)",
+                        s.label,
+                        format_chart_number(s.value, self.decimals),
+                        pct
+                    ))
+                    .checked(is_vis)
+                    .w_full()
+                    .px(8.0)
+                    .h(26.0)
+                    .gap(8.0)
+                    .radius(theme.border_radius_sm)
+                    .fill(pill_fill)
+                    .border(
+                        1.0,
+                        if is_active {
+                            slice_color.alpha(0.6)
+                        } else {
+                            Color::TRANSPARENT
+                        },
+                    )
+                    .opacity(if is_vis { 1.0 } else { 0.5 })
+                    .cursor(Cursor::Pointer)
+                    .focusable(true)
+                    .keyboard_focus_only()
+                    .press_on_return()
+                    .center_y()
+                    .on_hover_change_any(move |inside, _tx| {
+                        let cur = st_lh
+                            .get::<PieUiState>(&sc_lh, &k_lh)
+                            .unwrap_or_default()
+                            .hovered_id;
+                        if inside && cur.as_deref() != Some(sid_lh.as_str()) {
+                            st_lh.update(&sc_lh, &k_lh, PieUiState::default, |u| {
+                                u.hovered_id = Some(sid_lh.clone());
+                            });
+                        } else if !inside && cur.as_deref() == Some(sid_lh.as_str()) {
+                            st_lh.update(&sc_lh, &k_lh, PieUiState::default, |u| {
+                                u.hovered_id = None;
+                            });
+                        }
+                    })
+                    .on_press(TxHandler::from_erased(move |sa, tx| {
+                        let next_vis = !is_vis;
+                        if !ctrl_toggle {
+                            st_t.update(&sc_t, &k_t, PieUiState::default, |u| {
+                                if next_vis {
+                                    u.hidden_ids.remove(&sid);
+                                } else {
+                                    u.hidden_ids.insert(sid.clone());
+                                }
+                            });
+                        }
+                        if let Some(f) = &cb_t {
+                            f(sa, &sid, next_vis, tx);
+                        }
+                    }))
+                    .child(
+                        el().size(9.0, 9.0)
+                            .radius(4.5)
+                            .shrink_by(0.0)
+                            .fill(if is_vis {
+                                slice_color
+                            } else {
+                                theme.color_text_quaternary
+                            }),
+                    )
+                    .child(
+                        text(s.label.clone())
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .font(TextStyle::new(12.0, 500.0).lh(16.0))
+                            .color(theme.color_text)
+                            .truncate(),
+                    )
+                    .child(
+                        text(format_chart_number(s.value, self.decimals))
+                            .shrink_by(0.0)
+                            .font(theme.font_tabular(11.5).lh(15.0))
+                            .color(sec_fg),
+                    )
+                    .child(
+                        text(format!("{pct:.1}%"))
+                            .w(42.0)
+                            .shrink_by(0.0)
+                            .font(theme.font_tabular(11.0).lh(15.0))
+                            .color(theme.color_text),
+                    );
+                legend = legend.child(row_el);
+            }
+            let legend = self.parts.apply_part(PieDonutChartPart::Legend, legend, theme);
+            root = root.child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .gap(16.0)
+                    .center_y()
+                    .justify_center()
+                    .child(ring_box)
+                    .child(legend),
+            );
+        } else {
+            root = root.child(row().w_full().center().child(ring_box));
+        }
+
+        self.parts.apply_root(root, theme)
+    }
+}

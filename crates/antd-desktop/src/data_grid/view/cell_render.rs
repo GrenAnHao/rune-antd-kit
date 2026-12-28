@@ -72,7 +72,7 @@ pub(in crate::data_grid) struct RowCellCtx<'a, T: 'static> {
     pub(in crate::data_grid) display_idx: usize,
     pub(in crate::data_grid) orig_idx: usize,
     pub(in crate::data_grid) active_cell: Option<(usize, usize)>,
-    pub(in crate::data_grid) cell_ranges: &'a [((usize, usize), (usize, usize))],
+    pub(in crate::data_grid) cell_ranges: &'a [crate::data_grid::types::CellRange],
     pub(in crate::data_grid) is_disabled: bool,
     pub(in crate::data_grid) row_style_fg: Option<Color>,
     pub(in crate::data_grid) row_style_bold: Option<bool>,
@@ -344,7 +344,7 @@ pub(in crate::data_grid) fn attach_band_pointer_handlers<T: 'static>(
                         cfg_ptr.can_edit_agg && cfg_ptr.agg_cols.as_deref().is_some_and(|cols| cols.contains(&col_idx))
                     } else {
                         col_res_opt.is_some_and(|c| c.def.is_editable())
-                            && crate::data_grid::interact::excel_keys::consume_double_click_edit(&sh_ptr)
+                            && crate::data_grid::interact::sheet_keys::consume_double_click_edit(&sh_ptr)
                     };
                     if ok { start_edit_cell(&sh_ptr, cfg_ptr.display_idx, col_idx, None, sa, tx); }
                 }
@@ -384,7 +384,7 @@ fn cell_overlay_box(key: String, fill: Option<Color>, border: Option<Color>) -> 
 
 pub(in crate::data_grid) fn push_range_outlines<T: 'static>(
     mut cell: El, shared: &GridShared<T>, cell_key: &str,
-    cell_ranges: &[((usize, usize), (usize, usize))], display_idx: usize, visual_col: usize, border_color: Color,
+    cell_ranges: &[crate::data_grid::types::CellRange], display_idx: usize, visual_col: usize, border_color: Color,
 ) -> El {
     let mut slot = 0usize;
     for &rect in cell_ranges {
@@ -461,7 +461,7 @@ fn build_data_row<T: 'static>(
             if shared.show_checkbox_col { left_sys.push(build_row_checkbox_cell(cx, shared, display_idx, is_selected, is_disabled, row_h)); }
             if shared.show_row_numbers {
                 let mut rn = row().key(format!("{}-rn-{row_id}", shared.key)).w(46.0).h(row_h).shrink_by(0.0).center().fill(pinned_bg)
-                    .child(text(format!("{}", shared.pagination_data_offset + shared.display.data_row_ordinal(display_idx) + 1)).font(fonts.tabular_sm.clone()).color(cx.theme().color_text_tertiary));
+                    .child(text(format!("{}", shared.pagination_data_offset + shared.display.data_row_ordinal(display_idx) + 1)).font(fonts.tabular_sm).color(cx.theme().color_text_tertiary));
                 if shared.selectable && !is_disabled {
                     let (sh_rn, rid_rn) = (Rc::clone(shared), row_id.clone());
                     rn = rn.cursor(Cursor::Pointer).on_press(TxHandler::from_erased(move |sa, tx| {
@@ -682,7 +682,7 @@ fn build_body_cell<T: 'static>(ctx: &RowCellCtx<'_, T>, col_res: &ResolvedColumn
                 (true, true) => ctx.font_tabular_bold, (true, false) => ctx.font_tabular,
                 (false, true) => ctx.font_base_bold, (false, false) => ctx.font_base,
             };
-            let mut t = text(display.as_ref()).font(font.clone()).color(color).align(text_align).grow(1.0).min_w(0.0);
+            let mut t = text(display.as_ref()).font(*font).color(color).align(text_align).grow(1.0).min_w(0.0);
             if !col_res.def.wrap_text { t = t.truncate(); }
             if let Some(find) = shared.find.as_deref() { t = find.apply_text_highlights(t, display.as_ref(), ctx.display_idx, visual_col, &cell_key, theme); }
             if col_res.def.show_overflow_tooltip && !ctx.menu_open { t = t.help(raw_value); }

@@ -101,7 +101,8 @@ impl GridFilterCondition {
     pub fn matches_with_policy(&self, raw: &GridCellValue, text: &str, numeric: Option<f64>, blank_policy: GridBlankFilterPolicy) -> bool {
         let is_blank = raw.is_blank() && text.trim().is_empty();
         let num_op = |rhs: &str, f: fn(f64, f64) -> bool| rhs.parse::<f64>().ok().is_some_and(|r| numeric.is_some_and(|n| f(n, r)));
-        let date_op = |rhs: &str, f: fn((i32, u8, u8), (i32, u8, u8)) -> bool| {
+        type DateCmp = fn((i32, u8, u8), (i32, u8, u8)) -> bool;
+        let date_op = |rhs: &str, f: DateCmp| {
             parse_iso_date(rhs).is_some_and(|r| raw.as_date().or_else(|| parse_iso_date(text)).is_some_and(|d| f(d, r)))
         };
         match self {
@@ -160,7 +161,7 @@ pub(crate) fn contains_ascii_ci(hay: &str, needle: &str) -> bool {
         if n.len() > h.len() { return false; }
         let (last, first) = (h.len() - n.len(), n[0].to_ascii_lowercase());
         for i in 0..=last {
-            if h[i].to_ascii_lowercase() == first && h[i + 1..i + n.len()].iter().zip(&n[1..]).all(|(a, b)| a.to_ascii_lowercase() == b.to_ascii_lowercase()) {
+            if h[i].to_ascii_lowercase() == first && h[i + 1..i + n.len()].iter().zip(&n[1..]).all(|(a, b)| a.eq_ignore_ascii_case(b)) {
                 return true;
             }
         }
@@ -559,7 +560,7 @@ pub(in crate::data_grid) fn resolve_projection<T: 'static>(
         }
         if external_active && shared.does_external_filter_pass.as_ref().is_some_and(|p| !p(item, i)) { return false; }
         for (col, sel) in &active_filters {
-            let ok = if let Some(pred) = &col.on_filter { sel.iter().any(|v| pred(item, v)) } else { let k = col.extract_key(item, i); sel.iter().any(|v| *v == k) };
+            let ok = if let Some(pred) = &col.on_filter { sel.iter().any(|v| pred(item, v)) } else { let k = col.extract_key(item, i); sel.contains(&k) };
             if !ok { return false; }
         }
         for (col, cond) in &floating {

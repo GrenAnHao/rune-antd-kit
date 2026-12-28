@@ -204,7 +204,7 @@ fn render_command_btn(
                 let c = if cmd.disabled {
                     theme.color_text_disabled
                 } else if cmd.selected {
-                    theme.primary.base
+                    theme.primary.text
                 } else {
                     theme.color_text
                 };
@@ -236,7 +236,7 @@ fn render_command_btn(
                 let c = if cmd.disabled {
                     theme.color_text_disabled
                 } else if cmd.selected {
-                    theme.primary.base
+                    theme.primary.text
                 } else {
                     theme.color_text_secondary
                 };
@@ -331,8 +331,8 @@ fn render_command_btn(
                 .justify_center()
                 .child(top_btn)
                 .child(drop_btn);
-            if keytips_active {
-                if let Some(tip) = &cmd.keytip {
+            if keytips_active
+                && let Some(tip) = &cmd.keytip {
                     wrap = wrap.child(
                         el()
                             .pin(Some(2.0), Some(2.0), None, None)
@@ -340,7 +340,6 @@ fn render_command_btn(
                             .child(render_keytip_badge(&rb.key, &format!("cmd-{}", cmd.key), tip, theme, &rb.parts)),
                     );
                 }
-            }
             return rb.parts.apply_part(RibbonPart::Command, wrap, theme);
         }
     };
@@ -353,8 +352,8 @@ fn render_command_btn(
             dispatch_command(sa, tx, &st_b, &sc_b, &sk_b, &cb_b, &ck);
         }));
     }
-    if keytips_active {
-        if let Some(tip) = &cmd.keytip {
+    if keytips_active
+        && let Some(tip) = &cmd.keytip {
             btn = btn.child(
                 el()
                     .pin(Some(2.0), Some(2.0), None, None)
@@ -362,7 +361,6 @@ fn render_command_btn(
                     .child(render_keytip_badge(&rb.key, &format!("cmd-{}", cmd.key), tip, theme, &rb.parts)),
             );
         }
-    }
     rb.parts.apply_part(RibbonPart::Command, btn, theme)
 }
 

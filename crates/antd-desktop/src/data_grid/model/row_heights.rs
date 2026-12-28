@@ -82,7 +82,9 @@ pub(crate) fn row_height_at<T: 'static>(shared: &GridShared<T>, display_idx: usi
 }
 
 pub(crate) fn compute_group_intervals<T: 'static>(shared: &GridShared<T>) -> Vec<(usize, usize, u32)> {
-    let (mut intervals, mut stack, len): (Vec<(usize, usize, u32)>, Vec<(u32, usize)>, usize) = (Vec::new(), Vec::new(), shared.display.len());
+    let mut intervals: Vec<(usize, usize, u32)> = Vec::new();
+    let mut stack: Vec<(u32, usize)> = Vec::new();
+    let len = shared.display.len();
     for i in 0..len {
         match shared.display.node_at(i) {
             Some(DisplayRowRef::Group(g)) => {

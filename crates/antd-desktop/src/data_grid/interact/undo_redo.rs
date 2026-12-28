@@ -118,7 +118,7 @@ pub(crate) fn snapshot_cell_change<T: 'static>(
 
 pub(crate) fn snapshot_selection<T: 'static>(
     shared: &GridShared<T>,
-) -> (Option<((usize, usize), (usize, usize))>, Option<(usize, usize)>) {
+) -> (Option<crate::data_grid::types::CellRange>, Option<(usize, usize)>) {
     shared.store.read_with::<GridStoreState, _>(&shared.scope, &shared.key, |st| (st.cell_range, st.active_cell)).unwrap_or((None, None))
 }
 

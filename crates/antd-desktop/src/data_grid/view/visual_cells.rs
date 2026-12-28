@@ -31,7 +31,7 @@ fn spark_norm(v: f64, min_v: f64, span: f64) -> f32 {
 fn spark_row(canvas: El, nums: &[f64], raw: &str, font: &TextStyle, fg: Color) -> El {
     let latest = nums.last().map_or_else(|| raw.to_owned(), |&v| crate::data_grid::model::row_model::format_number(v, 1e-6, 1));
     row().w_full().gap(6.0).center_y().child(canvas).child(
-        text(latest).font(font.clone()).color(fg).truncate().grow(1.0).min_w(0.0),
+        text(latest).font(*font).color(fg).truncate().grow(1.0).min_w(0.0),
     )
 }
 
@@ -77,6 +77,8 @@ pub fn build_sparkline_bars_live(
     })
 }
 
+// Private sparkline polyline builder parameterized by cell geometry and optional visual overlays.
+#[allow(clippy::too_many_arguments)]
 fn build_spark_polyline(slice: &[f64], color: Color, cw: f32, ch: f32, baseline: Option<f64>, area: bool, extrema: bool, fg: Color) -> El {
     let (cw, ch, pad) = (cw.max(12.0), ch.max(6.0), 2.0_f32);
     let (iw, ih) = ((cw - 2.0 * pad).max(1.0), (ch - 2.0 * pad).max(1.0));
@@ -133,7 +135,7 @@ pub(crate) fn render_visual_cell<T: 'static>(
     let theme = cx.theme();
     let visual = col.visual.as_ref()?;
     let inner_w = (cell_w - 2.0 * cell_pad_x).max(12.0);
-    let make_val = |c: Color| text(value_text.to_owned()).font(font_tabular_sm.clone()).color(c).align(align).truncate().grow(1.0).min_w(0.0);
+    let make_val = |c: Color| text(value_text.to_owned()).font(*font_tabular_sm).color(c).align(align).truncate().grow(1.0).min_w(0.0);
     match visual {
         GridVisualCell::HeatColor { min, max, low, high } => {
             let n = numeric?;
@@ -156,7 +158,7 @@ pub(crate) fn render_visual_cell<T: 'static>(
             let tw = inner_w * 0.55;
             let track = row().key(format!("{key_prefix}-prog-track")).w(tw).h(6.0).radius(3.0).fill(theme.color_fill_secondary).shrink_by(0.0)
                 .child(el().key(format!("{key_prefix}-prog-fill")).w(tw * frac).h(6.0).radius(3.0).fill(*color));
-            let val = text(value_text.to_owned()).font(font_tabular_sm.clone()).color(fg).truncate().shrink_by(0.0);
+            let val = text(value_text.to_owned()).font(*font_tabular_sm).color(fg).truncate().shrink_by(0.0);
             Some((None, row().w_full().gap(6.0).center_y().child(track).child(val)))
         }
         GridVisualCell::Sparkline { color } => {

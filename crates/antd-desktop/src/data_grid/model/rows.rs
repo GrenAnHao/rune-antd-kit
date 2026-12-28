@@ -8,13 +8,17 @@ use std::rc::Rc;
 use crate::data_grid::model::row_model::GridTreeParentFn;
 use crate::data_grid::model::transaction::{GridMutableRows, GridViewportFeed};
 
+type LazyRowGetFn<T> = Rc<dyn Fn(usize) -> T>;
+type DynamicRowGetFn<T> = Rc<dyn Fn(usize) -> Option<T>>;
+type LazyKeyWriterFn = Rc<dyn Fn(usize, &mut String)>;
+
 pub enum GridRows<T: 'static> {
     Vec(Rc<Vec<T>>),
     Slice(Rc<[T]>),
     Mutable(GridMutableRows<T>),
     Viewport(GridViewportFeed<T>),
-    Lazy { len: usize, get: Rc<dyn Fn(usize) -> T>, key_by_index: Option<Rc<dyn Fn(usize, &mut String)>>, source_type_id: Option<TypeId> },
-    Dynamic { len: usize, get: Rc<dyn Fn(usize) -> Option<T>>, key_by_index: Option<Rc<dyn Fn(usize, &mut String)>>, source_type_id: Option<TypeId> },
+    Lazy { len: usize, get: LazyRowGetFn<T>, key_by_index: Option<LazyKeyWriterFn>, source_type_id: Option<TypeId> },
+    Dynamic { len: usize, get: DynamicRowGetFn<T>, key_by_index: Option<LazyKeyWriterFn>, source_type_id: Option<TypeId> },
 }
 
 impl<T: 'static> Clone for GridRows<T> {

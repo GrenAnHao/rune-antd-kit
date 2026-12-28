@@ -102,7 +102,8 @@ impl<T: 'static> VirtualDataGrid<T> {
                 continue;
             }
             let parsed = GridFormula::parse(&fc.expression);
-            let evaluator: Rc<dyn Fn(&T, usize) -> Result<GridFormulaValue, String>> =
+            type FormulaEvalFn<T> = Rc<dyn Fn(&T, usize) -> Result<GridFormulaValue, String>>;
+            let evaluator: FormulaEvalFn<T> =
                 match parsed.clone() {
                     Ok(formula) => {
                         let base_ref = Rc::clone(&cols_rc);

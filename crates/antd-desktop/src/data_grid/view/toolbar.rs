@@ -22,6 +22,8 @@ use crate::locale::DataGridLocale;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GridToolbarAlign { #[default] Left, Right }
 
+type ToolbarActionFn = Rc<dyn Fn(StateAccess<'_>, &mut Tx)>;
+
 #[derive(Default)]
 pub struct GridToolbarButton {
     pub key: Option<String>,
@@ -29,7 +31,7 @@ pub struct GridToolbarButton {
     pub tooltip: Option<String>,
     pub icon: Option<IconSource>,
     pub alignment: Option<GridToolbarAlign>,
-    pub on_action: Option<Rc<dyn Fn(StateAccess<'_>, &mut Tx)>>,
+    pub on_action: Option<ToolbarActionFn>,
 }
 
 impl GridToolbarButton {

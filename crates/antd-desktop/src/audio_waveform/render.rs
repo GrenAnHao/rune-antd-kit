@@ -1,5 +1,6 @@
 use rune::{
-    Align, Color, Cursor, El, Shape, TxHandler, col, el, row, text,
+    Align, Color, Cursor, Drag, DragHandler, El, LineCap, Phase, Shape, Transition, TxHandler,
+    canvas_with_live, col, el, row, text,
 };
 
 use antd_primitives::context::UiCtx;
@@ -7,17 +8,18 @@ use antd_primitives::core_icons;
 use antd_primitives::icons::AntIcon;
 use antd_primitives::plot::{
     AxisConfig, AxisRange, AxisUnit, ChannelLane, CursorOverlayLayer, GridLayer, GridStyle,
-    PlotBounds, PlotCanvas, PlotController, PlotDragMode, PlotInteraction, PlotLayerEntry,
-    PlotRegion, PlotTheme, PlotViewport, RegionLayer, WaveformEnvelopeLayer, WaveformSource,
-    WaveformStyle,
+    LayerChannel, MipmapSeries, PlotBounds, PlotCanvas, PlotController, PlotDragMode,
+    PlotInteraction, PlotLayer, PlotLayerEntry, PlotPaintCtx, PlotRegion, PlotTheme, PlotViewport,
+    RegionLayer, SampleBin, WaveformEnvelopeLayer, WaveformSource, WaveformStyle, format_timecode,
 };
 use antd_tokens::theme::AntTheme;
+use antd_tokens::types::hex;
 
 use crate::locale::DesktopLocale;
 
 use super::{
-    AudioWaveform, AudioWaveformChannelLayout, AudioWaveformMode, AudioWaveformPart,
-    AudioWaveformSource,
+    AudioCueMarker, AudioWaveform, AudioWaveformChannelLayout, AudioWaveformMode,
+    AudioWaveformPart, AudioWaveformSource,
 };
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -25,6 +27,42 @@ struct InitSeeded;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct UncontrolledPlaying(bool);
+
+#[derive(Clone, Copy, Debug, Default)]
+struct UncontrolledLoop(bool);
+
+#[derive(Clone, Debug, Default)]
+struct UncontrolledCues(Vec<AudioCueMarker>);
+
+struct CueMarkerLayer {
+    id: String,
+    markers: Vec<AudioCueMarker>,
+}
+
+impl PlotLayer for CueMarkerLayer {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn channel(&self) -> LayerChannel {
+        LayerChannel::Overlay
+    }
+
+    fn paint(&self, ctx: &PlotPaintCtx<'_>, mut shape: Shape) -> Shape {
+        let [w, h] = ctx.size;
+        for m in &self.markers {
+            let x = ctx.transform.x_to_px(m.time_secs);
+            if x < -2.0 || x > w + 2.0 {
+                continue;
+            }
+            let c = m.color.unwrap_or(ctx.theme.cursor_a);
+            shape = shape
+                .segment([x, 0.0], [x, h], 1.15, LineCap::Butt, c.alpha(0.82))
+                .fill(vec![[x, 0.0], [x + 9.0, 0.0], [x + 7.0, 4.5], [x + 9.0, 9.0], [x, 9.0]], c);
+        }
+        shape
+    }
+}
 
 fn icon_glyph_btn(
     key: String,
@@ -77,6 +115,7 @@ pub(crate) fn build_audio_waveform(aw: AudioWaveform, cx: &UiCtx) -> El {
     let theme = cx.theme();
     let dl = cx.locale_ext::<DesktopLocale>();
     let loc = &dl.audio_waveform;
+    let sloc = &dl.signal;
     let store = cx.store().clone();
     let scope = cx.scope().to_owned();
     let plot_theme = PlotTheme::from_ant(theme, aw.preset);
@@ -153,6 +192,23 @@ pub(crate) fn build_audio_waveform(aw: AudioWaveform, cx: &UiCtx) -> El {
             .get::<UncontrolledPlaying>(&scope, &playing_key)
             .is_some_and(|p| p.0)
     });
+
+    let loop_key = format!("{}::aw_loop", aw.key);
+    let is_looping = aw.loop_enabled.unwrap_or_else(|| {
+        store
+            .get::<UncontrolledLoop>(&scope, &loop_key)
+            .map_or(aw.default_loop_enabled, |l| l.0)
+    });
+
+    let cues_key = format!("{}::aw_cues", aw.key);
+    let active_cues: Vec<AudioCueMarker> = if let Some(controlled) = &aw.cue_markers {
+        controlled.clone()
+    } else {
+        store
+            .get::<UncontrolledCues>(&scope, &cues_key)
+            .map(|c| c.0.clone())
+            .unwrap_or_default()
+    };
 
     let wf_style = match aw.mode {
         AudioWaveformMode::Mirror => WaveformStyle::MirrorEnvelope,
@@ -283,6 +339,12 @@ pub(crate) fn build_audio_waveform(aw: AudioWaveform, cx: &UiCtx) -> El {
     }
 
     layers.extend(aw.extra_layers);
+    if !is_live && !active_cues.is_empty() {
+        layers.push(PlotLayerEntry::vector(CueMarkerLayer {
+            id: format!("{}-cues", aw.key),
+            markers: active_cues.clone(),
+        }));
+    }
     layers.push(PlotLayerEntry::vector(
         CursorOverlayLayer::new(format!("{}-overlay", aw.key))
             .show_crosshair(true)
@@ -339,7 +401,27 @@ pub(crate) fn build_audio_waveform(aw: AudioWaveform, cx: &UiCtx) -> El {
         .parts
         .apply_part(AudioWaveformPart::Canvas, canvas.build(cx), theme);
 
-    // Optional stacked channel badge strip (`L` / `R` or `M` / `C1..`)
+    // Optional stacked channel badge strip (`L` / `R` or `M` / `C1..`) + right dB amplitude ruler.
+    let db_ruler_el = if aw.show_db_ruler && channel_count > 0 {
+        let db_ticks = ["0 dB", "-6", "-12", "-24", "-∞"];
+        let tick_font = theme.font_tabular((theme.font_size_sm - 2.0).max(9.5)).lh(12.0);
+        let ruler = col()
+            .key(format!("{}-db-ruler", aw.key))
+            .w(38.0)
+            .h(aw.height)
+            .shrink_by(0.0)
+            .justify_between()
+            .items_start()
+            .children(db_ticks.into_iter().map(|lbl| {
+                text(lbl)
+                    .font(tick_font)
+                    .color(theme.color_text_tertiary)
+            }));
+        Some(aw.parts.apply_part(AudioWaveformPart::DbRuler, ruler, theme))
+    } else {
+        None
+    };
+
     let body_el = if channel_count > 1 && aw.channel_layout == AudioWaveformChannelLayout::Stacked {
         let label_col = col()
             .key(format!("{}-ch-labels", aw.key))
@@ -358,13 +440,17 @@ pub(crate) fn build_audio_waveform(aw: AudioWaveform, cx: &UiCtx) -> El {
                     .font(theme.font_tabular((theme.font_size_sm - 1.0).max(10.0)))
                     .color(theme.color_text_tertiary)
             }));
-        row()
+        let mut r = row()
             .w_full()
             .min_w(0.0)
             .gap(4.0)
             .items_start()
             .child(label_col)
-            .child(el().grow(1.0).flex_basis(0.0).min_w(0.0).child(canvas_el))
+            .child(el().grow(1.0).flex_basis(0.0).min_w(0.0).child(canvas_el));
+        if let Some(db) = db_ruler_el {
+            r = r.child(db);
+        }
+        r
     } else if channel_count == 0 {
         el()
             .key(format!("{}-empty", aw.key))
@@ -379,11 +465,19 @@ pub(crate) fn build_audio_waveform(aw: AudioWaveform, cx: &UiCtx) -> El {
                     .font(theme.font_base())
                     .color(theme.color_text_quaternary),
             )
+    } else if let Some(db) = db_ruler_el {
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(4.0)
+            .items_start()
+            .child(el().grow(1.0).flex_basis(0.0).min_w(0.0).child(canvas_el))
+            .child(db)
     } else {
         canvas_el
     };
 
-    let mut root_children: Vec<El> = Vec::with_capacity(2);
+    let mut root_children: Vec<El> = Vec::with_capacity(4);
     if aw.show_toolbar {
         let btn_sz = (theme.control_height - 6.0).clamp(22.0, 28.0);
         let (st_p, sc_p, pk_p, ctrl_play_cb, cur_playing) =
@@ -464,6 +558,54 @@ pub(crate) fn build_audio_waveform(aw: AudioWaveform, cx: &UiCtx) -> El {
                 theme,
             );
             left_group = left_group.child(tc_readout);
+
+            let (st_lp, sc_lp, lk_lp, cb_lp, cur_lp) = (
+                store.clone(),
+                scope.clone(),
+                loop_key.clone(),
+                aw.on_loop_toggle.clone(),
+                is_looping,
+            );
+            let loop_bg = if is_looping {
+                theme.primary.bg
+            } else {
+                theme.color_fill_tertiary
+            };
+            let loop_fg = if is_looping {
+                theme.primary.text
+            } else {
+                theme.color_text_secondary
+            };
+            let mut loop_btn = el()
+                .key(format!("{}-loop-btn", aw.key))
+                .role("button")
+                .label(if is_looping { sloc.loop_on.clone() } else { sloc.loop_off.clone() })
+                .px(8.0)
+                .h(btn_sz)
+                .shrink_by(0.0)
+                .radius(theme.border_radius_sm)
+                .fill(loop_bg)
+                .border(1.0, if is_looping { theme.primary.border } else { theme.color_border_secondary })
+                .center()
+                .focusable(!aw.disabled)
+                .keyboard_focus_only()
+                .cursor(if aw.disabled { Cursor::NotAllowed } else { Cursor::Pointer })
+                .child(
+                    text(if is_looping { &sloc.loop_on } else { &sloc.loop_off })
+                        .font(theme.font_tabular((theme.font_size_sm - 1.0).max(10.0)))
+                        .color(loop_fg),
+                );
+            if !aw.disabled {
+                loop_btn = loop_btn.on_press(TxHandler::from_erased(move |sa, tx| {
+                    let next = !cur_lp;
+                    if let Some(cb) = &cb_lp {
+                        cb(sa, next, tx);
+                    } else {
+                        st_lp.set(&sc_lp, &lk_lp, UncontrolledLoop(next));
+                    }
+                }));
+            }
+            left_group = left_group.child(loop_btn);
         }
 
         let delta_el = text("")
@@ -471,7 +613,7 @@ pub(crate) fn build_audio_waveform(aw: AudioWaveform, cx: &UiCtx) -> El {
             .min_w(0.0)
             .grow(1.0)
             .font(theme.font_tabular((theme.font_size_sm - 1.0).max(10.0)))
-            .color(theme.primary.base)
+            .color(theme.primary.text)
             .truncate()
             .live_text(ctrl.delta_readout());
 
@@ -493,7 +635,7 @@ pub(crate) fn build_audio_waveform(aw: AudioWaveform, cx: &UiCtx) -> El {
         if !is_live {
             let (ctrl_zi, cb_vp_zi) = (ctrl.clone(), aw.on_viewport_change.clone());
             let (ctrl_zo, cb_vp_zo) = (ctrl.clone(), aw.on_viewport_change.clone());
-            let (ctrl_zr, cb_vp_zr) = (ctrl.clone(), aw.on_viewport_change);
+            let (ctrl_zr, cb_vp_zr) = (ctrl.clone(), aw.on_viewport_change.clone());
             let icon_c = theme.color_text_secondary;
             right_group = right_group
                 .child(icon_glyph_btn(
@@ -559,6 +701,145 @@ pub(crate) fn build_audio_waveform(aw: AudioWaveform, cx: &UiCtx) -> El {
 
     root_children.push(body_el);
 
+    // Overview Minimap Scrub Bar (full-track silhouette, viewport highlight, loop band, cues & playhead)
+    let want_minimap = aw.show_minimap.unwrap_or(!is_live);
+    if want_minimap
+        && !is_live
+        && let AudioWaveformSource::Static(channels) = &aw.source
+        && let Some(primary) = channels.first().cloned()
+    {
+        let minimap = build_minimap_scrub_bar(
+            &aw.key,
+            primary,
+            duration_secs,
+            ctrl.clone(),
+            active_cues.clone(),
+            plot_theme,
+            theme,
+            aw.on_viewport_change.clone(),
+            &sloc.minimap_label,
+            aw.disabled,
+        );
+        root_children.push(aw.parts.apply_part(AudioWaveformPart::Minimap, minimap, theme));
+    }
+
+    // Cue Markers Bar (`+ Cue` + clickable jump chips)
+    let want_cues = aw.show_cue_bar.unwrap_or(!is_live);
+    if want_cues && !is_live {
+        let mut cue_row = row()
+            .key(format!("{}-cue-bar", aw.key))
+            .w_full()
+            .min_w(0.0)
+            .flex_wrap()
+            .gap(6.0)
+            .items_center()
+            .child(
+                text(&sloc.cue_markers)
+                    .font(theme.font_tabular((theme.font_size_sm - 1.0).max(10.0)))
+                    .color(theme.color_text_tertiary)
+                    .shrink_by(0.0),
+            );
+
+        for (ci, cue) in active_cues.iter().enumerate() {
+            let marker = cue.clone();
+            let marker_col = cue.color.unwrap_or(hex(0xD48806));
+            let dot_col = marker_col;
+            let ctrl_c = ctrl.clone();
+            let cb_seek_c = aw.on_seek.clone();
+            let cb_sel_c = aw.on_cue_select.clone();
+            let chip_lbl = format!("{} · {}", cue.label, format_timecode(cue.time_secs, true));
+            let mut chip = row()
+                .key(format!("{}-cue-chip-{ci}", aw.key))
+                .role("button")
+                .label(chip_lbl.clone())
+                .px(7.0)
+                .h(22.0)
+                .gap(5.0)
+                .shrink_by(0.0)
+                .radius(4.0)
+                .fill(theme.color_fill_tertiary)
+                .border(1.0, theme.color_border_secondary)
+                .center_y()
+                .focusable(!aw.disabled)
+                .keyboard_focus_only()
+                .cursor(if aw.disabled { Cursor::NotAllowed } else { Cursor::Pointer })
+                .child(el().w(6.0).h(6.0).radius(3.0).fill(dot_col))
+                .child(
+                    text(chip_lbl)
+                        .font(theme.font_tabular((theme.font_size_sm - 1.5).max(9.5)))
+                        .color(theme.color_text),
+                );
+            if !aw.disabled {
+                chip = chip
+                    .hover_fill(theme.color_fill_secondary)
+                    .on_press(TxHandler::from_erased(move |mut sa, tx| {
+                        let t = marker.time_secs.clamp(0.0, duration_secs);
+                        ctrl_c.set_playhead(Some(t));
+                        if let Some(cb) = &cb_seek_c {
+                            cb(sa.reborrow(), t, tx);
+                        }
+                        if let Some(cb) = &cb_sel_c {
+                            cb(sa, marker.clone(), tx);
+                        } else if cb_seek_c.is_none() {
+                            tx.live_only();
+                        }
+                    }));
+            }
+            cue_row = cue_row.child(chip);
+        }
+
+        let (st_add, sc_add, ck_add, cb_add, ctrl_add) = (
+            store.clone(),
+            scope.clone(),
+            cues_key.clone(),
+            aw.on_cue_add.clone(),
+            ctrl.clone(),
+        );
+        let next_idx = active_cues.len() + 1;
+        let cur_list = active_cues;
+        let mut add_btn = el()
+            .key(format!("{}-cue-add", aw.key))
+            .role("button")
+            .label(sloc.add_cue.clone())
+            .px(8.0)
+            .h(22.0)
+            .shrink_by(0.0)
+            .radius(4.0)
+            .fill(theme.primary.bg)
+            .border(1.0, theme.primary.border)
+            .center()
+            .focusable(!aw.disabled)
+            .keyboard_focus_only()
+            .cursor(if aw.disabled { Cursor::NotAllowed } else { Cursor::Pointer })
+            .child(
+                text(&sloc.add_cue)
+                    .font(theme.font_tabular((theme.font_size_sm - 1.5).max(9.5)))
+                    .color(theme.primary.text),
+            );
+        if !aw.disabled {
+            add_btn = add_btn.on_press(TxHandler::from_erased(move |sa, tx| {
+                let t = ctrl_add.playhead_x().unwrap_or(0.0).clamp(0.0, duration_secs);
+                let marker = AudioCueMarker::new(
+                    format!("cue-{next_idx}"),
+                    t,
+                    format!("M{next_idx}"),
+                )
+                .color(hex(0xFA8C16));
+                if let Some(cb) = &cb_add {
+                    cb(sa, marker, tx);
+                    ctrl_add.bump_overlay();
+                } else {
+                    let mut next = cur_list.clone();
+                    next.push(marker);
+                    st_add.set(&sc_add, &ck_add, UncontrolledCues(next));
+                    ctrl_add.bump_overlay();
+                }
+            }));
+        }
+        cue_row = cue_row.child(add_btn);
+        root_children.push(aw.parts.apply_part(AudioWaveformPart::CueBar, cue_row, theme));
+    }
+
     let mut root = col()
         .key(aw.key.clone())
         .gap(6.0)
@@ -570,4 +851,181 @@ pub(crate) fn build_audio_waveform(aw: AudioWaveform, cx: &UiCtx) -> El {
     };
     let root = aw.parts.apply_part(AudioWaveformPart::Root, root, theme);
     aw.parts.apply_root(root, theme)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_minimap_scrub_bar(
+    base_key: &str,
+    series: MipmapSeries,
+    duration_secs: f64,
+    ctrl: PlotController,
+    cues: Vec<AudioCueMarker>,
+    plot_theme: PlotTheme,
+    theme: &AntTheme,
+    on_vp: Option<super::AudioViewportFn>,
+    aria: &str,
+    disabled: bool,
+) -> El {
+    let ctrl_draw = ctrl.clone();
+    let shade = if theme.dark {
+        Color::BLACK.alpha(0.55)
+    } else {
+        Color::BLACK.alpha(0.14)
+    };
+    let win_border = plot_theme.playhead;
+    let wave_col = plot_theme.channel_palette[0].alpha(0.55);
+    let dur = duration_secs.max(0.01);
+
+    let canvas = canvas_with_live(ctrl.overlay_rev(), move |box_sz, _scale, mut shape| {
+        let [w, h] = box_sz;
+        shape = shape.view_box(w.max(1.0), h.max(1.0));
+        let mut bins: Vec<SampleBin> = Vec::new();
+        let target = (w.ceil() as usize).clamp(48, 360);
+        series.query_buckets(0.0, dur, target, &mut bins);
+        let mid_y = h * 0.5;
+        for (i, b) in bins.iter().enumerate() {
+            let x0 = (i as f32 / bins.len() as f32) * w;
+            let bw = (w / bins.len() as f32).max(1.0);
+            let amp = b.max.abs().max(b.min.abs()).clamp(0.0, 1.0);
+            let half = (amp * (h * 0.44)).max(0.8);
+            shape = shape.rect([x0, mid_y - half, bw, half * 2.0], wave_col);
+        }
+        // Loop band
+        if let Some((a, b)) = ctrl_draw.selection_x() {
+            let x0 = ((a / dur).clamp(0.0, 1.0) as f32) * w;
+            let x1 = ((b / dur).clamp(0.0, 1.0) as f32) * w;
+            if x1 - x0 >= 1.0 {
+                shape = shape.rect([x0, 0.0, x1 - x0, h], plot_theme.selection_fill);
+            }
+        }
+        // Viewport window highlight + dimmed outside regions
+        let vp = ctrl_draw.viewport();
+        let vx0 = ((vp.x.min / dur).clamp(0.0, 1.0) as f32) * w;
+        let vx1 = ((vp.x.max / dur).clamp(0.0, 1.0) as f32) * w;
+        if vx0 > 0.5 {
+            shape = shape.rect([0.0, 0.0, vx0, h], shade);
+        }
+        if w - vx1 > 0.5 {
+            shape = shape.rect([vx1, 0.0, w - vx1, h], shade);
+        }
+        shape = shape
+            .segment([vx0, 1.0], [vx1, 1.0], 1.5, LineCap::Butt, win_border)
+            .segment([vx0, h - 1.0], [vx1, h - 1.0], 1.5, LineCap::Butt, win_border)
+            .segment([vx0, 0.0], [vx0, h], 2.0, LineCap::Butt, win_border)
+            .segment([vx1, 0.0], [vx1, h], 2.0, LineCap::Butt, win_border);
+        // Cue ticks
+        for m in &cues {
+            let mx = ((m.time_secs / dur).clamp(0.0, 1.0) as f32) * w;
+            let mc = m.color.unwrap_or(plot_theme.cursor_a);
+            shape = shape.segment([mx, 0.0], [mx, h * 0.45], 1.5, LineCap::Butt, mc);
+        }
+        // Playhead
+        if let Some(ph) = ctrl_draw.playhead_x() {
+            let px = ((ph / dur).clamp(0.0, 1.0) as f32) * w;
+            shape = shape.segment([px, 0.0], [px, h], 1.5, LineCap::Butt, plot_theme.playhead);
+        }
+        shape
+    })
+    .key(format!("{base_key}-minimap-canvas"))
+    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+    .inert()
+    .transition(Transition::none());
+
+    let mut bar = el()
+        .key(format!("{base_key}-minimap"))
+        .role("slider")
+        .label(aria.to_owned())
+        .w_full()
+        .min_w(0.0)
+        .h(28.0)
+        .radius(theme.border_radius_sm)
+        .fill(plot_theme.surface_bg)
+        .border(1.0, plot_theme.border)
+        .clip_rounded(theme.border_radius_sm)
+        .cursor(if disabled { Cursor::NotAllowed } else { Cursor::ResizeEw })
+        .child(canvas);
+
+    if !disabled {
+        bar = bar.on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+            let w = d.w.max(1.0);
+            match d.phase {
+                Phase::Down => {
+                    let vp = ctrl.viewport();
+                    let click_t = (f64::from(d.start_x) / f64::from(w)).clamp(0.0, 1.0) * dur;
+                    let half = vp.x.span() * 0.5;
+                    let centered = if vp.x.span() < dur * 0.999 {
+                        let target_min = (click_t - half).clamp(0.0, (dur - vp.x.span()).max(0.0));
+                        PlotViewport {
+                            x: AxisRange::new(target_min, target_min + vp.x.span()),
+                            ..vp
+                        }
+                    } else {
+                        ctrl.set_playhead(Some(click_t));
+                        vp
+                    };
+                    d.set_data_rect([
+                        vp.x.min as f32,
+                        vp.x.max as f32,
+                        if centered != vp { 1.0 } else { 0.0 },
+                        0.0,
+                    ]);
+                    if centered != vp {
+                        ctrl.set_viewport(centered);
+                        if let Some(cb) = &on_vp {
+                            cb(sa, centered, tx);
+                        } else {
+                            tx.live_only();
+                        }
+                    } else {
+                        tx.live_only();
+                    }
+                }
+                Phase::Move => {
+                    let [s0, s1, _, _] = d.data_rect();
+                    let span = (f64::from(s1) - f64::from(s0)).max(0.001);
+                    let t = (f64::from(d.x) / f64::from(w)).clamp(0.0, 1.0) * dur;
+                    if span < dur * 0.999 {
+                        let target_min = (t - span * 0.5).clamp(0.0, (dur - span).max(0.0));
+                        let cur_vp = ctrl.viewport();
+                        let next_vp = PlotViewport {
+                            x: AxisRange::new(target_min, target_min + span),
+                            ..cur_vp
+                        };
+                        ctrl.set_viewport(next_vp);
+                        if let Some(cb) = &on_vp {
+                            cb(sa, next_vp, tx);
+                        } else {
+                            tx.live_only();
+                        }
+                    } else {
+                        ctrl.set_playhead(Some(t));
+                        tx.live_only();
+                    }
+                }
+                Phase::Up => {
+                    if d.cancelled() {
+                        let [s0, s1, recentered, _] = d.data_rect();
+                        if recentered > 0.5 {
+                            let cur_vp = ctrl.viewport();
+                            let start_vp = PlotViewport {
+                                x: AxisRange::new(f64::from(s0), f64::from(s1)),
+                                ..cur_vp
+                            };
+                            ctrl.set_viewport(start_vp);
+                            if let Some(cb) = &on_vp {
+                                cb(sa, start_vp, tx);
+                            } else {
+                                tx.live_only();
+                            }
+                        } else {
+                            tx.live_only();
+                        }
+                    } else {
+                        tx.live_only();
+                    }
+                }
+            }
+        }));
+    }
+    bar
 }

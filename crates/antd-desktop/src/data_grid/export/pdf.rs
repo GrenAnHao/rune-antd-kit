@@ -1,4 +1,4 @@
-//! Minimal PDF 1.4 table writer for AG Grid Enterprise PDF Export parity.
+//! Minimal PDF 1.4 table writer for VirtualDataGrid PDF export.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -54,6 +54,8 @@ impl PageGeom {
     }
 }
 
+// Private PDF table cell writer sharing page geometry and streaming output buffers.
+#[allow(clippy::too_many_arguments)]
 fn draw_cell(
     out: &mut String,
     geom: &PageGeom,
@@ -95,6 +97,8 @@ fn draw_cell(
     out.push_str(") Tj ET\n");
 }
 
+// Private PDF page-header initializer sharing page buffers and embedded font state.
+#[allow(clippy::too_many_arguments)]
 fn begin_page(
     page: &mut String,
     y: &mut f32,
@@ -173,7 +177,7 @@ fn render_pages(
 
 fn write_pdf_obj(out: &mut Vec<u8>, offsets: &mut [usize], id: usize, body: &[u8]) {
     offsets[id] = out.len();
-    let _ = write!(out, "{id} 0 obj\n");
+    let _ = writeln!(out, "{id} 0 obj");
     out.extend_from_slice(body);
     out.extend_from_slice(b"\nendobj\n");
 }
@@ -223,7 +227,7 @@ fn assemble_pdf_core(pages: &[String], font: Option<&EmbeddedPdfFont>) -> Vec<u8
     }
     let xref_at = out.len();
     let _ = write!(out, "xref\n0 {}\n0000000000 65535 f \n", total + 1);
-    for off in offsets.iter().skip(1) { let _ = write!(out, "{off:010} 00000 n \n"); }
+    for off in offsets.iter().skip(1) { let _ = writeln!(out, "{off:010} 00000 n "); }
     let _ = write!(out, "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n", total + 1);
     out
 }

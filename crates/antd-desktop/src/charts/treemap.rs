@@ -1,0 +1,552 @@
+//! Squarified [`TreemapChart`] (`@ant-design/plots` `Treemap`) using recursive nested flex
+//! strips so tiles fill 100% of container width on Frame 1 with zero whitespace gap and zero
+//! overflow warnings, supporting click-to-drilldown hierarchy navigation with breadcrumb return,
+//! dynamic WCAG AA tile ink contrast, and hover tooltip. Strict `0-FPS` idle.
+
+use antd_primitives::context::UiCtx;
+use antd_primitives::primitives::PartModifiers;
+use antd_primitives::store::WidgetStore;
+use antd_tokens::theme::AntTheme;
+use rune::{Color, Cursor, El, TextStyle, TxHandler, col, el, row, text};
+
+use super::common::{ChartTooltipRow, build_tooltip_card};
+use super::theme::{
+    chart_palette_10, best_contrast_ink, chart_recessed, chart_surface, ensure_chart_aa_contrast,
+    format_chart_number,
+};
+use crate::locale::DesktopLocale;
+
+/// Recursive hierarchy node for [`TreemapChart`].
+#[derive(Clone, Debug)]
+pub struct TreemapNode {
+    pub id: String,
+    pub label: String,
+    pub value: f64,
+    pub color: Option<Color>,
+    pub children: Vec<TreemapNode>,
+}
+
+impl TreemapNode {
+    pub fn leaf(id: impl Into<String>, label: impl Into<String>, value: f64) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            value: value.max(0.0),
+            color: None,
+            children: Vec::new(),
+        }
+    }
+
+    pub fn group(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        children: Vec<TreemapNode>,
+    ) -> Self {
+        let sum = children.iter().map(Self::total_value).sum();
+        Self {
+            id: id.into(),
+            label: label.into(),
+            value: sum,
+            color: None,
+            children,
+        }
+    }
+
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    pub fn total_value(&self) -> f64 {
+        if self.children.is_empty() {
+            self.value.max(0.0)
+        } else {
+            self.children.iter().map(Self::total_value).sum()
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct TreemapUiState {
+    drill_path: Vec<String>,
+    hover_id: Option<String>,
+}
+
+/// Semantic sub-parts exposed by [`TreemapChart`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TreemapPart {
+    Root,
+    Header,
+    Breadcrumb,
+    Plot,
+    Tooltip,
+}
+
+struct TileBuildCtx<'a> {
+    chart_key: &'a str,
+    cur_slice: &'a [TreemapNode],
+    values: &'a [f64],
+    total_v: f64,
+    palette: &'a [Color; 10],
+    theme: &'a AntTheme,
+    store: &'a WidgetStore,
+    scope: &'a str,
+    hover_id: Option<&'a str>,
+    active_drill: &'a [String],
+    unit: &'a str,
+    decimals: usize,
+}
+
+fn build_tile(ctx: &TileBuildCtx<'_>, idx: usize, grow_weight: f32, vertical_strip: bool) -> El {
+    let node = &ctx.cur_slice[idx];
+    let tile_c = node.color.unwrap_or(ctx.palette[idx % ctx.palette.len()]);
+    let ink = best_contrast_ink(tile_c);
+    let is_hov = ctx.hover_id == Some(node.id.as_str());
+    let has_children = !node.children.is_empty();
+    let nid = node.id.clone();
+    let nid_h = node.id.clone();
+    let nid_p = node.id.clone();
+    let val = ctx.values[idx];
+    let frac = val / ctx.total_v.max(1e-9);
+    let pct = frac * 100.0;
+
+    let st_h = ctx.store.clone();
+    let sc_h = ctx.scope.to_owned();
+    let k_h = ctx.chart_key.to_owned();
+    let st_p = ctx.store.clone();
+    let sc_p = ctx.scope.to_owned();
+    let k_p = ctx.chart_key.to_owned();
+    let path_for_click = ctx.active_drill.to_vec();
+
+    let mut tile = el()
+        .key(format!("{}/tile-{nid}", ctx.chart_key))
+        .role("button")
+        .label(format!(
+            "{} {}{} ({:.1}%)",
+            node.label,
+            format_chart_number(val, ctx.decimals),
+            ctx.unit,
+            pct
+        ))
+        .grow(grow_weight.clamp(0.01, 1.0))
+        .min_w(0.0)
+        .min_h(0.0);
+    tile = if vertical_strip {
+        tile.w_full().h(0.0)
+    } else {
+        tile.h_full().w(0.0)
+    };
+    let mut tile = tile
+        .padding(8.0)
+        .radius(4.0)
+        .fill(tile_c)
+        .border(
+            if is_hov { 2.0 } else { 0.0 },
+            if is_hov {
+                ctx.theme.color_text
+            } else {
+                Color::TRANSPARENT
+            },
+        )
+        .cursor(if has_children {
+            Cursor::Pointer
+        } else {
+            Cursor::Default
+        })
+        .focusable(true)
+        .keyboard_focus_only()
+        .press_on_return()
+        .clip_x()
+        .clip_y()
+        .on_hover_change_any(move |inside, _| {
+            let cur = st_h
+                .get::<TreemapUiState>(&sc_h, &k_h)
+                .unwrap_or_default()
+                .hover_id;
+            if inside && cur.as_deref() != Some(nid_h.as_str()) {
+                st_h.update(&sc_h, &k_h, TreemapUiState::default, |u| {
+                    u.hover_id = Some(nid_h.clone());
+                });
+            } else if !inside && cur.as_deref() == Some(nid_h.as_str()) {
+                st_h.update(&sc_h, &k_h, TreemapUiState::default, |u| {
+                    u.hover_id = None;
+                });
+            }
+        })
+        .on_press(TxHandler::from_erased(move |_, _| {
+            if has_children {
+                let mut next_path = path_for_click.clone();
+                next_path.push(nid_p.clone());
+                st_p.update(&sc_p, &k_p, TreemapUiState::default, |u| {
+                    u.drill_path = next_path;
+                    u.hover_id = None;
+                });
+            }
+        }));
+
+    if frac >= 0.04 {
+        let title_str = if has_children {
+            format!("{} ▸", node.label)
+        } else {
+            node.label.clone()
+        };
+        let mut inner = col().w_full().min_w(0.0).gap(2.0).child(
+            text(title_str)
+                .font(TextStyle::new(11.5, 600.0).lh(14.0))
+                .color(ink)
+                .truncate(),
+        );
+        if frac >= 0.07 {
+            inner = inner.child(
+                text(format!(
+                    "{}{} · {:.1}%",
+                    format_chart_number(val, ctx.decimals),
+                    ctx.unit,
+                    pct
+                ))
+                .font(ctx.theme.font_tabular(10.0).lh(13.0))
+                .color(ink)
+                .truncate(),
+            );
+        }
+        tile = tile.child(inner);
+    }
+    tile
+}
+
+/// Recursively builds a Squarified strip tree using flex `row()` / `col()` proportions so
+/// tiles always fill 100% of container width and height cleanly on Frame 1.
+fn build_squarified_flex(
+    items: &[(usize, f64)],
+    aspect_w: f64,
+    aspect_h: f64,
+    ctx: &TileBuildCtx<'_>,
+) -> El {
+    let gap = 3.0_f32;
+    if items.is_empty() {
+        return el().grow(1.0).min_w(0.0).min_h(0.0);
+    }
+    if items.len() == 1 {
+        return build_tile(ctx, items[0].0, 1.0, false);
+    }
+
+    let total_v: f64 = items.iter().map(|(_, v)| *v).sum::<f64>().max(1e-9);
+    let area = (aspect_w * aspect_h).max(1.0);
+    let scale = area / total_v;
+    let short_side = aspect_w.min(aspect_h).max(1.0);
+    let s2 = short_side * short_side;
+
+    let mut strip_len = 0usize;
+    let mut strip_area = 0.0_f64;
+    let mut best_worst = f64::INFINITY;
+    for &(_, val) in items {
+        let a = val * scale;
+        let next_area = strip_area + a;
+        let mut max_a = a;
+        let mut min_a = a;
+        for &(_, pv) in &items[..strip_len] {
+            let pa = pv * scale;
+            max_a = max_a.max(pa);
+            min_a = min_a.min(pa);
+        }
+        let na2 = next_area * next_area;
+        let worst = ((s2 * max_a) / na2.max(1e-9)).max(na2 / (s2 * min_a).max(1e-9));
+        if strip_len == 0 || worst <= best_worst {
+            strip_len += 1;
+            strip_area = next_area;
+            best_worst = worst;
+        } else {
+            break;
+        }
+    }
+
+    let (head, tail) = items.split_at(strip_len);
+    let head_sum: f64 = head.iter().map(|(_, v)| *v).sum::<f64>().max(1e-9);
+    let tail_sum: f64 = tail.iter().map(|(_, v)| *v).sum();
+    let head_frac = (head_sum / (head_sum + tail_sum).max(1e-9)).clamp(0.01, 1.0) as f32;
+    let tail_frac = (tail_sum / (head_sum + tail_sum).max(1e-9)).clamp(0.01, 1.0) as f32;
+
+    if aspect_w >= aspect_h {
+        let strip_el = col()
+            .grow(head_frac)
+            .w(0.0)
+            .min_w(0.0)
+            .h_full()
+            .gap(gap)
+            .items_stretch()
+            .children(head.iter().map(|&(idx, v)| {
+                build_tile(ctx, idx, (v / head_sum) as f32, true)
+            }));
+        if tail.is_empty() {
+            return strip_el;
+        }
+        let strip_w = aspect_w * (head_sum / total_v);
+        let rest_el = build_squarified_flex(tail, (aspect_w - strip_w).max(1.0), aspect_h, ctx);
+        row()
+            .grow(1.0)
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .items_stretch()
+            .gap(gap)
+            .child(strip_el)
+            .child(rest_el.grow(tail_frac).w(0.0).min_w(0.0).h_full())
+    } else {
+        let strip_el = row()
+            .grow(head_frac)
+            .h(0.0)
+            .w_full()
+            .min_h(0.0)
+            .gap(gap)
+            .items_stretch()
+            .children(head.iter().map(|&(idx, v)| {
+                build_tile(ctx, idx, (v / head_sum) as f32, false)
+            }));
+        if tail.is_empty() {
+            return strip_el;
+        }
+        let strip_h = aspect_h * (head_sum / total_v);
+        let rest_el = build_squarified_flex(tail, aspect_w, (aspect_h - strip_h).max(1.0), ctx);
+        col()
+            .grow(1.0)
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .items_stretch()
+            .gap(gap)
+            .child(strip_el)
+            .child(rest_el.grow(tail_frac).h(0.0).min_h(0.0).w_full())
+    }
+}
+
+/// Interactive Squarified Treemap with click-to-drilldown & breadcrumb return.
+pub struct TreemapChart {
+    key: String,
+    title: Option<String>,
+    nodes: Vec<TreemapNode>,
+    height: f32,
+    unit: String,
+    decimals: usize,
+    parts: PartModifiers<TreemapPart>,
+}
+
+impl TreemapChart {
+    pub fn new(key: impl Into<String>, nodes: Vec<TreemapNode>) -> Self {
+        Self {
+            key: key.into(),
+            title: None,
+            nodes,
+            height: 250.0,
+            unit: String::new(),
+            decimals: 0,
+            parts: PartModifiers::new(),
+        }
+    }
+
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height.max(150.0);
+        self
+    }
+
+    pub fn unit(mut self, unit: impl Into<String>) -> Self {
+        self.unit = unit.into();
+        self
+    }
+
+    pub fn decimals(mut self, decimals: usize) -> Self {
+        self.decimals = decimals.min(2);
+        self
+    }
+
+    pub fn parts(mut self, parts: PartModifiers<TreemapPart>) -> Self {
+        self.parts = parts;
+        self
+    }
+
+    pub fn build(self, cx: &UiCtx) -> El {
+        let theme = cx.theme();
+        let loc = &cx.locale_ext::<DesktopLocale>().charts;
+        let palette = chart_palette_10(theme);
+        let store = cx.store().clone();
+        let scope = cx.scope().to_owned();
+        let ui = store
+            .get::<TreemapUiState>(&scope, &self.key)
+            .unwrap_or_default();
+
+        let bg = chart_surface(theme);
+        let rec = chart_recessed(theme);
+
+        // Resolve current drilldown slice and breadcrumb trail
+        let mut cur_slice: &[TreemapNode] = &self.nodes;
+        let mut crumbs: Vec<(String, String)> = vec![("__root__".into(), loc.root.clone())];
+        let mut valid_depth = 0usize;
+        for step_id in &ui.drill_path {
+            if let Some(found) = cur_slice
+                .iter()
+                .find(|n| n.id == *step_id && !n.children.is_empty())
+            {
+                crumbs.push((found.id.clone(), found.label.clone()));
+                cur_slice = &found.children;
+                valid_depth += 1;
+            } else {
+                break;
+            }
+        }
+        let active_drill = ui.drill_path[..valid_depth].to_vec();
+
+        let values: Vec<f64> = cur_slice.iter().map(TreemapNode::total_value).collect();
+        let total_v: f64 = values.iter().sum::<f64>().max(1e-9);
+        let mut indexed: Vec<(usize, f64)> = values
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| **v > 0.0 && v.is_finite())
+            .map(|(i, &v)| (i, v))
+            .collect();
+        indexed.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+        let plot_h = self.height;
+        let ctx = TileBuildCtx {
+            chart_key: &self.key,
+            cur_slice,
+            values: &values,
+            total_v,
+            palette: &palette,
+            theme,
+            store: &store,
+            scope: &scope,
+            hover_id: ui.hover_id.as_deref(),
+            active_drill: &active_drill,
+            unit: &self.unit,
+            decimals: self.decimals,
+        };
+        let tree_body = build_squarified_flex(&indexed, 640.0, plot_h as f64, &ctx);
+
+        let mut plot = el()
+            .key(format!("{}/plot", self.key))
+            .w_full()
+            .min_w(0.0)
+            .h(plot_h)
+            .clip_x()
+            .clip_y()
+            .child(tree_body);
+
+        if let Some(hid) = ui.hover_id.as_deref()
+            && let Some((idx, node)) = cur_slice.iter().enumerate().find(|(_, n)| n.id == hid)
+        {
+            let val = values[idx];
+            let c = node.color.unwrap_or(palette[idx % palette.len()]);
+            let tip = build_tooltip_card(
+                format!("{}/tooltip", self.key),
+                node.label.clone(),
+                vec![
+                    ChartTooltipRow::new(
+                        loc.actual.clone(),
+                        format!("{}{}", format_chart_number(val, self.decimals), self.unit),
+                        Some(c),
+                    ),
+                    ChartTooltipRow::new(
+                        loc.total.clone(),
+                        format!("{:.1}%", (val / total_v) * 100.0),
+                        None,
+                    ),
+                ],
+                theme,
+            );
+            let tip = self.parts.apply_part(TreemapPart::Tooltip, tip, theme);
+            plot = plot.child(tip.pin(Some(8.0), Some(8.0), None, None));
+        }
+
+        let plot = self.parts.apply_part(TreemapPart::Plot, plot, theme);
+
+        // Breadcrumb bar
+        let mut bc = row().gap(4.0).flex_wrap().center_y();
+        for (i, (_, lbl)) in crumbs.iter().enumerate() {
+            let is_last = i + 1 == crumbs.len();
+            let target_path = active_drill[..i].to_vec();
+            let st_b = store.clone();
+            let sc_b = scope.clone();
+            let k_b = self.key.clone();
+            let fg = if is_last {
+                ensure_chart_aa_contrast(theme.color_text, rec, theme.dark)
+            } else {
+                ensure_chart_aa_contrast(theme.primary.text, rec, theme.dark)
+            };
+            bc = bc.child(
+                el().key(format!("{}/crumb-{i}", self.key))
+                    .role("button")
+                    .label(lbl.clone())
+                    .px(7.0)
+                    .h(20.0)
+                    .radius(4.0)
+                    .fill(rec)
+                    .border(
+                        1.0,
+                        if is_last {
+                            theme.color_border_secondary
+                        } else {
+                            theme.primary.border
+                        },
+                    )
+                    .cursor(Cursor::Pointer)
+                    .focusable(true)
+                    .keyboard_focus_only()
+                    .press_on_return()
+                    .center()
+                    .on_press(TxHandler::from_erased(move |_, _| {
+                        st_b.update(&sc_b, &k_b, TreemapUiState::default, |u| {
+                            u.drill_path = target_path.clone();
+                            u.hover_id = None;
+                        });
+                    }))
+                    .child(text(lbl.clone()).font(TextStyle::new(10.5, 500.0).lh(13.0)).color(fg)),
+            );
+            if !is_last {
+                bc = bc.child(
+                    text("/")
+                        .font(TextStyle::new(10.5, 400.0).lh(13.0))
+                        .color(ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark)),
+                );
+            }
+        }
+        let bc = self.parts.apply_part(TreemapPart::Breadcrumb, bc, theme);
+
+        let mut header = row()
+            .w_full()
+            .min_w(0.0)
+            .justify_between()
+            .center_y()
+            .flex_wrap()
+            .gap(8.0);
+        if let Some(t) = self.title {
+            header = header.child(
+                text(t)
+                    .font(theme.font_strong())
+                    .color(theme.color_text)
+                    .truncate(),
+            );
+        }
+        header = header.child(bc);
+        let header = self.parts.apply_part(TreemapPart::Header, header, theme);
+
+        let root = col()
+            .key(self.key.clone())
+            .w_full()
+            .min_w(0.0)
+            .padding(14.0)
+            .gap(10.0)
+            .radius(theme.border_radius_lg)
+            .fill(bg)
+            .border(1.0, theme.color_border_secondary)
+            .child(header)
+            .child(plot);
+
+        self.parts.apply_root(root, theme)
+    }
+}

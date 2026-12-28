@@ -1,5 +1,5 @@
 //! Shared export data extraction and default host Save-to-File helper used by CSV/TSV
-//! clipboard, Excel, and PDF writers.
+//! clipboard, XLSX, and PDF writers.
 
 use std::borrow::Cow;
 use std::rc::Rc;

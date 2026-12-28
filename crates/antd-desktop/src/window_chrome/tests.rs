@@ -568,3 +568,48 @@ fn sync_rune_caption_labels_updates_rune_labels() {
     assert_eq!(rune::labels::label(rune::Label::Restore), "Restore");
     assert_eq!(rune::labels::label(rune::Label::Close), "Close");
 }
+
+#[test]
+fn window_frame_without_title_bar_keeps_body_and_borderless_resize_edges() {
+    let mut h = RuneTestHarness::with_cx(
+        (),
+        |_, cx, ui| {
+            let mut wc = antd_primitives::WindowChromeState::from_cx(cx);
+            wc.decoration_mode = rune::DecorationMode::Client;
+            wc.insets = rune::ChromeInsets::default();
+            wc.insets.top = 10.0;
+            wc.maximized = false;
+            wc.full_screen = false;
+            let native_ui = ui.with_window_chrome(wc);
+            WindowFrame::new("split-win")
+                .show_title_bar(false)
+                .body(el().key("split-body").w_full().h_full())
+                .build(&native_ui)
+        },
+        (600.0, 400.0),
+    );
+    h.step(0.0);
+
+    assert!(h.runtime_mut().find("split-win/title-bar").is_none());
+    let els = h.runtime_mut().elements();
+    let body = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("split-body"))
+        .expect("split-body");
+    assert!((body.rect[1] - 10.0).abs() < 0.5, "insets.top must pad body: {:?}", body.rect);
+    for edge in [
+        "resize-north",
+        "resize-south",
+        "resize-west",
+        "resize-east",
+        "resize-northwest",
+        "resize-northeast",
+        "resize-southwest",
+        "resize-southeast",
+    ] {
+        assert!(
+            h.runtime_mut().find(&format!("split-win/{edge}")).is_some(),
+            "expected borderless resize strip {edge}"
+        );
+    }
+}

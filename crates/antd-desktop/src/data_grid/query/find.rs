@@ -1,4 +1,4 @@
-//! AG Grid Enterprise Find parity: full-grid text search, regex/whole-word/case options,
+//! Full-grid Find: text search, regex/whole-word/case options,
 //! wrap-around navigation, and `TextHighlight`.
 
 use std::collections::hash_map::DefaultHasher;

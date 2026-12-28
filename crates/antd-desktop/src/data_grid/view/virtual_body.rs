@@ -47,6 +47,8 @@ fn compute_group_label_offset(scroll_x: f32, cell_x0: f32, cell_w: f32, label_w:
     if dx.abs() < 0.01 { [0.0, 0.0] } else { [dx, 0.0] }
 }
 
+type StripTrack = (Live<[f32; 4]>, Cell<[f32; 4]>, f32);
+
 pub(crate) struct GridScrollSyncHandles {
     pub top_shadow: Live<f32>, last_top_shadow: Cell<f32>,
     pub left_shadow: Live<f32>, last_left_shadow: Cell<f32>,
@@ -55,7 +57,7 @@ pub(crate) struct GridScrollSyncHandles {
     pub pinned_right_x: Live<[f32; 2]>, last_pinned_right_x: Cell<[f32; 2]>,
     scroll_x: Cell<f32>, max_x: Cell<f32>, center_w: Cell<f32>, active_strips: Cell<usize>,
     last_scroll_y: Cell<f32>, last_viewport_h: Cell<f32>, last_rendered_range: Cell<(usize, usize)>,
-    strips: RefCell<Vec<(Live<[f32; 4]>, Cell<[f32; 4]>, f32)>>,
+    strips: RefCell<Vec<StripTrack>>,
     active_group_labels: Cell<usize>, group_labels: RefCell<Vec<GroupLabelTrack>>,
 }
 
@@ -186,7 +188,7 @@ pub(crate) fn build_virtual_body<T: 'static>(
         || (shared.is_infinite && shared.infinite_group_lookup.is_some());
     let use_3pane = allow_h && (has_left_pane || has_right_pane) && !has_spanning_rows && !shared.draggable_rows;
     let (has_left_shadow, has_right_shadow) = (allow_h && shared.left_pinned_width > 0.0, allow_h && shared.right_pinned_width > 0.0);
-    let gutter_h = allow_h && sb_vis == ScrollBarVisibility::Always;
+    let gutter_h = allow_h && state.col_window.viewport_w > 1.0 && sb_vis == ScrollBarVisibility::Always;
     let handles = (sb_vis != ScrollBarVisibility::Never).then(|| {
         let h = get_or_init_handles(&shared.store, &shared.scope, &format!("{}/sb", shared.key));
         h.configure(ScrollBarConfig {
@@ -242,15 +244,15 @@ pub(crate) fn build_virtual_body<T: 'static>(
     viewport = viewport.on_scroll_offset_handler(move |sa, pos, tx| {
         let vw = if pos.drawn[0] > 1.0 { pos.drawn[0] } else { pos.viewport[0] };
         let vh = if pos.drawn[1] > 1.0 { pos.drawn[1] } else { pos.viewport[1] };
-        let (w_chg, h_chg, prev_w) = (vw > 1.0 && (vw - vp_w_l.get()).abs() > 0.5, vh > 1.0 && (vh - vp_h_l.get()).abs() > 0.5, vp_w_l.get());
+        let prev_unmeasured = vp_w_l.get() <= 1.0;
+        let (w_chg, h_chg) = (vw > 1.0 && (vw - vp_w_l.get()).abs() > 0.5, vh > 1.0 && (vh - vp_h_l.get()).abs() > 0.5);
         if w_chg { vp_w_l.set(vw); }
         if h_chg { vp_h_l.set(vh); }
         sync_lay.note_viewport_metrics(pos.offset[1], vh, sh_lay.row_height, sh_lay.display.len());
         if vw > 1.0 { sync_lay.sync_initial_max_x((sh_lay.resolved_total_width - vw).max(0.0)); }
-        let est_prev_w = if prev_w > 1.0 { prev_w } else { 900.0 };
-        let allow_h_changed = (sh_lay.resolved_total_width > est_prev_w + 1.0)
-            != (sh_lay.resolved_total_width > vw + 1.0);
-        let mut rebuild = w_chg && (has_flex || sh_lay.virtual_columns || allow_h_changed);
+        let allow_h_changed = sh_lay.allow_h != (sh_lay.resolved_total_width > vw + 1.0);
+        let gutter_h_needed = prev_unmeasured && sh_lay.resolved_total_width > vw + 1.0;
+        let mut rebuild = w_chg && (has_flex || sh_lay.virtual_columns || allow_h_changed || gutter_h_needed);
         let (mut new_anchor, mut new_sticky) = (None, None);
         if col_watch_on_vp {
             let (sx, cw_vw) = (pos.offset[0].max(0.0), if vw > 1.0 { vw } else { 640.0 });
@@ -333,7 +335,7 @@ pub(crate) fn build_virtual_body<T: 'static>(
                 .child(text(dl.loading_text.clone()).font(theme.font_sm()).color(theme.color_text_secondary))));
     }
     let handles_hov = handles.clone();
-    let h_track_opt = handles.as_ref().filter(|_| allow_h).map(|sb| {
+    let h_track_opt = handles.as_ref().filter(|_| allow_h && state.col_window.viewport_w > 1.0).map(|sb| {
         build_scrollbar_track(Rc::clone(sb), 0, &shared.key, if use_3pane { h_vp_key } else { vp_key.clone() }, sb_vis, style)
     });
     if let Some(sb) = handles
@@ -486,9 +488,9 @@ fn build_virtual_rows_list<T: 'static>(
     let (key_buf, band_suffix) = (RefCell::new(String::with_capacity(shared.key.len() + 32)), band_key_suffix(shared, band));
     let (overscan, edge) = if shared.allow_h && band == RowBandMode::Full {
         let sticky_per_row = usize::from(shared.sys_w > 0.0 || !shared.left_columns().is_empty()) + usize::from(!shared.right_columns().is_empty());
-        if sticky_per_row > 0 {
+        if let Some(cap) = 232usize.checked_div(sticky_per_row) {
             let vis_rows = (viewport_h.max(300.0) / shared.row_height.max(16.0)).ceil();
-            let max_ov = ((((232 / sticky_per_row).max(24) as f32) - vis_rows) / (2.0 * vis_rows)).clamp(0.35, 0.5);
+            let max_ov = (((cap.max(24) as f32) - vis_rows) / (2.0 * vis_rows)).clamp(0.35, 0.5);
             (max_ov, (max_ov * 0.20).min(0.10).min(max_ov * 0.45))
         } else { (0.5, 0.10) }
     } else { (0.5, 0.10) };
@@ -547,7 +549,7 @@ fn build_summary_row_el<T: 'static>(cx: &UiCtx, shared: &Rc<GridShared<T>>, pale
             let mut cell = row().key(format!("{}-prow{prow_tag}-{r_idx}-{}", shared.key, c.def.id)).w(c.width).h(row_h).shrink_by(0.0).px(shared.cell_pad_x).center_y().clip_x();
             if shared.cell_borders { cell = cell.border_sides([0.0, 1.0, 0.0, 0.0], palette.border_color); }
             cell = match c.def.effective_align() { GridAlign::Left => cell.justify_start(), GridAlign::Center => cell.justify_center(), GridAlign::Right => cell.justify_end() };
-            grp = grp.child(cell.child(text(prow.cells.get(&c.def.id).cloned().unwrap_or_default()).font(tab_font.clone()).color(theme.color_text).truncate().min_w(0.0)));
+            grp = grp.child(cell.child(text(prow.cells.get(&c.def.id).cloned().unwrap_or_default()).font(tab_font).color(theme.color_text).truncate().min_w(0.0)));
         }
         grp
     };

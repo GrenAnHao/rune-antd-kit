@@ -1,4 +1,4 @@
-//! AG Grid Enterprise Rich Select cell editor (`agRichSelectCellEditor`): supports both
+//! Rich Select cell editor: supports both
 //! single-cell (`st.editing`) and full-row (`st.row_editing`) edit sessions.
 
 use std::rc::Rc;
@@ -148,7 +148,7 @@ pub(in crate::data_grid) fn rich_select_key_handler<T: 'static>(shared: Rc<GridS
                 let prev = ed.draft.text.clone();
                 ed.draft.focused = true;
                 ed.draft.set_return_inserts_newline(false);
-                let out = ed.draft.key(&ev, None);
+                let out = ed.draft.key(ev, None);
                 if ed.draft.text != prev {
                     ed.rich_highlight = 0;
                     ed.error = None;

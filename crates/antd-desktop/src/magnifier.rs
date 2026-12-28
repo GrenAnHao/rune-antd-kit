@@ -27,16 +27,13 @@ pub enum MagnifierPart {
 
 /// Outer lens mask geometry supported by [`Magnifier`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Default)]
 pub enum MagnifierShape {
+    #[default]
     Circle,
     RoundedRect(f32),
 }
 
-impl Default for MagnifierShape {
-    fn default() -> Self {
-        Self::Circle
-    }
-}
 
 /// Sampled texel position and RGBA color under the magnifier pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]

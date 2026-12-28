@@ -143,7 +143,7 @@ fn build_bar_body(model: &GridChartModel, theme: &AntTheme, key: &str, pf: &Plot
     chart_body(key, pf.y_axis(key, theme), plot, model, theme, 6.0)
 }
 
-fn build_pie_body(model: &GridChartModel, theme: &AntTheme, key: &str, plot_h: f32, empty_label: &str) -> El {
+fn build_pie_body(cx: &UiCtx, model: &GridChartModel, theme: &AntTheme, key: &str, plot_h: f32, empty_label: &str) -> El {
     let values: Vec<f64> = (0..model.categories.len()).map(|ci| model.series[0].values.get(ci).copied().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0)).collect();
     let total: f64 = values.iter().sum();
     if total <= 0.0 {
@@ -157,7 +157,7 @@ fn build_pie_body(model: &GridChartModel, theme: &AntTheme, key: &str, plot_h: f
         canvas = canvas.child(
             CircularArc::new(size, 1.0).key(format!("{key}-pie-arc-{ci}")).stroke_width((size * 0.28).clamp(18.0, 44.0))
                 .start_rad(start).sweep_rad(sweep).cap(CircularArcCap::Butt).active_color(series_color(ci)).trail_color(series_color(ci))
-                .build(theme).pin(Some(0.0), Some(0.0), None, None).help(format!("{}: {}", model.categories[ci], fmt_axis(value))),
+                .build_ctx(cx).pin(Some(0.0), Some(0.0), None, None).help(format!("{}: {}", model.categories[ci], fmt_axis(value))),
         );
         acc += value;
     }
@@ -178,7 +178,7 @@ pub fn render_grid_chart(cx: &UiCtx, key: &str, model: &GridChartModel, kind: Gr
     if model.is_empty() {
         return root.child(text(empty_label.clone()).key(format!("{key}-empty")).h(plot_h).font(theme.font_sm()).color(theme.color_text_tertiary));
     }
-    if kind == GridChartKind::Pie { return root.child(build_pie_body(model, theme, key, plot_h, empty_label)); }
+    if kind == GridChartKind::Pie { return root.child(build_pie_body(cx, model, theme, key, plot_h, empty_label)); }
 
     let mut legend = row().key(format!("{key}-legend")).gap(12.0).center_y();
     for (si, s) in model.series.iter().enumerate() { legend = legend.child(legend_item(format!("{key}-legend-{si}"), series_color(si), s.name.clone(), theme)); }
@@ -223,7 +223,7 @@ pub fn render_grid_chart(cx: &UiCtx, key: &str, model: &GridChartModel, kind: Gr
             let ls = &model.series[line_si];
             let lcolor = if model.series.len() >= 2 { series_color(line_si) } else { series_color(1) };
             let mut prev = None::<(f32, f32)>;
-            for ci in 0..model.categories.len() {
+            for (ci, cat) in model.categories.iter().enumerate() {
                 let v = ls.values.get(ci).copied().unwrap_or(0.0);
                 let (x, y) = (ci as f32 * cat_w + cat_w * 0.5, pf.y_at(v));
                 if let Some((px, py)) = prev {
@@ -232,7 +232,7 @@ pub fn render_grid_chart(cx: &UiCtx, key: &str, model: &GridChartModel, kind: Gr
                     canvas = canvas.child(el().key(format!("{key}-combo-line-{ci}")).w(len).h(2.0).radius(1.0).fill(lcolor).pin(Some(px + dx * 0.5 - len * 0.5), Some(py + dy * 0.5 - 1.0), None, None).rotate(dy.atan2(dx)).inert());
                 }
                 prev = Some((x, y));
-                canvas = canvas.child(el().key(format!("{key}-combo-dot-{ci}")).w(7.0).h(7.0).radius(3.5).fill(lcolor).pin(Some(x - 3.5), Some(y - 3.5), None, None).help(format!("{} · {}: {}", ls.name, model.categories[ci], fmt_axis(v))).inert());
+                canvas = canvas.child(el().key(format!("{key}-combo-dot-{ci}")).w(7.0).h(7.0).radius(3.5).fill(lcolor).pin(Some(x - 3.5), Some(y - 3.5), None, None).help(format!("{} · {cat}: {}", ls.name, fmt_axis(v))).inert());
             }
             chart_body(key, pf.y_axis(key, theme), canvas, model, theme, 6.0)
         }
@@ -253,12 +253,12 @@ pub fn render_grid_chart(cx: &UiCtx, key: &str, model: &GridChartModel, kind: Gr
         GridChartKind::Scatter => {
             let mut canvas = pf.canvas(key, theme);
             for (si, s) in model.series.iter().enumerate() {
-                for ci in 0..model.categories.len() {
+                for (ci, cat) in model.categories.iter().enumerate() {
                     let v = s.values.get(ci).copied().filter(|x| x.is_finite()).unwrap_or(0.0);
                     canvas = canvas.child(
                         el().key(format!("{key}-sc-{si}-{ci}")).w(8.0).h(8.0).radius(4.0).fill(series_color(si).alpha(0.85))
                             .border(1.0, theme.color_bg_container).pin(Some(pf.x_at(ci) - 4.0), Some(pf.y_at(v) - 4.0), None, None)
-                            .help(format!("{} · {}: {}", s.name, model.categories[ci], fmt_axis(v))).inert(),
+                            .help(format!("{} · {cat}: {}", s.name, fmt_axis(v))).inert(),
                     );
                 }
             }
@@ -268,7 +268,7 @@ pub fn render_grid_chart(cx: &UiCtx, key: &str, model: &GridChartModel, kind: Gr
             let mut canvas = pf.canvas(key, theme);
             for (si, s) in model.series.iter().enumerate() {
                 let (color, mut prev) = (series_color(si), None::<(f32, f32)>);
-                for ci in 0..model.categories.len() {
+                for (ci, cat) in model.categories.iter().enumerate() {
                     let v = s.values.get(ci).copied().unwrap_or(0.0);
                     let (x, y) = (pf.x_at(ci), pf.y_at(v));
                     if let Some((px, py)) = prev {
@@ -282,7 +282,7 @@ pub fn render_grid_chart(cx: &UiCtx, key: &str, model: &GridChartModel, kind: Gr
                     prev = Some((x, y));
                     canvas = canvas.child(
                         el().key(format!("{key}-dot-{si}-{ci}")).w(7.0).h(7.0).radius(3.5).fill(color)
-                            .pin(Some(x - 3.5), Some(y - 3.5), None, None).help(format!("{} · {}: {}", s.name, model.categories[ci], fmt_axis(v))).inert(),
+                            .pin(Some(x - 3.5), Some(y - 3.5), None, None).help(format!("{} · {cat}: {}", s.name, fmt_axis(v))).inert(),
                     );
                 }
             }

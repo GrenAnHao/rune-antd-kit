@@ -153,20 +153,20 @@ pub(in crate::data_grid) fn build_row_group_panel<T: 'static>(
             let title = shared.all_columns.iter().find(|c| &c.id == col_id).and_then(|c| c.title.search_text()).unwrap_or(col_id.as_str()).to_owned();
             let mut chip = row().key(format!("{}-rg-chip-{col_id}", shared.key)).h(22.0).px(6.0).gap(4.0).center_y()
                 .radius(theme.border_radius_xs).fill(theme.primary.bg).border(1.0, theme.primary.border)
-                .child(text(title.clone()).font(theme.font_sm()).color(theme.primary.base));
+                .child(text(title.clone()).font(theme.font_sm()).color(theme.primary.text));
             if idx > 0 {
                 let (sh, mut v) = (Rc::clone(shared), active_cols.clone());
                 v.swap(idx - 1, idx);
-                chip = chip.child(chip_icon_btn(format!("{}-rg-left-{col_id}", shared.key), "move left".into(), "‹", theme.primary.base, TxHandler::from_erased(move |sa, tx| apply_group_change(&sh, v.clone(), sa, tx)), theme.font_sm()));
+                chip = chip.child(chip_icon_btn(format!("{}-rg-left-{col_id}", shared.key), "move left".into(), "‹", theme.primary.text, TxHandler::from_erased(move |sa, tx| apply_group_change(&sh, v.clone(), sa, tx)), theme.font_sm()));
             }
             if idx + 1 < active_cols.len() {
                 let (sh, mut v) = (Rc::clone(shared), active_cols.clone());
                 v.swap(idx, idx + 1);
-                chip = chip.child(chip_icon_btn(format!("{}-rg-right-{col_id}", shared.key), "move right".into(), "›", theme.primary.base, TxHandler::from_erased(move |sa, tx| apply_group_change(&sh, v.clone(), sa, tx)), theme.font_sm()));
+                chip = chip.child(chip_icon_btn(format!("{}-rg-right-{col_id}", shared.key), "move right".into(), "›", theme.primary.text, TxHandler::from_erased(move |sa, tx| apply_group_change(&sh, v.clone(), sa, tx)), theme.font_sm()));
             }
             let (sh, mut v) = (Rc::clone(shared), active_cols.clone());
             v.remove(idx);
-            chip = chip.child(chip_icon_btn(format!("{}-rg-remove-{col_id}", shared.key), dl.ungroup_column.replace("{col}", &title), "×", theme.primary.base, TxHandler::from_erased(move |sa, tx| apply_group_change(&sh, v.clone(), sa, tx)), theme.font_sm()));
+            chip = chip.child(chip_icon_btn(format!("{}-rg-remove-{col_id}", shared.key), dl.ungroup_column.replace("{col}", &title), "×", theme.primary.text, TxHandler::from_erased(move |sa, tx| apply_group_change(&sh, v.clone(), sa, tx)), theme.font_sm()));
             strip = strip.child(chip);
         }
     }

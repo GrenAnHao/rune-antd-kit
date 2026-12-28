@@ -1,5 +1,5 @@
 //! Particle confetti cannon (`ConfettiCannon`) and clipped container (`ConfettiCannonContainer`),
-//! ported 1:1 from HandyControls `ConfettiCannon` / `canvas-confetti`.
+//! with 2D ballistic drag, 3D flutter, and particle emitter presets.
 //!
 //! Particles simulate 2D ballistic velocity, exponential drag (`decay`), gravity, horizontal
 //! `drift`, 3D ribbon `wobble` & `tilt`, and 3 shapes (`Square`, `Circle`, `Star`), packed into
@@ -293,7 +293,7 @@ pub(crate) fn mount_cannon_canvas(
     let store_c = store.clone();
     let mut canvas_el = canvas_with_live(&live_rev, move |size, _scale, shape| {
         if size[0] > 0.0 && size[1] > 0.0 {
-            store_c.set("", &size_store_key(tok_c.as_deref()), ConfettiCanvasSize(size));
+            store_c.set("", size_store_key(tok_c.as_deref()), ConfettiCanvasSize(size));
         }
         let mut reg = handle_c.0.borrow_mut();
         if let Some(slot) = reg.cannons.get_mut(&tok_c) {
@@ -328,7 +328,7 @@ pub(crate) fn mount_cannon_canvas(
         if rect[2] > 0.0 && rect[3] > 0.0 {
             st_lay.set(
                 "",
-                &size_store_key(tok_lay.as_deref()),
+                size_store_key(tok_lay.as_deref()),
                 ConfettiCanvasSize([rect[2], rect[3]]),
             );
         }
@@ -338,7 +338,7 @@ pub(crate) fn mount_cannon_canvas(
     Some(canvas_el)
 }
 
-/// Particle confetti cannon API mirroring HandyControls `ConfettiCannon`.
+/// Particle confetti cannon API.
 pub struct ConfettiCannon;
 
 impl ConfettiCannon {
@@ -397,12 +397,12 @@ impl ConfettiCannon {
     ) {
         let tok = options.token.clone().filter(|t| !t.is_empty());
         if size[0] > 0.0 && size[1] > 0.0 {
-            store.set("", &size_store_key(tok.as_deref()), ConfettiCanvasSize(size));
+            store.set("", size_store_key(tok.as_deref()), ConfettiCanvasSize(size));
         }
         enqueue_burst(store, options, now);
     }
 
-    /// HandyControls `Basic Cannon` preset (`particle_count = 100, spread = 70, origin = [0.5, 0.6]`).
+    /// `Basic Cannon` preset (`particle_count = 100, spread = 70, origin = [0.5, 0.6]`).
     pub fn fire_basic(store: &WidgetStore, tx: &mut Tx) {
         Self::fire(
             store,
@@ -414,7 +414,7 @@ impl ConfettiCannon {
         );
     }
 
-    /// HandyControls `Random Direction` preset (`angle ∈ [55, 125], spread ∈ [50, 70], count ∈ [50, 100]`).
+    /// `Random Direction` preset (`angle ∈ [55, 125], spread ∈ [50, 70], count ∈ [50, 100]`).
     pub fn fire_random_direction(store: &WidgetStore, tx: &mut Tx) {
         let mut rng = ConfettiRng::new(next_rng_seed(None, tx.clock()));
         Self::fire(
@@ -428,7 +428,7 @@ impl ConfettiCannon {
         );
     }
 
-    /// HandyControls `Realistic Look` 5-layer burst (`total = 200`).
+    /// `Realistic Look` 5-layer burst (`total = 200`).
     pub fn fire_realistic(store: &WidgetStore, tx: &mut Tx) {
         const TOTAL: f32 = 200.0;
         let waves = [
@@ -457,7 +457,7 @@ impl ConfettiCannon {
         }
     }
 
-    /// HandyControls `Stars` 3-wave delayed preset (`0ms`, `100ms`, `200ms`).
+    /// `Stars` 3-wave delayed preset (`0ms`, `100ms`, `200ms`).
     pub fn fire_stars(store: &WidgetStore, tx: &mut Tx) {
         let star_colors = ["#FFE400", "#FFBD00", "#E89400", "#FFCA6C", "#FDFFB8"];
         for delay in [0.0, 0.1, 0.2] {

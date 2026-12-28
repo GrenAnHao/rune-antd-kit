@@ -9,7 +9,7 @@ use super::physics::{ConfettiOptions, ConfettiRng, ConfettiShape};
 
 pub(crate) const STEP_HZ: f64 = 1.0 / 60.0;
 
-/// Time-driven continuous or multi-wave emitter configurations mirroring HandyControls
+/// Time-driven continuous or multi-wave emitter configurations
 /// `ConfettiCannonDemo` (`Fireworks`, `Snow`, `School Pride`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConfettiEmitterSpec {

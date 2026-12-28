@@ -1,5 +1,6 @@
-//! Interactive timeline ruler and hotspot scrubber (`TimeBar`) supporting pointer-anchored
-//! wheel zooming, `DragSession` panning, clipped multi-segment hotspots, and tabular readouts.
+//! Interactive timeline ruler and single/multi-track hotspot scrubber (`TimeBar`) supporting
+//! pointer-anchored wheel zooming, `DragSession` panning, fixed left track headers, spanning
+//! playhead/hover hairlines, clipped multi-segment hotspots, and tabular readouts.
 
 mod math;
 mod render;
@@ -9,7 +10,7 @@ use std::rc::Rc;
 use rune::{Color, El, StateAccess, Tx};
 
 use antd_primitives::context::UiCtx;
-use antd_primitives::primitives::PartModifiers;
+use antd_primitives::primitives::{IconSource, PartModifiers, Slot};
 use antd_tokens::theme::AntTheme;
 
 /// Semantic sub-parts exposed by [`TimeBar`] for [`PartModifiers<TimeBarPart>`].
@@ -18,6 +19,9 @@ pub enum TimeBarPart {
     Root,
     Header,
     Track,
+    TrackSidebar,
+    TrackHeader,
+    TrackLane,
     Ruler,
     Hotspot,
     Cursor,
@@ -25,7 +29,7 @@ pub enum TimeBarPart {
     Readout,
 }
 
-/// Highlighted event band rendered on a [`TimeBar`] track.
+/// Highlighted event band rendered on a [`TimeBar`] track or [`TimeTrack`] row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimeHotspot {
     pub id: String,
@@ -59,11 +63,105 @@ impl TimeHotspot {
     }
 }
 
+/// Horizontal lane/row rendered beneath the shared [`TimeBar`] ruler in multi-track mode.
+#[derive(Clone)]
+pub struct TimeTrack {
+    pub id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub icon: Option<IconSource>,
+    pub accent: Option<Color>,
+    pub badge: Option<Slot>,
+    pub height: Option<f32>,
+    pub disabled: bool,
+    pub hotspots: Vec<TimeHotspot>,
+}
+
+impl TimeTrack {
+    /// Creates a timeline track row identified by `id` with display `title`.
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            subtitle: None,
+            icon: None,
+            accent: None,
+            badge: None,
+            height: None,
+            disabled: false,
+            hotspots: Vec::new(),
+        }
+    }
+
+    /// Attaches secondary metadata shown beneath or beside the track title.
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    /// Attaches a leading track icon (`&'static rune::Icon`, `OwnedIcon`, or custom renderer).
+    pub fn icon(mut self, icon: impl Into<IconSource>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    /// Sets the track's semantic accent color (rendered on the leading indicator dot/bar).
+    pub fn accent(mut self, color: Color) -> Self {
+        self.accent = Some(color);
+        self
+    }
+
+    /// Attaches a trailing status badge or custom control [`Slot`] in the track header cell.
+    pub fn badge(mut self, badge: impl Into<Slot>) -> Self {
+        self.badge = Some(badge.into());
+        self
+    }
+
+    /// Overrides this track's row height in logical pixels (clamped to `>= 22.0`).
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height.max(22.0));
+        self
+    }
+
+    /// Dims/mutes this track row and suppresses its row selection and hotspot click triggers.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Replaces the hotspot segments rendered along this track row.
+    pub fn hotspots<I>(mut self, hotspots: I) -> Self
+    where
+        I: IntoIterator<Item = TimeHotspot>,
+    {
+        self.hotspots = hotspots.into_iter().collect();
+        self
+    }
+
+    /// Appends a single [`TimeHotspot`] segment to this track row.
+    pub fn hotspot(mut self, hotspot: TimeHotspot) -> Self {
+        self.hotspots.push(hotspot);
+        self
+    }
+}
+
+/// Event payload emitted when clicking a lane or hotspot in a multi-track [`TimeBar`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeTrackHit {
+    pub track_id: String,
+    pub track_index: usize,
+    pub timestamp_ms: i64,
+    pub hotspot: Option<TimeHotspot>,
+}
+
 pub type TimeChangeFn = Rc<dyn Fn(StateAccess<'_>, i64, &mut Tx)>;
 pub type TimeWindowChangeFn = Rc<dyn Fn(StateAccess<'_>, (i64, i64), &mut Tx)>;
 pub type TimeHotspotClickFn = Rc<dyn Fn(StateAccess<'_>, TimeHotspot, &mut Tx)>;
+pub type TimeTrackClickFn = Rc<dyn Fn(StateAccess<'_>, TimeTrackHit, &mut Tx)>;
+pub type TimeTrackSelectFn = Rc<dyn Fn(StateAccess<'_>, String, &mut Tx)>;
 
-/// Interactive horizontal timeline ruler supporting pointer-anchored zooming and hotspot scrubbing.
+/// Interactive horizontal timeline ruler supporting pointer-anchored zooming, single-track or
+/// multi-track lanes, fixed track headers, and hotspot scrubbing.
 #[derive(Clone)]
 pub struct TimeBar {
     pub(crate) key: String,
@@ -77,12 +175,21 @@ pub struct TimeBar {
     pub(crate) utc_offset_minutes: i32,
     pub(crate) width: Option<f32>,
     pub(crate) track_height: f32,
+    pub(crate) row_height: Option<f32>,
     pub(crate) show_header: bool,
+    pub(crate) show_track_headers: bool,
+    pub(crate) track_header_width: f32,
+    pub(crate) track_column_title: Option<String>,
+    pub(crate) selected_track: Option<String>,
+    pub(crate) default_selected_track: Option<String>,
     pub(crate) disabled: bool,
     pub(crate) hotspots: Vec<TimeHotspot>,
+    pub(crate) tracks: Vec<TimeTrack>,
     pub(crate) on_time_change: Option<TimeChangeFn>,
     pub(crate) on_window_change: Option<TimeWindowChangeFn>,
     pub(crate) on_hotspot_click: Option<TimeHotspotClickFn>,
+    pub(crate) on_track_click: Option<TimeTrackClickFn>,
+    pub(crate) on_track_select: Option<TimeTrackSelectFn>,
     pub(crate) parts: PartModifiers<TimeBarPart>,
 }
 
@@ -101,12 +208,21 @@ impl TimeBar {
             utc_offset_minutes: 0,
             width: None,
             track_height: 56.0,
+            row_height: None,
             show_header: true,
+            show_track_headers: true,
+            track_header_width: 168.0,
+            track_column_title: None,
+            selected_track: None,
+            default_selected_track: None,
             disabled: false,
             hotspots: Vec::new(),
+            tracks: Vec::new(),
             on_time_change: None,
             on_window_change: None,
             on_hotspot_click: None,
+            on_track_click: None,
+            on_track_select: None,
             parts: PartModifiers::default(),
         }
     }
@@ -161,8 +277,46 @@ impl TimeBar {
         self
     }
 
+    /// Sets the default per-row height in multi-track mode (individual [`TimeTrack::height`]
+    /// overrides take precedence; defaults to `theme.control_height + 4.0`).
+    pub fn row_height(mut self, height: f32) -> Self {
+        self.row_height = Some(height.max(22.0));
+        self
+    }
+
     pub fn show_header(mut self, show: bool) -> Self {
         self.show_header = show;
+        self
+    }
+
+    /// Shows or hides the fixed left track header sidebar when [`Self::tracks`] is non-empty.
+    pub fn show_track_headers(mut self, show: bool) -> Self {
+        self.show_track_headers = show;
+        self
+    }
+
+    /// Sets the fixed width of the left track header sidebar in multi-track mode.
+    pub fn track_header_width(mut self, width: f32) -> Self {
+        self.track_header_width = width.clamp(84.0, 360.0);
+        self
+    }
+
+    /// Overrides the corner header title above the left track sidebar (resolves lazily from
+    /// [`crate::locale::TimeBarLocale::tracks_column_label`] when omitted).
+    pub fn track_column_title(mut self, title: impl Into<String>) -> Self {
+        self.track_column_title = Some(title.into());
+        self
+    }
+
+    /// Controlled active track ID highlighted in multi-track mode.
+    pub fn selected_track(mut self, track_id: impl Into<String>) -> Self {
+        self.selected_track = Some(track_id.into());
+        self
+    }
+
+    /// Uncontrolled initial active track ID stored in [`antd_primitives::store::WidgetStore`].
+    pub fn default_selected_track(mut self, track_id: impl Into<String>) -> Self {
+        self.default_selected_track = Some(track_id.into());
         self
     }
 
@@ -176,6 +330,22 @@ impl TimeBar {
         I: IntoIterator<Item = TimeHotspot>,
     {
         self.hotspots = hotspots.into_iter().collect();
+        self
+    }
+
+    /// Configures multiple horizontal [`TimeTrack`] rows sharing the top timeline ruler, wheel
+    /// zoom, pan window, hover hairline, and spanning playhead cursor.
+    pub fn tracks<I>(mut self, tracks: I) -> Self
+    where
+        I: IntoIterator<Item = TimeTrack>,
+    {
+        self.tracks = tracks.into_iter().collect();
+        self
+    }
+
+    /// Appends a single [`TimeTrack`] row to this timeline.
+    pub fn track(mut self, track: TimeTrack) -> Self {
+        self.tracks.push(track);
         self
     }
 
@@ -213,6 +383,34 @@ impl TimeBar {
         self.on_hotspot_click = Some(Rc::new(move |sa: StateAccess<'_>, hs, tx| {
             if let Some(s) = sa.cast::<S>() {
                 cb(s, hs, tx);
+            }
+        }));
+        self
+    }
+
+    /// Invoked when the user clicks a lane or hotspot segment in multi-track mode.
+    pub fn on_track_click<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, TimeTrackHit, &mut Tx) + 'static,
+    ) -> Self {
+        let cb = Rc::new(f);
+        self.on_track_click = Some(Rc::new(move |sa: StateAccess<'_>, hit, tx| {
+            if let Some(s) = sa.cast::<S>() {
+                cb(s, hit, tx);
+            }
+        }));
+        self
+    }
+
+    /// Invoked when the active track changes via sidebar click, lane click, or `Up`/`Down` keys.
+    pub fn on_track_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, String, &mut Tx) + 'static,
+    ) -> Self {
+        let cb = Rc::new(f);
+        self.on_track_select = Some(Rc::new(move |sa: StateAccess<'_>, id, tx| {
+            if let Some(s) = sa.cast::<S>() {
+                cb(s, id, tx);
             }
         }));
         self

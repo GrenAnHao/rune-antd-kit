@@ -6,7 +6,14 @@ license.workspace = true
 description = "Native desktop productivity widgets (TitleBar/WindowFrame, ContextMenu, ShortcutRegistry, CommandPalette, FilePicker, VirtualDataGrid, SplitWorkspace/DockPanel) and DesktopLocale for antd-rune"
 
 [features]
-default = []
+default = ["brand-icons", "ai", "industrial", "charts", "devtools", "node-graph", "signal"]
+brand-icons = []
+ai = ["brand-icons"]
+industrial = []
+charts = []
+devtools = []
+node-graph = []
+signal = []
 testing = ["antd-primitives/testing"]
 frame-profile = ["rune/frame-profile"]
 
@@ -19,6 +26,7 @@ antd-primitives.workspace = true
 antd-tokens.workspace = true
 rune.workspace = true
 rune-headless.workspace = true
+rune-kit-core.workspace = true
 rune-mermaid.workspace = true
 serde.workspace = true
 serde_json.workspace = true

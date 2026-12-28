@@ -244,7 +244,7 @@ impl<T: 'static> VirtualDataGrid<T> {
     cfg_cb_pair!(on_copy, on_copy_erased, on_copy, GridCopyFn, (tsv: &str, tx: &mut Tx));
     cfg_cb_pair!(on_cell_change, on_cell_change_erased, on_cell_change, GridCellChangeFn, (row: usize, col: &str, val: &str, tx: &mut Tx));
     cfg_cb_pair!(on_export_csv, on_export_csv_erased, on_export_csv, GridExportCsvFn, (csv: &str, tx: &mut Tx));
-    cfg_cb_pair!(on_export_excel, on_export_excel_erased, on_export_excel, super::types::GridExportExcelFn, (bytes: &[u8], tx: &mut Tx));
+    cfg_cb_pair!(on_export_xlsx, on_export_xlsx_erased, on_export_xlsx, super::types::GridExportXlsxFn, (bytes: &[u8], tx: &mut Tx));
     cfg_cb_pair!(on_export_pdf, on_export_pdf_erased, on_export_pdf, super::types::GridExportPdfFn, (bytes: &[u8], tx: &mut Tx));
     cfg_cb_pair!(on_row_group_change, on_row_group_change_erased, on_row_group_change, GridRowGroupChangeFn, (cols: &[String], tx: &mut Tx));
     cfg_cb_pair!(on_pagination_change, on_pagination_change_erased, on_pagination_change, GridPaginationChangeFn, (page: usize, page_size: usize, tx: &mut Tx));

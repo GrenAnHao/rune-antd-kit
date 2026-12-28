@@ -10,7 +10,7 @@ use antd_tokens::types::ComponentSize;
 use crate::action_button::DesktopActionButton;
 use crate::context_menu::{ContextMenu, ContextMenuItem};
 use crate::data_grid::export::data::{csv_with_utf8_bom, save_export_via_host};
-use crate::data_grid::export::excel::{GridExcelExportOptions, build_xlsx_with_options};
+use crate::data_grid::export::xlsx::{GridXlsxExportOptions, build_xlsx_with_options};
 use crate::data_grid::export::pdf::build_pdf;
 use crate::data_grid::interact::column_dnd::resolve_columns;
 use crate::data_grid::interact::notes::{open_note_editor, remove_note_ui};
@@ -252,7 +252,7 @@ pub(crate) fn build_grid_context_menu<T: 'static>(cx: &UiCtx, shared: &Rc<GridSh
             item.on_press_any(TxHandler::from_erased(move |$sa, $tx| $body))
         }};
     }
-    let (t_csv_h, t_csv_r, t_xlsx, t_pdf) = (dl.export_csv_headers.clone(), dl.export_csv_rows.clone(), dl.export_excel.clone(), dl.export_pdf.clone());
+    let (t_csv_h, t_csv_r, t_xlsx, t_pdf) = (dl.export_csv_headers.clone(), dl.export_csv_rows.clone(), dl.export_xlsx.clone(), dl.export_pdf.clone());
     let export_sub = ContextMenuItem::submenu("ctx-export", dl.export_menu.clone(), vec![
         action!("ctx-export-h", t_csv_h.clone(), &icons::FILE_TEXT, None::<String>, false, |sh, sa, tx| {
             let st = sh.store.get::<GridStoreState>(&sh.scope, &sh.key).unwrap_or_else(|| GridStoreState::new(sh.selection_mode));
@@ -266,8 +266,8 @@ pub(crate) fn build_grid_context_menu<T: 'static>(cx: &UiCtx, shared: &Rc<GridSh
         }),
         action!("ctx-export-xlsx", t_xlsx.clone(), &icons::FILE_EXCEL, None::<String>, false, |sh, sa, tx| {
             let st = sh.store.get::<GridStoreState>(&sh.scope, &sh.key).unwrap_or_else(|| GridStoreState::new(sh.selection_mode));
-            if let Some(cb) = &sh.callbacks.on_export_excel { cb(sa, &build_xlsx_with_options(&sh, &st, &GridExcelExportOptions::default()), tx); }
-            else { let sh_b = Rc::clone(&sh); save_export_via_host(&sh.host, sa, tx, t_xlsx.clone(), &sh.key, "xlsx", "Excel", move || build_xlsx_with_options(&sh_b, &st, &GridExcelExportOptions::default())); }
+            if let Some(cb) = &sh.callbacks.on_export_xlsx { cb(sa, &build_xlsx_with_options(&sh, &st, &GridXlsxExportOptions::default()), tx); }
+            else { let sh_b = Rc::clone(&sh); save_export_via_host(&sh.host, sa, tx, t_xlsx.clone(), &sh.key, "xlsx", "XLSX", move || build_xlsx_with_options(&sh_b, &st, &GridXlsxExportOptions::default())); }
         }),
         action!("ctx-export-pdf", t_pdf.clone(), &icons::FILE_PDF, None::<String>, false, |sh, sa, tx| {
             let st = sh.store.get::<GridStoreState>(&sh.scope, &sh.key).unwrap_or_else(|| GridStoreState::new(sh.selection_mode));

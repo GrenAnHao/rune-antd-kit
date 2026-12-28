@@ -1,4 +1,4 @@
-//! AG Grid Enterprise Multi Filter and Advanced Filter expression parser/evaluator.
+//! Multi Filter and Advanced Filter expression parser/evaluator.
 
 use std::cmp::Ordering;
 use antd_primitives::context::UiCtx;
@@ -9,6 +9,8 @@ use crate::data_grid::model::value::{GridBlankFilterPolicy, GridCellValue};
 use crate::data_grid::query::expr_lexer::{ExprToken, tokenize};
 use crate::data_grid::query::filter_builder::{FilterBuilderNode, FilterBuilderOp};
 use crate::data_grid::{GridStoreState, update_grid_state};
+
+type FilterColumnLookup<'a> = dyn FnMut(&str) -> Option<(String, Option<f64>)> + 'a;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -185,7 +187,7 @@ impl AdvancedFilterExpr {
         if p.pos < p.tokens.len() { return Err(format!("unexpected trailing token {:?}", p.tokens[p.pos])); }
         Ok(Some(Self { expr }))
     }
-    pub(crate) fn matches(&self, get: &mut dyn FnMut(&str) -> Option<(String, Option<f64>)>) -> bool {
+    pub(crate) fn matches(&self, get: &mut FilterColumnLookup<'_>) -> bool {
         self.expr.eval(&mut |col| match get(col) { Some((text, numeric)) => CellVal::Present { text, numeric }, None => CellVal::Missing })
     }
 }

@@ -1,4 +1,4 @@
-//! AG Grid Enterprise Server-Side / Infinite Row Model with bounded LRU block cache.
+//! Server-Side / Infinite Row Model with bounded LRU block cache.
 
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
@@ -257,6 +257,8 @@ impl InfiniteCache {
             access_clock: 0, revision: 1, fetch_count: 0, last_block: false,
         }
     }
+    // Cache-key equality check across all fields identifying an infinite-scroll block store.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn matches(&self, type_id: TypeId, block_size: usize, grouped: bool, model_hash: u64, explicit_version: Option<u64>, datasource_id: u64, initial_count: Option<usize>) -> bool {
         self.type_id == type_id && self.block_size == block_size.max(1) && self.grouped == grouped && self.model_hash == model_hash
             && self.explicit_version == explicit_version && self.datasource_id == datasource_id && self.initial_count == initial_count
@@ -359,12 +361,11 @@ impl InfiniteCache {
     pub(crate) fn set_total_if_unknown(&mut self, total: usize) { if self.total.is_none() { self.total = Some(total); } }
 
     fn insert_block(&mut self, block: usize, entries: Vec<CachedInfiniteEntry>) {
-        if !self.loaded.contains_key(&block) && self.loaded.len() >= MAX_LOADED_BLOCKS {
-            if let Some((&evict_key, _)) = self.lru_ticks.iter().min_by_key(|&(_, tick)| *tick) {
+        if !self.loaded.contains_key(&block) && self.loaded.len() >= MAX_LOADED_BLOCKS
+            && let Some((&evict_key, _)) = self.lru_ticks.iter().min_by_key(|&(_, tick)| *tick) {
                 self.loaded.remove(&evict_key);
                 self.lru_ticks.remove(&evict_key);
             }
-        }
         self.access_clock = self.access_clock.wrapping_add(1);
         self.lru_ticks.insert(block, self.access_clock);
         self.loaded.insert(block, entries);

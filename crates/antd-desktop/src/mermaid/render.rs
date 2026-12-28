@@ -10,7 +10,7 @@ use antd_primitives::host::{FileDialogOptions, FileFilter};
 use antd_primitives::icons::AntIcon;
 use antd_primitives::primitives::{IconSource, PartModifiers};
 use rune::{
-    Anim, Color, Cursor, Curve, Easing, El, ScrollSpec, Shadow, TxHandler, col, el, row, text,
+    Anim, Color, Cursor, Curve, Easing, El, Shadow, Transition, TxHandler, col, el, row, text,
 };
 use rune_mermaid::{DiagramStyle, FenceId, Hover};
 
@@ -33,8 +33,8 @@ pub(crate) struct MermaidUiState {
     pub(crate) zoom: f32,
     pub(crate) pan: [f32; 2],
     pub(crate) measured_width: Option<f32>,
-    pub(crate) last_stream_good: Option<String>,
     pub(crate) was_streaming: bool,
+    pub(crate) settled_sig: Option<u64>,
 }
 
 impl Default for MermaidUiState {
@@ -47,8 +47,8 @@ impl Default for MermaidUiState {
             zoom: 1.0,
             pan: [0.0, 0.0],
             measured_width: None,
-            last_stream_good: None,
             was_streaming: false,
+            settled_sig: None,
         }
     }
 }
@@ -92,11 +92,24 @@ pub(crate) fn hash_str(s: &str) -> u64 {
 }
 
 pub(crate) fn make_fence_id(scope: &str, key: &str) -> FenceId {
+    let kh = hash_str(key);
     FenceId {
         document: hash_str(scope),
-        index: 0,
-        offset: hash_str(key) as usize,
+        index: (kh >> 32) as usize,
+        offset: (kh & 0xFFFF_FFFF) as usize,
     }
+}
+
+fn settled_signature(
+    src_hash: u64,
+    theme: MermaidTheme,
+    variant: MermaidVariant,
+    dark: bool,
+    avail_w: f32,
+) -> u64 {
+    let mut h = DefaultHasher::new();
+    (src_hash, theme, variant, dark, avail_w.round() as u32).hash(&mut h);
+    h.finish()
 }
 
 pub(crate) fn make_diagram_hover(hover: MermaidHover) -> Hover {
@@ -227,7 +240,7 @@ fn render_fallback(
         .child(
             text(format!("{}: {message}", loc.error_title))
                 .font(ant.font_sm())
-                .color(ant.error.base)
+                .color(ant.error.text)
                 .grow(1.0)
                 .min_w(0.0)
                 .selectable(true)
@@ -335,13 +348,39 @@ fn render_icon_action(
         .child(ic.build(cx))
 }
 
+fn streaming_holder(key: &str) -> El {
+    // Match official `rune-kit-core/src/markdown/render/code.rs`: bare `Transition::none()` holder
+    // keeps its place while an open streaming fence awaits its first complete drawing, and lets
+    // the card mount and grow inside without shifting outer padding or layout topology.
+    col()
+        .key(format!("{key}/diagram-host"))
+        .w_full()
+        .min_w(0.0)
+        .transition(Transition::none())
+}
+
+fn wrap_diagram_card(key: &str, card: El, motion: bool) -> El {
+    let card = if motion {
+        card
+    } else {
+        card.instant_changes().instant_entrances()
+    }
+    .key(format!("{key}/card"));
+    let scroll = el()
+        .key(format!("{key}/diagram-scroll"))
+        .w_full()
+        .scroll_x()
+        .child(card);
+    streaming_holder(key).child(scroll)
+}
+
 fn render_diagram_content(
     cx: &UiCtx,
     spec: &MermaidRenderSpec,
     trimmed: &str,
+    settled_sig: u64,
     resolved: &ResolvedMermaidTheme,
     state: &MermaidUiState,
-    avail_w: f32,
 ) -> (El, bool) {
     let ant = cx.theme();
     let loc = &cx.locale_ext::<crate::locale::DesktopLocale>().mermaid;
@@ -350,176 +389,123 @@ fn render_diagram_content(
     let fence_id = make_fence_id(scope, &spec.key);
     let hover = make_diagram_hover(spec.hover);
 
+    if spec.animated {
+        if !state.was_streaming || state.settled_sig.is_some() {
+            store.update(scope, &spec.key, MermaidUiState::default, |s| {
+                s.was_streaming = true;
+                s.settled_sig = None;
+            });
+        }
+        // Official `rune-mermaid` / `rune-kit-core` streaming pipeline:
+        // strip any unfinished trailing line before calling BOTH `try_render_streaming_fence`
+        // and `may_draw` so partial headers (e.g. `"flo"`) never flash an error fallback.
+        // Motion only controls transitions (`instant_changes` + `instant_entrances`): an open
+        // fence still streams line by line through `FenceId` so steady layout and `held` stay
+        // intact even under reduced motion.
+        let prefix = complete_streaming_prefix(spec.source.trim_start());
+        let fence_err = if !prefix.is_empty() {
+            match rune_mermaid::try_render_streaming_fence(
+                prefix,
+                &resolved.style,
+                hover,
+                resolved.accent,
+                fence_id,
+            ) {
+                Ok(fd) => return (wrap_diagram_card(&spec.key, fd.el, ant.motion), true),
+                Err(err) => Some(err),
+            }
+        } else {
+            None
+        };
+        if rune_mermaid::may_draw(prefix) {
+            return (streaming_holder(&spec.key), false);
+        }
+        let err = fence_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| loc.error_title.clone());
+        return (
+            render_fallback(
+                cx,
+                &spec.key,
+                err,
+                trimmed,
+                resolved,
+                &spec.parts,
+                spec.wrap_chrome && !spec.full_featured && spec.show_language,
+            ),
+            false,
+        );
+    }
+
     if trimmed.is_empty() {
+        if state.was_streaming || state.settled_sig.is_some() {
+            if state.was_streaming {
+                rune_mermaid::forget_fence(fence_id);
+            }
+            store.update(scope, &spec.key, MermaidUiState::default, |s| {
+                s.was_streaming = false;
+                s.settled_sig = None;
+            });
+        }
         return (render_status_box(cx, &spec.key, &loc.empty_text, resolved), false);
     }
 
-    if spec.animated {
-        if !rune_mermaid::may_draw(trimmed) {
-            let err = rune_mermaid::try_render_svg(trimmed, &resolved.style)
-                .err()
-                .map(|e| e.to_string())
-                .unwrap_or_else(|| loc.error_title.clone());
-            return (
+    // Stream settled: forget the open-fence slot and settle in one glide via `render_streamed`
+    // (keyed on source + theme/variant/polarity/width so style changes return to static rendering).
+    // Static renders keep identical `CARD_PAD = 16` spacing and `diagram-host -> diagram-scroll -> card`
+    // topology; `Borderless` uses `try_render_drawing` so its background stays truly transparent.
+    let use_streamed = state.was_streaming || state.settled_sig == Some(settled_sig);
+    if state.was_streaming {
+        rune_mermaid::forget_fence(fence_id);
+        store.update(scope, &spec.key, MermaidUiState::default, |s| {
+            s.was_streaming = false;
+            s.settled_sig = Some(settled_sig);
+        });
+    } else if state.settled_sig.is_some_and(|h| h != settled_sig) {
+        store.update(scope, &spec.key, MermaidUiState::default, |s| {
+            s.settled_sig = None;
+        });
+    }
+
+    if use_streamed
+        && let Some(card) =
+            rune_mermaid::render_streamed(trimmed, &resolved.style, hover, resolved.accent)
+    {
+        return (wrap_diagram_card(&spec.key, card, ant.motion), true);
+    }
+
+    if spec.variant == MermaidVariant::Borderless {
+        return match rune_mermaid::try_render_drawing(
+            trimmed,
+            &resolved.style,
+            hover,
+            resolved.accent,
+        ) {
+            Ok(drawing) => {
+                let card = col()
+                    .w_full()
+                    .items_center()
+                    .padding(16.0)
+                    .child(drawing.el);
+                (wrap_diagram_card(&spec.key, card, false), true)
+            }
+            Err(err) => (
                 render_fallback(
                     cx,
                     &spec.key,
-                    err,
+                    err.to_string(),
                     trimmed,
                     resolved,
                     &spec.parts,
                     spec.wrap_chrome && !spec.full_featured && spec.show_language,
                 ),
                 false,
-            );
-        }
-        // Preserve trailing `\n` from `spec.source` so complete final lines are rendered.
-        let prefix = complete_streaming_prefix(spec.source.trim_start());
-        let prefix_owned = prefix.to_owned();
-        if ant.motion {
-            if !prefix.is_empty() {
-                match rune_mermaid::try_render_streaming_fence(
-                    prefix,
-                    &resolved.style,
-                    hover,
-                    resolved.accent,
-                    fence_id,
-                ) {
-                    Ok(fd) => {
-                        let next_good = if !fd.held {
-                            Some(prefix_owned)
-                        } else {
-                            state.last_stream_good.clone()
-                        };
-                        if next_good != state.last_stream_good || !state.was_streaming {
-                            store.update(scope, &spec.key, MermaidUiState::default, |s| {
-                                s.was_streaming = true;
-                                s.last_stream_good = next_good;
-                            });
-                        }
-                        let host = col()
-                            .key(format!("{}/diagram-host", spec.key))
-                            .w_full()
-                            .min_w(0.0)
-                            .clip_x()
-                            .items_center()
-                            .padding(if spec.variant == MermaidVariant::Borderless {
-                                0.0
-                            } else {
-                                4.0
-                            })
-                            .child(fd.el);
-                        return (host, true);
-                    }
-                    Err(_) => {
-                        if !state.was_streaming {
-                            store.update(scope, &spec.key, MermaidUiState::default, |s| {
-                                s.was_streaming = true;
-                            });
-                        }
-                    }
-                }
-            } else if !state.was_streaming {
-                store.update(scope, &spec.key, MermaidUiState::default, |s| {
-                    s.was_streaming = true;
-                });
-            }
-            if let Some(good) = state
-                .last_stream_good
-                .as_deref()
-                .filter(|g| !g.is_empty() && trimmed.starts_with(*g))
-                && let Ok(drawing) =
-                    rune_mermaid::try_render_drawing(good, &resolved.style, hover, resolved.accent)
-            {
-                let host = col()
-                    .key(format!("{}/diagram-host", spec.key))
-                    .w_full()
-                    .min_w(0.0)
-                    .clip_x()
-                    .items_center()
-                    .padding(16.0)
-                    .child(drawing.el);
-                return (host, true);
-            }
-            return (render_status_box(cx, &spec.key, &loc.rendering, resolved), false);
-        }
-
-        // Reduced motion (`theme.motion == false`): avoid streaming springs; settle in 1 frame.
-        if !state.was_streaming {
-            store.update(scope, &spec.key, MermaidUiState::default, |s| {
-                s.was_streaming = true;
-            });
-        }
-        if !prefix.is_empty()
-            && let Ok(drawing) =
-                rune_mermaid::try_render_drawing(prefix, &resolved.style, hover, resolved.accent)
-        {
-            if state.last_stream_good.as_deref() != Some(prefix) {
-                store.update(scope, &spec.key, MermaidUiState::default, |s| {
-                    s.last_stream_good = Some(prefix_owned);
-                });
-            }
-            let host = col()
-                .key(format!("{}/diagram-host", spec.key))
-                .w_full()
-                .min_w(0.0)
-                .clip_x()
-                .items_center()
-                .padding(16.0)
-                .child(drawing.el);
-            return (host, true);
-        }
-        if let Some(good) = state
-            .last_stream_good
-            .as_deref()
-            .filter(|g| !g.is_empty() && trimmed.starts_with(*g))
-            && let Ok(drawing) =
-                rune_mermaid::try_render_drawing(good, &resolved.style, hover, resolved.accent)
-        {
-            let host = col()
-                .key(format!("{}/diagram-host", spec.key))
-                .w_full()
-                .min_w(0.0)
-                .clip_x()
-                .items_center()
-                .padding(16.0)
-                .child(drawing.el);
-            return (host, true);
-        }
-        return (render_status_box(cx, &spec.key, &loc.rendering, resolved), false);
+            ),
+        };
     }
 
-    // Stream settled or static render: release any prior fence state immediately.
-    if state.was_streaming || state.last_stream_good.is_some() {
-        rune_mermaid::forget_fence(fence_id);
-        store.update(scope, &spec.key, MermaidUiState::default, |s| {
-            s.was_streaming = false;
-            s.last_stream_good = None;
-        });
-    }
-
-    match rune_mermaid::try_render_drawing(trimmed, &resolved.style, hover, resolved.accent) {
-        Ok(drawing) => {
-            let pad = if spec.variant == MermaidVariant::Borderless {
-                8.0
-            } else {
-                16.0
-            };
-            let mut host = col()
-                .key(format!("{}/diagram-host", spec.key))
-                .w_full()
-                .min_w(0.0)
-                .padding(pad);
-            if drawing.size[0] > avail_w + 1.0 {
-                host = host
-                    .items_start()
-                    .scroll(ScrollSpec { stick_bottom: false })
-                    .scroll_xy();
-            } else {
-                host = host.items_center().clip_x();
-            }
-            (host.child(drawing.el), true)
-        }
+    match rune_mermaid::try_render_with_hover(trimmed, &resolved.style, hover, resolved.accent) {
+        Ok(card) => (wrap_diagram_card(&spec.key, card, false), true),
         Err(err) => (
             render_fallback(
                 cx,
@@ -552,23 +538,32 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
             s.copied_hash = None;
         });
     }
+    if spec.animated && ui_state.preview_open {
+        ui_state.preview_open = false;
+        store.update(scope, &spec.key, MermaidUiState::default, |s| {
+            s.preview_open = false;
+        });
+    }
 
     let vp_fallback = if ant.viewport_width < 768.0 {
         (ant.viewport_width - 96.0).clamp(240.0, DEFAULT_MAX_WIDTH)
     } else {
         (ant.viewport_width - 32.0).clamp(240.0, DEFAULT_MAX_WIDTH)
     };
-    let pad_x = if spec.variant == MermaidVariant::Borderless {
-        16.0
+    // `rune-mermaid` already subtracts `2 * CARD_PAD + 2` inside `room(paint)`; only deduct the
+    // outer `Outlined` chrome border so medium diagrams are not prematurely shrunk.
+    let border_x = if spec.variant == MermaidVariant::Outlined {
+        2.0
     } else {
-        32.0
+        0.0
     };
     let avail_w = (spec
         .max_width
         .or(ui_state.measured_width)
         .unwrap_or(vp_fallback)
-        - pad_x)
-        .clamp(200.0, 2400.0);
+        - border_x)
+        .clamp(240.0, 2400.0);
+    let settled_sig = settled_signature(src_hash, spec.theme, spec.variant, ant.dark, avail_w);
 
     // Always keep `surface_border = Color::TRANSPARENT` inside embedded cards so outer chrome
     // provides the single crisp border (zero double borders).
@@ -597,6 +592,21 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
         .unwrap_or_else(|| ui_state.expanded.unwrap_or(spec.default_expand));
     let trigger_key = format!("{}/diagram-trigger", spec.key);
 
+    if !spec.animated
+        && (!expanded || (spec.full_featured && ui_state.show_code))
+        && (ui_state.was_streaming || ui_state.settled_sig.is_some())
+    {
+        if ui_state.was_streaming {
+            rune_mermaid::forget_fence(make_fence_id(scope, &spec.key));
+        }
+        ui_state.was_streaming = false;
+        ui_state.settled_sig = None;
+        store.update(scope, &spec.key, MermaidUiState::default, |s| {
+            s.was_streaming = false;
+            s.settled_sig = None;
+        });
+    }
+
     let open_preview_h = {
         let st = store.clone();
         let sc = scope.to_owned();
@@ -618,26 +628,29 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
         if spec.full_featured && ui_state.show_code {
             (render_source_code(cx, &spec.key, trimmed, &resolved), false)
         } else {
-            render_diagram_content(cx, &spec, trimmed, &resolved, &ui_state, avail_w)
+            render_diagram_content(cx, &spec, trimmed, settled_sig, &resolved, &ui_state)
         }
     } else {
         (el().key(format!("{}/diagram-empty", spec.key)), false)
     };
 
     let diagram_wrapped = if has_diagram && spec.previewable {
-        let inner = el()
+        let mut inner = el()
             .key(trigger_key.clone())
-            .role("button")
-            .label(loc.preview.clone())
             .w_full()
-            .min_w(0.0)
-            .cursor(Cursor::Pointer)
-            .focusable(true)
-            .keyboard_focus_only()
-            .press_on_return()
-            .on_press(open_preview_h.clone())
-            .child(diagram_el);
-        spec.parts.apply_part(MermaidPart::Diagram, inner, ant)
+            .min_w(0.0);
+        if !spec.animated {
+            inner = inner
+                .role("button")
+                .label(loc.preview.clone())
+                .cursor(Cursor::Pointer)
+                .focusable(true)
+                .keyboard_focus_only()
+                .press_on_return()
+                .on_press(open_preview_h.clone());
+        }
+        spec.parts
+            .apply_part(MermaidPart::Diagram, inner.child(diagram_el), ant)
     } else if has_diagram {
         spec.parts.apply_part(MermaidPart::Diagram, diagram_el, ant)
     } else {
@@ -766,7 +779,7 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
         );
         default_actions = default_actions.child(export_btn);
     }
-    if spec.previewable && has_diagram {
+    if spec.previewable && has_diagram && !spec.animated {
         let prev_btn = render_icon_action(
             cx,
             format!("{}/preview-btn", spec.key),
@@ -784,9 +797,12 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
             content: trimmed.to_owned(),
             original_node: default_actions,
             on_copy: spec.copyable.then_some(copy_h),
-            on_preview: (spec.previewable && has_diagram).then_some(open_preview_h),
+            on_preview: (spec.previewable && has_diagram && !spec.animated)
+                .then_some(open_preview_h),
             on_export_svg: (!trimmed.is_empty()).then_some(export_h),
-            svg: rune_mermaid::try_render_svg(trimmed, &resolved.style).ok(),
+            svg: (!spec.animated && !trimmed.is_empty())
+                .then(|| rune_mermaid::try_render_svg(trimmed, &resolved.style).ok())
+                .flatten(),
         };
         actions_render(&ctx, cx)
     } else {
@@ -984,7 +1000,11 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
                 .child(
                     text(spec.language.to_ascii_lowercase())
                         .font(ant.font_sm())
-                        .color(resolved.muted),
+                        .color(if resolved.is_dark {
+                            Color::WHITE.alpha(0.75)
+                        } else {
+                            resolved.muted
+                        }),
                 );
             root = root.child(spec.parts.apply_part(MermaidPart::LanguageTag, lang_tag, ant));
         }

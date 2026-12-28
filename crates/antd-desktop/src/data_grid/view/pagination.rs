@@ -122,7 +122,7 @@ pub(in crate::data_grid) fn build_pagination_bar<T: 'static>(
                 .focusable(true).keyboard_focus_only().press_on_return()
                 .on_press(TxHandler::from_erased(move |sa, tx| navigate_shared(&sh, 0, Some(opt), sa, tx)));
             bar = bar.child(if active {
-                pill.fill(theme.primary.bg).border(1.0, theme.primary.border).child(text(format!("{opt}")).font(theme.font_tabular(theme.font_size_sm)).color(theme.primary.base))
+                pill.fill(theme.primary.bg).border(1.0, theme.primary.border).child(text(format!("{opt}")).font(theme.font_tabular(theme.font_size_sm)).color(theme.primary.text))
             } else {
                 pill.hover_fill(theme.color_bg_text_hover).child(text(format!("{opt}")).font(theme.font_tabular(theme.font_size_sm)).color(theme.color_text_secondary))
             });

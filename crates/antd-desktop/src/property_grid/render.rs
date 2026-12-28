@@ -428,7 +428,7 @@ fn build_property_row(
                 .color(if item.disabled {
                     theme.color_text_disabled
                 } else if is_active {
-                    theme.primary.base
+                    theme.primary.text
                 } else {
                     theme.color_text
                 })
@@ -472,6 +472,8 @@ fn build_property_row(
     );
     let row_el = row()
         .key(format!("{}-row-{}", grid.key, item.key))
+        .role("group")
+        .label(item.label.clone())
         .w_full()
         .min_w(0.0)
         .min_h(row_h)

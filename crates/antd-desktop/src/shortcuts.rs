@@ -313,10 +313,14 @@ impl ShortcutRegistry {
         self
     }
 
+    // Public API returns full ShortcutConflict details by value to avoid breaking callers.
+    #[allow(clippy::result_large_err)]
     pub fn try_register(&mut self, binding: ShortcutBinding) -> Result<&mut Self, ShortcutConflict> {
         self.try_register_on(binding, self.effective_platform())
     }
 
+    // Public API returns full ShortcutConflict details by value to avoid breaking callers.
+    #[allow(clippy::result_large_err)]
     pub fn try_register_on(&mut self, binding: ShortcutBinding, platform: PlatformTarget) -> Result<&mut Self, ShortcutConflict> {
         if binding.enabled
             && let Some(existing) = self.bindings.iter().find(|e| Self::bindings_conflict(e, &binding, platform))
@@ -413,7 +417,7 @@ impl ShortcutRegistry {
                 })
                 .map(|(idx, b)| (b.priority, idx, b))
                 .collect();
-            matches.sort_unstable_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+            matches.sort_unstable_by_key(|a| std::cmp::Reverse((a.0, a.1)));
             out.extend(matches.into_iter().map(|(_, _, b)| b));
         }
         out
@@ -425,7 +429,7 @@ impl ShortcutRegistry {
             .enumerate()
             .map(|(idx, s)| (self.scope_depth(s), idx, s.as_str()))
             .collect();
-        ranked.sort_unstable_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+        ranked.sort_unstable_by_key(|a| std::cmp::Reverse((a.0, a.1)));
         let mut chain = Vec::new();
         let mut seen = HashSet::new();
         for (_, _, name) in ranked {

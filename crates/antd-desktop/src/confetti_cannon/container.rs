@@ -1,4 +1,4 @@
-//! Scoped and clipped [`ConfettiCannonContainer`] component mirroring HandyControls
+//! Scoped and clipped [`ConfettiCannonContainer`] component
 //! `ConfettiCannonContainer : AdornerDecorator`.
 
 use rune::{El, el};
@@ -20,7 +20,7 @@ pub enum ConfettiCannonPart {
 }
 
 /// Clipped container scoping [`super::ConfettiCannon`] bursts with matching `token` strictly
-/// within its own bounds (1:1 port of HandyControls `ConfettiCannonContainer : AdornerDecorator`).
+/// within its own bounds.
 pub struct ConfettiCannonContainer {
     key: String,
     token: String,

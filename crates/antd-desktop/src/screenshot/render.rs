@@ -84,6 +84,8 @@ impl HandleDir {
         (cx - 6.0, cy - 6.0)
     }
 
+    // Private resize-handle delta math clamping crop rect against min size and viewport bounds.
+    #[allow(clippy::too_many_arguments)]
     fn apply_delta(self, orig: CropRect, dx: f32, dy: f32, min_w: f32, min_h: f32, vp_w: f32, vp_h: f32) -> CropRect {
         let mut left = orig.x;
         let mut right = orig.x + orig.width;
@@ -431,11 +433,10 @@ pub(crate) fn build_screenshot_overlay(ss: ScreenshotOverlay, cx: &UiCtx) -> El 
 
         let (st_re, sc_re, sk_re, cb_sel_re) = (store.clone(), scope.clone(), st_key.clone(), ss.on_selection_change.clone());
         let btn_reselect = action_btn("reselect-btn", &SCISSOR, &sl.reselect, false).on_press(TxHandler::from_erased(move |sa, tx| {
-            if let Some(cur) = st_re.get::<ScreenshotStoreState>(&sc_re, &sk_re) {
-                if !ctrl_rect {
+            if let Some(cur) = st_re.get::<ScreenshotStoreState>(&sc_re, &sk_re)
+                && !ctrl_rect {
                     st_re.set(&sc_re, &sk_re, ScreenshotStoreState { rect: None, anchor_rect: None, ..cur });
                 }
-            }
             if let Some(cb) = &cb_sel_re {
                 cb(sa, None, tx);
             }

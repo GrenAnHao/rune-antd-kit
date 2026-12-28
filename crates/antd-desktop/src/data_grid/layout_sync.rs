@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
-use crate::data_grid::formula::dag::{A1Coord, FormulaError, evaluate_formula_dag};
+use crate::data_grid::formula::dag::{A1Coord, evaluate_formula_dag};
 use crate::data_grid::model::column::{CenterColumnLayout, GridColumn, GridColumnStateEntry};
 use crate::data_grid::model::row_model::{DisplayRowNode, GridAggregation, GridGroupConfig, ProjectedRows};
 use crate::data_grid::model::value::{GridCellValue, GridRowPin};
@@ -100,7 +100,7 @@ pub(super) fn collect_pinned_data_rows<T: 'static>(shared: &mut GridShared<T>, s
 
 pub(super) fn resolve_formula_eval<T: 'static>(
     shared: &GridShared<T>, state: &GridStoreState, data_identity_hash: u64, col_sig: u64,
-) -> Option<Rc<HashMap<(usize, String), Result<GridCellValue, FormulaError>>>> {
+) -> Option<Rc<crate::data_grid::types::FormulaEvalMap>> {
     if !shared.enable_cell_formulas || state.cell_formulas.is_empty() { return None; }
     let cache_key = (data_identity_hash, state.cell_formulas_rev, col_sig);
     if let Some((k, rc)) = &state.formula_eval_cache && *k == cache_key { return Some(Rc::clone(rc)); }

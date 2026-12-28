@@ -1,4 +1,4 @@
-//! AG Grid Enterprise Notes: per-cell notes keyed by `(row_id, column_id)`, top-right cell
+//! Per-cell notes keyed by `(row_id, column_id)`, top-right cell
 //! indicator, anchored note editor popup, undo/redo recording, and `get_note`/`set_note` APIs.
 
 use std::collections::HashMap;

@@ -301,33 +301,23 @@ pub(in crate::data_grid) fn step_drag_scroll<T: 'static>(
         0.0
     } else {
         let raw = edge_scroll_speed(win_y, session.vp_top, session.vp_bottom, EDGE_ZONE_Y, MAX_ZONE_FRAC);
-        if raw > 0.0 && win_y <= session.vp_bottom && !session.engaged_y && win_y <= session.down_win[1] + INTERIOR_GUARD_SLOP {
-            0.0
-        } else if raw < 0.0 && win_y >= session.vp_top && !session.engaged_y && win_y >= session.down_win[1] - INTERIOR_GUARD_SLOP {
-            0.0
-        } else {
-            raw
-        }
+        let guard_down = raw > 0.0 && win_y <= session.vp_bottom && !session.engaged_y && win_y <= session.down_win[1] + INTERIOR_GUARD_SLOP;
+        let guard_up = raw < 0.0 && win_y >= session.vp_top && !session.engaged_y && win_y >= session.down_win[1] - INTERIOR_GUARD_SLOP;
+        if guard_down || guard_up { 0.0 } else { raw }
     };
 
     let left_count = shared.left_count;
     let center_end = left_count + shared.center_count;
-    let speed_x = if !allow_x || !shared.allow_h || max_x <= LIMIT_EPS || shared.center_count == 0 {
-        0.0
-    } else if !session.entered_center
+    let out_of_center = !session.entered_center
         && ((session.start_col < left_count && win_x < session.h_left)
-            || (session.start_col >= center_end && win_x > session.h_right))
-    {
+            || (session.start_col >= center_end && win_x > session.h_right));
+    let speed_x = if !allow_x || !shared.allow_h || max_x <= LIMIT_EPS || shared.center_count == 0 || out_of_center {
         0.0
     } else {
         let raw = edge_scroll_speed(win_x, session.h_left, session.h_right, EDGE_ZONE_X, MAX_ZONE_FRAC);
-        if raw > 0.0 && win_x <= session.h_right && !session.engaged_x && win_x <= session.down_win[0] + INTERIOR_GUARD_SLOP {
-            0.0
-        } else if raw < 0.0 && win_x >= session.h_left && !session.engaged_x && win_x >= session.down_win[0] - INTERIOR_GUARD_SLOP {
-            0.0
-        } else {
-            raw
-        }
+        let guard_right = raw > 0.0 && win_x <= session.h_right && !session.engaged_x && win_x <= session.down_win[0] + INTERIOR_GUARD_SLOP;
+        let guard_left = raw < 0.0 && win_x >= session.h_left && !session.engaged_x && win_x >= session.down_win[0] - INTERIOR_GUARD_SLOP;
+        if guard_right || guard_left { 0.0 } else { raw }
     };
 
     let can_y = has_room(cur_y, speed_y, max_y);

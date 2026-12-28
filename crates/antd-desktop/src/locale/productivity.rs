@@ -1,6 +1,6 @@
 //! Localization sub-tables for the desktop productivity controls:
 //! `PropertyGrid`, `CompareSlider`, `PreviewSlider`, `TimeBar`, `Magnifier`, `ScreenshotOverlay`,
-//! `Ribbon`, `AudioWaveform`, and `Mermaid`.
+//! `Ribbon`, `AudioWaveform`, `Mermaid`, and `Markdown`.
 
 /// Localized copy for `PropertyGrid`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +119,7 @@ impl CompareSliderLocale {
 pub struct TimeBarLocale {
     pub selected_time_label: String,
     pub hover_time_label: String,
+    pub tracks_column_label: String,
     pub zoom_hint: String,
     pub no_hotspots: String,
     pub ruler_aria: String,
@@ -140,6 +141,7 @@ impl TimeBarLocale {
         Self {
             selected_time_label: "Selected".into(),
             hover_time_label: "Hover".into(),
+            tracks_column_label: "Tracks".into(),
             zoom_hint: "Scroll to zoom · Drag to pan".into(),
             no_hotspots: "No events in range".into(),
             ruler_aria: "Timeline ruler".into(),
@@ -155,12 +157,13 @@ impl TimeBarLocale {
         Self {
             selected_time_label: "当前时间".into(),
             hover_time_label: "悬停".into(),
+            tracks_column_label: "轨道".into(),
             zoom_hint: "滚轮缩放 · 拖拽平移".into(),
             no_hotspots: "当前区间无热区事件".into(),
             ruler_aria: "时间轴刻度尺".into(),
             unit_second: "秒".into(),
             unit_minute: "分".into(),
-            unit_hour: "时".into(),
+            unit_hour: "小时".into(),
             unit_day: "天".into(),
         }
     }
@@ -458,6 +461,92 @@ impl MermaidLocale {
             empty_text: "空图表".into(),
             error_title: "图表渲染失败".into(),
             lightbox_hint: "滚轮缩放 · 拖拽平移 · 双击放大 · Esc 关闭".into(),
+        }
+    }
+}
+
+/// Localized labels, toolbar actions, alert headings, and lightbox hints for `Markdown`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarkdownLocale {
+    pub copy_code: String,
+    pub copied: String,
+    pub copy_table: String,
+    pub expand_code: String,
+    pub collapse_code: String,
+    pub wrap_lines: String,
+    pub unwrap_lines: String,
+    pub preview_image: String,
+    pub close_preview: String,
+    pub zoom_in: String,
+    pub zoom_out: String,
+    pub reset_zoom: String,
+    pub lightbox_hint: String,
+    pub alert_note: String,
+    pub alert_tip: String,
+    pub alert_important: String,
+    pub alert_warning: String,
+    pub alert_caution: String,
+    pub footnotes_title: String,
+    pub details_summary: String,
+}
+
+impl Default for MarkdownLocale {
+    fn default() -> Self {
+        Self::en_us()
+    }
+}
+
+impl MarkdownLocale {
+    /// English (`en-US`) Markdown viewer copy.
+    pub fn en_us() -> Self {
+        Self {
+            copy_code: "Copy code".into(),
+            copied: "Copied".into(),
+            copy_table: "Copy table".into(),
+            expand_code: "Expand code block".into(),
+            collapse_code: "Collapse code block".into(),
+            wrap_lines: "Wrap lines".into(),
+            unwrap_lines: "Disable line wrap".into(),
+            preview_image: "Preview image".into(),
+            close_preview: "Close preview".into(),
+            zoom_in: "Zoom in".into(),
+            zoom_out: "Zoom out".into(),
+            reset_zoom: "Reset zoom".into(),
+            lightbox_hint: "Scroll to zoom · Drag to pan · Double-click to zoom · Esc to close"
+                .into(),
+            alert_note: "Note".into(),
+            alert_tip: "Tip".into(),
+            alert_important: "Important".into(),
+            alert_warning: "Warning".into(),
+            alert_caution: "Caution".into(),
+            footnotes_title: "References".into(),
+            details_summary: "Details".into(),
+        }
+    }
+
+    /// Simplified Chinese (`zh-CN`) Markdown viewer copy.
+    pub fn zh_cn() -> Self {
+        Self {
+            copy_code: "复制代码".into(),
+            copied: "已复制".into(),
+            copy_table: "复制表格".into(),
+            expand_code: "展开代码块".into(),
+            collapse_code: "收起代码块".into(),
+            wrap_lines: "自动换行".into(),
+            unwrap_lines: "取消换行".into(),
+            preview_image: "预览图片".into(),
+            close_preview: "关闭预览".into(),
+            zoom_in: "放大".into(),
+            zoom_out: "缩小".into(),
+            reset_zoom: "重置缩放".into(),
+            lightbox_hint: "滚轮缩放 · 拖拽平移 · 双击放大 · Esc 关闭".into(),
+            alert_note: "说明".into(),
+            alert_tip: "提示".into(),
+            alert_important: "重要".into(),
+            alert_warning: "警告".into(),
+            alert_caution: "注意".into(),
+            footnotes_title: "参考来源".into(),
+            details_summary: "展开详情".into(),
         }
     }
 }

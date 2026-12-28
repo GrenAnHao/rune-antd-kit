@@ -234,9 +234,10 @@ pub(in crate::data_grid) fn project_grouped<T: 'static>(
             }
             return;
         }
-        let (mut buckets, mut bucket_idx, mut counts, mut row_buckets): (Vec<(String, Vec<AggAcc>)>, HashMap<String, usize>, Vec<usize>, Vec<usize>) =
+        type GroupBucketVec = Vec<(String, Vec<AggAcc>)>;
+        let (mut buckets, mut bucket_idx, mut counts, mut row_buckets): (GroupBucketVec, HashMap<String, usize>, Vec<usize>, Vec<usize>) =
             (Vec::new(), HashMap::new(), Vec::new(), Vec::with_capacity(indices.len()));
-        let assign = |label: &str, buckets: &mut Vec<(String, Vec<AggAcc>)>, bucket_idx: &mut HashMap<String, usize>, counts: &mut Vec<usize>, row_buckets: &mut Vec<usize>| {
+        let assign = |label: &str, buckets: &mut GroupBucketVec, bucket_idx: &mut HashMap<String, usize>, counts: &mut Vec<usize>, row_buckets: &mut Vec<usize>| {
             let bi = match bucket_idx.get(label) {
                 Some(&bi) => { counts[bi] += 1; bi }
                 None => {

@@ -1,0 +1,483 @@
+//! Water-wave percentage gauge ([`LiquidChart`]) supporting Circle, Diamond, and RoundedRect
+//! silhouettes with dual-layer sine waves rendered by a 4× RGSS WGSL shader ([`shader_spec`]).
+//!
+//! Strictly **`0 FPS` idle by default** (`animated = false` omits `.clock(true)`). Turning the
+//! wave animation toggle ON enables continuous GPU oscillation; turning it OFF immediately drops
+//! back to `0 FPS`. Automatically falls back to a CPU vector `Shape` while the shader is
+//! `ShaderStatus::Pending | Failed`.
+
+use std::sync::OnceLock;
+
+use antd_primitives::context::UiCtx;
+use antd_primitives::primitives::PartModifiers;
+use antd_tokens::types::linear_to_srgb;
+use rune::{
+    Color, El, ElementShader, LineCap, ShaderSpec, ShaderStatus, ShaderUniforms, Shape, TextStyle,
+    TxHandler, col, el, row, text,
+};
+
+use super::common::build_chip_button;
+use super::theme::{chart_surface, ensure_chart_aa_contrast};
+use crate::locale::DesktopLocale;
+
+/// Outer container silhouette for [`LiquidChart`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LiquidShape {
+    #[default]
+    Circle,
+    Diamond,
+    RoundedRect,
+}
+
+const LIQUID_WAVE_WGSL: &str = r#"
+fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - b + vec2<f32>(r);
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+fn liquid_sdf(p: vec2<f32>, half_sz: f32, shape_kind: u32) -> f32 {
+    if (shape_kind == 1u) {
+        // Rotated rounded diamond
+        let rp = vec2<f32>(p.x * 0.70710678 + p.y * 0.70710678, -p.x * 0.70710678 + p.y * 0.70710678);
+        return sd_rounded_box(rp, vec2<f32>(half_sz * 0.68), half_sz * 0.14);
+    }
+    if (shape_kind == 2u) {
+        return sd_rounded_box(p, vec2<f32>(half_sz * 0.90), half_sz * 0.24);
+    }
+    return length(p) - half_sz;
+}
+
+fn blend_srgb(dst_rgb: vec3<f32>, dst_a: f32, src: vec4<f32>, cov: f32) -> vec4<f32> {
+    let a = clamp(src.a * cov, 0.0, 1.0);
+    let out_rgb = src.rgb * a + dst_rgb * (1.0 - a);
+    let out_a = a + dst_a * (1.0 - a);
+    return vec4<f32>(out_rgb, out_a);
+}
+
+@fragment
+fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
+    let sc = max(u_rune.scale, 0.1);
+    let half_sz = min(u_rune.pixel_size.x, u_rune.pixel_size.y) * 0.46;
+    let pct = clamp(u_rune.params[0u].x, 0.0, 1.0);
+    let shape_kind = u32(u_rune.params[0u].y + 0.5);
+    let anim_on = u_rune.params[0u].z > 0.5;
+    let ring_w = max(u_rune.params[0u].w * sc, 2.0);
+    let wave_c = u_rune.params[1u];
+    let back_c = u_rune.params[2u];
+    let bg_c = u_rune.params[3u];
+
+    let t = select(0.65, u_rune.time * 2.2, anim_on);
+    let p = (in.uv - vec2<f32>(0.5, 0.5)) * u_rune.pixel_size;
+
+    let inner_half = max(half_sz - ring_w - 3.0 * sc, 8.0);
+    var acc_rgb = vec3<f32>(0.0);
+    var acc_a = 0.0;
+
+    for (var s = 0u; s < 4u; s = s + 1u) {
+        var off = vec2<f32>(-0.125, 0.375);
+        if (s == 0u) { off = vec2<f32>(-0.375, -0.125); }
+        else if (s == 1u) { off = vec2<f32>(0.125, -0.375); }
+        else if (s == 2u) { off = vec2<f32>(0.375, 0.125); }
+        let sp = p + off;
+
+        let d_outer = liquid_sdf(sp, half_sz, shape_kind);
+        let d_inner = liquid_sdf(sp, inner_half, shape_kind);
+        let d_ring = max(d_outer, -(d_outer + ring_w));
+        let cov_ring = clamp(0.5 - d_ring * 1.4, 0.0, 1.0);
+        let cov_in = clamp(0.5 - d_inner * 1.4, 0.0, 1.0);
+
+        var layer = vec4<f32>(0.0);
+        if (cov_in > 0.0) {
+            layer = blend_srgb(layer.rgb, layer.a, bg_c, cov_in);
+            let norm_x = sp.x / max(inner_half, 1.0);
+            let level_y = inner_half * (1.0 - 2.0 * pct);
+            let amp = inner_half * 0.065 * select(1.0, 0.0, pct <= 0.005 || pct >= 0.995);
+            let wave1_y = level_y + sin(norm_x * 3.14159265 * 1.6 + t) * amp;
+            let wave2_y = level_y + sin(norm_x * 3.14159265 * 1.4 - t * 0.8 + 1.5) * (amp * 0.85);
+            let cov_w2 = clamp(0.5 + (sp.y - wave2_y) * 1.1, 0.0, 1.0) * cov_in;
+            let cov_w1 = clamp(0.5 + (sp.y - wave1_y) * 1.1, 0.0, 1.0) * cov_in;
+            layer = blend_srgb(layer.rgb, layer.a, back_c, cov_w2);
+            layer = blend_srgb(layer.rgb, layer.a, wave_c, cov_w1);
+        }
+        layer = blend_srgb(layer.rgb, layer.a, vec4<f32>(wave_c.rgb, 0.92), cov_ring);
+        acc_rgb = acc_rgb + layer.rgb;
+        acc_a = acc_a + layer.a;
+    }
+
+    let avg_a = acc_a * 0.25;
+    if (avg_a <= 1e-5) {
+        return vec4<f32>(0.0);
+    }
+    let straight_rgb = clamp((acc_rgb * 0.25) / avg_a, vec3<f32>(0.0), vec3<f32>(1.0));
+    return rune_from_srgb(vec4<f32>(straight_rgb, avg_a));
+}
+"#;
+
+static LIQUID_SHADER: OnceLock<ShaderSpec> = OnceLock::new();
+
+/// Exposes the compiled WGSL [`ShaderSpec`] for [`LiquidChart`] (registered in `builtin_shaders()`).
+pub fn shader_spec() -> ShaderSpec {
+    LIQUID_SHADER
+        .get_or_init(|| ShaderSpec::new(LIQUID_WAVE_WGSL))
+        .clone()
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct LiquidUiState {
+    wave_override: Option<bool>,
+    shape_override: Option<LiquidShape>,
+}
+
+/// Semantic sub-parts exposed by [`LiquidChart`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LiquidPart {
+    Root,
+    Header,
+    Vessel,
+    Center,
+}
+
+#[inline]
+fn srgb4(c: Color, alpha: f32) -> [f32; 4] {
+    [
+        linear_to_srgb(c.r),
+        linear_to_srgb(c.g),
+        linear_to_srgb(c.b),
+        alpha.clamp(0.0, 1.0),
+    ]
+}
+
+fn build_liquid_fallback(
+    sz: f32,
+    pct: f32,
+    shape_kind: LiquidShape,
+    color: Color,
+    bg: Color,
+) -> Shape {
+    let c = sz * 0.5;
+    let r = sz * 0.44;
+    let mut sh = Shape::with_capacity(4).view_box(sz, sz);
+    let level_y = c + r * (1.0 - 2.0 * pct);
+    let mut wave = Vec::with_capacity(20);
+    let span = r * 0.9;
+    for i in 0..=16 {
+        let t = i as f32 / 16.0;
+        let x = (c - span) + span * 2.0 * t;
+        let y = level_y + ((t * std::f32::consts::TAU * 0.9 + 0.6).sin()) * (r * 0.06);
+        wave.push([x, y.clamp(c - span, c + span)]);
+    }
+    wave.push([c + span, (c + span).min(sz - 4.0)]);
+    wave.push([c - span, (c + span).min(sz - 4.0)]);
+    sh = sh.fill(wave, color.alpha(0.55));
+    match shape_kind {
+        LiquidShape::Circle => {
+            let mut ring = Vec::with_capacity(32);
+            for i in 0..32 {
+                let a = std::f32::consts::TAU * (i as f32 / 32.0);
+                ring.push([c + a.cos() * r, c + a.sin() * r]);
+            }
+            sh = sh.stroke_with(ring, true, 3.0, LineCap::Round, color);
+        }
+        LiquidShape::Diamond => {
+            sh = sh.stroke_with(
+                vec![[c, c - r], [c + r, c], [c, c + r], [c - r, c]],
+                true,
+                3.0,
+                LineCap::Round,
+                color,
+            );
+        }
+        LiquidShape::RoundedRect => {
+            let w = r * 1.8;
+            sh = sh.rounded_rect([c - w * 0.5, c - w * 0.5, w, w], w * 0.18, bg.alpha(0.05));
+            sh = sh.stroke_with(
+                vec![
+                    [c - w * 0.5, c - w * 0.5],
+                    [c + w * 0.5, c - w * 0.5],
+                    [c + w * 0.5, c + w * 0.5],
+                    [c - w * 0.5, c + w * 0.5],
+                ],
+                true,
+                3.0,
+                LineCap::Round,
+                color,
+            );
+        }
+    }
+    sh
+}
+
+/// Percentage water-wave fill gauge (`@ant-design/plots` `Liquid`). Static `0 FPS` by default.
+pub struct LiquidChart {
+    key: String,
+    title: Option<String>,
+    subtitle: Option<String>,
+    percent: f64,
+    size: f32,
+    shape: Option<LiquidShape>,
+    default_shape: LiquidShape,
+    color: Option<Color>,
+    animated: Option<bool>,
+    default_animated: bool,
+    show_wave_toggle: bool,
+    show_shape_toggle: bool,
+    parts: PartModifiers<LiquidPart>,
+}
+
+impl LiquidChart {
+    pub fn new(key: impl Into<String>, percent: f64) -> Self {
+        let p = if !percent.is_finite() {
+            0.0
+        } else if percent > 1.0 {
+            (percent / 100.0).clamp(0.0, 1.0)
+        } else {
+            percent.clamp(0.0, 1.0)
+        };
+        Self {
+            key: key.into(),
+            title: None,
+            subtitle: None,
+            percent: p,
+            size: 168.0,
+            shape: None,
+            default_shape: LiquidShape::Circle,
+            color: None,
+            animated: None,
+            default_animated: false,
+            show_wave_toggle: false,
+            show_shape_toggle: false,
+            parts: PartModifiers::new(),
+        }
+    }
+
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size.clamp(112.0, 280.0);
+        self
+    }
+
+    pub fn shape(mut self, shape: LiquidShape) -> Self {
+        self.shape = Some(shape);
+        self
+    }
+
+    pub fn default_shape(mut self, shape: LiquidShape) -> Self {
+        self.default_shape = shape;
+        self
+    }
+
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    pub fn animated(mut self, animated: bool) -> Self {
+        self.animated = Some(animated);
+        self
+    }
+
+    pub fn default_animated(mut self, animated: bool) -> Self {
+        self.default_animated = animated;
+        self
+    }
+
+    pub fn show_wave_toggle(mut self, show: bool) -> Self {
+        self.show_wave_toggle = show;
+        self
+    }
+
+    pub fn show_shape_toggle(mut self, show: bool) -> Self {
+        self.show_shape_toggle = show;
+        self
+    }
+
+    pub fn parts(mut self, parts: PartModifiers<LiquidPart>) -> Self {
+        self.parts = parts;
+        self
+    }
+
+    pub fn build(self, cx: &UiCtx) -> El {
+        let theme = cx.theme();
+        let loc = &cx.locale_ext::<DesktopLocale>().charts;
+        let store = cx.store().clone();
+        let scope = cx.scope().to_owned();
+        let ui = store
+            .get::<LiquidUiState>(&scope, &self.key)
+            .unwrap_or_default();
+
+        let ctrl_anim = self.animated.is_some();
+        let ctrl_shape = self.shape.is_some();
+        let is_anim = self
+            .animated
+            .unwrap_or_else(|| ui.wave_override.unwrap_or(self.default_animated));
+        let active_shape = self
+            .shape
+            .unwrap_or_else(|| ui.shape_override.unwrap_or(self.default_shape));
+
+        let bg = chart_surface(theme);
+        let color = self.color.unwrap_or(theme.primary.base);
+        let spec = shader_spec();
+        let status = cx.shader_status(&spec);
+        let ready_bit = if status == Some(ShaderStatus::Ready) {
+            1.0_f32
+        } else {
+            0.0_f32
+        };
+        let shape_id = match active_shape {
+            LiquidShape::Circle => 0.0_f32,
+            LiquidShape::Diamond => 1.0_f32,
+            LiquidShape::RoundedRect => 2.0_f32,
+        };
+        let interior_bg = antd_tokens::types::mix(color, bg, 0.08);
+        let uniforms = ShaderUniforms::new()
+            .vec4([self.percent as f32, shape_id, if is_anim { 1.0 } else { 0.0 }, 3.5])
+            .vec4(srgb4(color, 0.78))
+            .vec4(srgb4(color, 0.36))
+            .vec4(srgb4(interior_bg, 0.96))
+            .vec4([ready_bit, 0.0, 0.0, 0.0]);
+
+        let mut shader_desc = ElementShader::new(spec).uniforms(uniforms);
+        if is_anim {
+            shader_desc = shader_desc.clock(true);
+        }
+
+        let sz = self.size;
+        let mut vessel_el = el()
+            .key(format!("{}/vessel", self.key))
+            .size(sz, sz)
+            .shrink_by(0.0)
+            .role("img")
+            .label(format!("Liquid {:.0}%", self.percent * 100.0))
+            .shader(shader_desc);
+        if matches!(status, Some(ShaderStatus::Pending | ShaderStatus::Failed)) {
+            vessel_el = vessel_el.shape(build_liquid_fallback(
+                sz,
+                self.percent as f32,
+                active_shape,
+                color,
+                bg,
+            ));
+        }
+
+        let pill_bg = bg;
+        let mut center_pill = col()
+            .key(format!("{}/center", self.key))
+            .px(10.0)
+            .py(4.0)
+            .radius(theme.border_radius_sm)
+            .fill(pill_bg)
+            .border(1.0, theme.color_border_secondary.alpha(0.6))
+            .center()
+            .inert()
+            .child(
+                text(format!("{:.0}%", self.percent * 100.0))
+                    .font(theme.font_tabular((sz * 0.16).clamp(16.0, 26.0)).lh(28.0))
+                    .color(ensure_chart_aa_contrast(theme.color_text, pill_bg, theme.dark)),
+            );
+        if let Some(sub) = self.subtitle {
+            center_pill = center_pill.child(
+                text(sub)
+                    .font(TextStyle::new(10.5, 500.0).lh(13.0))
+                    .color(ensure_chart_aa_contrast(theme.color_text_secondary, pill_bg, theme.dark))
+                    .truncate(),
+            );
+        }
+        let center_pill = self.parts.apply_part(LiquidPart::Center, center_pill, theme);
+
+        let vessel = el()
+            .size(sz, sz)
+            .center()
+            .child(vessel_el.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            .child(center_pill);
+        let vessel = self.parts.apply_part(LiquidPart::Vessel, vessel, theme);
+
+        let mut header = row()
+            .w_full()
+            .min_w(0.0)
+            .justify_between()
+            .center_y()
+            .flex_wrap()
+            .gap(6.0);
+        if let Some(t) = self.title {
+            header = header.child(
+                text(t)
+                    .font(theme.font_strong())
+                    .color(theme.color_text)
+                    .truncate(),
+            );
+        }
+        let mut ctrls = row().gap(4.0).flex_wrap().center_y();
+        if self.show_shape_toggle {
+            for (sh, lbl) in [
+                (LiquidShape::Circle, loc.shape_circle.as_str()),
+                (LiquidShape::Diamond, loc.shape_diamond.as_str()),
+                (LiquidShape::RoundedRect, loc.shape_rect.as_str()),
+            ] {
+                let st_s = store.clone();
+                let sc_s = scope.clone();
+                let k_s = self.key.clone();
+                ctrls = ctrls.child(build_chip_button(
+                    format!("{}/shape-{sh:?}", self.key),
+                    lbl,
+                    active_shape == sh,
+                    theme,
+                    TxHandler::from_erased(move |_, _| {
+                        if !ctrl_shape {
+                            st_s.update(&sc_s, &k_s, LiquidUiState::default, |u| {
+                                u.shape_override = Some(sh);
+                            });
+                        }
+                    }),
+                ));
+            }
+        }
+        if self.show_wave_toggle {
+            let st_w = store.clone();
+            let sc_w = scope.clone();
+            let k_w = self.key.clone();
+            let lbl = if is_anim {
+                loc.wave_on.as_str()
+            } else {
+                loc.wave_off.as_str()
+            };
+            ctrls = ctrls.child(build_chip_button(
+                format!("{}/wave-toggle", self.key),
+                lbl,
+                is_anim,
+                theme,
+                TxHandler::from_erased(move |_, _| {
+                    if !ctrl_anim {
+                        st_w.update(&sc_w, &k_w, LiquidUiState::default, |u| {
+                            u.wave_override = Some(!is_anim);
+                        });
+                    }
+                }),
+            ));
+        }
+        header = header.child(ctrls);
+        let header = self.parts.apply_part(LiquidPart::Header, header, theme);
+
+        let root = col()
+            .key(self.key.clone())
+            .w_full()
+            .min_w(0.0)
+            .padding(14.0)
+            .gap(10.0)
+            .radius(theme.border_radius_lg)
+            .fill(bg)
+            .border(1.0, theme.color_border_secondary)
+            .child(header)
+            .child(row().w_full().center().child(vessel));
+
+        self.parts.apply_root(root, theme)
+    }
+}

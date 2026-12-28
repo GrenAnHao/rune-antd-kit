@@ -1,5 +1,5 @@
 //! Pure physics, deterministic PRNG, and GPU triangle mesh packing for [`super::ConfettiCannon`],
-//! faithfully matching `canvas-confetti` / HandyControls `ConfettiCannon`.
+//! for [`super::ConfettiCannon`] bursts.
 
 use std::f32::consts::{PI, TAU};
 
@@ -13,7 +13,7 @@ pub const MAX_PARTICLES_PER_CANNON: usize = 2000;
 const CIRCLE_SEGMENTS: usize = 14;
 const STAR_SPIKES: usize = 5;
 
-/// Built-in 7-color default palette matching `canvas-confetti` and HandyControls `ConfettiCannon`.
+/// Built-in 7-color default palette for [`super::ConfettiCannon`].
 pub fn default_confetti_colors() -> Vec<Color> {
     vec![
         hex(0x26ccff),
@@ -91,7 +91,7 @@ impl ConfettiRng {
     }
 }
 
-/// Configuration for a [`super::ConfettiCannon`] burst, mirroring HandyControls
+/// Configuration for a [`super::ConfettiCannon`] burst.
 /// `ConfettiCannon.Options` defaults 1:1.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConfettiOptions {
@@ -253,7 +253,7 @@ impl ConfettiOptions {
     }
 }
 
-/// Single simulated confetti particle matching HandyControls `Confetti` physics fields.
+/// Single simulated confetti particle physics state.
 #[derive(Clone, Debug)]
 pub(crate) struct ConfettiParticle {
     pub x: f32,

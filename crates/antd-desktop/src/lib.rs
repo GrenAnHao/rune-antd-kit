@@ -14,32 +14,64 @@
 #![forbid(unsafe_code)]
 
 mod action_button;
+#[cfg(feature = "ai")]
+pub mod ai;
 pub mod audio_waveform;
+#[cfg(feature = "charts")]
+pub mod charts;
 pub mod command_palette;
 pub mod compare_slider;
 pub mod confetti_cannon;
 pub mod context_menu;
 pub mod data_grid;
+#[cfg(feature = "devtools")]
+pub mod devtools;
 pub mod dock;
 pub mod file_picker;
 pub mod floating_block;
 pub(crate) mod inline_controls;
+#[cfg(feature = "brand-icons")]
+pub mod brand_icons;
+#[cfg(feature = "industrial")]
+pub mod industrial;
 pub mod locale;
 pub mod magnifier;
+pub mod markdown;
 pub mod mermaid;
+#[cfg(feature = "node-graph")]
+pub mod node_graph;
 pub mod prelude;
 pub mod preview_slider;
 pub mod property_grid;
 pub mod ribbon;
 pub mod screenshot;
 pub mod shortcuts;
+#[cfg(feature = "signal")]
+pub mod signal;
 pub mod time_bar;
 pub mod window_chrome;
 
+#[cfg(feature = "ai")]
+pub use ai::{
+    ActionIcon, ActionIconPart, ActionIconPressFn, ActionIconSize, ActionIconVariant,
+    ChatActionsVisibility, ChatAttachment, ChatAttachmentChip, ChatBubble, ChatBubblePart,
+    ChatCitationClickFn, ChatComposer, ChatComposerPart, ChatContent, ChatFeedback, ChatInput,
+    ChatItem, ChatLayout, ChatList, ChatListEntry, ChatListPart, ChatMessageAction,
+    ChatMessageActionFn, ChatRemoveAttachmentFn, ChatRole, ChatSendFn, ChatStopFn, CodeBlock,
+    DraggablePanel, DraggablePanelPart, DraggablePanelPlacement, EditableText,
+    EditableTextCommitFn, EditableTextEditingChangeFn, EditableTextPart, EditableTextTrigger,
+    ModelBadge, ModelBadgePart, PanelExpandChangeFn, PanelSizeChangeFn, PromptCard, PromptChip,
+    PromptSelectFn, PromptSuggestions, PromptSuggestionsPart, SearchBar, SearchBarChangeFn,
+    SearchBarPart, SideNav, SideNavItem, SideNavPart, SideNavSelectFn, Snippet, SnippetPart,
+    ThinkingExpandFn, ThinkingPanel, ThinkingPanelPart, ThoughtChain, ThoughtChainPart,
+    ThoughtStep, ThoughtStepStatus, TokenStatus, TokenTag, TokenTagMode, TokenTagPart,
+    TokenTagStyle, WelcomeActionFn, WelcomeBanner, WelcomeBannerPart, WelcomeQuickAction,
+    estimate_tokens, ensure_aa_contrast, format_compact_tokens, format_duration_ms,
+};
 pub use audio_waveform::{
-    AudioPlayToggleFn, AudioSeekFn, AudioSelectionFn, AudioViewportFn, AudioWaveform,
-    AudioWaveformChannelLayout, AudioWaveformMode, AudioWaveformPart, AudioWaveformRegion,
-    AudioWaveformSource,
+    AudioCueAddFn, AudioCueMarker, AudioCueSelectFn, AudioLoopToggleFn, AudioPlayToggleFn,
+    AudioSeekFn, AudioSelectionFn, AudioViewportFn, AudioWaveform, AudioWaveformChannelLayout,
+    AudioWaveformMode, AudioWaveformPart, AudioWaveformRegion, AudioWaveformSource,
 };
 pub use command_palette::{CommandPalette, CommandSpec, FuzzyMatch, fuzzy_match_score};
 pub use compare_slider::{CompareChangeFn, CompareOrientation, CompareSlider, CompareSliderPart};
@@ -67,8 +99,8 @@ pub use data_grid::{
     GridColumnStateEntry, GridColumnVisibleFn, GridContextMenuItemsFn, GridCopyFn, GridCustomAggFn,
     GridCustomSortFn, GridDataTypeDef, GridDateEditorSpec, GridDefaultColDef,
     GridDefaultColGroupDef, GridDetailGridInfo, GridDetailHeightFn, GridDetailRenderFn,
-    GridEditSource, GridEditType, GridEditableFn, GridEditorOption, GridExcelExportOptions,
-    GridExcelSheet, GridExportCsvFn, GridExportExcelFn, GridExportPdfFn,
+    GridEditSource, GridEditType, GridEditableFn, GridEditorOption, GridXlsxExportOptions,
+    GridXlsxSheet, GridExportCsvFn, GridExportXlsxFn, GridExportPdfFn,
     GridExternalFilterPassFn, GridExternalFilterPresentFn, GridFillHandleDirection,
     GridFilterChangeFn, GridFilterCondition, GridFilterFn, GridFilterLogic, GridFilterOption,
     GridFilterType, GridFindChangeFn, GridFindMatch, GridFindOptions, GridFindState,
@@ -102,7 +134,7 @@ pub use data_grid::{
     commit_batch_edit, compute_auto_fit_width, copy_selection_to_host, create_range_chart,
     data_grid_has_active_projection, default_parse_value, dispatch_row_drop_to_zone,
     ensure_column_visible, ensure_row_visible, estimate_text_width, estimate_wrapped_row_height,
-    evaluate_formula, evaluate_formula_dag, export_excel_multi_sheet, extract_referenced_ranges,
+    evaluate_formula, evaluate_formula_dag, export_xlsx_multi_sheet, extract_referenced_ranges,
     find_active_match, find_clear_active, find_go_to, find_next, find_previous, find_refresh,
     find_set_options, find_set_search_value, find_state, find_total_matches,
     flash_transaction_cells, flatten_nested_tree, get_advanced_filter, get_note, infer_data_type,
@@ -126,16 +158,132 @@ pub use file_picker::{
     DirectoryPicker, DropHoverState, FileDropZone, FilePicker, PathInput, PathPickerMode,
     PickerValidationError, normalize_path, normalize_path_str,
 };
+#[cfg(feature = "industrial")]
+pub use industrial::{
+    AlarmAckFn, AlarmBanner, AlarmBannerPart, AlarmClearFn, AlarmEntry, AlarmSeverity,
+    AlarmSilenceFn, AnalogMultimeter, AnalogMultimeterPart, AttitudeIndicator,
+    AttitudeIndicatorPart, BargraphMeter, BargraphMeterPart, BargraphOrientation, BitAccess,
+    BitOrder, BitRegister, BitRegisterPart, BitToggleFn, BitWidth, BreakerChangeFn, BreakerLotoFn,
+    BreakerState, CircuitBreaker, CircuitBreakerPart, CompassHeading, CompassHeadingPart,
+    DialGauge, DialGaugePart, DialGaugeStyle, DigitalReadout, DigitalReadoutPart, EStopButton,
+    EStopChangeFn, EStopPart, EStopTravelFn, FaderChangeFn, FaderOrientation, FlowDirection,
+    GaugeBand, HeadingBugChangeFn, KeyInsertedFn, KeyPosition, KeySwitch, KeySwitchChangeFn,
+    KeySwitchPart, KnifeSwitch, KnobChangeFn, KnobDragMode, LampMotion, LampShape, LampState,
+    LedIndicator, LevelFillStyle, LevelMeter, LevelMeterPart, LevelOrientation, LevelThresholds,
+    LinearFader, LinearFaderPart, MultimeterRange, MultimeterRangeFn, PIDFaceplate,
+    PIDFaceplatePart, PidChangeFn, PidMode, PidState, PipeFlow, PipeFlowPart, PipeGeometry,
+    PumpMotor, PumpMotorPart, PumpState, PumpToggleFn, RadialGauge, ReadoutDisplayMode,
+    RealtimeTrend, RealtimeTrendPart, RotaryKnob, RotaryKnobPart, SafetySwitch,
+    SafetySwitchChangeFn, SafetySwitchPart, SafetySwitchState, SafetySwitchTravelFn,
+    SelectorChangeFn, SelectorSwitch, SelectorSwitchPart, SevenSegment, StatusLamp, StatusLampPart,
+    Synchroscope, SynchroscopePart, TankGauge, ThermometerGauge, ThermometerPart, ThresholdZone,
+    ThrottleLever, ToggleChangeFn, ToggleMode, TogglePosition, ToggleSwitch, ToggleSwitchPart,
+    TravelChangeFn, TrendAlarmBand, TrendChannel, TrendChannelSource, TrendFreezeFn, TrendToggleFn,
+    TrendWindow, TrendWindowFn, ValveActuator, ValveActuatorPart, ValveChangeFn, ValveKind,
+    ValveState, ensure_industrial_aa_contrast, format_eng_value,
+};
 pub use floating_block::{
     FloatingBlock, FloatingBlockArea, FloatingBlockExt, FloatingBlockPart, FloatingEasing,
 };
+#[cfg(feature = "charts")]
+pub use charts::{
+    BarChart, BarChartPart, BarLayoutMode, BarModeChangeFn, BarOrientation, BarSeries,
+    BarSeriesToggleFn, BarSortOrder, BoxDatum, BoxPlot, BoxPlotPart, BubbleChart, BulletChart,
+    BulletItem, BulletPart, BulletRange, CalendarCell, CandlestickChart, ChartColorScale,
+    ChartReferenceLine, ChartRegionAnnotation, ChartSlider, ChartSliderChangeFn, ChartSliderPart,
+    ChartSliderRange, ChartTheme, ChartTooltipRow, ChoroplethMap, ColumnChart, DualAxesChart,
+    DualAxesPart, FlowAnalysisGraph, FunnelChart, FunnelOrientation, FunnelPart, FunnelStage,
+    GeoFlyLine, GeoMapPart, GeoPointDatum, GeoRegionDatum, GeoRegionScope, GeoScatterMap, Heatmap,
+    HeatmapCellFn, HeatmapMode, HeatmapPart, HeatmapScale, LineAreaChart, LineAreaChartPart,
+    LineAreaMode, LineCurveChangeFn, LineCurveMode, LineSeries, LineSeriesToggleFn, LiquidChart,
+    LiquidPart, LiquidShape, MindMap, OhlcBar, OrganizationChart, PieDonutChart, PieDonutChartPart,
+    PieLabelMode, PieSlice, PieSliceToggleFn, RadarChart, RadarGridShape, RadarPart, RadarSeries,
+    RadialBarChart, RadialBarItem, RadialBarPart, RelationEdge, RelationGraph, RelationGraphMode,
+    RelationGraphPart, RelationNode, RingProgress, RingProgressPart, RoseChart, RoseLayoutMode,
+    RosePart, RoseSeries, SankeyChart, SankeyLink, SankeyNode, SankeyPart, ScatterChart,
+    ScatterPart, ScatterPoint, ScatterQuadrant, ScatterSeries, Sparkline, SparklineKind,
+    SparklinePart, StockChart, StockColorScheme, StockPart, TinyArea, TinyColumn, TinyLine,
+    TreemapChart, TreemapNode, TreemapPart, WaterfallChart, WaterfallItem, WaterfallItemKind,
+    WaterfallPart, chart_palette_10, chart_palette_20, best_contrast_ink, chart_palette,
+    compute_nice_bounds, ensure_chart_aa_contrast, format_chart_number, liquid_shader_spec,
+};
+#[cfg(feature = "devtools")]
+pub use devtools::{
+    AnsiSpan, CommandConsole, DiagnosticItem, DiagnosticSeverity, DiagnosticsPanel,
+    DiagnosticsPart, DiffHunk, DiffHunkAction, DiffHunkActionFn, DiffLine, DiffLineKind,
+    DiffViewMode, DiffViewer, DiffViewerPart, FILE_ICON_CSS, FILE_ICON_ENV, FILE_ICON_JS,
+    FILE_ICON_JSON, FILE_ICON_KANBAN, FILE_ICON_RUST, FILE_ICON_TOML, FILE_ICON_TS, FILE_ICON_WGSL,
+    FILE_ICON_YAML, FileTree, FileTreeNode, FileTreePart, GitFileStatus, JsonTree, JsonTreePart,
+    KanbanBoard, KanbanBoardPart, KanbanCard, KanbanColumn, KanbanPriority, KeyValueEditor,
+    KeyValueEditorPart, KeyValueExportFormat, KeyValueRow, LogDataSource, LogEntry, LogLevel,
+    LogViewer, LogViewerPart, ObjectInspector, ProblemsList, TerminalLine, TerminalPanel,
+    TerminalPart, compute_diff_hunks, compute_diff_hunks_with_options,
+    compute_inline_diff_multi_spans, compute_inline_diff_spans, detect_language_from_name,
+    eval_builtin_command, file_type_icon, find_match_ranges, folder_icon, generate_demo_log_entry,
+    highlight_code_line, parse_ansi_sgr, parse_dotenv_to_rows, preset_llm_api,
+    preset_rust_prod, preset_scada_edge, serialize_rows_to_dotenv,
+};
+#[cfg(feature = "node-graph")]
+pub use node_graph::{
+    AlignmentGuide, BackgroundVariant, ConnectEndEvent, ConnectEndFn, ConnectionCandidate,
+    ConnectionValidatorFn, EdgePathGeometry, EdgeRenderContext, EdgeRendererFn, EdgeType,
+    FloatingEdgeParams, FlowCanvas, FlowController, GROUP_COLLAPSED_HEIGHT, GROUP_COLLAPSED_WIDTH,
+    GROUP_MIN_HEIGHT, GROUP_MIN_WIDTH, GraphDocument, GraphDocumentChangeFn, GraphEdge,
+    GraphEdgeTypeChangeFn, GraphHistory, GraphLayoutCategory, GraphLayoutKind, GraphNode,
+    GraphPanel, GraphPresetChangeFn, GraphSelection, GraphViewport, HandlePosition, HandleSide,
+    LayoutDirection, MarkerType, MinimapNodeColorFn, NODE_MIN_WIDTH, NODE_WIDTH, NodeExtent,
+    NodeGraph, NodeGraphPart, NodeGraphPreset, NodeKind, NodeMutateFn, NodeParamUpdateFn,
+    NodePort, NodeRenderContext, NodeRendererFn, NodeStatus, PanelPosition, PortDataType,
+    PortDirection, QuickAddItem, ai_agent_workflow_preset, ai_video_pipeline_preset,
+    apply_graph_layout, apply_graph_layout_with_focus, auto_layout_document, auto_layout_lr,
+    auto_layout_tb, compute_alignment_guides, compute_dag_waves, compute_fit_viewport,
+    compute_floating_edge_params, compute_floating_endpoints, default_custom_node_renderers,
+    default_quick_add_items,
+    flow_nodrag, flow_nopan, flow_nowheel, game_logic_blueprint_preset,
+    infinite_whiteboard_preset, large_blueprint_120_preset, procedural_3d_modeling_preset,
+    refit_group_containers, sample_cubic_bezier, sample_edge_path, sample_edge_path_with_options,
+    sample_polyline_midpoint, scale_font, scale_lh, scada_process_flow_preset, snap_to_grid,
+    stage_minimap_node_color, subflow_pipeline_preset,
+};
 pub use locale::{
-    AudioWaveformLocale, CommandPaletteLocale, CompareSliderLocale, ContextMenuLocale,
-    DataGridLocale, DesktopLocale, DockWorkspaceLocale, FilePickerLocale, MagnifierLocale,
-    MermaidLocale, PropertyGridLocale, RibbonLocale, ScreenshotLocale, ShortcutLocale,
-    TimeBarLocale, WindowChromeLocale,
+    AiLocale, AudioWaveformLocale, ChartsLocale, CommandPaletteLocale, CompareSliderLocale,
+    ContextMenuLocale, DataGridLocale, DesktopLocale, DevtoolsLocale, DockWorkspaceLocale,
+    FilePickerLocale, IndustrialLocale, MagnifierLocale, MarkdownLocale, MermaidLocale,
+    NodeGraphLocale, PropertyGridLocale, RibbonLocale, ScreenshotLocale, ShortcutLocale,
+    SignalLocale, TimeBarLocale, WindowChromeLocale,
+};
+#[cfg(feature = "signal")]
+pub use signal::{
+    BodeMargins, BodePlot, BodePlotPart, BodePoint, BubbleKind, Complex, ConstellationMetrics,
+    ConstellationPart, ConstellationPlot, DecodedBubble, EyeDiagram, EyeDiagramPart, EyeMetrics,
+    FftPlot, FftResult, HarmonicMarker, IqSample, LogicAnalyzer, LogicAnalyzerPart, LogicBusGroup,
+    LogicChannel, LogicProtocol, ModulationScheme, Oscilloscope, OscilloscopePart,
+    ScientificColormap, ScopeCoupling, ScopeDisplayMode, ScopeMathOp, ScopeMeasurements,
+    ScopeTriggerState, Spectrogram, SpectrogramData, SpectrogramPart, SpectrumAnalyzer,
+    SpectrumPart, SpectrumPeak, SpectrumScale, WaterfallPlot, WindowFunction, apply_coupling,
+    build_colorbar_pixels, compute_bode_margins, compute_constellation_metrics,
+    compute_eye_metrics, compute_fft_spectrum, compute_math_trace, compute_stft, decode_i2c,
+    decode_spi, decode_uart, ensure_signal_aa_contrast, fft_radix2_in_place,
+    ideal_constellation_points, measure_waveform, pid_loop_bode, sample_colormap_color,
+    sample_colormap_rgb8, second_order_rlc_bode, snap_to_nearest_edge, synthesize_am_signal,
+    synthesize_chirp_signal, synthesize_constellation, synthesize_formant_signal,
+    synthesize_fsk_signal, synthesize_i2c_capture, synthesize_multitone_signal,
+    synthesize_noisy_square_signal, synthesize_serdes_eye, synthesize_spi_capture,
+    synthesize_uart_capture, window_coefficients, window_coherent_gain,
 };
 pub use magnifier::{Magnifier, MagnifierPart, MagnifierSample, MagnifierSampleFn, MagnifierShape};
+pub use markdown::{
+    BlockActionCtx, BlockActionsRenderFn, BlockBodyCtx, BlockBodyRenderFn, BlockChrome,
+    BlockChromePart, BlockCopyFn, BlockExpandChangeFn, BlockVariant, Markdown, MarkdownAlertCtx,
+    MarkdownAlertKind, MarkdownAlertRenderFn, MarkdownCase, MarkdownCitation,
+    MarkdownCitationClickFn, MarkdownCodeActionsRenderFn, MarkdownCodeBodyRenderFn,
+    MarkdownCodeMeta, MarkdownComponents, MarkdownCopyCodeFn, MarkdownCustomRenderFn,
+    MarkdownDialect, MarkdownFenceCtx, MarkdownFenceRenderFn, MarkdownHighlight,
+    MarkdownInlineMathCtx, MarkdownInlineMathRenderFn, MarkdownPart, MarkdownPreviewChangeFn,
+    MarkdownRevealUnit, MarkdownTagCtx, MarkdownTagRenderFn, MarkdownTypography, MarkdownVariant,
+    SyntaxMarkdown, block_icon_button, find_markdown_matches, format_block_title,
+    pretty_language_name,
+};
 pub use mermaid::{
     Mermaid, MermaidActionCtx, MermaidActionsRenderFn, MermaidBodyCtx, MermaidBodyRenderFn,
     MermaidCopyFn, MermaidError, MermaidExpandChangeFn, MermaidExportSvgFn, MermaidHover,
@@ -162,9 +310,38 @@ pub use shortcuts::{
     KeyChord, PlatformTarget, ShortcutBinding, ShortcutConflict, ShortcutRegistry, ShortcutScope,
 };
 pub use time_bar::{
-    TimeBar, TimeBarPart, TimeChangeFn, TimeHotspot, TimeHotspotClickFn, TimeWindowChangeFn,
+    TimeBar, TimeBarPart, TimeChangeFn, TimeHotspot, TimeHotspotClickFn, TimeTrack,
+    TimeTrackClickFn, TimeTrackHit, TimeTrackSelectFn, TimeWindowChangeFn,
 };
 pub use window_chrome::{
     CaptionStyle, TitleBar, TitleBarDragMode, WindowActionFn, WindowChromePart, WindowFrame,
     sync_rune_caption_labels,
 };
+
+/// Returns all custom WGSL [`rune::ShaderSpec`]s used by `antd-primitives` and `antd-desktop`,
+/// deduplicated by `content_hash()`.
+pub fn builtin_shaders() -> Vec<rune::ShaderSpec> {
+    #[cfg_attr(not(any(feature = "industrial", feature = "charts")), allow(unused_mut))]
+    let mut out = antd_primitives::builtin_shaders();
+    #[cfg(feature = "industrial")]
+    {
+        let spec = industrial::status_alarm::shader_spec();
+        if !out
+            .iter()
+            .any(|s: &rune::ShaderSpec| s.content_hash() == spec.content_hash())
+        {
+            out.push(spec);
+        }
+    }
+    #[cfg(feature = "charts")]
+    {
+        let spec = charts::liquid::shader_spec();
+        if !out
+            .iter()
+            .any(|s: &rune::ShaderSpec| s.content_hash() == spec.content_hash())
+        {
+            out.push(spec);
+        }
+    }
+    out
+}

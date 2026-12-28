@@ -316,7 +316,7 @@ pub(crate) fn perform_paste<T: 'static>(shared: &Rc<GridShared<T>>, mut sa: Stat
     let range = shared.cell_selection.then(|| state.cell_range.map(|(a, b)| (CellCoord::new(a.0, a.1), CellCoord::new(b.0, b.1)))).flatten();
     let edits = plan_tsv_paste_in_range(CellCoord::new(origin.0, origin.1), range, shared.display.len(), shared.columns.len(), &tsv);
     let (init_range, init_active) = snapshot_selection(shared);
-    let (mut planned, mut paste_errors, mut bounds): (_, Vec<GridPasteError>, Option<((usize, usize), (usize, usize))>) =
+    let (mut planned, mut paste_errors, mut bounds): (_, Vec<GridPasteError>, Option<crate::data_grid::types::CellRange>) =
         (Vec::new(), Vec::new(), None);
     for (coord, raw_txt) in edits {
         let Some(col_res) = shared.columns.get(coord.col) else { continue };

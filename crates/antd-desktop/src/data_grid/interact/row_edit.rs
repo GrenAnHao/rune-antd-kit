@@ -218,7 +218,7 @@ pub(in crate::data_grid) fn row_edit_key_handler<T: 'static>(
             shared.update(|st| if let Some(ed) = st.row_editing.as_mut().and_then(|re| re.cells.get_mut(&col_id)) {
                 let prev = ed.draft.text.clone();
                 ed.draft.focused = true; ed.draft.set_return_inserts_newline(false);
-                let out = ed.draft.key(&ev, None);
+                let out = ed.draft.key(ev, None);
                 if ed.draft.text != prev { ed.error = validate_draft(&shared, &col_id, &ed.draft.text); handled = true; }
                 else if out.copy.is_some() || matches!(ev.key, Key::Left | Key::Right | Key::Home | Key::End | Key::Backspace | Key::Delete) { handled = true; }
             });
@@ -261,7 +261,7 @@ pub(crate) fn push_large_text_popup_if_editing<T: 'static>(cx: &UiCtx, shared: &
             let target = if is_row_edit { st.row_editing.as_mut().and_then(|r| r.cells.get_mut(&cid_key)) } else { st.editing.as_mut() };
             if let Some(ed) = target {
                 let prev = ed.draft.text.clone();
-                ed.draft.focused = true; ed.draft.set_return_inserts_newline(true); let _ = ed.draft.key(&ev, None);
+                ed.draft.focused = true; ed.draft.set_return_inserts_newline(true); let _ = ed.draft.key(ev, None);
                 if let Some(limit) = max_len && let Some((cut, _)) = ed.draft.text.char_indices().nth(limit) {
                     let (a, f, trunc) = (ed.draft.anchor.min(cut), ed.draft.focus.min(cut), ed.draft.text[..cut].to_owned());
                     ed.draft = TextEdit::new(&trunc); ed.draft.anchor = a; ed.draft.focus = f; ed.draft.focused = true;

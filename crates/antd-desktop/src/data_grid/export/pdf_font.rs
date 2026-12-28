@@ -233,11 +233,11 @@ fn collect_composite_refs(glyph: &[u8]) -> Vec<(usize, u16)> {
 
 pub(crate) fn sfnt_checksum(data: &[u8]) -> u32 {
     let mut sum = 0u32;
-    let mut chunks = data.chunks_exact(4);
-    for c in &mut chunks { sum = sum.wrapping_add(u32::from_be_bytes([c[0], c[1], c[2], c[3]])); }
-    if !chunks.remainder().is_empty() {
+    let (chunks, remainder) = data.as_chunks::<4>();
+    for &c in chunks { sum = sum.wrapping_add(u32::from_be_bytes(c)); }
+    if !remainder.is_empty() {
         let mut last = [0u8; 4];
-        last[..chunks.remainder().len()].copy_from_slice(chunks.remainder());
+        last[..remainder.len()].copy_from_slice(remainder);
         sum = sum.wrapping_add(u32::from_be_bytes(last));
     }
     sum
@@ -325,7 +325,8 @@ pub(crate) fn subset_ttf_for_pdf(font_bytes: &[u8], face_index: u32, used_chars:
     while search_range.saturating_mul(2) <= num_tables.saturating_mul(16) { search_range *= 2; entry_selector += 1; }
     let header_len = 12 + num_tables as usize * 16;
     let mut subset = Vec::with_capacity(header_len + 4096);
-    for v in [0x0001_0000u32] { subset.extend_from_slice(&v.to_be_bytes()); }
+    {
+    let v = 0x0001_0000u32; subset.extend_from_slice(&v.to_be_bytes()); }
     for v in [num_tables, search_range, entry_selector, num_tables * 16 - search_range] { subset.extend_from_slice(&v.to_be_bytes()); }
     let (mut cursor, mut head_off, mut recs) = (header_len, 0usize, Vec::with_capacity(num_tables as usize * 16));
     for (tag, data) in &out_tables {

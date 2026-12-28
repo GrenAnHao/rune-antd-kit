@@ -1,4 +1,4 @@
-//! Filter tool panel tab (AG Grid Enterprise FiltersToolPanel subset): searchable list of
+//! Filter tool panel tab: searchable list of
 //! filterable columns with set-filter checkboxes, typed floating-filter inputs, per-column clear,
 //! and clear-all with `on_filter_change` callbacks.
 

@@ -1,4 +1,4 @@
-//! AG Grid Enterprise Batch Edit staging, revert, cancel, and atomic commit.
+//! Batch Edit staging, revert, cancel, and atomic commit.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

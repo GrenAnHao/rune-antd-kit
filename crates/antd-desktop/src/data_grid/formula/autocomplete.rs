@@ -24,7 +24,7 @@ pub fn suggest_formula_completions(draft: &str, column_ids: &[String]) -> Vec<Fo
     let body = &trimmed[1..];
     // Extract active trailing token after delimiters.
     let split = body
-        .rfind(|c: char| matches!(c, '(' | ')' | ',' | '+' | '-' | '*' | '/' | ':' | ' ' | '&' | '=' | '<' | '>'))
+        .rfind(['(', ')', ',', '+', '-', '*', '/', ':', ' ', '&', '=', '<', '>'])
         .map_or(0, |i| i + 1);
     let token = body[split..].trim();
     if token.starts_with('[') {

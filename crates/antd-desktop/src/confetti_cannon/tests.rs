@@ -19,7 +19,7 @@ fn poll_confetti(s: &mut ConfettiTestState, now: f64, tx: &mut Tx) -> bool {
 }
 
 #[test]
-fn defaults_and_seeded_physics_match_handycontrols_spec() {
+fn defaults_and_seeded_physics_match_spec() {
     let opts = ConfettiOptions::default();
     assert_eq!(opts.particle_count, 50);
     assert_eq!(opts.angle, 90.0);

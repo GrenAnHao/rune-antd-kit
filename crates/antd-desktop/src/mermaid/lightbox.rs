@@ -210,7 +210,7 @@ pub(crate) fn build_lightbox_modal(cx: &UiCtx, args: LightboxArgs<'_>) -> El {
             .child(
                 text(loc.error_title.clone())
                     .font(ant.font_strong())
-                    .color(ant.error.base),
+                    .color(ant.error.text),
             )
             .child(
                 text(err.to_string())
@@ -412,6 +412,7 @@ pub(crate) fn build_lightbox_modal(cx: &UiCtx, args: LightboxArgs<'_>) -> El {
     let sc_w = scope;
     let k_w = key.to_owned();
 
+    let top_inset = cx.titlebar_top_inset();
     let mut modal = col()
         .key(format!("{key}/lightbox"))
         .role("dialog")
@@ -419,7 +420,7 @@ pub(crate) fn build_lightbox_modal(cx: &UiCtx, args: LightboxArgs<'_>) -> El {
             "{} preview",
             args.file_name.unwrap_or(loc.default_title.as_str())
         ))
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .pin(Some(0.0), Some(top_inset), Some(0.0), Some(0.0))
         .paint_order(10)
         .fill(ant.color_bg_mask)
         .center()

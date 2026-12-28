@@ -9,10 +9,13 @@ use crate::data_grid::{GridShared, GridStoreState};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GridTreeFilterMode { #[default] IncludeAncestors, IncludeSubtree, PromoteOrphans }
 
+type TreeParentIdFn<T> = Rc<dyn Fn(&T, usize) -> Option<String>>;
+type TreeDataPathFn<T> = Rc<dyn Fn(&T, usize) -> Vec<String>>;
+
 pub enum GridTreeMode<T: 'static> {
     ParentIndex(GridTreeParentFn<T>),
-    ParentId(Rc<dyn Fn(&T, usize) -> Option<String>>),
-    DataPath(Rc<dyn Fn(&T, usize) -> Vec<String>>),
+    ParentId(TreeParentIdFn<T>),
+    DataPath(TreeDataPathFn<T>),
 }
 
 pub fn flatten_nested_tree<T: 'static>(roots: Vec<T>, children_of: impl Fn(&T) -> Vec<T>) -> (Vec<T>, Vec<Option<usize>>) {
@@ -110,7 +113,7 @@ pub(in crate::data_grid) fn project_tree<T: 'static>(
         let expanded = (state.expanded_tree.contains(&key) || depth < shared.default_expanded_depth) && !state.collapsed_tree.contains(&key);
         let has_children = flags.get(&orig_idx).copied().unwrap_or(false) || map.contains_key(&Some(orig_idx));
         out.push(DisplayRowNode::Data { orig_idx, depth, has_children, expanded, tree_parent: parent });
-        let is_master = shared.is_row_master.as_ref().map_or(true, |f| {
+        let is_master = shared.is_row_master.as_ref().is_none_or(|f| {
             shared.rows.with_row(orig_idx, |it| f(it, orig_idx)).unwrap_or(true)
         });
         if shared.detail_render.is_some() && is_master && state.expanded_detail.contains(&key) {

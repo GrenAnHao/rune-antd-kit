@@ -166,13 +166,13 @@ impl CompareSlider {
         let controlled = self.value.is_some();
 
         let ratio = store
-            .resolve_state(&scope, &ratio_store_key(&self.key), self.value.as_ref(), || {
+            .resolve_state(&scope, ratio_store_key(&self.key), self.value.as_ref(), || {
                 self.default_value
             })
             .clamp(0.0, 1.0);
 
         let fallback_w = self.width.unwrap_or(360.0);
-        let measured = store.get_or_insert_with(&scope, &size_store_key(&self.key), || CompareSizeState {
+        let measured = store.get_or_insert_with(&scope, size_store_key(&self.key), || CompareSizeState {
             width: fallback_w,
             height: self.height,
             measured: false,

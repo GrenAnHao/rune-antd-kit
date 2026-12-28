@@ -23,6 +23,8 @@ impl<T: 'static> Default for GridTransaction<T> {
 }
 impl<T: 'static> GridTransaction<T> {
     pub fn new() -> Self { Self::default() }
+    // Builder method appending rows to the transaction; not std::ops::Add.
+    #[allow(clippy::should_implement_trait)]
     pub fn add(mut self, rows: impl IntoIterator<Item = T>) -> Self { self.add.extend(rows); self }
     pub fn add_at(mut self, index: usize, rows: impl IntoIterator<Item = T>) -> Self { self.add_index = Some(index); self.add.extend(rows); self }
     pub fn update(mut self, rows: impl IntoIterator<Item = T>) -> Self { self.update.extend(rows); self }

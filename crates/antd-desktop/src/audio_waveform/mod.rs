@@ -24,6 +24,9 @@ pub enum AudioWaveformPart {
     Toolbar,
     Canvas,
     Ruler,
+    DbRuler,
+    Minimap,
+    CueBar,
     Readout,
 }
 
@@ -92,10 +95,38 @@ impl AudioWaveformRegion {
     }
 }
 
+/// Named time marker flag rendered along the [`AudioWaveform`] timeline and minimap.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioCueMarker {
+    pub id: String,
+    pub time_secs: f64,
+    pub label: String,
+    pub color: Option<Color>,
+}
+
+impl AudioCueMarker {
+    pub fn new(id: impl Into<String>, time_secs: f64, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            time_secs: time_secs.max(0.0),
+            label: label.into(),
+            color: None,
+        }
+    }
+
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+}
+
 pub type AudioSeekFn = Rc<dyn Fn(StateAccess<'_>, f64, &mut Tx)>;
 pub type AudioSelectionFn = Rc<dyn Fn(StateAccess<'_>, Option<(f64, f64)>, &mut Tx)>;
 pub type AudioViewportFn = Rc<dyn Fn(StateAccess<'_>, PlotViewport, &mut Tx)>;
 pub type AudioPlayToggleFn = Rc<dyn Fn(StateAccess<'_>, bool, &mut Tx)>;
+pub type AudioLoopToggleFn = Rc<dyn Fn(StateAccess<'_>, bool, &mut Tx)>;
+pub type AudioCueAddFn = Rc<dyn Fn(StateAccess<'_>, AudioCueMarker, &mut Tx)>;
+pub type AudioCueSelectFn = Rc<dyn Fn(StateAccess<'_>, AudioCueMarker, &mut Tx)>;
 
 /// Desktop audio waveform editor and real-time streaming monitor built on
 /// [`antd_primitives::plot::PlotCanvas`].
@@ -111,10 +142,16 @@ pub struct AudioWaveform {
     pub(crate) playing: Option<bool>,
     pub(crate) selection_secs: Option<Option<(f64, f64)>>,
     pub(crate) default_selection_secs: Option<(f64, f64)>,
+    pub(crate) loop_enabled: Option<bool>,
+    pub(crate) default_loop_enabled: bool,
+    pub(crate) cue_markers: Option<Vec<AudioCueMarker>>,
     pub(crate) regions: Vec<AudioWaveformRegion>,
     pub(crate) show_rms: bool,
     pub(crate) show_toolbar: bool,
     pub(crate) show_ruler: bool,
+    pub(crate) show_db_ruler: bool,
+    pub(crate) show_minimap: Option<bool>,
+    pub(crate) show_cue_bar: Option<bool>,
     pub(crate) show_grid: bool,
     pub(crate) wave_color: Option<Color>,
     pub(crate) progress_color: Option<Color>,
@@ -130,6 +167,9 @@ pub struct AudioWaveform {
     pub(crate) on_selection_change: Option<AudioSelectionFn>,
     pub(crate) on_viewport_change: Option<AudioViewportFn>,
     pub(crate) on_play_toggle: Option<AudioPlayToggleFn>,
+    pub(crate) on_loop_toggle: Option<AudioLoopToggleFn>,
+    pub(crate) on_cue_add: Option<AudioCueAddFn>,
+    pub(crate) on_cue_select: Option<AudioCueSelectFn>,
     pub(crate) parts: PartModifiers<AudioWaveformPart>,
 }
 
@@ -148,10 +188,16 @@ impl AudioWaveform {
             playing: None,
             selection_secs: None,
             default_selection_secs: None,
+            loop_enabled: None,
+            default_loop_enabled: true,
+            cue_markers: None,
             regions: Vec::new(),
             show_rms: true,
             show_toolbar: true,
             show_ruler: true,
+            show_db_ruler: true,
+            show_minimap: None,
+            show_cue_bar: None,
             show_grid: true,
             wave_color: None,
             progress_color: None,
@@ -167,6 +213,9 @@ impl AudioWaveform {
             on_selection_change: None,
             on_viewport_change: None,
             on_play_toggle: None,
+            on_loop_toggle: None,
+            on_cue_add: None,
+            on_cue_select: None,
             parts: PartModifiers::new(),
         }
     }
@@ -249,6 +298,36 @@ impl AudioWaveform {
 
     pub fn regions(mut self, regions: impl Into<Vec<AudioWaveformRegion>>) -> Self {
         self.regions = regions.into();
+        self
+    }
+
+    pub fn loop_enabled(mut self, enabled: bool) -> Self {
+        self.loop_enabled = Some(enabled);
+        self
+    }
+
+    pub fn default_loop_enabled(mut self, enabled: bool) -> Self {
+        self.default_loop_enabled = enabled;
+        self
+    }
+
+    pub fn cue_markers(mut self, markers: impl Into<Vec<AudioCueMarker>>) -> Self {
+        self.cue_markers = Some(markers.into());
+        self
+    }
+
+    pub fn show_db_ruler(mut self, show: bool) -> Self {
+        self.show_db_ruler = show;
+        self
+    }
+
+    pub fn show_minimap(mut self, show: bool) -> Self {
+        self.show_minimap = Some(show);
+        self
+    }
+
+    pub fn show_cue_bar(mut self, show: bool) -> Self {
+        self.show_cue_bar = Some(show);
         self
     }
 
@@ -370,6 +449,42 @@ impl AudioWaveform {
         self.on_play_toggle = Some(Rc::new(move |sa, playing, tx| {
             if let Some(s) = sa.cast::<S>() {
                 f(s, playing, tx);
+            }
+        }));
+        self
+    }
+
+    pub fn on_loop_toggle<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, bool, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_loop_toggle = Some(Rc::new(move |sa, looping, tx| {
+            if let Some(s) = sa.cast::<S>() {
+                f(s, looping, tx);
+            }
+        }));
+        self
+    }
+
+    pub fn on_cue_add<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, AudioCueMarker, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_cue_add = Some(Rc::new(move |sa, marker, tx| {
+            if let Some(s) = sa.cast::<S>() {
+                f(s, marker, tx);
+            }
+        }));
+        self
+    }
+
+    pub fn on_cue_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, AudioCueMarker, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_cue_select = Some(Rc::new(move |sa, marker, tx| {
+            if let Some(s) = sa.cast::<S>() {
+                f(s, marker, tx);
             }
         }));
         self
