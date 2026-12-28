@@ -53,8 +53,7 @@ fn gf_mul(a: u8, b: u8) -> u8 {
 
 fn rs_remainder(data: &[u8], ec_len: usize) -> Vec<u8> {
     let mut r#gen = vec![1u8];
-    for i in 0..ec_len {
-        let root = GF_EXP[i];
+    for &root in &GF_EXP[..ec_len] {
         let mut next = vec![0u8; r#gen.len() + 1];
         for (gi, &gv) in r#gen.iter().enumerate() {
             next[gi] ^= gv;
@@ -208,7 +207,7 @@ pub fn encode_qr_matrix_with_level(text: &str, level: QrErrorLevel) -> Vec<Vec<b
         bits.push(0);
     }
     let mut raw_data: Vec<u8> = bits
-        .chunks_exact(8)
+        .as_chunks::<8>().0.iter()
         .map(|c| c.iter().fold(0u8, |acc, &b| (acc << 1) | b))
         .collect();
     let pads = [0xECu8, 0x11u8];
@@ -346,7 +345,7 @@ pub fn encode_qr_matrix_with_level(text: &str, level: QrErrorLevel) -> Vec<Vec<b
                         false
                     };
                     bit_idx += 1;
-                    modules[r][c] = bit ^ ((r + c) % 2 == 0);
+                    modules[r][c] = bit ^ (r + c).is_multiple_of(2);
                 }
             }
         }

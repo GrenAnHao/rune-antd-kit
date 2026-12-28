@@ -155,7 +155,7 @@ impl Masonry {
             buckets[target_col].push(self.parts.apply_part(MasonryPart::Item, entry.el, theme));
         }
 
-        let mut r = row().w_full().gap(self.gutter_x).items_start();
+        let mut r = row().w_full().min_w(0.0).gap(self.gutter_x).items_start();
         if let Some(key) = &self.key {
             r = r.key(key.clone());
         }

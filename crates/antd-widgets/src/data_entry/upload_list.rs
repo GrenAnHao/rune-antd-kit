@@ -1,9 +1,8 @@
 //! Text & picture file-list renderer for [`super::upload::Upload`] (`Data Entry`).
 
 use std::collections::HashMap;
-use std::rc::Rc;
 
-use rune::{Color, Cursor, El, Pixels, SurfaceFit, Tx, TxHandler, col, el, row, text};
+use rune::{Color, Cursor, El, Pixels, SurfaceFit, TxHandler, col, el, row, text};
 
 use super::upload_parts::{
     UploadFile, UploadListType, UploadPart, UploadProgressConfig, UploadShowListConfig,
@@ -22,9 +21,9 @@ pub(crate) struct ListUploadCfg<'a> {
     pub(crate) progress_config: Option<&'a UploadProgressConfig>,
     pub(crate) files: &'a [UploadFile],
     pub(crate) thumbs: &'a HashMap<String, Pixels>,
-    pub(crate) remove_h: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
-    pub(crate) preview_h: Rc<dyn Fn(rune::StateAccess<'_>, &str, &str, &str, &mut Tx)>,
-    pub(crate) on_download: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
+    pub(crate) remove_h: Option<super::UploadKeyActionFn>,
+    pub(crate) preview_h: super::UploadPreviewActionFn,
+    pub(crate) on_download: Option<super::UploadKeyActionFn>,
     pub(crate) dnd: Option<&'a DndHandle>,
     pub(crate) sortable: Option<&'a SortableContext>,
     pub(crate) parts: &'a PartModifiers<UploadPart>,
@@ -44,9 +43,9 @@ pub(crate) fn render_upload_file_list(cx: &UiCtx, cfg: ListUploadCfg<'_>) -> El 
         let is_err = file.status == UploadStatus::Error;
         let is_done = file.status == UploadStatus::Done;
         let (fg, icon_c) = if is_err {
-            (theme.error.base, theme.error.base)
+            (theme.error.text, theme.error.text)
         } else if is_done {
-            (theme.primary.base, theme.color_text_tertiary)
+            (theme.primary.text, theme.color_text_tertiary)
         } else {
             (theme.color_text, theme.color_text_tertiary)
         };
@@ -96,6 +95,9 @@ pub(crate) fn render_upload_file_list(cx: &UiCtx, cfg: ListUploadCfg<'_>) -> El 
                 let pv1 = cfg.preview_h.clone();
                 let (uid1, fname1, nk1) = (file.uid.clone(), file.name.clone(), name_key.clone());
                 thumb = thumb
+                    .key(format!("{}/thumb-{}", cfg.key, file.uid))
+                    .role("button")
+                    .label(format!("{}: {}", locale.upload.preview_file, file.name))
                     .cursor(Cursor::Pointer)
                     .on_press(TxHandler::from_erased(move |s, tx| {
                         pv1(s, &uid1, &fname1, &nk1, tx);
@@ -103,6 +105,8 @@ pub(crate) fn render_upload_file_list(cx: &UiCtx, cfg: ListUploadCfg<'_>) -> El 
                 let pv2 = cfg.preview_h.clone();
                 let (uid2, fname2, nk2) = (file.uid.clone(), file.name.clone(), name_key);
                 name_el = name_el
+                    .role("button")
+                    .label(file.name.clone())
                     .cursor(Cursor::Pointer)
                     .on_press(TxHandler::from_erased(move |s, tx| {
                         pv2(s, &uid2, &fname2, &nk2, tx);
@@ -207,6 +211,8 @@ pub(crate) fn render_upload_file_list(cx: &UiCtx, cfg: ListUploadCfg<'_>) -> El 
             let fname = file.name.clone();
             let nk_c = name_key;
             name_el = name_el
+                .role("button")
+                .label(file.name.clone())
                 .cursor(Cursor::Pointer)
                 .on_press(TxHandler::from_erased(move |s, tx| {
                     pv(s, &uid, &fname, &nk_c, tx);

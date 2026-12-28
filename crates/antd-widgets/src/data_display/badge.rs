@@ -388,6 +388,8 @@ impl Badge {
         digits_row
     }
 
+    // Private pill badge renderer taking resolved metric sizes and ring toggle.
+    #[allow(clippy::too_many_arguments)]
     fn build_pill(
         &self,
         cx: &UiCtx,
@@ -553,13 +555,12 @@ impl Badge {
                 .child(inner_dot);
             let dot_el = self.parts.apply_part(BadgePart::Indicator, outer_dot, theme);
             wrap = wrap.child(corner_anchor(dot_el));
-        } else if let Some(cnt) = self.count {
-            if cnt > 0 || self.show_zero {
+        } else if let Some(cnt) = self.count
+            && (cnt > 0 || self.show_zero) {
                 let pill = self.build_pill(cx, cnt, badge_bg, pill_h, pill_font, pill_px, true);
                 let pill = self.parts.apply_part(BadgePart::Indicator, pill, theme);
                 wrap = wrap.child(corner_anchor(pill));
             }
-        }
 
         let mut root = self.parts.apply_root(wrap, theme);
         if let Some(tip) = self.title {
@@ -607,10 +608,14 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
 
 static RIBBON_CORNER_SHADER: OnceLock<ShaderSpec> = OnceLock::new();
 
-fn ribbon_corner_shader() -> ShaderSpec {
+pub(crate) fn shader_spec() -> ShaderSpec {
     RIBBON_CORNER_SHADER
         .get_or_init(|| ShaderSpec::new(RIBBON_CORNER_WGSL))
         .clone()
+}
+
+fn ribbon_corner_shader() -> ShaderSpec {
+    shader_spec()
 }
 
 /// Corner ribbon overlay (`Badge.Ribbon`) wrapping a card or panel.
@@ -679,9 +684,14 @@ impl BadgeRibbon {
         let r = theme.border_radius_sm;
         let is_start = matches!(self.placement, RibbonPlacement::Start);
 
+        let ready_bit = if cx.shader_status(&ribbon_corner_shader()) == Some(rune::ShaderStatus::Ready) {
+            1.0
+        } else {
+            0.0
+        };
         let uniforms = ShaderUniforms::new()
             .vec4(fold_srgb)
-            .vec4([if is_start { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0]);
+            .vec4([if is_start { 1.0 } else { 0.0 }, ready_bit, 0.0, 0.0]);
         let mut corner = el()
             .w(corner_w)
             .h(corner_h)

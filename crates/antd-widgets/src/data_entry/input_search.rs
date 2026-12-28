@@ -31,7 +31,7 @@ pub struct SearchInput<'a> {
     prefix: Option<AffixContent>,
     suffix: Option<AffixContent>,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     allow_clear: bool,
     loading: bool,
@@ -52,7 +52,7 @@ impl<'a> SearchInput<'a> {
         Self {
             key: key.into(), edit, placeholder: None, enter_mode: EnterButtonMode::Default,
             search_icon: IconSource::from(&crate::icons::SEARCH), prefix: None, suffix: None,
-            size: None, variant: Variant::Outlined, status: None, allow_clear: false,
+            size: None, variant: None, status: None, allow_clear: false,
             loading: false, disabled: false, width: None, corners_override: None,
             border_sides_override: None, styles: None, styles_fn: None, edit_lens: None,
             on_change: None, on_search: None, on_clear: None,
@@ -76,7 +76,7 @@ impl<'a> SearchInput<'a> {
     pub fn suffix(mut self, el: El) -> Self { self.suffix = Some(AffixContent::El(el)); self }
     pub fn suffix_icon(mut self, icon: impl Into<IconSource>) -> Self { self.suffix = Some(AffixContent::Icon(icon.into())); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn allow_clear(mut self, allow: bool) -> Self { self.allow_clear = allow; self }
@@ -118,11 +118,18 @@ impl<'a> SearchInput<'a> {
             .unwrap_or_else(|| locale.select.search_placeholder.clone());
         let size = self.size.unwrap_or(theme.component_size);
         let h = theme.size_height(size);
-        let r = field_radius(theme, self.variant, size);
+        let variant = self
+            .variant
+            .or_else(|| crate::data_entry::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
+        let eff_w = self
+            .width
+            .or_else(|| crate::data_entry::form::active_form_inline(cx).then_some(180.0));
+        let r = field_radius(theme, variant, size);
         let focused = !self.disabled && FieldChrome::is_focused(cx, &self.key);
         let resolved_styles = if let Some(f) = &self.styles_fn {
             f(SearchStyleInfo {
-                size, variant: self.variant, status: self.status, disabled: self.disabled,
+                size, variant, status: self.status, disabled: self.disabled,
                 focused, loading: self.loading,
             })
         } else {
@@ -138,7 +145,7 @@ impl<'a> SearchInput<'a> {
         let mut inp = Input::new(self.key.clone(), self.edit)
             .placeholder(placeholder)
             .size(size)
-            .variant(self.variant)
+            .variant(variant)
             .status_opt(self.status)
             .allow_clear(self.allow_clear)
             .disabled(self.disabled)
@@ -156,7 +163,7 @@ impl<'a> SearchInput<'a> {
                 AffixContent::Icon(src) => inp.suffix_icon(src),
             };
         }
-        if is_primary && self.variant == Variant::Outlined {
+        if is_primary && variant == Variant::Outlined {
             let mut sides = self.border_sides_override.unwrap_or([1.0, 1.0, 1.0, 1.0]);
             sides[1] = 0.0;
             inp.border_sides_override = Some(sides);
@@ -239,11 +246,11 @@ impl<'a> SearchInput<'a> {
                 btn = btn.child(AntIcon::new(glyph).size(14.0).color(fg).spin(self.loading).build(cx));
             }
             EnterButtonMode::Default => {
-                let icon_c = resolved_styles.button_icon_color.or(resolved_styles.button_color).unwrap_or_else(|| {
+                let icon_c = resolved_styles.button_icon_color.or(resolved_styles.button_color).unwrap_or({
                     if self.disabled { theme.color_text_disabled } else { theme.color_text_secondary }
                 });
                 let glyph = if self.loading { IconSource::from(&crate::icons::LOADING) } else { self.search_icon };
-                match self.variant {
+                match variant {
                     Variant::Filled => {
                         let rest = if self.disabled { theme.color_bg_container_disabled } else { theme.color_fill_tertiary };
                         btn = btn.w(h).fill(rest);
@@ -285,7 +292,7 @@ impl<'a> SearchInput<'a> {
             }));
         }
         let mut root = row().center_y().gap(0.0).child(inp.build(cx).grow(1.0).min_w(0.0)).child(btn);
-        root = if let Some(w) = self.width { root.w(w) } else { root.w_full() };
+        root = if let Some(w) = eff_w { root.w(w) } else { root.w_full() };
         root
     }
 }

@@ -208,12 +208,16 @@ pub(super) fn clipboard_to_items(data: &ClipboardData) -> Vec<IngestItem> {
     Vec::new()
 }
 
+type ClipboardIngestFn = Rc<dyn Fn(HostState<'_>, ClipboardData, &mut Tx)>;
+type PathSliceHostFn = Rc<dyn Fn(HostState<'_>, &[PathBuf], &mut Tx)>;
+type HoverBoolHostFn = Rc<dyn Fn(HostState<'_>, bool, &mut Tx)>;
+
 /// Attaches clipboard paste + `Ctrl/Cmd+V` handling to a `pastable` upload trigger.
 pub(super) fn attach_upload_paste(
     el_in: El,
     trigger_btn_key: String,
     ingest_items: IngestFn,
-    ingest_clipboard: Rc<dyn Fn(HostState<'_>, ClipboardData, &mut Tx)>,
+    ingest_clipboard: ClipboardIngestFn,
     host: Rc<dyn DesktopHost>,
 ) -> El {
     let ing_p = ingest_items;
@@ -300,7 +304,7 @@ pub(super) fn attach_upload_drop(el_in: El, cfg: DropAttachCfg) -> El {
     } = cfg;
 
     let (st_d, sc_d, k_d, tk_d) = (store.clone(), scope.clone(), key.clone(), trigger_btn_key);
-    let on_drop: Rc<dyn Fn(HostState<'_>, &[PathBuf], &mut Tx)> =
+    let on_drop: PathSliceHostFn =
         Rc::new(move |state, paths, tx| {
             let _ = st_d.update::<UploadUiState>(&sc_d, &k_d, UploadUiState::default, |s| {
                 s.drag_hover = DragHoverKind::None;
@@ -321,7 +325,7 @@ pub(super) fn attach_upload_drop(el_in: El, cfg: DropAttachCfg) -> El {
         });
 
     let (st_r, sc_r, k_r) = (store.clone(), scope.clone(), key.clone());
-    let on_rejected: Rc<dyn Fn(HostState<'_>, &[PathBuf], &mut Tx)> =
+    let on_rejected: PathSliceHostFn =
         Rc::new(move |_, rejected, tx| {
             let names = rejected
                 .iter()
@@ -340,7 +344,7 @@ pub(super) fn attach_upload_drop(el_in: El, cfg: DropAttachCfg) -> El {
         });
 
     let (st_h1, sc_h1, k_h1) = (store.clone(), scope.clone(), key.clone());
-    let on_hover: Rc<dyn Fn(HostState<'_>, bool, &mut Tx)> =
+    let on_hover: HoverBoolHostFn =
         Rc::new(move |_, over, tx| {
             let next = if over {
                 DragHoverKind::Accepted
@@ -354,7 +358,7 @@ pub(super) fn attach_upload_drop(el_in: El, cfg: DropAttachCfg) -> El {
         });
 
     let (st_h2, sc_h2, k_h2) = (store, scope, key);
-    let on_rejected_hover: Rc<dyn Fn(HostState<'_>, bool, &mut Tx)> =
+    let on_rejected_hover: HoverBoolHostFn =
         Rc::new(move |_, over, tx| {
             let next = if over {
                 DragHoverKind::Rejected

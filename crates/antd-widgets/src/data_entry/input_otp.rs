@@ -110,7 +110,7 @@ pub struct OtpInput<'a> {
     formatter: Option<FormatterFn>,
     uppercase: bool,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     disabled: bool,
     styles: Option<OtpStyles>,
@@ -132,7 +132,7 @@ impl<'a> OtpInput<'a> {
             formatter: None,
             uppercase: false,
             size: None,
-            variant: Variant::Outlined,
+            variant: None,
             status: None,
             disabled: false,
             styles: None,
@@ -157,7 +157,7 @@ impl<'a> OtpInput<'a> {
     }
     pub fn uppercase(mut self, upper: bool) -> Self { self.uppercase = upper; self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
@@ -189,18 +189,22 @@ impl<'a> OtpInput<'a> {
 
         let size = self.size.unwrap_or(theme.component_size);
         let h = theme.size_height(size);
-        let radius = field_radius(theme, self.variant, size);
-        let (bg, border, accent, hover_bg) = field_colors(theme, self.variant, self.status, self.disabled);
+        let variant = self
+            .variant
+            .or_else(|| crate::data_entry::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
+        let radius = field_radius(theme, variant, size);
+        let (bg, border, accent, hover_bg) = field_colors(theme, variant, self.status, self.disabled);
         let hover_b = field_hover_border(theme, self.status);
         let resolved_styles = if let Some(f) = &self.styles_fn {
-            f(OtpStyleInfo { size, variant: self.variant, status: self.status, disabled: self.disabled })
+            f(OtpStyleInfo { size, variant, status: self.status, disabled: self.disabled })
         } else {
             self.styles.unwrap_or_default()
         };
         let w = resolved_styles.input_width.unwrap_or_else(|| (h + 4.0).max(28.0));
         let fg = resolved_styles
             .input_color
-            .unwrap_or_else(|| field_text_color(theme, self.variant, self.status, self.disabled));
+            .unwrap_or_else(|| field_text_color(theme, variant, self.status, self.disabled));
 
         let has_lens = self.edit_lens.is_some();
         let effective_edit = resolve_uncontrolled_edit(cx, &self.key, self.edit, has_lens);
@@ -218,6 +222,9 @@ impl<'a> OtpInput<'a> {
             .key(self.key.clone())
             .role("group")
             .label("One-time passcode")
+            .w_fit()
+            .max_w_full()
+            .shrink()
             .gap(theme.padding_xs)
             .center_y();
 
@@ -229,7 +236,7 @@ impl<'a> OtpInput<'a> {
                 Some(c) => c.to_string(),
                 None => String::new(),
             };
-            let cell_bg = if active && self.variant == Variant::Filled {
+            let cell_bg = if active && variant == Variant::Filled {
                 theme.color_bg_container
             } else {
                 bg
@@ -240,6 +247,8 @@ impl<'a> OtpInput<'a> {
                 .role("textbox")
                 .label(format!("OTP Character {} of {}", i + 1, self.length))
                 .w(w)
+                .shrink()
+                .min_w(16.0)
                 .h(h)
                 .center()
                 .radius(radius)
@@ -255,7 +264,7 @@ impl<'a> OtpInput<'a> {
                 .unwrap_or(Color::TRANSPARENT);
             if bw > 0.0 || resolved_styles.input_border_color.is_some() {
                 let eff_bw = if bw > 0.0 { bw } else { 1.0 };
-                match (self.variant, border) {
+                match (variant, border) {
                     (Variant::Underlined, Some(_)) => {
                         cell = cell
                             .border_sides([0.0, 0.0, eff_bw, 0.0], if active { accent } else { rest_b })
@@ -286,7 +295,7 @@ impl<'a> OtpInput<'a> {
                 let store_f = store.clone();
                 let scope_f = scope.to_owned();
                 cell = cell
-                    .hover_border(if active { accent } else if self.variant == Variant::Filled { Color::TRANSPARENT } else { hover_b })
+                    .hover_border(if active { accent } else if variant == Variant::Filled { Color::TRANSPARENT } else { hover_b })
                     .on_press(TxHandler::from_erased(move |_, tx| {
                         tx.focus(&focus_target, false);
                     }))
@@ -301,10 +310,10 @@ impl<'a> OtpInput<'a> {
                             store_f.remove::<OtpFocusedCellState>(&scope_f, &k_foc);
                         }
                     }));
-                if self.variant == Variant::Filled {
+                if variant == Variant::Filled {
                     cell = cell.hover_fill(if active { theme.color_bg_container } else { hover_bg });
                 }
-                if active && self.variant == Variant::Outlined {
+                if active && variant == Variant::Outlined {
                     cell = cell.box_shadow(Shadow {
                         spread: 2.0,
                         color: field_focus_halo(theme, self.status),
@@ -338,7 +347,7 @@ impl<'a> OtpInput<'a> {
                         };
                         if clear_cell && inserted.is_empty() && cur_txt.chars().nth(i).is_none() {
                             if let Some(prev) = i.checked_sub(1) {
-                                tx.focus(&format!("{k_op}/cell-{prev}"), false);
+                                tx.focus(format!("{k_op}/cell-{prev}"), false);
                             }
                             return;
                         }
@@ -368,7 +377,7 @@ impl<'a> OtpInput<'a> {
                             }
                         }
                         let dest = move_idx.unwrap_or(next_focus).min(len_max.saturating_sub(1));
-                        tx.focus(&format!("{k_op}/cell-{dest}"), false);
+                        tx.focus(format!("{k_op}/cell-{dest}"), false);
                     },
                 );
 
@@ -378,13 +387,13 @@ impl<'a> OtpInput<'a> {
                     match &ev.key {
                         Key::Left => {
                             if i > 0 {
-                                tx.focus(&format!("{k_nav}/cell-{}", i - 1), false);
+                                tx.focus(format!("{k_nav}/cell-{}", i - 1), false);
                             }
                             true
                         }
                         Key::Right => {
                             if i + 1 < len_max {
-                                tx.focus(&format!("{k_nav}/cell-{}", i + 1), false);
+                                tx.focus(format!("{k_nav}/cell-{}", i + 1), false);
                             }
                             true
                         }

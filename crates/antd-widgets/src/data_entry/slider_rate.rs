@@ -45,14 +45,17 @@ pub struct Slider {
     tooltip_mode: TooltipMode,
     tip_format: TipFormat,
     marks: Vec<SliderMark>,
-    on_change: Option<Rc<dyn Fn(rune::StateAccess<'_>, f32, &mut Tx)>>,
-    on_range_change: Option<Rc<dyn Fn(rune::StateAccess<'_>, f32, f32, &mut Tx)>>,
+    on_change: Option<SliderEmit>,
+    on_range_change: Option<SliderRangeEmit>,
     on_multi_change: Option<MultiEmit>,
-    on_change_complete: Option<Rc<dyn Fn(rune::StateAccess<'_>, f32, &mut Tx)>>,
-    on_range_change_complete: Option<Rc<dyn Fn(rune::StateAccess<'_>, f32, f32, &mut Tx)>>,
+    on_change_complete: Option<SliderEmit>,
+    on_range_change_complete: Option<SliderRangeEmit>,
     on_multi_change_complete: Option<MultiEmit>,
     parts: PartModifiers<SliderPart>,
 }
+
+type SliderEmit = Rc<dyn Fn(rune::StateAccess<'_>, f32, &mut Tx)>;
+type SliderRangeEmit = Rc<dyn Fn(rune::StateAccess<'_>, f32, f32, &mut Tx)>;
 
 impl Slider {
     /// Creates a single-thumb `Slider` initialized at `value`.
@@ -458,6 +461,8 @@ fn snap_value(
     (((raw - min_v) / step).round() * step + min_v).clamp(min_v, max_v)
 }
 
+// Private pointer-offset to slider-value conversion helper.
+#[allow(clippy::too_many_arguments)]
 fn pixel_to_value(
     local_pos: f32,
     usable: f32,
@@ -1181,8 +1186,14 @@ mod tests {
         rt.click("a-dp/trigger"); rt.frame(0.016);
         rt.click("a-dp/ny"); rt.frame(0.016);
         assert_eq!(rt.state.date_view.year, 2027);
+        let before_today = CalendarDate::today();
         rt.click("a-dp/today"); rt.frame(0.016);
-        assert_eq!(rt.state.date, Some(CalendarDate::new(2026, 12, 12)));
+        let after_today = CalendarDate::today();
+        assert!(
+            rt.state.date == Some(before_today) || rt.state.date == Some(after_today),
+            "expected live today {before_today:?}..={after_today:?}, got {:?}",
+            rt.state.date
+        );
         assert!(!rt.state.date_open);
         rt.click("a-rp/trigger"); rt.frame(0.016);
         rt.click("a-rp-l/d-5"); rt.frame(0.016);
@@ -1197,9 +1208,17 @@ mod tests {
         assert!(!rt.state.time_open);
         assert_eq!(rt.state.time, Some(TimeValue::new(3, 0, 0)));
         rt.click("a-tp/trigger"); rt.frame(0.016);
+        let t_before = TimeValue::now();
         rt.click("a-tp/now"); rt.frame(0.016);
+        let t_after = TimeValue::now();
         assert!(!rt.state.time_open);
-        assert_eq!(rt.state.time, Some(TimeValue::new(12, 0, 0)));
+        let picked_t = rt.state.time.expect("TimePicker Now sets time");
+        let sod = |tv: TimeValue| u32::from(tv.hour) * 3_600 + u32::from(tv.minute) * 60 + u32::from(tv.second);
+        let (a, lo, hi) = (sod(picked_t), sod(t_before), sod(t_after));
+        assert!(
+            if lo <= hi { lo <= a && a <= hi } else { a >= lo || a <= hi },
+            "expected live now {t_before:?}..={t_after:?}, got {picked_t:?}"
+        );
         rt.click("a-tr/left-all"); rt.frame(0.016);
         assert_eq!(rt.state.transfer.left_checked.len(), 2);
         rt.click("a-tr/to-right"); rt.frame(0.016);

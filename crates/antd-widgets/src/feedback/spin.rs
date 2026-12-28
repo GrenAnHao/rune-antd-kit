@@ -195,7 +195,10 @@ impl Spin {
         (self.spinning && next.shown, Some(timer))
     }
 
+    // Private indicator renderer taking resolved spin geometry, palette, and modifiers.
+    #[allow(clippy::too_many_arguments)]
     fn build_indicator(
+        cx: &UiCtx,
         size: ComponentSize,
         spinning: bool,
         indicator: Option<El>,
@@ -221,7 +224,7 @@ impl Spin {
                     .trail_color(trail_color)
                     .active_color(fg_color)
                     .success_color(fg_color)
-                    .build(theme)
+                    .build_ctx(cx)
             } else {
                 let cell_sz = (box_sz - 2.0) * 0.5;
                 let r = (box_sz - cell_sz) * 0.5 * std::f32::consts::SQRT_2;
@@ -243,6 +246,7 @@ impl Spin {
 
     #[allow(clippy::too_many_arguments)]
     fn build_section(
+        cx: &UiCtx,
         size: ComponentSize,
         spinning: bool,
         tip: Option<String>,
@@ -254,6 +258,7 @@ impl Spin {
         parts: &PartModifiers<SpinPart>,
     ) -> El {
         let ind = Self::build_indicator(
+            cx,
             size,
             spinning,
             indicator,
@@ -265,9 +270,14 @@ impl Spin {
         );
         let mut section = col().center().gap(12.0).child(ind);
         if let Some(tip) = tip {
+            let tip_fg = if fg_color == theme.primary.base {
+                theme.primary.text
+            } else {
+                fg_color
+            };
             let tip_el = text(tip)
                 .font(theme.font_base().lh(theme.font_size))
-                .color(fg_color)
+                .color(tip_fg)
                 .text_shadow(0.0, 0.0, 5.0, theme.color_bg_container);
             section = section.child(parts.apply_part(SpinPart::Tip, tip_el, theme));
         }
@@ -293,6 +303,7 @@ impl Spin {
             let key = self.key.unwrap_or_else(|| "antd-spin-fullscreen".into());
             let motion = if theme.motion { Transition::opacity() } else { Transition::none() };
             let ind = Self::build_indicator(
+                cx,
                 self.size,
                 true,
                 self.indicator,
@@ -309,18 +320,19 @@ impl Spin {
                     .color(theme.color_text_light_solid);
                 center_col = center_col.child(self.parts.apply_part(SpinPart::Tip, tip_el, theme));
             }
+            let top_inset = cx.titlebar_top_inset();
             let mut backdrop = el()
                 .key(key.clone())
                 .role("status")
                 .label("Loading")
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pin(Some(0.0), Some(top_inset), Some(0.0), Some(0.0))
                 .center()
                 .fill(theme.color_bg_mask)
                 .transition(motion)
                 .children(delay_timer);
             if theme.motion {
                 let curve: Anim = Curve::tween(0.2, Easing::EASE).into();
-                backdrop = backdrop.transition_motion(curve.clone(), curve);
+                backdrop = backdrop.transition_motion(curve, curve);
             }
             if let Some(ch) = self.on_close {
                 backdrop = backdrop
@@ -332,6 +344,7 @@ impl Spin {
         }
         if let Some(content) = self.content {
             return Self::build_wrapped(
+                cx,
                 self.key,
                 show_spinner,
                 self.size,
@@ -359,6 +372,7 @@ impl Spin {
             return self.parts.apply_root(root, theme);
         }
         let mut section = Self::build_section(
+            cx,
             self.size,
             show_spinner,
             self.tip,
@@ -384,6 +398,7 @@ impl Spin {
 
     #[allow(clippy::too_many_arguments)]
     fn build_wrapped(
+        cx: &UiCtx,
         key: Option<String>,
         spinning: bool,
         size: ComponentSize,
@@ -439,6 +454,7 @@ impl Spin {
         }
         if spinning {
             let section = Self::build_section(
+                cx,
                 size,
                 true,
                 tip,

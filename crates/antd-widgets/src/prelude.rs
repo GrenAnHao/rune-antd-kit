@@ -3,8 +3,8 @@
 
 pub use crate::app_root::{AntApp, configure_cx, default_font_families, default_font_smoothing};
 #[cfg(feature = "feedback")]
-pub use crate::app_root::AppFeedback;
-pub use crate::context::{FieldScope, UiCtx};
+pub use crate::app_root::{AppFeedback, AppModalDialog};
+pub use crate::context::{FieldScope, UiCtx, WindowChromeState};
 #[cfg(feature = "data-display")]
 pub use crate::data_display::*;
 #[cfg(feature = "data-entry")]
@@ -14,8 +14,9 @@ pub use crate::feedback::*;
 #[cfg(feature = "general")]
 pub use crate::general::*;
 pub use crate::host::{
-    ClipboardProvider, DesktopHost, FileDialogOptions, FileDialogProvider, FileFilter,
-    HeadlessHost, WindowAction, WindowControlProvider,
+    ClipboardData, ClipboardProvider, DesktopHost, FileDialogOptions, FileDialogProvider,
+    FileDropHooks, FileFilter, HeadlessHost, HostState, NoopHost, WindowAction,
+    WindowControlProvider,
 };
 pub use crate::icons::{self, AntIcon};
 #[cfg(feature = "layout")]
@@ -34,13 +35,16 @@ pub use crate::primitives::{
     CloseIconButton, ConcentricRing, DragAxis, DragOutcome, DragSession, DrawerEdge,
     DrawerTransition, FieldChrome, FieldChromePalette, FieldClearButton, IconSource,
     MenuFocusState, MenuKeyOutcome, MenuNavItem, MenuNavKind, MenuRow, MenuRowPalette,
-    MenuSurfaceCard, ModalTransition, MotionPrimitives, OpenChangeFn, POPUP_ARROW_ALONG_PT,
-    POPUP_ARROW_OUT_EXT_PT, POPUP_SURFACE_APRON_PT, PartModifierFn, PartModifiers, PopupArrow,
-    PopupDismiss, PopupFrame, PopupSearchBox, PopupSurface, PopupTriggerController,
-    PopupTriggerMode, PopupTriggerState, PopupWidthMode, SelectionKeyOutcome, SelectionMode,
-    SelectionModel, SelectionOverflowTag, SelectionTag, Slot, attach_menu_kb_pointer_exit,
-    find_interactive_item, first_enabled_id, handle_menu_key, items_at_path, menu_divider,
-    menu_group_header, resolve_popup_arrow_cross_offset, step_active_id,
+    MenuSurfaceCard, ModalTransition, MotionPrimitives, OVERLAY_SCROLLBAR_SIZE, OpenChangeFn,
+    OverlayScrollBarHandles, OverlayScrollBarInsets, OverlayScrollBarStyle,
+    POPUP_ARROW_ALONG_PT, POPUP_ARROW_OUT_EXT_PT, POPUP_SURFACE_APRON_PT, PartModifierFn,
+    PartModifiers, PopupArrow, PopupDismiss, PopupFrame, PopupSearchBox, PopupSurface,
+    PopupTriggerController, PopupTriggerMode, PopupTriggerState, PopupWidthMode, ScrollBarConfig,
+    ScrollBarVisibility, SelectionKeyOutcome, SelectionMode, SelectionModel, SelectionOverflowTag,
+    SelectionTag, Slot, attach_menu_kb_pointer_exit, build_overlay_scrollbar_track,
+    find_interactive_item, first_enabled_id, get_or_init_overlay_scrollbar_handles,
+    handle_menu_key, items_at_path, menu_divider, menu_group_header,
+    resolve_popup_arrow_cross_offset, step_active_id,
 };
 pub use crate::store::WidgetStore;
 pub use crate::theme::{

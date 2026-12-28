@@ -1,7 +1,7 @@
 //! Sticky header/summary geometry, left/right pinned column offsets, summary row builders,
 //! scroll & pagination configuration, and sticky edge modifiers for [`Table`](super::Table).
 
-use rune::{Align, Color, El, Shadow, spacer, text};
+use rune::{Align, Anim, Color, El, GridTrack, Shadow, Transition, spacer, text};
 
 use crate::data_display::table_column::{
     ColumnWidth, TableColumn, TableFixed, TablePaginationPosition,
@@ -149,6 +149,8 @@ impl TablePaginationConfig {
 }
 
 /// Resolved rendered column slot (special expand/selection or data leaf column) with sticky geometry.
+// Internal slot enum keeps TableColumn inline to avoid extra heap allocation per column.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 pub(crate) enum TableSlotKind<T: 'static> {
     Expand,
@@ -169,6 +171,18 @@ pub(crate) struct ResolvedColumnSlot<T: 'static> {
     pub is_first_right_fixed: bool,
 }
 
+/// Converts resolved table column slots into CSS Grid column tracks.
+pub(crate) fn slots_to_grid_tracks<T: 'static>(slots: &[ResolvedColumnSlot<T>]) -> Vec<GridTrack> {
+    slots
+        .iter()
+        .map(|s| match s.width {
+            ColumnWidth::Auto => GridTrack::auto(),
+            ColumnWidth::Fixed(w) => GridTrack::fixed(w),
+            ColumnWidth::Flex(f) => GridTrack::new(0.0, f.max(0.1)),
+        })
+        .collect()
+}
+
 /// Computes `sticky_left_offset` and `sticky_right_offset` across ordered rendered slots.
 pub(crate) fn compute_sticky_offsets<T: 'static>(
     slots: &mut [ResolvedColumnSlot<T>],
@@ -180,6 +194,7 @@ pub(crate) fn compute_sticky_offsets<T: 'static>(
     let mut flex_sum = 0.0f32;
     for s in slots.iter() {
         match s.width {
+            ColumnWidth::Auto => flex_sum += 1.0,
             ColumnWidth::Fixed(w) => fixed_sum += w,
             ColumnWidth::Flex(f) => flex_sum += f.max(0.1),
         }
@@ -188,6 +203,13 @@ pub(crate) fn compute_sticky_offsets<T: 'static>(
     let rem_flex = (total_target - fixed_sum).max(flex_sum * 96.0);
     for s in slots.iter_mut() {
         s.resolved_px = match s.width {
+            ColumnWidth::Auto => {
+                if flex_sum > 0.0 {
+                    (rem_flex * (1.0 / flex_sum)).round()
+                } else {
+                    120.0
+                }
+            }
             ColumnWidth::Fixed(w) => w,
             ColumnWidth::Flex(f) => {
                 if flex_sum > 0.0 {
@@ -274,6 +296,7 @@ pub(crate) fn apply_sticky_cell_chrome<T: 'static>(
 }
 
 /// Builds a summary cell element with span widths and sticky offsets.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_summary_cell_el<T: 'static>(
     cell_spec: &TableSummaryCell,
     start_slot_idx: usize,
@@ -283,6 +306,7 @@ pub(crate) fn build_summary_cell_el<T: 'static>(
     cell_pad_y: f32,
     bordered: bool,
     bg: Color,
+    grid_mode: bool,
     cx: &crate::context::UiCtx,
 ) -> El {
     let theme = cx.theme();
@@ -301,13 +325,23 @@ pub(crate) fn build_summary_cell_el<T: 'static>(
             theme.color_border_secondary,
         );
 
-    if !has_flex_without_scroll || span_slots.iter().all(|s| matches!(s.width, ColumnWidth::Fixed(_))) {
+    if grid_mode {
+        el_cell = el_cell
+            .border_layout()
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT);
+    } else if !has_flex_without_scroll
+        || span_slots
+            .iter()
+            .all(|s| matches!(s.width, ColumnWidth::Fixed(_)))
+    {
         let sum_w: f32 = span_slots.iter().map(|s| s.resolved_px).sum();
         el_cell = el_cell.w(sum_w.max(48.0)).shrink_by(0.0);
     } else {
         let flex_sum: f32 = span_slots
             .iter()
             .map(|s| match s.width {
+                ColumnWidth::Auto => 1.0,
                 ColumnWidth::Flex(f) => f.max(0.1),
                 ColumnWidth::Fixed(w) => (w / 120.0).max(0.4),
             })

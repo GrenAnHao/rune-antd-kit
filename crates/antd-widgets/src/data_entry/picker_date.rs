@@ -331,12 +331,14 @@ impl RangePreset {
     }
 }
 
+pub(crate) type DateSelectCb = Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)>;
+
 /// Context passed to `DatePicker::custom_panel(...)` (Ant Design `components={{ date: MyPanel }}`).
 pub struct CustomPanelContext {
     pub key: String,
     pub value: Option<CalendarDate>,
     pub today: CalendarDate,
-    pub on_select: Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)>,
+    pub on_select: DateSelectCb,
     pub on_hover: Rc<dyn Fn(CalendarDate)>,
 }
 

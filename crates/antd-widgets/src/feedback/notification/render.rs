@@ -1,5 +1,5 @@
 //! Shared notification card & stack renderer across Window, Canvas Container,
-//! Desktop OS Overlay (`GrowlWindow`), and Desktop Preview surfaces.
+//! Desktop OS Overlay, and Desktop Preview surfaces.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -9,8 +9,11 @@ use antd_primitives::icons::AntIcon;
 use antd_primitives::primitives::{CloseIconButton, IconSource, PartModifiers, Slot};
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::theme::AntTheme;
-use antd_tokens::types::{ComponentSize, mix};
-use rune::{Color, El, PointerEvent, PointerHandler, Tx, TxHandler, col, el, row, text};
+use antd_tokens::types::{ComponentSize, alpha_over, mix};
+use rune::{
+    Anim, Color, Curve, Easing, El, PointerEvent, PointerHandler, Transition, Tx, TxHandler, col,
+    el, row, text,
+};
 
 use crate::feedback::message::{NoticeKind, build_notice_icon, notice_color};
 use crate::general::Button;
@@ -195,15 +198,18 @@ impl NotificationActionRole {
     }
 }
 
+type MakeNotificationActionFn = Rc<
+    dyn Fn(u64, NotificationActionRole, Option<NotificationBeforeCloseFn>, Option<TxHandler>)
+        -> TxHandler,
+>;
+type NotificationStackHoverFn = Rc<dyn Fn(NotificationPlacement, bool, &mut Tx)>;
+
 pub(crate) struct RenderCallbacks {
     /// Builds a dismiss handler for `Close`, `Confirm`, or `Cancel`.
-    pub make_action: Rc<
-        dyn Fn(u64, NotificationActionRole, Option<NotificationBeforeCloseFn>, Option<TxHandler>)
-            -> TxHandler,
-    >,
+    pub make_action: MakeNotificationActionFn,
     pub on_clear_group: Option<TxHandler>,
     pub hovered_ids: Rc<std::cell::RefCell<HashSet<u64>>>,
-    pub on_stack_hover: Rc<dyn Fn(NotificationPlacement, bool, &mut Tx)>,
+    pub on_stack_hover: NotificationStackHoverFn,
     pub clear_on_right_click_global: bool,
 }
 
@@ -240,7 +246,9 @@ pub(crate) fn build_placement_stacks(
 
         let mut stack = col()
             .key(stack_key)
-            .gap(if is_stacked && !expanded { 6.0 } else { 16.0 });
+            .gap(if is_stacked && !expanded { 6.0 } else { 16.0 })
+            .transition(Transition::none())
+            .transition_motion(Anim::INSTANT, Anim::INSTANT);
 
         let has_timed_pausable = group
             .iter()
@@ -259,12 +267,15 @@ pub(crate) fn build_placement_stacks(
         }
 
         stack = match surface {
-            RenderSurface::Window => position_pinned_stack(stack, placement, card_w, 24.0),
+            RenderSurface::Window => {
+                let top_inset = (cx.titlebar_top_inset() + 12.0).max(24.0);
+                position_pinned_stack(stack, placement, card_w, 24.0, top_inset)
+            }
             RenderSurface::Canvas { padding, .. } => {
-                position_pinned_stack(stack, placement, card_w, *padding)
+                position_pinned_stack(stack, placement, card_w, *padding, *padding)
             }
             RenderSurface::DesktopPreview { .. } => {
-                position_pinned_stack(stack, placement, card_w, 12.0)
+                position_pinned_stack(stack, placement, card_w, 12.0, 12.0)
             }
             RenderSurface::DesktopOverlay { .. } => match placement {
                 NotificationPlacement::Top | NotificationPlacement::Bottom => stack.items_center(),
@@ -297,6 +308,11 @@ pub(crate) fn build_placement_stacks(
         }
 
         for (idx, item) in visible_group.iter().enumerate() {
+            let stack_depth = if is_stacked && !expanded && idx + 1 < visible_group.len() {
+                (visible_group.len() - 1 - idx) as f32
+            } else {
+                0.0
+            };
             let mut card = build_card(
                 cx,
                 item,
@@ -304,15 +320,13 @@ pub(crate) fn build_placement_stacks(
                 last_now,
                 is_stacked && !expanded && idx == 0,
                 hidden_count,
+                stack_depth,
                 surface,
                 callbacks,
                 parts,
             );
-            if is_stacked && !expanded && idx + 1 < visible_group.len() {
-                let depth = (visible_group.len() - 1 - idx) as f32;
-                card = card
-                    .scale((1.0 - depth * 0.03).max(0.88))
-                    .opacity((1.0 - depth * 0.14).max(0.6));
+            if stack_depth > 0.0 {
+                card = card.scale((1.0 - stack_depth * 0.03).max(0.88));
             }
             stack = stack.child(card);
         }
@@ -323,17 +337,23 @@ pub(crate) fn build_placement_stacks(
     out
 }
 
-fn position_pinned_stack(stack: El, placement: NotificationPlacement, card_w: f32, inset: f32) -> El {
+fn position_pinned_stack(
+    stack: El,
+    placement: NotificationPlacement,
+    card_w: f32,
+    inset: f32,
+    top_inset: f32,
+) -> El {
     match placement {
         NotificationPlacement::TopRight => {
-            stack.w(card_w).pin(None, Some(inset), Some(inset), None)
+            stack.w(card_w).pin(None, Some(top_inset), Some(inset), None)
         }
         NotificationPlacement::TopLeft => {
-            stack.w(card_w).pin(Some(inset), Some(inset), None, None)
+            stack.w(card_w).pin(Some(inset), Some(top_inset), None, None)
         }
         NotificationPlacement::Top => stack
             .items_center()
-            .pin(Some(inset), Some(inset), Some(inset), None),
+            .pin(Some(inset), Some(top_inset), Some(inset), None),
         NotificationPlacement::BottomRight => {
             stack.w(card_w).pin(None, None, Some(inset), Some(inset))
         }
@@ -384,6 +404,7 @@ fn build_card(
     last_now: f64,
     show_stack_badge: bool,
     hidden_count: usize,
+    stack_depth: f32,
     surface: &RenderSurface,
     callbacks: &RenderCallbacks,
     parts: &PartModifiers<NotificationPart>,
@@ -507,19 +528,42 @@ fn build_card(
     }
 
     let is_fatal = item.variant == NotificationVariant::Fatal;
-    let card_bg = item.bg.unwrap_or_else(|| {
+    let elevated = Color {
+        a: 1.0,
+        ..alpha_over(theme.color_bg_elevated, theme.color_bg_container)
+    };
+    let raw_bg = item.bg.unwrap_or_else(|| {
         if is_fatal {
             mix(
-                theme.color_bg_elevated,
+                elevated,
                 theme.error.bg,
                 if theme.dark { 0.42 } else { 0.55 },
             )
         } else {
-            theme.color_bg_elevated
+            elevated
         }
     });
+    let mut card_bg = Color {
+        a: 1.0,
+        ..alpha_over(raw_bg, elevated)
+    };
+    if stack_depth > 0.0 {
+        let w = (1.0 - stack_depth * 0.12).max(0.76);
+        card_bg = Color {
+            a: 1.0,
+            ..mix(card_bg, theme.color_bg_container, w)
+        };
+    }
 
-    let mut card = col()
+    let (enter_anim, exit_anim) = if theme.motion {
+        (
+            Curve::tween(0.20, Easing::EASE_OUT).into(),
+            Curve::tween(0.16, Easing::EASE_IN).into(),
+        )
+    } else {
+        (Anim::INSTANT, Anim::INSTANT)
+    };
+    let card = col()
         .key(format!("{prefix}-{id}"))
         .role("alert")
         .w(card_w)
@@ -528,11 +572,10 @@ fn build_card(
         .gap(12.0)
         .radius(theme.border_radius_lg)
         .fill(card_bg)
-        .transition(motion);
-
-    if surface.is_desktop_overlay() {
-        card = card.hit();
-    }
+        .hit()
+        .transition(motion)
+        .transition_motion(enter_anim, exit_anim);
+    let mut card = card;
 
     if is_fatal {
         let accent = el()
@@ -645,7 +688,7 @@ fn build_card(
             NotificationPart::ProgressBar,
             el().w_frac(frac).h(2.0).radius(1.0).linear_gradient(
                 std::f32::consts::FRAC_PI_2,
-                &[
+                [
                     (0.0, theme.primary.border_hover),
                     (1.0, theme.primary.base),
                 ],

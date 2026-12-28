@@ -39,9 +39,9 @@ impl TextType {
         match self {
             Self::Default => theme.color_text,
             Self::Secondary => theme.color_text_secondary,
-            Self::Success => theme.success.base,
-            Self::Warning => theme.warning.base,
-            Self::Danger => theme.error.base,
+            Self::Success => theme.success.text,
+            Self::Warning => theme.warning.text,
+            Self::Danger => theme.error.text,
         }
     }
 }
@@ -656,7 +656,7 @@ impl Paragraph {
                 .color(fg)
                 .selectable(!self.disabled)
                 .selection_color(theme.primary.base.alpha(0.22))
-                .wrap();
+                .wrap_anywhere();
             if inline_actions {
                 t = t.min_w(0.0).shrink_by(1.0);
             } else {
@@ -827,9 +827,9 @@ impl Link {
         } else if let Some(ty) = self.text_type {
             let c = ty.color(theme);
             let hc = match ty {
-                TextType::Danger => theme.error.hover,
-                TextType::Success => theme.success.hover,
-                TextType::Warning => theme.warning.hover,
+                TextType::Danger => theme.error.text_hover,
+                TextType::Success => theme.success.text_hover,
+                TextType::Warning => theme.warning.text_hover,
                 _ => theme.link.hover,
             };
             (c, hc)

@@ -4,12 +4,13 @@
 
 use std::fmt;
 
-use rune::{Color, Cursor, Transition, Tx, col, row, text};
+use rune::{Anim, Color, Curve, Cursor, Easing, Transition, Tx, col, row, text};
 
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
 use crate::primitives::{IconSource, PartModifiers, Slot};
 use crate::theme::{AntTheme, AntThemeExt};
+use crate::types::{alpha_over, mix};
 
 /// Semantic sub-parts of [`MessageState`] rendering customizable via [`PartModifiers<MessagePart>`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -335,12 +336,13 @@ impl MessageState {
         let theme = cx.theme();
         let store = cx.store();
         let scope = cx.scope();
+        let default_top = (cx.titlebar_top_inset() + 8.0).max(8.0);
         let top_pad = self
             .items
             .iter()
             .filter_map(|m| m.style.top_offset)
-            .last()
-            .unwrap_or(8.0);
+            .next_back()
+            .unwrap_or(default_top);
 
         let is_stacked = self.stack.enabled && self.items.len() > self.stack.threshold;
         let expanded = !is_stacked
@@ -352,7 +354,9 @@ impl MessageState {
             .key("antd-message-stack")
             .items_center()
             .gap(if is_stacked && !expanded { 4.0 } else { 8.0 })
-            .pin(Some(0.0), Some(top_pad), Some(0.0), None);
+            .pin(Some(0.0), Some(top_pad), Some(0.0), None)
+            .transition(Transition::none())
+            .transition_motion(Anim::INSTANT, Anim::INSTANT);
         if is_stacked {
             let st_h = store.clone();
             let sc_h = scope.to_owned();
@@ -362,9 +366,21 @@ impl MessageState {
         }
 
         let motion = if theme.motion {
-            Transition::offset(0.0, -16.0).combined(Transition::opacity())
+            Transition::offset(0.0, -16.0)
         } else {
             Transition::none()
+        };
+        let (enter_anim, exit_anim) = if theme.motion {
+            (
+                Curve::tween(0.18, Easing::EASE_OUT).into(),
+                Curve::tween(0.14, Easing::EASE_IN).into(),
+            )
+        } else {
+            (Anim::INSTANT, Anim::INSTANT)
+        };
+        let elevated = Color {
+            a: 1.0,
+            ..alpha_over(theme.color_bg_elevated, theme.color_bg_container)
         };
 
         let hidden_count = if is_stacked && !expanded {
@@ -395,6 +411,22 @@ impl MessageState {
             };
             let content_el = parts.apply_part(MessagePart::Content, content_el, theme);
 
+            let stack_depth = if is_stacked && !expanded && idx + 1 < visible_slice.len() {
+                (visible_slice.len() - 1 - idx) as f32
+            } else {
+                0.0
+            };
+            let mut pill_bg = Color {
+                a: 1.0,
+                ..alpha_over(item.style.bg.unwrap_or(elevated), elevated)
+            };
+            if stack_depth > 0.0 {
+                let w = (1.0 - stack_depth * 0.12).max(0.76);
+                pill_bg = Color {
+                    a: 1.0,
+                    ..mix(pill_bg, theme.color_bg_container, w)
+                };
+            }
             let id = item.id;
             let mut pill = row()
                 .key(format!("antd-msg-{id}"))
@@ -404,8 +436,9 @@ impl MessageState {
                 .gap(8.0)
                 .center_y()
                 .radius(theme.border_radius_lg)
-                .fill(item.style.bg.unwrap_or(theme.color_bg_elevated))
+                .fill(pill_bg)
                 .transition(motion)
+                .transition_motion(enter_anim, exit_anim)
                 .cursor(Cursor::Pointer)
                 .keyboard_focus_only()
                 .on_press(move |s: &mut S| on_dismiss(s, id))
@@ -419,11 +452,8 @@ impl MessageState {
                     .color(theme.color_text_secondary);
                 pill = pill.child(parts.apply_part(MessagePart::StackBadge, badge, theme));
             }
-            if is_stacked && !expanded && idx + 1 < visible_slice.len() {
-                let depth = (visible_slice.len() - 1 - idx) as f32;
-                pill = pill
-                    .scale((1.0 - depth * 0.03).max(0.88))
-                    .opacity((1.0 - depth * 0.14).max(0.6));
+            if stack_depth > 0.0 {
+                pill = pill.scale((1.0 - stack_depth * 0.03).max(0.88));
             }
 
             if let Some((bw, bc)) = item.style.border {

@@ -28,6 +28,10 @@ struct RateUiState {
     cleaned_val: Option<f32>,
 }
 
+type RateCharIndexFn = Rc<dyn Fn(usize, &UiCtx) -> El>;
+type RateChangeFn = Rc<dyn Fn(rune::StateAccess<'_>, f32, &mut Tx)>;
+type RateHoverChangeFn = Rc<dyn Fn(rune::StateAccess<'_>, Option<f32>, &mut Tx)>;
+
 #[derive(Clone)]
 enum RateChar {
     DefaultStar,
@@ -36,7 +40,7 @@ enum RateChar {
     Text(String),
     Texts(Vec<String>),
     Slot(Slot),
-    IndexFn(Rc<dyn Fn(usize, &UiCtx) -> El>),
+    IndexFn(RateCharIndexFn),
 }
 
 /// Ant Design `Rate` interactive rating control supporting `allow_half`, `allow_clear`,
@@ -54,8 +58,8 @@ pub struct Rate {
     tooltips: Vec<String>,
     character: RateChar,
     color: Option<Color>,
-    on_change: Option<Rc<dyn Fn(rune::StateAccess<'_>, f32, &mut Tx)>>,
-    on_hover_change: Option<Rc<dyn Fn(rune::StateAccess<'_>, Option<f32>, &mut Tx)>>,
+    on_change: Option<RateChangeFn>,
+    on_hover_change: Option<RateHoverChangeFn>,
     parts: PartModifiers<RatePart>,
 }
 
@@ -211,7 +215,8 @@ impl Rate {
 
         let (k_emit, store_emit, scope_emit) = (self.key.clone(), store.clone(), scope.to_owned());
         let user_cb = self.on_change.clone();
-        let emit: Rc<dyn Fn(rune::StateAccess<'_>, f32, f32, &mut Tx)> = Rc::new(move |s, v, clicked_at, tx| {
+        type RateEmitClickFn = Rc<dyn Fn(rune::StateAccess<'_>, f32, f32, &mut Tx)>;
+        let emit: RateEmitClickFn = Rc::new(move |s, v, clicked_at, tx| {
             let cleared = v == 0.0 && clicked_at > 0.0;
             store_emit.update(&scope_emit, &k_emit, RateUiState::default, |u| {
                 if user_cb.is_none() {
@@ -228,7 +233,7 @@ impl Rate {
                 cb(s, v, tx);
             }
         });
-        let emit_hov: Rc<dyn Fn(rune::StateAccess<'_>, Option<f32>, &mut Tx)> = {
+        let emit_hov: RateHoverChangeFn = {
             let (k_h, st_h, sc_h, u_hc) = (self.key.clone(), store.clone(), scope.to_owned(), self.on_hover_change.clone());
             Rc::new(move |s, hv, tx| {
                 let mut changed = false;

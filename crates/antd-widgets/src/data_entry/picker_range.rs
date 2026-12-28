@@ -36,13 +36,13 @@ pub struct RangePicker {
     start_time: Option<TimeValue>,
     end_time: Option<TimeValue>,
     view_month: CalendarDate,
-    today: CalendarDate,
+    today: Option<CalendarDate>,
     open: Option<bool>,
     mode: PickerMode,
     placeholder_start: Option<String>,
     placeholder_end: Option<String>,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     placement: Placement,
     disabled_pair: [bool; 2],
@@ -71,7 +71,7 @@ pub struct RangePicker {
     styles_fn: Option<PickerStylesFn>,
     on_toggle: Option<TxHandler>,
     on_close: Option<TxHandler>,
-    on_pick: Option<Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)>>,
+    on_pick: Option<super::picker_date_mod::DateSelectCb>,
     on_range_change: Option<RangeChangeCb>,
     on_range_dt_change: Option<RangeTimeChangeCb>,
     on_ok: Option<TxHandler>,
@@ -94,13 +94,13 @@ impl RangePicker {
             start_time: None,
             end_time: None,
             view_month,
-            today: CalendarDate::new(2026, 12, 12),
+            today: None,
             open: None,
             mode: PickerMode::Date,
             placeholder_start: None,
             placeholder_end: None,
             size: None,
-            variant: Variant::Outlined,
+            variant: None,
             status: None,
             placement: Placement::BottomLeft,
             disabled_pair: [false, false],
@@ -139,7 +139,7 @@ impl RangePicker {
         }
     }
 
-    pub fn today(mut self, today: CalendarDate) -> Self { self.today = today; self }
+    pub fn today(mut self, today: CalendarDate) -> Self { self.today = Some(today); self }
     pub fn open(mut self, open: bool) -> Self { self.open = Some(open); self }
     pub fn picker(mut self, mode: PickerMode) -> Self { self.mode = mode; self }
     pub fn placeholders(mut self, start: impl Into<String>, end: impl Into<String>) -> Self {
@@ -148,7 +148,7 @@ impl RangePicker {
         self
     }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn placement(mut self, placement: Placement) -> Self { self.placement = placement; self }
@@ -191,7 +191,7 @@ impl RangePicker {
     pub fn preset_items(mut self, presets: Vec<RangePreset>) -> Self { self.presets = presets; self }
     pub fn extra_footer(mut self, footer: El) -> Self {
         let holder = std::cell::RefCell::new(Some(footer));
-        self.extra_footer = Some(Rc::new(move |_, _| holder.borrow_mut().take().unwrap_or_else(|| el())));
+        self.extra_footer = Some(Rc::new(move |_, _| holder.borrow_mut().take().unwrap_or_else(el)));
         self
     }
     pub fn extra_footer_text(mut self, text_str: impl Into<String>) -> Self {
@@ -311,10 +311,14 @@ impl RangePicker {
             self.on_pick.is_some() && self.on_range_change.is_none() && self.on_range_dt_change.is_none();
         let is_open = self.open.unwrap_or(snap.open) && !all_disabled;
 
+        let variant = self
+            .variant
+            .or_else(|| crate::data_entry::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
         let resolved_styles = if let Some(f) = &self.styles_fn {
             f(PickerStyleInfo {
                 size,
-                variant: self.variant,
+                variant,
                 status: self.status,
                 disabled: all_disabled,
                 open: is_open,
@@ -325,10 +329,10 @@ impl RangePicker {
         };
         let radius = resolved_styles
             .root_radius
-            .unwrap_or_else(|| field_radius(theme, self.variant, size));
+            .unwrap_or_else(|| field_radius(theme, variant, size));
         let fg = resolved_styles
             .input_color
-            .unwrap_or_else(|| field_text_color(theme, self.variant, self.status, all_disabled));
+            .unwrap_or_else(|| field_text_color(theme, variant, self.status, all_disabled));
         let pre_c = resolved_styles
             .prefix_color
             .unwrap_or_else(|| picker_prefix_color(theme, self.status, all_disabled));
@@ -525,13 +529,14 @@ impl RangePicker {
             let mut half = row()
                 .key(format!("{}/{sub}", self.key))
                 .h_full()
+                .clip_x()
                 .center_y();
             let part_label = if constrained {
                 half = half.grow(1.0).min_w(0.0);
-                text(txt).grow(1.0).truncate().font(font).color(text_c).motion(rune::Spring::NONE)
+                text(txt).grow(1.0).min_w(0.0).truncate().font(font).color(text_c).motion(rune::Spring::NONE)
             } else {
-                half = half.min_w(part_min_w);
-                text(txt).font(font).color(text_c).motion(rune::Spring::NONE)
+                half = half.w(part_min_w).shrink().min_w(0.0);
+                text(txt).grow(1.0).min_w(0.0).truncate().font(font).color(text_c).motion(rune::Spring::NONE)
             };
             half = half.child(part_label);
             if bar_active {
@@ -625,19 +630,19 @@ impl RangePicker {
             .center_y()
             .radius(radius);
         trigger = if let Some(w) = target_w {
-            trigger.w(w)
+            trigger.w(w).max_w_full().min_w(0.0)
         } else if self.block {
-            trigger.w_full()
+            trigger.w_full().min_w(0.0)
         } else {
-            trigger.w_fit()
+            trigger.w_fit().max_w_full().min_w(0.0)
         };
 
         if let Some(pre) = pre_el {
-            trigger = trigger.child(pre.mr(4.0));
+            trigger = trigger.child(pre.mr(4.0).shrink_by(0.0));
         }
         trigger = trigger
             .child(build_part_el(RangePart::Start, s_txt, cur_start.is_some(), self.disabled_pair[0], self.start_id))
-            .child(row().px(8.0).center().child(sep_el))
+            .child(row().px(8.0).shrink_by(0.0).center().child(sep_el))
             .child(build_part_el(RangePart::End, e_txt, cur_end.is_some(), self.disabled_pair[1], self.end_id));
 
         let clear_btn = (self.allow_clear && !all_disabled && (cur_start.is_some() || cur_end.is_some()))
@@ -674,11 +679,11 @@ impl RangePicker {
                 .build(cx)
             })
             .map(|btn| self.parts.apply_part(DatePickerPart::ClearButton, btn, theme));
-        trigger = trigger.child(build_suffix_with_clear(suf_el, clear_btn, is_open).ml(4.0));
+        trigger = trigger.child(build_suffix_with_clear(suf_el, clear_btn, is_open).ml(4.0).shrink_by(0.0));
         trigger = style_picker_trigger_styled(
             cx,
             trigger,
-            self.variant,
+            variant,
             self.status,
             all_disabled,
             is_open,
@@ -725,7 +730,7 @@ impl RangePicker {
                     cur_view,
                     pmode,
                     mode: self.mode,
-                    today: self.today,
+                    today: self.today.unwrap_or_else(CalendarDate::today),
                     has_time,
                     show_sec,
                     need_conf,

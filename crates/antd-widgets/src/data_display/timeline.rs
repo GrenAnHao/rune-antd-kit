@@ -2,7 +2,7 @@
 //! `Left`/`Right`/`Alternate`/`START`/`END` modes, `title_span`, pending spinner, reverse,
 //! custom dot/slot/parts) (`Data Display`).
 
-use rune::{Color, El, col, el, row, text};
+use rune::{Anim, Color, El, GridTrack, Transition, col, el, row, text};
 
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
@@ -342,9 +342,53 @@ impl Timeline {
 
     fn build_vertical(&self, items: Vec<TimelineItem>, cx: &UiCtx, sel_tint: Color) -> El {
         let theme = cx.theme();
-        let mut list = col().w_full().selection_group(true);
+        let has_any_title = items.iter().any(|it| it.label.is_some() || it.title_el.is_some());
+        let use_three_col = self.mode == TimelineMode::Alternate
+            || self.label_column
+            || self.title_span.is_some()
+            || has_any_title;
+
+        let mut list = if use_three_col {
+            let (title_track, content_track) = match self.title_span {
+                None => (GridTrack::new(0.0, 12.0), GridTrack::new(0.0, 12.0)),
+                Some(TimelineTitleSpan::Auto) => (GridTrack::auto(), GridTrack::new(0.0, 1.0)),
+                Some(TimelineTitleSpan::Px(w)) => {
+                    (GridTrack::fixed(w.max(24.0)), GridTrack::new(0.0, 1.0))
+                }
+                Some(TimelineTitleSpan::Percent(pct)) => {
+                    let p = pct.clamp(5.0, 90.0);
+                    (GridTrack::new(0.0, p), GridTrack::new(0.0, 100.0 - p))
+                }
+                Some(TimelineTitleSpan::Cols(c)) => {
+                    let cols = c.clamp(1, 23) as f32;
+                    (GridTrack::new(0.0, cols), GridTrack::new(0.0, 24.0 - cols))
+                }
+            };
+            let (col0, col2) = match self.mode {
+                TimelineMode::Right => (content_track, title_track),
+                TimelineMode::Left | TimelineMode::Alternate => (title_track, content_track),
+            };
+            col()
+                .w_full()
+                .selection_group(true)
+                .grid_columns(&[col0, GridTrack::fixed(16.0), col2])
+                .gaps(0.0, 12.0)
+                .instant_changes()
+                .instant_entrances()
+                .child_exit(Transition::none())
+                .transition(Transition::none())
+                .frame_motion(Anim::INSTANT)
+        } else {
+            col()
+                .w_full()
+                .selection_group(true)
+                .instant_changes()
+                .instant_entrances()
+                .child_exit(Transition::none())
+                .transition(Transition::none())
+                .frame_motion(Anim::INSTANT)
+        };
         let len = items.len();
-        let use_title_col = self.label_column || self.title_span.is_some();
 
         for (i, mut item) in items.into_iter().enumerate() {
             let is_custom = item.dot.is_some();
@@ -390,106 +434,101 @@ impl Timeline {
                 theme,
             );
 
-            let make_content = |align_end: bool, lbl: Option<El>, body: El, grow_w: f32| {
-                let mut c = col().w(0.0).grow(grow_w).min_w(0.0).pb(pb).gap(2.0);
-                if align_end {
-                    c = c.items_end();
-                }
-                c.children(lbl).child(body)
-            };
-
-            let row_el = match self.mode {
-                TimelineMode::Alternate => {
-                    let on_right = i % 2 == 0;
-                    if on_right {
-                        let left_slot = col().w(0.0).grow(1.0).min_w(0.0).items_end().pb(pb).children(title_node);
-                        let right_slot = make_content(false, None, body_node, 1.0);
-                        row().w_full().items_stretch().gap(12.0).child(left_slot).child(rail).child(right_slot)
-                    } else {
-                        let left_slot = make_content(true, None, body_node, 1.0);
-                        let right_slot = col().w(0.0).grow(1.0).min_w(0.0).items_start().pb(pb).children(title_node);
-                        row().w_full().items_stretch().gap(12.0).child(left_slot).child(rail).child(right_slot)
+            if use_three_col {
+                let (left_cell, right_cell) = match self.mode {
+                    TimelineMode::Alternate if i % 2 == 1 => (
+                        col().min_w(0.0).items_end().pb(pb).gap(2.0).child(body_node),
+                        col().min_w(0.0).items_start().pb(pb).children(title_node),
+                    ),
+                    TimelineMode::Right => (
+                        col().min_w(0.0).items_end().pb(pb).gap(2.0).child(body_node),
+                        col().min_w(0.0).items_start().pb(pb).children(title_node),
+                    ),
+                    TimelineMode::Left | TimelineMode::Alternate => (
+                        col().min_w(0.0).items_end().pb(pb).children(title_node),
+                        col().min_w(0.0).pb(pb).gap(2.0).child(body_node),
+                    ),
+                };
+                let item_underlay = self.parts.apply_part(
+                    TimelinePart::Item,
+                    el().key(format!("tl-u-{i}"))
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
+                        .grid_place(0, 3, i, 1),
+                    theme,
+                );
+                list = list
+                    .child(item_underlay)
+                    .child(
+                        left_cell
+                            .key(format!("tl-l-{i}"))
+                            .transition(Transition::none())
+                            .frame_motion(Anim::INSTANT)
+                            .grid_place(0, 1, i, 1),
+                    )
+                    .child(
+                        rail.key(format!("tl-c-{i}"))
+                            .transition(Transition::none())
+                            .frame_motion(Anim::INSTANT)
+                            .grid_place(1, 1, i, 1),
+                    )
+                    .child(
+                        right_cell
+                            .key(format!("tl-r-{i}"))
+                            .transition(Transition::none())
+                            .frame_motion(Anim::INSTANT)
+                            .grid_place(2, 1, i, 1),
+                    );
+            } else {
+                let make_content = |align_end: bool, lbl: Option<El>, body: El, grow_w: f32| {
+                    let mut c = col().w(0.0).grow(grow_w).min_w(0.0).pb(pb).gap(2.0);
+                    if align_end {
+                        c = c.items_end();
                     }
-                }
-                TimelineMode::Right if use_title_col => {
-                    let (left_el, right_lbl_slot) = self.build_title_col_pair(
-                        true,
-                        pb,
-                        title_node,
-                        body_node,
-                    );
-                    row().w_full().items_stretch().gap(12.0).child(left_el).child(rail).child(right_lbl_slot)
-                }
-                TimelineMode::Right => {
-                    let left_slot = make_content(true, title_node, body_node, 1.0);
-                    row().w_full().items_stretch().gap(12.0).child(left_slot).child(rail)
-                }
-                TimelineMode::Left if use_title_col => {
-                    let (lbl_slot, right_slot) = self.build_title_col_pair(
-                        false,
-                        pb,
-                        title_node,
-                        body_node,
-                    );
-                    row().w_full().items_stretch().gap(12.0).child(lbl_slot).child(rail).child(right_slot)
-                }
-                TimelineMode::Left => {
-                    let body = make_content(false, title_node, body_node, 1.0);
-                    row().w_full().items_stretch().gap(12.0).child(rail).child(body)
-                }
-            };
+                    c.children(lbl).child(body)
+                };
 
-            list = list.child(self.parts.apply_part(TimelinePart::Item, row_el, theme));
+                let rail = rail
+                    .key(format!("tl-c-{i}"))
+                    .transition(Transition::none())
+                    .frame_motion(Anim::INSTANT);
+                let row_el = match self.mode {
+                    TimelineMode::Right => {
+                        let left_slot = make_content(true, title_node, body_node, 1.0)
+                            .key(format!("tl-l-{i}"))
+                            .transition(Transition::none())
+                            .frame_motion(Anim::INSTANT);
+                        row().w_full().items_stretch().gap(12.0).child(left_slot).child(rail)
+                    }
+                    TimelineMode::Left | TimelineMode::Alternate => {
+                        let body = make_content(false, title_node, body_node, 1.0)
+                            .key(format!("tl-r-{i}"))
+                            .transition(Transition::none())
+                            .frame_motion(Anim::INSTANT);
+                        row().w_full().items_stretch().gap(12.0).child(rail).child(body)
+                    }
+                };
+                let row_el = row_el
+                    .key(format!("tl-u-{i}"))
+                    .transition(Transition::none())
+                    .frame_motion(Anim::INSTANT);
+                list = list.child(self.parts.apply_part(TimelinePart::Item, row_el, theme));
+            }
         }
         list
     }
 
-    fn build_title_col_pair(
-        &self,
-        right_mode: bool,
-        pb: f32,
-        title_node: Option<El>,
-        body_node: El,
-    ) -> (El, El) {
-        let span = self.title_span.unwrap_or(TimelineTitleSpan::Auto);
-        let (lbl_grow, body_grow, fixed_lbl_w) = match span {
-            TimelineTitleSpan::Auto => (0.0, 1.0, Some(112.0)),
-            TimelineTitleSpan::Px(w) => (0.0, 1.0, Some(w.max(24.0))),
-            TimelineTitleSpan::Percent(pct) => {
-                let p = pct.clamp(5.0, 90.0);
-                (p, 100.0 - p, None)
-            }
-            TimelineTitleSpan::Cols(c) => {
-                let cols = c.clamp(1, 23) as f32;
-                (cols, 24.0 - cols, None)
-            }
-        };
-
-        let mut lbl_slot = col().pb(pb);
-        lbl_slot = if right_mode { lbl_slot.items_start() } else { lbl_slot.items_end() };
-        if let Some(w) = fixed_lbl_w {
-            lbl_slot = lbl_slot.w(w);
-        } else {
-            lbl_slot = lbl_slot.w(0.0).grow(lbl_grow).min_w(0.0);
-        }
-        let lbl_slot = lbl_slot.children(title_node);
-
-        let mut body_slot = col().w(0.0).grow(body_grow).min_w(0.0).pb(pb).gap(2.0);
-        if right_mode {
-            body_slot = body_slot.items_end();
-        }
-        let body_slot = body_slot.child(body_node);
-
-        if right_mode {
-            (body_slot, lbl_slot)
-        } else {
-            (lbl_slot, body_slot)
-        }
-    }
-
     fn build_horizontal(&self, items: Vec<TimelineItem>, cx: &UiCtx, sel_tint: Color) -> El {
         let theme = cx.theme();
-        let mut h_row = row().w_full().items_stretch().selection_group(true);
+        let mut h_row = row()
+            .w_full()
+            .items_stretch()
+            .selection_group(true)
+            .instant_changes()
+            .instant_entrances()
+            .child_exit(Transition::none())
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT);
         let len = items.len();
         let dashed_flags: Vec<bool> = items.iter().map(|it| it.dashed_rail).collect();
 
@@ -528,6 +567,8 @@ impl Timeline {
                 .w_full()
                 .h(16.0)
                 .center_y()
+                .transition(Transition::none())
+                .frame_motion(Anim::INSTANT)
                 .child(make_h_rail(prev_dashed, i > 0))
                 .child(el().w(4.0).h(1.0))
                 .child(dot_el)
@@ -541,6 +582,8 @@ impl Timeline {
                         .px(6.0)
                         .items_center()
                         .gap(2.0)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
                         .children(title_node)
                         .child(body_node);
                     col()
@@ -558,6 +601,8 @@ impl Timeline {
                         .px(6.0)
                         .items_center()
                         .gap(2.0)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
                         .children(title_node)
                         .child(body_node);
                     col()
@@ -571,8 +616,23 @@ impl Timeline {
                         .child(rail_row)
                 }
                 TimelineMode::Alternate => {
-                    let top_slot = col().w_full().min_h(40.0).justify_end().items_center().px(6.0).gap(2.0);
-                    let bot_slot = col().w_full().min_h(40.0).items_center().px(6.0).gap(2.0);
+                    let top_slot = col()
+                        .w_full()
+                        .min_h(40.0)
+                        .justify_end()
+                        .items_center()
+                        .px(6.0)
+                        .gap(2.0)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT);
+                    let bot_slot = col()
+                        .w_full()
+                        .min_h(40.0)
+                        .items_center()
+                        .px(6.0)
+                        .gap(2.0)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT);
                     if i % 2 == 0 {
                         col()
                             .w(0.0)
@@ -596,6 +656,10 @@ impl Timeline {
                     }
                 }
             };
+            let cell = cell
+                .key(format!("tl-c-{i}"))
+                .transition(Transition::none())
+                .frame_motion(Anim::INSTANT);
             h_row = h_row.child(self.parts.apply_part(TimelinePart::Item, cell, theme));
         }
         h_row

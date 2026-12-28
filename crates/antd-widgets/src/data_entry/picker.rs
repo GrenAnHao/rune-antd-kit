@@ -58,7 +58,8 @@ pub struct DatePicker {
     time: Option<TimeValue>,
     values: Vec<CalendarDate>,
     view_month: CalendarDate,
-    today: CalendarDate,
+    today: Option<CalendarDate>,
+    now: Option<TimeValue>,
     open: Option<bool>,
     mode: PickerMode,
     multiple: bool,
@@ -67,7 +68,7 @@ pub struct DatePicker {
     remove_on_backspace: bool,
     placeholder: Option<String>,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     placement: Placement,
     disabled: bool,
@@ -113,7 +114,8 @@ impl DatePicker {
             time: None,
             values: Vec::new(),
             view_month,
-            today: CalendarDate::new(2026, 12, 12),
+            today: None,
+            now: None,
             open: None,
             mode: PickerMode::Date,
             multiple: false,
@@ -122,7 +124,7 @@ impl DatePicker {
             remove_on_backspace: true,
             placeholder: None,
             size: None,
-            variant: Variant::Outlined,
+            variant: None,
             status: None,
             placement: Placement::BottomLeft,
             disabled: false,
@@ -161,7 +163,8 @@ impl DatePicker {
         }
     }
 
-    pub fn today(mut self, today: CalendarDate) -> Self { self.today = today; self }
+    pub fn today(mut self, today: CalendarDate) -> Self { self.today = Some(today); self }
+    pub fn now(mut self, now: TimeValue) -> Self { self.now = Some(now); self }
     pub fn open(mut self, open: bool) -> Self { self.open = Some(open); self }
     pub fn picker(mut self, mode: PickerMode) -> Self { self.mode = mode; self }
     pub fn multiple(mut self, multiple: bool) -> Self { self.multiple = multiple; self }
@@ -173,7 +176,7 @@ impl DatePicker {
     pub fn time(mut self, time: TimeValue) -> Self { self.time = Some(time); self }
     pub fn placeholder(mut self, ph: impl Into<String>) -> Self { self.placeholder = Some(ph.into()); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn placement(mut self, placement: Placement) -> Self { self.placement = placement; self }
@@ -229,7 +232,7 @@ impl DatePicker {
     pub fn preset_items(mut self, presets: Vec<DatePreset>) -> Self { self.presets = presets; self }
     pub fn extra_footer(mut self, footer: El) -> Self {
         let holder = std::cell::RefCell::new(Some(footer));
-        self.extra_footer = Some(Rc::new(move |_, _| holder.borrow_mut().take().unwrap_or_else(|| el())));
+        self.extra_footer = Some(Rc::new(move |_, _| holder.borrow_mut().take().unwrap_or_else(el)));
         self
     }
     pub fn extra_footer_text(mut self, text_str: impl Into<String>) -> Self {
@@ -334,10 +337,14 @@ impl DatePicker {
         let controlled_open = self.open.is_some() || self.on_toggle.is_some();
         let is_open = self.open.unwrap_or(snap.open) && !self.disabled;
 
+        let variant = self
+            .variant
+            .or_else(|| super::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
         let resolved_styles = if let Some(f) = &self.styles_fn {
             f(PickerStyleInfo {
                 size,
-                variant: self.variant,
+                variant,
                 status: self.status,
                 disabled: self.disabled,
                 open: is_open,
@@ -348,10 +355,10 @@ impl DatePicker {
         };
         let radius = resolved_styles
             .root_radius
-            .unwrap_or_else(|| field_radius(theme, self.variant, size));
+            .unwrap_or_else(|| field_radius(theme, variant, size));
         let fg = resolved_styles
             .input_color
-            .unwrap_or_else(|| field_text_color(theme, self.variant, self.status, self.disabled));
+            .unwrap_or_else(|| field_text_color(theme, variant, self.status, self.disabled));
         let pre_c = resolved_styles
             .prefix_color
             .unwrap_or_else(|| picker_prefix_color(theme, self.status, self.disabled));
@@ -367,7 +374,7 @@ impl DatePicker {
             .show_time
             .as_ref()
             .and_then(|c| c.default_open_value)
-            .unwrap_or_else(TimeValue::default);
+            .unwrap_or_default();
 
         let cur_val = if self.on_change.is_some() || self.on_change_dt.is_some() {
             self.value
@@ -535,7 +542,7 @@ impl DatePicker {
                 &self.key,
                 size,
                 h,
-                self.variant,
+                variant,
                 self.disabled,
                 self.remove_on_backspace,
                 self.max_tag_count,
@@ -578,7 +585,7 @@ impl DatePicker {
             } else if self.block {
                 trigger.w_full()
             } else {
-                trigger.w_fit()
+                trigger.w_fit().max_w_full()
             };
             if let Some(pre) = pre_el {
                 trigger = trigger.child(pre);
@@ -592,7 +599,11 @@ impl DatePicker {
             let disp = if constrained {
                 text(val_txt).grow(1.0).min_w(0.0).truncate()
             } else {
-                text(val_txt).min_w(if has_time { 165.0 } else { 107.0 })
+                text(val_txt)
+                    .w(if has_time { 165.0 } else { 107.0 })
+                    .shrink()
+                    .min_w(0.0)
+                    .truncate()
             };
             trigger.child(disp.font(label_font).color(val_c).motion(rune::Spring::NONE))
         };
@@ -618,7 +629,7 @@ impl DatePicker {
         trigger = style_picker_trigger_styled(
             cx,
             trigger,
-            self.variant,
+            variant,
             self.status,
             self.disabled,
             is_open,
@@ -636,6 +647,7 @@ impl DatePicker {
         }
 
         if is_open {
+            let today = self.today.unwrap_or_else(CalendarDate::today);
             push_date_popup(
                 DatePopupCfg {
                     key: &self.key,
@@ -643,7 +655,9 @@ impl DatePicker {
                     cur_view,
                     pmode,
                     mode: self.mode,
-                    today: self.today,
+                    today,
+                    explicit_today: self.today,
+                    explicit_now: self.now,
                     multiple: self.multiple,
                     has_time,
                     show_sec,

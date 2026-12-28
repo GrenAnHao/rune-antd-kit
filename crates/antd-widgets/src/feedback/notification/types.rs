@@ -1,4 +1,4 @@
-//! Notification types, HandyControl `Growl`-parity specs, targets, transitions, and timestamp formatting.
+//! Notification types, desktop notification specs, targets, transitions, and timestamp formatting.
 
 use std::fmt;
 use std::sync::Arc;
@@ -11,8 +11,8 @@ use crate::primitives::{IconSource, Slot};
 use crate::feedback::message::NoticeKind;
 
 /// Returns `true` to allow closing the notification, or `false` to veto close
-/// (1:1 port of HandyControl `GrowlInfo.ActionBeforeClose` where the `bool` parameter indicates
-/// `true` for confirmed Ask actions and `false` for cancelled or close-button dismissals).
+/// (the `bool` parameter indicates `true` for confirmed Ask actions and `false` for cancelled or
+/// close-button dismissals).
 pub type NotificationBeforeCloseFn = Arc<dyn Fn(bool) -> bool + Send + Sync>;
 
 /// Default notification duration in seconds matching Ant Design (`4.5s`).
@@ -120,7 +120,7 @@ impl Default for NotificationStackConfig {
     }
 }
 
-/// Routing destination for a notification (1:1 port of HandyControl `Growl` targets).
+/// Routing destination for a notification.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NotificationTarget {
     /// Primary application window (`cx.window_key()` is `None` or `Some("main")`).
@@ -128,9 +128,9 @@ pub enum NotificationTarget {
     Window,
     /// Specific named application window (`cx.window_key() == Some(key)`).
     WindowKey(String),
-    /// Clipped in-layout container (`NotificationContainer::new(token, ...)` / `Growl.Token`).
+    /// Clipped in-layout container (`NotificationContainer::new(token, ...)`).
     Canvas(String),
-    /// Real OS-level floating desktop overlay (`Growl.ShowGlobal` / `GrowlWindow`).
+    /// Real OS-level floating desktop overlay.
     Desktop,
 }
 
@@ -148,25 +148,25 @@ impl NotificationTarget {
     }
 }
 
-/// Visual and behavioral variant beyond standard Ant Design notifications (`Growl` Fatal / Ask).
+/// Visual and behavioral variant beyond standard Ant Design notifications (`Fatal` / `Ask`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NotificationVariant {
     /// Standard Ant Design notification card.
     #[default]
     Standard,
-    /// HandyControl `Growl.Fatal`: persistent critical alert with crimson left accent and no auto-close.
+    /// Persistent critical alert with crimson left accent and no auto-close.
     Fatal,
-    /// HandyControl `Growl.Ask`: persistent confirmation prompt with Confirm / Cancel actions.
+    /// Persistent confirmation prompt with Confirm / Cancel actions.
     Ask,
 }
 
-/// Stack insertion order when new notifications arrive (`GrowlShowMode`).
+/// Stack insertion order when new notifications arrive.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NotificationShowMode {
     /// Appends newest notifications at the bottom of the stack (Ant Design default).
     #[default]
     Append,
-    /// Prepends newest notifications at the top of the stack (HandyControl `GrowlShowMode.Prepend`).
+    /// Prepends newest notifications at the top of the stack.
     Prepend,
 }
 
@@ -202,7 +202,7 @@ impl NotificationTransition {
                     NotificationPlacement::Top => (0.0, -24.0),
                     NotificationPlacement::Bottom => (0.0, 24.0),
                 };
-                Transition::offset(dx, dy).combined(Transition::opacity())
+                Transition::offset(dx, dy)
             }
             Self::Right2Left => Transition::offset(48.0, 0.0),
             Self::Left2Right => Transition::offset(-48.0, 0.0),
@@ -244,7 +244,7 @@ pub struct DesktopNotificationEvent {
     pub kind: DesktopNotificationEventKind,
 }
 
-/// Formats `epoch_ms` in the OS local timezone as `"yyyy/MM/dd HH:mm:ss"` (matching HandyControl `Growl`).
+/// Formats `epoch_ms` in the OS local timezone as `"yyyy/MM/dd HH:mm:ss"`.
 pub fn format_local_timestamp(epoch_ms: i64) -> String {
     let t = LocalTime::at(epoch_ms);
     format!(
@@ -316,7 +316,7 @@ impl fmt::Debug for NotificationEntry {
 }
 
 /// Rich builder specification for [`super::NotificationState::open_entry`], supporting standard
-/// Ant Design options as well as HandyControl `Growl` presets, Desktop overlays, Canvas containers,
+/// Ant Design options as well as desktop presets, OS overlays, Canvas containers,
 /// and secondary Windows.
 #[derive(Clone)]
 pub struct NotificationSpec {
@@ -391,27 +391,27 @@ impl NotificationSpec {
         }
     }
 
-    /// Growl-style `Info` preset with timestamp enabled.
+    /// Timestamped `Info` preset with local timestamp enabled.
     pub fn info(title: impl Into<String>, description: impl Into<String>) -> Self {
         Self::new(NoticeKind::Info, title, description).show_date_time(true)
     }
 
-    /// Growl-style `Success` preset with timestamp enabled.
+    /// Timestamped `Success` preset with local timestamp enabled.
     pub fn success(title: impl Into<String>, description: impl Into<String>) -> Self {
         Self::new(NoticeKind::Success, title, description).show_date_time(true)
     }
 
-    /// Growl-style `Warning` preset with timestamp enabled.
+    /// Timestamped `Warning` preset with local timestamp enabled.
     pub fn warning(title: impl Into<String>, description: impl Into<String>) -> Self {
         Self::new(NoticeKind::Warning, title, description).show_date_time(true)
     }
 
-    /// Growl-style `Error` preset with timestamp enabled.
+    /// Timestamped `Error` preset with local timestamp enabled.
     pub fn error(title: impl Into<String>, description: impl Into<String>) -> Self {
         Self::new(NoticeKind::Error, title, description).show_date_time(true)
     }
 
-    /// HandyControl `Growl.Fatal` preset: stays open indefinitely, non-closable by default, crimson styling.
+    /// `Fatal` preset: stays open indefinitely, non-closable by default, crimson styling.
     pub fn fatal(title: impl Into<String>, description: impl Into<String>) -> Self {
         Self::new(NoticeKind::Error, title, description)
             .variant(NotificationVariant::Fatal)
@@ -420,7 +420,7 @@ impl NotificationSpec {
             .show_date_time(true)
     }
 
-    /// HandyControl `Growl.Ask` preset: stays open with Confirm / Cancel buttons and close-veto hook.
+    /// `Ask` preset: stays open with Confirm / Cancel buttons and close-veto hook.
     pub fn ask(title: impl Into<String>, description: impl Into<String>) -> Self {
         Self::new(NoticeKind::Info, title, description)
             .variant(NotificationVariant::Ask)
@@ -430,8 +430,8 @@ impl NotificationSpec {
             .ask_spec(NotificationAskSpec::default())
     }
 
-    /// Convenience Growl builder enabling both local timestamp and hover-revealed close button.
-    pub fn growl(kind: NoticeKind, title: impl Into<String>, description: impl Into<String>) -> Self {
+    /// Convenience builder enabling both local timestamp and hover-revealed close button.
+    pub fn timestamped(kind: NoticeKind, title: impl Into<String>, description: impl Into<String>) -> Self {
         Self::new(kind, title, description)
             .show_date_time(true)
             .close_on_hover(true)

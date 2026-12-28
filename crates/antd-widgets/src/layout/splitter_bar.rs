@@ -37,11 +37,10 @@ fn emit_sizes(
     on_resize: &Option<ResizeHandler>,
     sizes: Vec<f32>,
 ) {
-    if let Some(lens) = ratio_lens {
-        if let Some(&first) = sizes.first() {
+    if let Some(lens) = ratio_lens
+        && let Some(&first) = sizes.first() {
             *lens(s.reborrow()) = first;
         }
-    }
     if let Some(cb) = on_resize {
         cb(s, sizes, tx);
     }
@@ -238,9 +237,9 @@ pub(crate) fn render_splitter(spec: SplitterRenderSpec, cx: &UiCtx) -> El {
             bar_slot = bar_slot.animated_changes();
         }
 
-        if spec.lazy {
-            if let Some((pv_idx, px_off)) = lazy_preview {
-                if pv_idx == i && px_off.abs() > 0.5 {
+        if spec.lazy
+            && let Some((pv_idx, px_off)) = lazy_preview
+                && pv_idx == i && px_off.abs() > 0.5 {
                     let pv = if horizontal {
                         el().key(format!("{}/preview-{i}", spec.key))
                             .pin(Some(-bar_size * 0.5), Some(0.0), None, Some(0.0))
@@ -257,8 +256,6 @@ pub(crate) fn render_splitter(spec: SplitterRenderSpec, cx: &UiCtx) -> El {
                     .frame_motion(Anim::INSTANT);
                     bar_slot = bar_slot.child(pv);
                 }
-            }
-        }
 
         // Centered visual rail (`::before`, 2px)
         let mut rail = if horizontal {

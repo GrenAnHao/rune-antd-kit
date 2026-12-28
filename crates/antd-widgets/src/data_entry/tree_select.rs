@@ -66,7 +66,7 @@ pub struct TreeSelect<'a> {
     suffix_icon: Option<IconSource>,
     suffix_slot: Option<Slot>,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     placement: Placement,
     match_select_width: PopupMatchWidth,
@@ -113,7 +113,7 @@ impl<'a> TreeSelect<'a> {
             suffix_icon: None,
             suffix_slot: None,
             size: None,
-            variant: Variant::Outlined,
+            variant: None,
             status: None,
             placement: Placement::BottomLeft,
             match_select_width: PopupMatchWidth::MatchTrigger,
@@ -201,7 +201,7 @@ impl<'a> TreeSelect<'a> {
     pub fn suffix_icon(mut self, icon: impl Into<IconSource>) -> Self { self.suffix_icon = Some(icon.into()); self }
     pub fn suffix(mut self, suffix: impl Into<Slot>) -> Self { self.suffix_slot = Some(suffix.into()); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn placement(mut self, placement: Placement) -> Self { self.placement = placement; self }
@@ -307,11 +307,15 @@ impl<'a> TreeSelect<'a> {
             .not_found_content
             .unwrap_or_else(|| locale.select.not_found.clone());
 
+        let variant = self
+            .variant
+            .or_else(|| super::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
         let size = self.size.unwrap_or(theme.component_size);
         let h = theme.size_height(size);
         let font = theme.size_font(size);
-        let radius = field_radius(theme, self.variant, size);
-        let fg = field_text_color(theme, self.variant, self.status, self.disabled);
+        let radius = field_radius(theme, variant, size);
+        let fg = field_text_color(theme, variant, self.status, self.disabled);
         let affix_c = field_affix_color(theme, self.status, self.disabled);
         let has_builtin_search = self.search_edit.is_none() && self.searchable;
 
@@ -584,6 +588,8 @@ impl<'a> TreeSelect<'a> {
             .keyboard_focus_only();
         trigger = if let Some(w) = self.width {
             trigger.w(w)
+        } else if super::form::active_form_inline(cx) {
+            trigger.min_w(120.0)
         } else {
             trigger.w_full()
         };
@@ -657,7 +663,7 @@ impl<'a> TreeSelect<'a> {
         };
         trigger = trigger.child(self.parts.apply_part(TreeSelectPart::Suffix, suffix_el, theme));
         trigger = FieldChrome::new(trigger_key.clone())
-            .variant(self.variant)
+            .variant(variant)
             .size(size)
             .status(self.status)
             .disabled(self.disabled)

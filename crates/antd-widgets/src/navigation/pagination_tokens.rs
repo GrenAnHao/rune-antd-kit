@@ -195,7 +195,7 @@ pub(super) fn append_pager_window(mut bar: El, cfg: &PagerWindowCfg<'_>, cx: &Ui
                 let fg = if cfg.disabled {
                     theme.color_text_disabled
                 } else if active {
-                    theme.primary.base
+                    theme.primary.text
                 } else {
                     theme.color_text
                 };
@@ -314,16 +314,16 @@ pub(super) fn append_pager_window(mut bar: El, cfg: &PagerWindowCfg<'_>, cx: &Ui
                     .child(
                         AntIcon::new(arrow_glyph)
                             .size(12.0)
-                            .color(theme.primary.base)
+                            .color(theme.primary.text)
                             .build(cx),
                     );
                 if !cfg.disabled {
                     ellipsis_el = ellipsis_el
                         .group_opacity(1.0, 0.0)
-                        .group_motion(jump_anim.clone(), jump_anim.clone());
+                        .group_motion(jump_anim, jump_anim);
                     arrow_el = arrow_el
                         .group_opacity(0.0, 1.0)
-                        .group_motion(jump_anim.clone(), jump_anim.clone());
+                        .group_motion(jump_anim, jump_anim);
                 } else {
                     arrow_el = arrow_el.opacity(0.0);
                 }

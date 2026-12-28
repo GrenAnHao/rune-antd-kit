@@ -1,4 +1,4 @@
-//! Designated Canvas notification container (`NotificationContainer` / HandyControl `Growl.Token`),
+//! Designated Canvas notification container (`NotificationContainer`),
 //! rendering `NotificationTarget::Canvas(token)` cards strictly clipped inside its own layout bounds.
 
 use std::rc::Rc;
@@ -18,7 +18,7 @@ use super::NotificationState;
 struct CanvasMeasuredWidth(f32);
 
 /// Clipped in-layout container rendering notifications sent to [`NotificationTarget::Canvas`]
-/// with matching `token` (1:1 port of HandyControl `<StackPanel hc:Growl.Token="..." />`).
+/// with matching `token`.
 pub struct NotificationContainer<'a, S: 'static> {
     key: Option<String>,
     token: String,

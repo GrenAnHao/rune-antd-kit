@@ -156,21 +156,13 @@ impl From<AntImage> for PreviewImageItem {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[derive(Default)]
 pub struct ImageGroupUiState {
     pub open: bool,
     pub current: usize,
     pub transform: ImageTransform,
 }
 
-impl Default for ImageGroupUiState {
-    fn default() -> Self {
-        Self {
-            open: false,
-            current: 0,
-            transform: ImageTransform::default(),
-        }
-    }
-}
 
 /// Multi-image preview gallery (`Image.PreviewGroup`) supporting prev/next cycling,
 /// bottom-footer `1 / N` count indicator, keyboard arrows, zoom/wheel zoom, double-click zoom,
@@ -195,10 +187,12 @@ pub struct ImagePreviewGroup {
     count_render: Option<Rc<dyn Fn(usize, usize) -> String>>,
     image_render: Option<ImageRenderFn>,
     toolbar_render: Option<ImageRenderFn>,
-    on_open_change: Option<Rc<dyn Fn(rune::StateAccess<'_>, bool, &mut Tx)>>,
-    on_change: Option<Rc<dyn Fn(rune::StateAccess<'_>, usize, usize, &mut Tx)>>,
+    on_open_change: Option<super::ImageBoolFn>,
+    on_change: Option<ImageGroupChangeFn>,
     parts: PartModifiers<ImagePart>,
 }
+
+type ImageGroupChangeFn = Rc<dyn Fn(rune::StateAccess<'_>, usize, usize, &mut Tx)>;
 
 impl ImagePreviewGroup {
     pub fn new(key: impl Into<String>) -> Self {
@@ -488,11 +482,10 @@ impl ImagePreviewGroup {
                         }
                         state.transform = ImageTransform::default();
                     });
-                    if prev != idx {
-                        if let Some(oc) = &on_change {
+                    if prev != idx
+                        && let Some(oc) = &on_change {
                             oc(s.reborrow(), idx, prev, tx);
                         }
-                    }
                     if let Some(oo) = &on_open_change {
                         oo(s, true, tx);
                     }

@@ -235,6 +235,8 @@ impl SpaceCompact {
         let mut box_el = if self.vertical { col() } else { row().center_y() };
         if self.block {
             box_el = box_el.w_full();
+        } else if !self.vertical {
+            box_el = box_el.max_w_full().shrink();
         }
         if let Some(key) = self.key {
             box_el = box_el.key(key);

@@ -162,11 +162,10 @@ impl FloatButton {
         let store = cx.store();
         let scope = cx.scope();
 
-        if let (Some(vis_h), Some(cur_off)) = (self.visibility_height, self.scroll_offset) {
-            if cur_off < vis_h {
+        if let (Some(vis_h), Some(cur_off)) = (self.visibility_height, self.scroll_offset)
+            && cur_off < vis_h {
                 return el().w(0.0).h(0.0);
             }
-        }
 
         let size = 40.0;
         let radius = if self.flat {
@@ -255,7 +254,7 @@ impl FloatButton {
                     .trail_color(theme.color_border_secondary)
                     .active_color(theme.primary.base)
                     .success_color(theme.success.base)
-                    .build(theme)
+                    .build_ctx(cx)
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
                 btn = btn.child(self.parts.apply_part(FloatButtonPart::Progress, arc, theme));
             } else {

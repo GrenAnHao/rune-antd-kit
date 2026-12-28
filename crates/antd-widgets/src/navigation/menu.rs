@@ -2,7 +2,7 @@
 //! floating hover/click popup submenus, collapsed tooltips, responsive horizontal overflow,
 //! multi-level accordion, and uncontrolled fallback) (`Navigation`).
 
-use rune::{Anim, Color, Curve, Easing, El, Tx, col, row};
+use rune::{Anim, Color, El, Spring, Tx, col, row};
 use rune_headless::StrHandler;
 
 use super::menu_horiz::{HorizBuildCfg, build_horizontal};
@@ -22,6 +22,7 @@ pub struct Menu {
     pub(super) mode: MenuMode,
     pub(super) menu_theme: MenuTheme,
     pub(super) width: Option<f32>,
+    pub(super) bar_height: Option<f32>,
     pub(super) items: Vec<MenuItem>,
     pub(super) selected_keys: Vec<String>,
     pub(super) open_keys: Option<Vec<String>>,
@@ -51,6 +52,7 @@ impl Menu {
             mode: MenuMode::Inline,
             menu_theme: MenuTheme::Light,
             width: None,
+            bar_height: None,
             items,
             selected_keys: Vec::new(),
             open_keys: None,
@@ -87,6 +89,12 @@ impl Menu {
     /// Explicit width for `Inline`/`Vertical` menus (collapses smoothly to `80px` when `inline_collapsed`).
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width.max(40.0));
+        self
+    }
+
+    /// Explicit bar height for `Horizontal` menus (e.g. matching `Layout.Header`'s `64px`).
+    pub fn bar_height(mut self, height: f32) -> Self {
+        self.bar_height = Some(height.max(24.0));
         self
     }
 
@@ -287,6 +295,7 @@ impl Menu {
                 popup_path: &active_popup_path,
                 horiz_width: ui_snap.horiz_width,
                 horiz_bar_x: ui_snap.horiz_bar_x,
+                bar_height: self.bar_height,
                 item_widths: &ui_snap.horiz_item_widths,
                 item_xs: &ui_snap.horiz_item_x,
                 on_select: &self.on_select,
@@ -330,8 +339,8 @@ impl Menu {
         let collapsed = self.mode == MenuMode::Inline && self.inline_collapsed;
         let collapsed_w = (theme.control_height_lg * 2.0).round();
         let use_popup = self.mode == MenuMode::Vertical || collapsed;
-        let width_anim = if theme.motion {
-            Curve::tween(0.3, Easing::cubic(0.2, 0.0, 0.0, 1.0)).into()
+        let width_anim: Anim = if theme.motion {
+            crate::motion::slide_anim(theme)
         } else {
             rune::Anim::INSTANT
         };
@@ -342,21 +351,24 @@ impl Menu {
             .py(theme.padding_xxs)
             .gap(theme.margin_xxs)
             .fill(bg)
+            .motion(Spring::NONE)
             .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
-            .frame_motion(width_anim);
+            .frame_motion(rune::Anim::INSTANT);
         if self.mode == MenuMode::Inline {
-            list = list.clip_x().clip_y();
+            list = list.clip_soft(0.0);
             if theme.motion {
                 list = list.animated_changes();
             }
         }
 
-        list = if collapsed {
-            list.w(collapsed_w)
-        } else if let Some(w) = self.width {
-            list.w(w)
-        } else {
-            list.w_full()
+        list = match (collapsed, self.width) {
+            (true, Some(_)) => list
+                .w(collapsed_w)
+                .animated_width(collapsed_w, width_anim)
+                .max_w_full(),
+            (false, Some(w)) => list.w(w).animated_width(w, width_anim).max_w_full(),
+            (true, None) => list.w(collapsed_w).max_w_full(),
+            (false, None) => list.w_full(),
         };
 
         if !dark_sider && self.bordered {
@@ -393,7 +405,15 @@ impl Menu {
             let ctx = self.popup_ctx(sel_controlled, open_controlled, selected_keys);
             let local_popups = build_local_submenu_popups(&ctx, &self.items, popup_path, cx);
             if !local_popups.is_empty() {
-                row().items_start().gap(4.0).child(list).children(local_popups)
+                row()
+                    .w_fit()
+                    .max_w_full()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .items_start()
+                    .gap(4.0)
+                    .child(list)
+                    .children(local_popups)
             } else {
                 list
             }

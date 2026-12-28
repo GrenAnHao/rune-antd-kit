@@ -132,8 +132,10 @@ pub struct InputNumber {
     keyboard: bool,
     change_on_wheel: bool,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     width: Option<f32>,
+    corners_override: Option<[f32; 4]>,
+    border_sides_override: Option<[f32; 4]>,
     block: bool,
     placeholder: Option<String>,
     prefix: Option<AffixContent>,
@@ -149,13 +151,15 @@ pub struct InputNumber {
     allow_clear: bool,
     status: Option<ValidateStatus>,
     formatter: Option<Rc<dyn Fn(f64) -> String>>,
-    parser: Option<Rc<dyn Fn(&str) -> Option<f64>>>,
+    parser: Option<NumberParserFn>,
     on_change: Option<NumEmit>,
     on_change_opt: Option<OptNumEmit>,
     on_step: Option<StepCb>,
     on_clear: Option<rune::TxHandler>,
     parts: PartModifiers<InputNumberPart>,
 }
+
+type NumberParserFn = Rc<dyn Fn(&str) -> Option<f64>>;
 
 impl InputNumber {
     pub fn new(key: impl Into<String>, value: f64) -> Self {
@@ -180,8 +184,10 @@ impl InputNumber {
             keyboard: true,
             change_on_wheel: true,
             size: None,
-            variant: Variant::Outlined,
+            variant: None,
             width: None,
+            corners_override: None,
+            border_sides_override: None,
             block: false,
             placeholder: None,
             prefix: None,
@@ -214,8 +220,10 @@ impl InputNumber {
     pub fn keyboard(mut self, enabled: bool) -> Self { self.keyboard = enabled; self }
     pub fn change_on_wheel(mut self, enabled: bool) -> Self { self.change_on_wheel = enabled; self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn width(mut self, w: f32) -> Self { self.width = Some(w); self }
+    pub fn corners(mut self, corners: [f32; 4]) -> Self { self.corners_override = Some(corners); self }
+    pub fn border_sides(mut self, sides: [f32; 4]) -> Self { self.border_sides_override = Some(sides); self }
     pub fn block(mut self, block: bool) -> Self { self.block = block; self }
     pub fn placeholder(mut self, ph: impl Into<String>) -> Self { self.placeholder = Some(ph.into()); self }
     pub fn prefix(mut self, p: impl Into<String>) -> Self { self.prefix = Some(AffixContent::El(text(p.into()))); self }
@@ -276,7 +284,11 @@ impl InputNumber {
         let size = self.size.unwrap_or(theme.component_size);
         let h = theme.size_height(size);
         let font = theme.size_font(size);
-        let radius = field_radius(theme, self.variant, size);
+        let variant = self
+            .variant
+            .or_else(|| super::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
+        let radius = field_radius(theme, variant, size);
         let pad_x = field_pad_x(size);
         let handle_w = (theme.control_height_sm - 2.0).max(18.0);
         let controlled = self.on_change.is_some() || self.on_change_opt.is_some();
@@ -318,9 +330,9 @@ impl InputNumber {
         let emit_val: NumEmit = Rc::new(move |s, next, tx| emit_for_num(s, Some(next), tx));
 
         let fg = if out_of_range && !self.disabled {
-            theme.error.base
+            theme.error.text
         } else {
-            field_text_color(theme, self.variant, eff_status, self.disabled)
+            field_text_color(theme, variant, eff_status, self.disabled)
         };
         let affix_c = field_affix_color(theme, eff_status, self.disabled);
 
@@ -340,16 +352,22 @@ impl InputNumber {
         let at_max = cur_opt.is_some_and(|v| v >= self.max);
         let at_min = cur_opt.is_some_and(|v| v <= self.min);
         let is_spinner = self.mode == InputNumberMode::Spinner;
-        let divider_c = if self.variant == Variant::Borderless || (is_spinner && self.variant == Variant::Filled && !is_focused) {
+        let divider_c = if variant == Variant::Borderless || (is_spinner && variant == Variant::Filled && !is_focused) {
             theme.color_border_secondary
         } else {
             theme.color_border
         };
-        let inner_r = if self.addon_after.is_some() { 0.0 } else { (radius - 1.0).max(0.0) };
-        let inner_l = if self.addon_before.is_some() { 0.0 } else { (radius - 1.0).max(0.0) };
+        let box_corners = self.corners_override.unwrap_or([
+            if self.addon_before.is_some() { 0.0 } else { radius },
+            if self.addon_after.is_some() { 0.0 } else { radius },
+            if self.addon_after.is_some() { 0.0 } else { radius },
+            if self.addon_before.is_some() { 0.0 } else { radius },
+        ]);
+        let inner_r = (box_corners[1] - 1.0).max(0.0);
+        let inner_l = (box_corners[0] - 1.0).max(0.0);
         let handle_bg = if self.disabled {
             theme.color_bg_container_disabled
-        } else if self.variant == Variant::Filled {
+        } else if variant == Variant::Filled {
             if is_focused {
                 theme.components.input_bg
             } else if is_spinner {
@@ -357,7 +375,7 @@ impl InputNumber {
             } else {
                 theme.color_fill_secondary
             }
-        } else if self.variant == Variant::Borderless {
+        } else if variant == Variant::Borderless {
             Color::TRANSPARENT
         } else {
             theme.components.input_bg
@@ -405,12 +423,6 @@ impl InputNumber {
             )
         };
 
-        let box_corners = [
-            if self.addon_before.is_some() { 0.0 } else { radius },
-            if self.addon_after.is_some() { 0.0 } else { radius },
-            if self.addon_after.is_some() { 0.0 } else { radius },
-            if self.addon_before.is_some() { 0.0 } else { radius },
-        ];
         let a11y_label = self.label.unwrap_or_else(|| {
             formatted.as_ref().map_or_else(|| "Number input".into(), |s| format!("Number {s}"))
         });
@@ -431,13 +443,16 @@ impl InputNumber {
             wrap.px(pad_x)
         };
 
-        wrap = FieldChrome::new(self.key.clone())
-            .variant(self.variant)
+        let mut fc = FieldChrome::new(self.key.clone())
+            .variant(variant)
             .size(size)
             .status(eff_status)
             .disabled(self.disabled)
-            .corners(box_corners)
-            .apply(wrap, cx);
+            .corners(box_corners);
+        if let Some(sides) = self.border_sides_override {
+            fc = fc.border_sides(sides);
+        }
+        wrap = fc.apply(wrap, cx);
 
         if !self.disabled {
             let focus_key = self.key.clone();

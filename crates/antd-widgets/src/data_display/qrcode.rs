@@ -1,5 +1,5 @@
 //! Self-contained ISO/IEC 18004 Byte-mode QR Code matrix encoder (`L`/`M`/`Q`/`H`, Versions 1..=8)
-//! + `QrCode` Rune component (`Data Display`) supporting `Canvas`/`Svg` modes, status masks,
+//! and `QrCode` Rune component (`Data Display`) supporting `Canvas`/`Svg` modes, status masks,
 //! `statusRender`, custom color/bg, center icon overlay, download SVG export, `QrCodePart`, and
 //! uncontrolled refresh.
 
@@ -363,15 +363,15 @@ impl QrCode {
                             .child(
                                 crate::icons::AntIcon::new(&crate::icons::RELOAD)
                                     .size(14.0)
-                                    .color(theme.primary.base)
-                                    .group_color(theme.primary.hover)
+                                    .color(theme.primary.text)
+                                    .group_color(theme.primary.text_hover)
                                     .build(cx),
                             )
                             .child(
                                 text(refresh_lbl)
                                     .font(theme.font_base())
-                                    .color(theme.primary.base)
-                                    .group_color(theme.primary.hover),
+                                    .color(theme.primary.text)
+                                    .group_color(theme.primary.text_hover),
                             );
                         mask = mask.child(ref_btn);
                     }
@@ -415,7 +415,7 @@ mod tests {
 
     #[test]
     fn qr_error_levels_produce_distinct_matrices_and_svg() {
-        let url = "https://gw.alipayobjects.com/zos/rmsportal/KDpgvguMpGfqaHPjicRK.svg";
+        let url = "https://ant.design/components/qrcode/error-level-example/v1/demo.svg";
         let ml = encode_qr_matrix_with_level(url, QrErrorLevel::L);
         let mh = encode_qr_matrix_with_level(url, QrErrorLevel::H);
         assert!(mh.len() > ml.len(), "H level requires larger QR version for long URL");

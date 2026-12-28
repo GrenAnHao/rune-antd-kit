@@ -186,9 +186,12 @@ impl Switch {
         if theme.motion {
             track = track.animated_changes();
         }
-        if let Some(lbl) = self.label {
-            track = track.label(lbl);
-        }
+        let a11y_lbl = self
+            .label
+            .or_else(|| self.checked_text.clone())
+            .or_else(|| self.unchecked_text.clone())
+            .unwrap_or_else(|| "Switch".to_owned());
+        track = track.label(a11y_lbl);
 
         let has_inner = self.checked_text.is_some()
             || self.checked_icon.is_some()
@@ -217,16 +220,16 @@ impl Switch {
                 .key(format!("{}/inner-checked", self.key))
                 .offset(if cur_checked { 0.0 } else { -slide_dx }, 0.0)
                 .opacity(if cur_checked { 1.0 } else { 0.0 })
-                .offset_motion(switch_anim.clone())
-                .opacity_motion(switch_anim.clone())
-                .frame_motion(switch_anim.clone());
+                .offset_motion(switch_anim)
+                .opacity_motion(switch_anim)
+                .frame_motion(switch_anim);
             let unchecked_slot = build_slot(self.unchecked_text, self.unchecked_icon)
                 .key(format!("{}/inner-unchecked", self.key))
                 .offset(if cur_checked { slide_dx } else { 0.0 }, -h)
                 .opacity(if cur_checked { 0.0 } else { 1.0 })
-                .offset_motion(switch_anim.clone())
-                .opacity_motion(switch_anim.clone())
-                .frame_motion(switch_anim.clone());
+                .offset_motion(switch_anim)
+                .opacity_motion(switch_anim)
+                .frame_motion(switch_anim);
 
             let (pl, pr) = if cur_checked {
                 (inner_min, inner_max)
@@ -242,7 +245,7 @@ impl Switch {
                 .pr(pr)
                 .items_center()
                 .clip_rounded(h * 0.5)
-                .frame_motion(switch_anim.clone())
+                .frame_motion(switch_anim)
                 .child(checked_slot)
                 .child(unchecked_slot);
             track = track.child(inner_clip);

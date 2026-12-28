@@ -759,7 +759,13 @@ fn build_tooltip_bubble(
     let (side, align) = placement.to_side_align();
     let (resolved_side, resolved_align) = resolved_placement.unwrap_or((side, align));
     let effective_placement = Placement::from_side_align(resolved_side, resolved_align);
-    let bg = color.unwrap_or(theme.color_bg_spotlight);
+    let bg = rune::Color {
+        a: 1.0,
+        ..antd_tokens::types::alpha_over(
+            color.unwrap_or(theme.color_bg_spotlight),
+            theme.color_bg_elevated,
+        )
+    };
     let fg = if let Some(c) = color {
         if relative_luminance(c) > 0.62 {
             Color::BLACK.alpha(0.88)

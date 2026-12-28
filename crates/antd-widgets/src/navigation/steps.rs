@@ -3,7 +3,7 @@
 #[path = "steps_item.rs"]
 mod steps_item;
 #[path = "steps_panel.rs"]
-mod steps_panel;
+pub(crate) mod steps_panel;
 #[path = "steps_parts.rs"]
 mod steps_parts;
 #[path = "steps_styles.rs"]
@@ -162,11 +162,14 @@ pub struct Steps {
     subtitle_color: Option<Color>,
     rail_color: Option<Color>,
     styles: StepsStyles,
-    styles_fn: Option<Rc<dyn Fn(&StepsStyleInfo) -> StepsStyles>>,
+    styles_fn: Option<StepsStylesFn>,
     parts: PartModifiers<StepsPart>,
     clickable_uncontrolled: bool,
-    on_change: Option<Rc<dyn Fn(rune::StateAccess<'_>, usize, &mut Tx)>>,
+    on_change: Option<StepsChangeFn>,
 }
+
+pub(crate) type StepsStylesFn = Rc<dyn Fn(&StepsStyleInfo) -> StepsStyles>;
+pub(crate) type StepsChangeFn = Rc<dyn Fn(rune::StateAccess<'_>, usize, &mut Tx)>;
 
 impl Steps {
     pub fn new(key: impl Into<String>, current: usize, items: Vec<StepItem>) -> Self {

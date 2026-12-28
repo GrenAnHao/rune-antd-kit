@@ -41,7 +41,7 @@ pub struct PasswordInput<'a> {
     allow_clear: bool,
     clear_icon: Option<IconSource>,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     disabled: bool,
     width: Option<f32>,
@@ -59,7 +59,7 @@ impl<'a> PasswordInput<'a> {
         Self {
             key: key.into(), edit, visible, visibility_toggle: true, placeholder: String::new(),
             prefix: None, suffix: None, icon_render: None, allow_clear: false, clear_icon: None,
-            size: None, variant: Variant::Outlined, status: None, disabled: false, width: None,
+            size: None, variant: None, status: None, disabled: false, width: None,
             styles: None, styles_fn: None, edit_lens: None, acts: EditActs::new(),
             on_change: None, on_clear: None, on_toggle_visible: None,
         }
@@ -75,7 +75,7 @@ impl<'a> PasswordInput<'a> {
     pub fn allow_clear(mut self, allow: bool) -> Self { self.allow_clear = allow; self }
     pub fn clear_icon(mut self, icon: impl Into<IconSource>) -> Self { self.clear_icon = Some(icon.into()); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
@@ -117,16 +117,23 @@ impl<'a> PasswordInput<'a> {
         let size = self.size.unwrap_or(theme.component_size);
         let h = theme.size_height(size);
         let font = theme.size_font(size);
+        let variant = self
+            .variant
+            .or_else(|| crate::data_entry::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
+        let eff_w = self
+            .width
+            .or_else(|| crate::data_entry::form::active_form_inline(cx).then_some(180.0));
         let focused = !self.disabled && FieldChrome::is_focused(cx, &self.key);
         let resolved_styles = if let Some(f) = &self.styles_fn {
-            f(InputStyleInfo { size, variant: self.variant, status: self.status, disabled: self.disabled, focused })
+            f(InputStyleInfo { size, variant, status: self.status, disabled: self.disabled, focused })
         } else {
             self.styles.unwrap_or_default()
         };
-        let radius = resolved_styles.root_radius.unwrap_or_else(|| field_radius(theme, self.variant, size));
+        let radius = resolved_styles.root_radius.unwrap_or_else(|| field_radius(theme, variant, size));
         let fg = resolved_styles
             .input_color
-            .unwrap_or_else(|| field_text_color(theme, self.variant, self.status, self.disabled));
+            .unwrap_or_else(|| field_text_color(theme, variant, self.status, self.disabled));
         let affix_c = field_affix_color(theme, self.status, self.disabled);
 
         let has_lens = self.edit_lens.is_some();
@@ -158,7 +165,7 @@ impl<'a> PasswordInput<'a> {
         let mut wrap = row()
             .key(format!("{}/box", self.key))
             .h(h).px(field_pad_x(size)).gap(theme.padding_xxs).center_y().radius(radius);
-        wrap = if let Some(w) = self.width { wrap.w(w) } else { wrap.w_full() };
+        wrap = if let Some(w) = eff_w { wrap.w(w) } else { wrap.w_full() };
         if let Some(pre) = self.prefix {
             wrap = wrap.child(pre.render(cx, 14.0, resolved_styles.prefix_color.unwrap_or(affix_c)));
         }
@@ -216,7 +223,7 @@ impl<'a> PasswordInput<'a> {
         }
 
         apply_focus_field_chrome(
-            wrap, cx, self.key, self.variant, self.status, self.disabled,
+            wrap, cx, self.key, variant, self.status, self.disabled,
             FieldChromeOpts {
                 border_sides_override: None,
                 border_override: resolved_styles.root_border_color,
@@ -245,7 +252,7 @@ pub struct TextArea<'a> {
     count_max: Option<usize>,
     count_cfg: Option<CountConfig>,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     disabled: bool,
     width: Option<f32>,
@@ -264,7 +271,7 @@ impl<'a> TextArea<'a> {
             key: key.into(), edit, placeholder: String::new(), min_rows: 3, max_rows: 6,
             fixed_rows: None, fixed_height: None, resizable: None,
             allow_clear: false, clear_icon: None, show_count: false, max_length: None,
-            count_max: None, count_cfg: None, size: None, variant: Variant::Outlined,
+            count_max: None, count_cfg: None, size: None, variant: None,
             status: None, disabled: false, width: None, styles: None, styles_fn: None,
             edit_lens: None, on_change: None, on_clear: None, on_focus: None, on_blur: None,
         }
@@ -272,7 +279,7 @@ impl<'a> TextArea<'a> {
 
     pub fn placeholder(mut self, ph: impl Into<String>) -> Self { self.placeholder = ph.into(); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn width(mut self, w: f32) -> Self { self.width = Some(w); self }
     pub fn rows(mut self, rows: usize) -> Self { self.fixed_rows = Some(rows.max(1)); self }
     pub fn height(mut self, h: f32) -> Self { self.fixed_height = Some(h.max(32.0)); self }
@@ -331,7 +338,14 @@ impl<'a> TextArea<'a> {
         let size = self.size.unwrap_or(theme.component_size);
         let font = theme.size_font(size);
         let lh = if font.line_height > 0.0 { font.line_height } else { 22.0 };
-        let radius = field_radius(theme, self.variant, size);
+        let variant = self
+            .variant
+            .or_else(|| crate::data_entry::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
+        let eff_w = self
+            .width
+            .or_else(|| crate::data_entry::form::active_form_inline(cx).then_some(180.0));
+        let radius = field_radius(theme, variant, size);
 
         let has_lens = self.edit_lens.is_some();
         let effective_edit = resolve_uncontrolled_edit(cx, &self.key, self.edit, has_lens);
@@ -345,7 +359,7 @@ impl<'a> TextArea<'a> {
         let focused = !self.disabled && FieldChrome::is_focused(cx, &self.key);
         let resolved_styles = if let Some(f) = &self.styles_fn {
             f(TextAreaStyleInfo {
-                size, variant: self.variant, status: eff_status, disabled: self.disabled,
+                size, variant, status: eff_status, disabled: self.disabled,
                 focused, show_count: self.show_count,
             })
         } else {
@@ -355,7 +369,7 @@ impl<'a> TextArea<'a> {
             if over_limit && !self.disabled {
                 theme.error.base
             } else {
-                field_text_color(theme, self.variant, eff_status, self.disabled)
+                field_text_color(theme, variant, eff_status, self.disabled)
             }
         });
 
@@ -443,7 +457,7 @@ impl<'a> TextArea<'a> {
             .key(format!("{}/box", self.key)).px(field_pad_x(size)).py(pad_y).gap(theme.padding_xxs)
             .items_start().radius(radius)
             .child(inner);
-        box_row = if let Some(w) = self.width { box_row.w(w) } else { box_row.w_full() };
+        box_row = if let Some(w) = eff_w { box_row.w(w) } else { box_row.w_full() };
         if let Some(fh) = eff_fixed {
             box_row = box_row.h(fh);
             if allow_resize && !self.disabled {
@@ -467,7 +481,7 @@ impl<'a> TextArea<'a> {
             box_row = box_row.child(clear_el);
         }
         let box_col = apply_focus_field_chrome(
-            box_row, cx, self.key, self.variant, eff_status, self.disabled,
+            box_row, cx, self.key, variant, eff_status, self.disabled,
             FieldChromeOpts {
                 border_sides_override: None,
                 border_override: resolved_styles.root_border_color,
@@ -481,11 +495,11 @@ impl<'a> TextArea<'a> {
         }
         let count_c = resolved_styles
             .count_color
-            .unwrap_or_else(|| if over_limit { theme.error.base } else { theme.color_text_tertiary });
+            .unwrap_or(if over_limit { theme.error.text } else { theme.color_text_tertiary });
         let mut outer = col().gap(4.0).child(box_col).child(
             row().w_full().justify_end().child(text(count_str).font(theme.font_sm()).color(count_c)),
         );
-        if let Some(w) = self.width { outer = outer.w(w); } else { outer = outer.w_full(); }
+        if let Some(w) = eff_w { outer = outer.w(w); } else { outer = outer.w_full(); }
         outer
     }
 }

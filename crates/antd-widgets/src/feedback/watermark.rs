@@ -147,8 +147,10 @@ pub struct Watermark {
 
 impl Watermark {
     pub fn new(text_label: impl Into<String>, content: El) -> Self {
-        let mut spec = WatermarkSpec::default();
-        spec.lines = vec![text_label.into()];
+        let spec = WatermarkSpec {
+            lines: vec![text_label.into()],
+            ..WatermarkSpec::default()
+        };
         Self {
             key: None,
             spec,

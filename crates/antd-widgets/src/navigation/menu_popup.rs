@@ -14,7 +14,7 @@ use crate::primitives::{
     MenuRow, MenuRowPalette, MenuSurfaceCard, MotionPrimitives, PartModifiers, PopupFrame,
     PopupSurface,
 };
-use crate::theme::{AntTheme, AntThemeExt};
+use crate::theme::AntTheme;
 use crate::types::Placement;
 
 pub(crate) const OVERFLOW_SUBMENU_KEY: &str = "__antd_menu_overflow";
@@ -363,25 +363,33 @@ fn build_popup_item(
         let sel_ctrl = ctx.sel_controlled;
         let open_ctrl = ctx.open_controlled;
         let mult = ctx.multiple;
+        let already_selected = !mult && is_selected;
         let base_sel = ctx.selected_keys.clone();
         let on_sel = ctx.on_select.clone();
         let on_clk = ctx.on_click.clone();
         r.on_press(TxHandler::from_erased(move |mut s, tx| {
+            let should_select = selectable && !already_selected;
+            let mut popup_closed = false;
             store.update(&scope, &mid, MenuUiState::default, |st| {
-                if selectable && !sel_ctrl {
+                if should_select && !sel_ctrl {
                     toggle_key_in_selected(st, &k, mult, &base_sel);
                 }
                 if !open_ctrl {
+                    popup_closed = !st.popup_path.is_empty()
+                        || !st.hovered_anchors.is_empty()
+                        || !st.hovered_popups.is_empty();
                     st.popup_path.clear();
                     st.hovered_anchors.clear();
                     st.hovered_popups.clear();
                 }
             });
-            if selectable && let Some(h) = &on_sel {
+            if should_select && let Some(h) = &on_sel {
                 h(s.reborrow(), &k, tx);
             }
             if let Some(h) = &on_clk {
                 h(s, &k, tx);
+            } else if !should_select && !popup_closed {
+                tx.live_only();
             }
         }))
     };

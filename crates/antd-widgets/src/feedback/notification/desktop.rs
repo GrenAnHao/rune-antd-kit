@@ -160,10 +160,10 @@ impl DesktopNotificationHost {
         self.inner.lock().is_ok_and(|g| g.spawner.is_some())
     }
 
-    fn get_or_spawn_slot<'a>(
-        guard: &'a mut DesktopHostInner,
+    fn get_or_spawn_slot(
+        guard: &mut DesktopHostInner,
         placement: NotificationPlacement,
-    ) -> Option<&'a OverlayHandle<DesktopOverlayState>> {
+    ) -> Option<&OverlayHandle<DesktopOverlayState>> {
         let idx = placement.index();
         if guard.slots[idx].is_none()
             && let Some(ref spawner) = guard.spawner

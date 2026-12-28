@@ -156,6 +156,10 @@ impl Menu {
             .h(item_h)
             .radius(pill_radius)
             .fill(item_bg)
+            .motion(Spring::NONE)
+            .frame_motion(Anim::INSTANT)
+            .hover_motion(Anim::INSTANT, Anim::INSTANT)
+            .press_motion(Anim::INSTANT, Anim::INSTANT)
             .center_y()
             .gap(icon_gap)
             .focusable(!item.disabled)
@@ -279,18 +283,22 @@ impl Menu {
                 let clk_h = self.on_click.clone();
                 let can_sel = self.selectable;
                 let mult = self.multiple;
+                let already_selected = !mult && is_selected;
                 let base_sel = selected_keys.to_vec();
                 r = r.on_press(TxHandler::from_erased(move |mut s, tx| {
-                    if can_sel && !sel_controlled {
+                    let should_select = can_sel && !already_selected;
+                    if should_select && !sel_controlled {
                         store.update(&scope, &menu_id, MenuUiState::default, |st| {
                             toggle_key_in_selected(st, &k, mult, &base_sel);
                         });
                     }
-                    if can_sel && let Some(h) = &sel_h {
+                    if should_select && let Some(h) = &sel_h {
                         h(s.reborrow(), &k, tx);
                     }
                     if let Some(h) = &clk_h {
                         h(s, &k, tx);
+                    } else if !should_select {
+                        tx.live_only();
                     }
                 }));
             }
@@ -364,7 +372,7 @@ impl Menu {
             let sub_fg = if item.disabled {
                 fg
             } else if is_selected && !has_children && !dark_sider {
-                theme.primary.base.alpha(0.75)
+                theme.primary.text
             } else if dark_sider {
                 Color::WHITE.alpha(0.45)
             } else {
@@ -415,6 +423,7 @@ impl Menu {
                 .tag_color
                 .map(|c| theme.preset(c))
                 .unwrap_or(theme.success);
+            let tag_fg = if theme.dark { ramp.text } else { ramp.steps[7] };
             r = r.child(
                 el().px(6.0)
                     .py(1.0)
@@ -424,12 +433,17 @@ impl Menu {
                     .child(
                         text(tag_text.clone())
                             .font(rune::TextStyle::new(11.0, 500.0).lh(16.0))
-                            .color(ramp.base),
+                            .color(tag_fg),
                     ),
             );
         } else if let Some(badge) = &item.badge {
             let is_version = badge.starts_with('v') || badge.contains('.');
             if is_version {
+                let ver_fg = if theme.dark {
+                    theme.success.text
+                } else {
+                    theme.success.steps[7]
+                };
                 r = r.child(
                     el().px(6.0)
                         .py(1.0)
@@ -439,7 +453,7 @@ impl Menu {
                         .child(
                             text(badge.clone())
                                 .font(rune::TextStyle::new(11.0, 500.0).lh(16.0))
-                                .color(theme.success.base),
+                                .color(ver_fg),
                         ),
                 );
             } else {
@@ -451,7 +465,7 @@ impl Menu {
                         .child(
                             text(badge.clone())
                                 .font(theme.font_sm())
-                                .color(theme.primary.base),
+                                .color(theme.primary.text),
                         ),
                 );
             }

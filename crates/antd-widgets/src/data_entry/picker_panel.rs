@@ -76,6 +76,7 @@ pub(crate) struct CalendarPanelOpts<'a> {
     pub(crate) hover_date: Option<CalendarDate>,
     pub(crate) hover_from: Option<CalendarDate>,
     pub(crate) today: CalendarDate,
+    pub(crate) explicit_today: Option<CalendarDate>,
     pub(crate) buddhist_era: bool,
     pub(crate) min_date: Option<CalendarDate>,
     pub(crate) max_date: Option<CalendarDate>,
@@ -85,11 +86,16 @@ pub(crate) struct CalendarPanelOpts<'a> {
     pub(crate) cx: &'a UiCtx,
     pub(crate) on_view_change: Option<DateViewCb>,
     pub(crate) on_panel_mode_change: Option<Rc<dyn Fn(PickerPanelMode)>>,
-    pub(crate) on_hover_cell: Option<Rc<dyn Fn(CalendarDate, bool, &mut Tx)>>,
+    pub(crate) on_hover_cell: Option<HoverCellCb>,
     pub(crate) on_pick: Option<DateChangeCb>,
     pub(crate) extra: PanelExtraOpts<'a>,
     pub(crate) parts: Option<&'a PartModifiers<DatePickerPart>>,
 }
+
+type HoverCellCb = Rc<dyn Fn(CalendarDate, bool, &mut Tx)>;
+type TimeChangeCb = Rc<dyn Fn(rune::StateAccess<'_>, TimeValue, &mut Tx)>;
+type DateTimePickCb = Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, Option<TimeValue>, &mut Tx)>;
+type RangeEmitCb = Rc<dyn Fn(rune::StateAccess<'_>, Option<CalendarDate>, Option<CalendarDate>, Option<(TimeValue, TimeValue)>, &mut Tx)>;
 
 pub(crate) fn dual_right_view(mode: PickerMode, base: CalendarDate) -> CalendarDate {
     match mode {
@@ -108,7 +114,7 @@ pub(crate) fn build_calendar_panel(opts: CalendarPanelOpts<'_>) -> El {
     if let Some(custom) = opts.custom_panel {
         let on_sel = opts.on_pick.clone();
         let on_cl = opts.extra.on_close.clone();
-        let sel_cb: Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)> =
+        let sel_cb: super::picker_date_mod::DateSelectCb =
             Rc::new(move |mut s, d, tx| {
                 if let Some(p) = &on_sel {
                     p(s.reborrow(), Some(d), tx);
@@ -183,10 +189,11 @@ pub(crate) fn build_calendar_panel(opts: CalendarPanelOpts<'_>) -> El {
         let vw = opts.on_view_change.clone();
         let tp = opts.extra.on_today_pick.clone().or_else(|| opts.on_pick.clone());
         let tc = opts.extra.on_today_close.clone().or_else(|| opts.extra.on_close.clone());
-        let t = opts.today;
+        let explicit_today = opts.explicit_today;
         TxHandler::from_erased(move |mut s, tx| {
+            let t = explicit_today.unwrap_or_else(CalendarDate::today);
             if let Some(v) = &vw {
-                v(s.reborrow(), CalendarDate::new(t.year, t.month, 1), tx);
+                v(s.reborrow(), t.first_of_month(), tx);
             }
             if let Some(p) = &tp {
                 p(s.reborrow(), Some(t), tx);
@@ -626,6 +633,8 @@ fn build_date_grid(opts: &CalendarPanelOpts<'_>) -> El {
 
 // ─── Merged from `picker_panel_extra.rs (time subpanel, presets, footer, DatePanel)` ────────────────────────────────────────────────
 
+// Private time column subpanel builder accepting resolved style overrides.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_time_subpanel(
     key: &str,
     time: TimeValue,
@@ -635,7 +644,7 @@ pub(crate) fn build_time_subpanel(
     header_bg: Option<Color>,
     body_bg: Option<Color>,
     theme: &AntTheme,
-    on_time_change: Rc<dyn Fn(rune::StateAccess<'_>, TimeValue, &mut Tx)>,
+    on_time_change: TimeChangeCb,
 ) -> El {
     let time_hdr_str = if show_seconds { time.format_hms() } else { time.format_hm() };
     let mut hdr = row()
@@ -735,7 +744,7 @@ pub(crate) fn build_time_subpanel(
 pub(crate) fn build_date_presets_rail(
     key: &str,
     presets: &[DatePreset],
-    emit_pick: Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, Option<TimeValue>, &mut Tx)>,
+    emit_pick: DateTimePickCb,
     emit_view: DateViewCb,
     close_handler: TxHandler,
     theme: &AntTheme,
@@ -784,15 +793,7 @@ pub(crate) fn build_date_presets_rail(
 pub(crate) fn build_range_presets_rail(
     key: &str,
     presets: &[RangePreset],
-    emit_range: Rc<
-        dyn Fn(
-            rune::StateAccess<'_>,
-            Option<CalendarDate>,
-            Option<CalendarDate>,
-            Option<(TimeValue, TimeValue)>,
-            &mut Tx,
-        ),
-    >,
+    emit_range: RangeEmitCb,
     emit_view: DateViewCb,
     close_handler: TxHandler,
     theme: &AntTheme,
@@ -994,8 +995,8 @@ pub(crate) fn append_panel_footer(cx: &UiCtx, mut panel: El, key: &str, opts: Fo
 pub struct DatePanel {
     key: String,
     value: Option<CalendarDate>,
-    view_month: CalendarDate,
-    today: CalendarDate,
+    view_month: Option<CalendarDate>,
+    today: Option<CalendarDate>,
     mode: PickerMode,
     buddhist_era: bool,
     min_date: Option<CalendarDate>,
@@ -1004,18 +1005,17 @@ pub struct DatePanel {
     cell_render: Option<CellRenderFn>,
     custom_panel: Option<CustomPanelFn>,
     extra_footer: Option<ExtraFooterFn>,
-    on_select: Option<Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)>>,
+    on_select: Option<super::picker_date_mod::DateSelectCb>,
     parts: PartModifiers<DatePickerPart>,
 }
 
 impl DatePanel {
     pub fn new(key: impl Into<String>, value: Option<CalendarDate>) -> Self {
-        let v = value.unwrap_or(CalendarDate::new(2026, 12, 12));
         Self {
             key: key.into(),
             value,
-            view_month: CalendarDate::new(v.year, v.month, 1),
-            today: CalendarDate::new(2026, 12, 12),
+            view_month: value.map(CalendarDate::first_of_month),
+            today: None,
             mode: PickerMode::Date,
             buddhist_era: false,
             min_date: None,
@@ -1029,8 +1029,8 @@ impl DatePanel {
         }
     }
 
-    pub fn view_month(mut self, view: CalendarDate) -> Self { self.view_month = view; self }
-    pub fn today(mut self, today: CalendarDate) -> Self { self.today = today; self }
+    pub fn view_month(mut self, view: CalendarDate) -> Self { self.view_month = Some(view); self }
+    pub fn today(mut self, today: CalendarDate) -> Self { self.today = Some(today); self }
     pub fn picker(mut self, mode: PickerMode) -> Self { self.mode = mode; self }
     pub fn buddhist_era(mut self, enable: bool) -> Self { self.buddhist_era = enable; self }
     pub fn min_date(mut self, min: CalendarDate) -> Self { self.min_date = Some(min); self }
@@ -1062,7 +1062,9 @@ impl DatePanel {
         let scope = cx.scope();
 
         let ui = get_date_ui(cx, &self.key);
-        let view = ui.view_month.unwrap_or(self.view_month);
+        let today = self.today.unwrap_or_else(CalendarDate::today);
+        let default_view = self.view_month.unwrap_or_else(|| today.first_of_month());
+        let view = ui.view_month.unwrap_or(default_view);
         let pmode = ui.panel_mode.unwrap_or_else(|| self.mode.as_panel_mode());
         let k_vw = self.key.clone();
         let store_vw = store.clone();
@@ -1094,7 +1096,8 @@ impl DatePanel {
             selected_multi: &[],
             hover_date: None,
             hover_from: None,
-            today: self.today,
+            today,
+            explicit_today: self.today,
             buddhist_era: self.buddhist_era,
             min_date: self.min_date,
             max_date: self.max_date,

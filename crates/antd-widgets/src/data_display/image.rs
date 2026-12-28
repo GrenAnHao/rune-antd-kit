@@ -21,7 +21,7 @@ mod image_parts;
 #[path = "image_preview.rs"]
 pub mod image_preview;
 #[path = "image_progress.rs"]
-mod image_progress;
+pub(crate) mod image_progress;
 pub use image_media::ImageSource;
 use image_media::ResolvedMedia;
 use image_modal::build_preview_modal;
@@ -77,11 +77,14 @@ pub struct AntImage {
     pub(crate) toolbar_render: Option<ImageRenderFn>,
     pub(crate) on_open: Option<rune::TxHandler>,
     pub(crate) on_close: Option<rune::TxHandler>,
-    pub(crate) on_open_change: Option<Rc<dyn Fn(rune::StateAccess<'_>, bool, &mut Tx)>>,
-    pub(crate) on_zoom: Option<Rc<dyn Fn(rune::StateAccess<'_>, f32, &mut Tx)>>,
-    pub(crate) on_rotate: Option<Rc<dyn Fn(rune::StateAccess<'_>, f32, &mut Tx)>>,
+    pub(crate) on_open_change: Option<ImageBoolFn>,
+    pub(crate) on_zoom: Option<ImageScalarFn>,
+    pub(crate) on_rotate: Option<ImageScalarFn>,
     pub(crate) parts: PartModifiers<ImagePart>,
 }
+
+pub(crate) type ImageBoolFn = Rc<dyn Fn(rune::StateAccess<'_>, bool, &mut Tx)>;
+pub(crate) type ImageScalarFn = Rc<dyn Fn(rune::StateAccess<'_>, f32, &mut Tx)>;
 
 impl AntImage {
     pub fn new(key: impl Into<String>, title: impl Into<String>) -> Self {
@@ -477,11 +480,10 @@ impl AntImage {
         let progress_only = matches!(&self.placeholder, Some(ImagePlaceholder::Progress { .. }))
             && self.source.is_none()
             && self.src.is_empty();
-        if !self.hidden_trigger && (self.loading || progress_only) {
-            if let Some(ph) = self.placeholder.take() {
+        if !self.hidden_trigger && (self.loading || progress_only)
+            && let Some(ph) = self.placeholder.take() {
                 return self.build_placeholder_box(cx, &thumb_key, eff_w, eff_h, ph);
             }
-        }
 
         if !self.hidden_trigger && (self.fallback || resolved_thumb.failed) {
             let fb_media = image_media::resolve_media(

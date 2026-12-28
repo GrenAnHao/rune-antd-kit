@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use antd_primitives::dnd::{DndHandle, SortableContext, SortableDragStyle};
 use rune::{
-    Color, Cursor, El, Tx, TxHandler, col, el, icon, row, text,
+    Align, Anim, Color, Cursor, El, Transition, Tx, TxHandler, col, el, icon, row, text,
 };
 
 use crate::context::UiCtx;
@@ -67,13 +67,24 @@ pub(crate) struct TableBodyEnv<T: 'static> {
     pub visible_row_keys: Vec<String>,
     pub visible_col_keys: Vec<String>,
     pub all_enabled_keys: Vec<String>,
-    pub on_sort: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
-    pub on_sort_multi: Option<Rc<dyn Fn(rune::StateAccess<'_>, &[TableSortState], &mut Tx)>>,
+    pub on_sort: Option<TableSortStrFn>,
+    pub on_sort_multi: Option<TableSortMultiFn>,
     pub on_filter: Option<TableFilterHandler>,
-    pub on_toggle_row: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
+    pub on_toggle_row: Option<TableSortStrFn>,
     pub on_toggle_all: Option<TxHandler>,
     pub parts: PartModifiers<TablePart>,
 }
+
+#[derive(Clone, Copy)]
+struct HeaderGridOpts {
+    col_idx: usize,
+    row_idx: usize,
+    row_span: usize,
+    corners: Option<[f32; 4]>,
+}
+
+pub(crate) type TableSortStrFn = Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>;
+pub(crate) type TableSortMultiFn = Rc<dyn Fn(rune::StateAccess<'_>, &[TableSortState], &mut Tx)>;
 
 pub(crate) fn slot_sized_el<T: 'static>(
     slot: &ResolvedColumnSlot<T>,
@@ -93,6 +104,7 @@ pub(crate) fn slot_sized_el<T: 'static>(
         let fsum: f32 = span_slots
             .iter()
             .map(|s| match s.width {
+                ColumnWidth::Auto => 1.0,
                 ColumnWidth::Flex(f) => f.max(0.1),
                 ColumnWidth::Fixed(w) => (w / 120.0).max(0.4),
             })
@@ -106,12 +118,16 @@ pub(crate) fn slot_sized_el<T: 'static>(
             ColumnWidth::Flex(f) if slot.fixed.is_none() => {
                 base.grow(f.max(0.1)).min_w(slot.resolved_px).shrink_by(0.0)
             }
-            ColumnWidth::Flex(_) => base.w(slot.resolved_px).shrink_by(0.0),
+            ColumnWidth::Auto if slot.fixed.is_none() => {
+                base.grow(1.0).min_w(slot.resolved_px).shrink_by(0.0)
+            }
+            ColumnWidth::Flex(_) | ColumnWidth::Auto => base.w(slot.resolved_px).shrink_by(0.0),
         };
     }
     match slot.width {
         ColumnWidth::Fixed(w) => base.w(w).shrink_by(0.0),
         ColumnWidth::Flex(f) => base.grow(f.max(0.1)).min_w(0.0).shrink_by(1.0),
+        ColumnWidth::Auto => base.grow(1.0).min_w(0.0).shrink_by(1.0),
     }
 }
 
@@ -144,12 +160,14 @@ fn sorter_tooltip_label(next_order: Option<SortOrder>, cx: &UiCtx) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_leaf_header_cell<T: 'static>(
     cx: &UiCtx,
     slot: &ResolvedColumnSlot<T>,
     span_slots: &[ResolvedColumnSlot<T>],
     col_span_count: usize,
     show_right_split: bool,
+    grid_opts: Option<HeaderGridOpts>,
     env: &TableBodyEnv<T>,
 ) -> El {
     let theme = cx.theme();
@@ -164,19 +182,36 @@ fn render_leaf_header_cell<T: 'static>(
         theme.color_fill_alter
     };
 
-    let mut cell = slot_sized_el(slot, span_slots, env.has_flex_without_scroll)
-        .px(env.cell_pad_x)
-        .py(env.cell_pad_y)
-        .gap(6.0)
-        .center_y()
-        .fill(hdr_bg);
+    let mut cell = if grid_opts.is_some() {
+        row()
+    } else {
+        slot_sized_el(slot, span_slots, env.has_flex_without_scroll)
+    }
+    .px(env.cell_pad_x)
+    .py(env.cell_pad_y)
+    .gap(6.0)
+    .center_y()
+    .fill(hdr_bg);
 
     if col_span_count > 1 {
         cell = cell.column_span(col_span_count);
     }
-    if env.bordered {
+    if let Some(corners) = grid_opts.and_then(|g| g.corners) {
+        cell = cell.corners(corners);
+    }
+    if grid_opts.is_some() {
+        cell = cell
+            .border_sides(
+                [0.0, if env.bordered { 1.0 } else { 0.0 }, 1.0, 0.0],
+                theme.color_border_secondary,
+            )
+            .border_layout()
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT);
+    } else if env.bordered {
         cell = cell.border_sides([0.0, 1.0, 0.0, 0.0], theme.color_border_secondary);
-    } else if show_right_split && col_span_count == 1 && matches!(slot.kind, TableSlotKind::Data(_)) {
+    }
+    if !env.bordered && show_right_split && col_span_count == 1 && matches!(slot.kind, TableSlotKind::Data(_)) {
         cell = cell.child(
             el().w(1.0)
                 .h(20.0)
@@ -242,7 +277,12 @@ fn render_leaf_header_cell<T: 'static>(
                 cell = cell.center().child(btn);
             }
             cell = apply_sticky_cell_chrome(cell, slot, hdr_bg, theme, true, env.bordered);
-            return env.parts.apply_part(TablePart::HeaderCell, cell, theme);
+            let built = env.parts.apply_part(TablePart::HeaderCell, cell, theme);
+            if let Some(g) = grid_opts {
+                built.grid_place(g.col_idx, span_slots.len().max(1), g.row_idx, g.row_span)
+            } else {
+                built
+            }
         }
         TableSlotKind::Selection => {
             let is_radio = env
@@ -311,6 +351,8 @@ fn render_leaf_header_cell<T: 'static>(
                     let tk_m = env.key.clone();
                     let down_btn = el()
                         .key(trig_key.clone())
+                        .role("button")
+                        .label("Selection options")
                         .size(16.0, 16.0)
                         .center()
                         .radius(theme.border_radius_sm)
@@ -400,27 +442,43 @@ fn render_leaf_header_cell<T: 'static>(
                 }
             }
             cell = apply_sticky_cell_chrome(cell, slot, hdr_bg, theme, true, env.bordered);
-            return env.parts.apply_part(TablePart::HeaderCell, cell, theme);
+            let built = env.parts.apply_part(TablePart::HeaderCell, cell, theme);
+            if let Some(g) = grid_opts {
+                built.grid_place(g.col_idx, span_slots.len().max(1), g.row_idx, g.row_span)
+            } else {
+                built
+            }
         }
         TableSlotKind::Data(col_def) => {
             let ck = col_def.key.clone();
             let sort_pos = env.multi_sorts.iter().position(|s| s.column_key == ck);
             let active_order = sort_pos.map(|i| env.multi_sorts[i].order);
             let multi_count = env.multi_sorts.len();
+            let is_grid_auto = grid_opts.is_some() && matches!(slot.width, ColumnWidth::Auto);
             let title_el = if let Some(slot_t) = &col_def.title_slot {
                 slot_t.render_el(cx)
             } else {
-                text(col_def.title.clone())
+                let mut t = text(col_def.title.clone())
                     .font(theme.font_strong())
                     .color(theme.color_text)
                     .selectable(!env.draggable_columns && !col_def.sortable)
                     .selection_color(theme.primary.base.alpha(0.22))
-                    .align(col_def.align)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate()
+                    .align(col_def.align);
+                if is_grid_auto {
+                    t = t.shrink_by(0.0).truncate();
+                } else {
+                    t = t.grow(1.0).min_w(0.0).truncate();
+                }
+                t
             };
 
+            if is_grid_auto {
+                cell = match col_def.align {
+                    Align::Start => cell,
+                    Align::Center => cell.justify_center(),
+                    Align::End => cell.justify_end(),
+                };
+            }
             cell = cell.key(format!("{}/col-{}", env.key, ck)).child(title_el);
 
             let tip_mode = col_def.sorter_tooltip.unwrap_or(env.sorter_tooltip_mode);
@@ -451,7 +509,7 @@ fn render_leaf_header_cell<T: 'static>(
                     carets = carets.child(
                         text(format!("{}", idx + 1))
                             .font(theme.font_tabular(10.0))
-                            .color(theme.primary.base),
+                            .color(theme.primary.text),
                     );
                 }
                 if tip_mode == TableSorterTooltipMode::SorterIcon {
@@ -502,7 +560,7 @@ fn render_leaf_header_cell<T: 'static>(
                                 if let Some(ord) = next {
                                     st.multi_sorts.push(TableSortState::new(&ck_s, ord, prio));
                                 }
-                                st.multi_sorts.sort_by(|a, b| b.priority.cmp(&a.priority));
+                                st.multi_sorts.sort_by_key(|a| std::cmp::Reverse(a.priority));
                             } else {
                                 st.multi_sorts.clear();
                                 if let Some(ord) = next {
@@ -561,6 +619,25 @@ fn render_leaf_header_cell<T: 'static>(
                 );
             }
             let built = env.parts.apply_part(TablePart::HeaderCell, cell, theme);
+            if let Some(g) = grid_opts {
+                let placed_span = span_slots.len().max(1);
+                if col_def.sortable && tip_mode == TableSorterTooltipMode::FullHeader {
+                    let tip_el = Tooltip::new(
+                        format!("{}/hdr-tip-{}", env.key, ck),
+                        tip_label,
+                        built.w_full().h_full(),
+                    )
+                    .placement(Placement::Top)
+                    .build(cx);
+                    return tip_el
+                        .w_full()
+                        .h_full()
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
+                        .grid_place(g.col_idx, placed_span, g.row_idx, g.row_span);
+                }
+                return built.grid_place(g.col_idx, placed_span, g.row_idx, g.row_span);
+            }
             if col_def.sortable && tip_mode == TableSorterTooltipMode::FullHeader {
                 let tip_el = Tooltip::new(
                     format!("{}/hdr-tip-{}", env.key, ck),
@@ -575,18 +652,229 @@ fn render_leaf_header_cell<T: 'static>(
                         ColumnWidth::Flex(f) if slot.fixed.is_none() => {
                             tip_el.grow(f.max(0.1)).min_w(slot.resolved_px).shrink_by(0.0)
                         }
-                        ColumnWidth::Flex(_) => tip_el.w(slot.resolved_px).shrink_by(0.0),
+                        ColumnWidth::Auto if slot.fixed.is_none() => {
+                            tip_el.grow(1.0).min_w(slot.resolved_px).shrink_by(0.0)
+                        }
+                        ColumnWidth::Flex(_) | ColumnWidth::Auto => {
+                            tip_el.w(slot.resolved_px).shrink_by(0.0)
+                        }
                     }
                 } else {
                     match slot.width {
                         ColumnWidth::Fixed(w) => tip_el.w(w).shrink_by(0.0),
                         ColumnWidth::Flex(f) => tip_el.grow(f.max(0.1)).min_w(0.0).shrink_by(1.0),
+                        ColumnWidth::Auto => tip_el.grow(1.0).min_w(0.0).shrink_by(1.0),
                     }
                 };
             }
             built
         }
     }
+}
+
+/// Emits header row underlays and cells directly onto a unified CSS Grid, returning row count.
+pub(crate) fn render_unified_header_cells<T: 'static>(
+    cx: &UiCtx,
+    mut grid: El,
+    raw_columns: &[TableColumn<T>],
+    slots: &[ResolvedColumnSlot<T>],
+    env: &TableBodyEnv<T>,
+) -> (El, usize) {
+    let theme = cx.theme();
+    let n_cols = slots.len();
+    if n_cols == 0 {
+        return (grid, 0);
+    }
+    let depth = max_header_depth(raw_columns, env.viewport_w).max(1);
+    let r_lg = theme.border_radius_lg;
+    for r in 0..depth {
+        let mut underlay = el()
+            .fill(theme.color_fill_alter)
+            .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary)
+            .border_layout()
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT)
+            .grid_place(0, n_cols, r, 1);
+        if r == 0 {
+            underlay = underlay.key(format!("{}/hdr", env.key));
+            if !env.bordered {
+                underlay = underlay.corners([r_lg, r_lg, 0.0, 0.0]);
+            }
+        }
+        grid = grid.child(env.parts.apply_part(TablePart::Header, underlay, theme));
+    }
+
+    if depth <= 1 {
+        let mut i = 0usize;
+        while i < n_cols {
+            let span_cnt = match &slots[i].kind {
+                TableSlotKind::Data(c) => c.header_col_span.unwrap_or(1),
+                _ => 1,
+            };
+            if span_cnt == 0 {
+                i += 1;
+                continue;
+            }
+            let end = (i + span_cnt).min(n_cols);
+            let show_split = end < n_cols;
+            let corners = (!env.bordered).then(|| {
+                let tl = if i == 0 { r_lg } else { 0.0 };
+                let tr = if end == n_cols { r_lg } else { 0.0 };
+                [tl, tr, 0.0, 0.0]
+            });
+            let cell = render_leaf_header_cell(
+                cx,
+                &slots[i],
+                &slots[i..end],
+                end - i,
+                show_split,
+                Some(HeaderGridOpts {
+                    col_idx: i,
+                    row_idx: 0,
+                    row_span: 1,
+                    corners,
+                }),
+                env,
+            );
+            grid = grid.child(cell);
+            i = end;
+        }
+        return (grid, 1);
+    }
+
+    let mut leaf_cursor = 0usize;
+    grid = emit_grouped_header_grid_cells(
+        cx,
+        grid,
+        raw_columns,
+        slots,
+        &mut leaf_cursor,
+        0,
+        depth,
+        env,
+    );
+    (grid, depth)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_grouped_header_grid_cells<T: 'static>(
+    cx: &UiCtx,
+    mut grid: El,
+    cols: &[TableColumn<T>],
+    slots: &[ResolvedColumnSlot<T>],
+    leaf_cursor: &mut usize,
+    row_idx: usize,
+    total_depth: usize,
+    env: &TableBodyEnv<T>,
+) -> El {
+    let theme = cx.theme();
+    let n_cols = slots.len();
+    let r_lg = theme.border_radius_lg;
+
+    if row_idx == 0 {
+        while *leaf_cursor < n_cols
+            && !matches!(slots[*leaf_cursor].kind, TableSlotKind::Data(_))
+            && !cols.iter().any(|c| c.key == slots[*leaf_cursor].key)
+        {
+            let i = *leaf_cursor;
+            *leaf_cursor += 1;
+            let corners = (!env.bordered).then(|| {
+                let tl = if i == 0 { r_lg } else { 0.0 };
+                let tr = if i + 1 == n_cols { r_lg } else { 0.0 };
+                [tl, tr, 0.0, 0.0]
+            });
+            let cell = render_leaf_header_cell(
+                cx,
+                &slots[i],
+                &slots[i..=i],
+                1,
+                false,
+                Some(HeaderGridOpts {
+                    col_idx: i,
+                    row_idx: 0,
+                    row_span: total_depth,
+                    corners,
+                }),
+                env,
+            );
+            grid = grid.child(cell);
+        }
+    }
+
+    for col_def in cols {
+        let count = leaf_count(col_def, env.viewport_w);
+        if count == 0 {
+            continue;
+        }
+        if col_def.children.is_empty() {
+            if let Some(slot) = slots.get(*leaf_cursor) {
+                let idx = *leaf_cursor;
+                *leaf_cursor += 1;
+                let corners = (!env.bordered && row_idx == 0).then(|| {
+                    let tl = if idx == 0 { r_lg } else { 0.0 };
+                    let tr = if idx + 1 == n_cols { r_lg } else { 0.0 };
+                    [tl, tr, 0.0, 0.0]
+                });
+                let cell = render_leaf_header_cell(
+                    cx,
+                    slot,
+                    &slots[idx..=idx],
+                    1,
+                    idx + 1 < n_cols,
+                    Some(HeaderGridOpts {
+                        col_idx: idx,
+                        row_idx,
+                        row_span: total_depth - row_idx,
+                        corners,
+                    }),
+                    env,
+                );
+                grid = grid.child(cell);
+            }
+        } else {
+            let start = *leaf_cursor;
+            let end = (start + count).min(n_cols);
+            let span_cols = (end - start).max(1);
+            let mut group_hdr = row()
+                .center()
+                .px(env.cell_pad_x)
+                .py(env.cell_pad_y)
+                .fill(theme.color_fill_alter)
+                .border_sides(
+                    [0.0, if env.bordered { 1.0 } else { 0.0 }, 1.0, 0.0],
+                    theme.color_border_secondary,
+                )
+                .border_layout()
+                .transition(Transition::none())
+                .frame_motion(Anim::INSTANT)
+                .child(
+                    text(col_def.title.clone())
+                        .font(theme.font_strong())
+                        .color(theme.color_text),
+                );
+            if !env.bordered && row_idx == 0 {
+                let tl = if start == 0 { r_lg } else { 0.0 };
+                let tr = if end == n_cols { r_lg } else { 0.0 };
+                group_hdr = group_hdr.corners([tl, tr, 0.0, 0.0]);
+            }
+            group_hdr = env
+                .parts
+                .apply_part(TablePart::HeaderCell, group_hdr, theme)
+                .grid_place(start, span_cols, row_idx, 1);
+            grid = grid.child(group_hdr);
+            grid = emit_grouped_header_grid_cells(
+                cx,
+                grid,
+                &col_def.children,
+                slots,
+                leaf_cursor,
+                row_idx + 1,
+                total_depth,
+                env,
+            );
+        }
+    }
+    grid
 }
 
 /// Builds the full header section (single flat row or recursive grouped multi-row header).
@@ -623,7 +911,7 @@ pub(crate) fn render_table_header<T: 'static>(
             }
             let end = (i + span_cnt).min(slots.len());
             let show_split = end < slots.len();
-            let cell = render_leaf_header_cell(cx, &slots[i], &slots[i..end], span_cnt, show_split, env);
+            let cell = render_leaf_header_cell(cx, &slots[i], &slots[i..end], span_cnt, show_split, None, env);
             hdr = hdr.child(cell);
             i = end;
         }
@@ -671,7 +959,7 @@ fn render_grouped_header_level<T: 'static>(
     {
         let i = *leaf_cursor;
         *leaf_cursor += 1;
-        strip = strip.child(render_leaf_header_cell(cx, &slots[i], &slots[i..=i], 1, false, env));
+        strip = strip.child(render_leaf_header_cell(cx, &slots[i], &slots[i..=i], 1, false, None, env));
     }
 
     for col_def in cols {
@@ -683,7 +971,7 @@ fn render_grouped_header_level<T: 'static>(
             if let Some(slot) = slots.get(*leaf_cursor) {
                 let idx = *leaf_cursor;
                 *leaf_cursor += 1;
-                let cell = render_leaf_header_cell(cx, slot, &slots[idx..=idx], 1, idx + 1 < slots.len(), env).h_full();
+                let cell = render_leaf_header_cell(cx, slot, &slots[idx..=idx], 1, idx + 1 < slots.len(), None, env).h_full();
                 strip = strip.child(cell);
             }
         } else {
@@ -717,6 +1005,7 @@ fn render_grouped_header_level<T: 'static>(
                 let fsum: f32 = span_slots
                     .iter()
                     .map(|s| match s.width {
+                        ColumnWidth::Auto => 1.0,
                         ColumnWidth::Flex(f) => f.max(0.1),
                         ColumnWidth::Fixed(w) => (w / 120.0).max(0.4),
                     })

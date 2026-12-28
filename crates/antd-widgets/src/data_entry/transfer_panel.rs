@@ -1,8 +1,6 @@
 //! Panel renderer helper for [`super::transfer_upload::Transfer`] (`Data Entry`).
 
-use std::rc::Rc;
-
-use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, Tx, TxHandler, col, el, row, text};
+use rune::{Color, Cursor, El, GrowthSpec, ScrollSpec, TxHandler, col, el, row, text};
 
 use super::choice::Checkbox;
 use super::transfer_modes::{
@@ -38,10 +36,10 @@ pub(crate) struct TransferPanelParams<'a> {
     pub(crate) panel_border: Color,
     pub(crate) item_render: Option<&'a TransferItemRenderFn>,
     pub(crate) footer_render: Option<&'a TransferFooterRenderFn>,
-    pub(crate) on_toggle_all: Option<Rc<dyn Fn(rune::StateAccess<'_>, bool, &mut Tx)>>,
-    pub(crate) emit_toggle_item: Rc<dyn Fn(rune::StateAccess<'_>, bool, &str, &mut Tx)>,
-    pub(crate) emit_replace_checked: Rc<dyn Fn(rune::StateAccess<'_>, bool, Vec<String>, &mut Tx)>,
-    pub(crate) emit_remove_target: Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>,
+    pub(crate) on_toggle_all: Option<super::transfer_upload::TransferBoolFn>,
+    pub(crate) emit_toggle_item: super::transfer_upload::TransferSideKeyFn,
+    pub(crate) emit_replace_checked: super::transfer_upload::TransferReplaceCheckedFn,
+    pub(crate) emit_remove_target: super::transfer_upload::TransferKeyFn,
     pub(crate) parts: &'a PartModifiers<TransferPart>,
 }
 
@@ -241,8 +239,8 @@ pub(crate) fn render_transfer_panel(cx: &UiCtx, p: TransferPanelParams<'_>) -> E
         } else if let Some(ref slot) = item.slot {
             slot.render_el(cx)
         } else if item.description.is_some() || item.tag.is_some() {
-            let mut line = row().gap(6.0).center_y().child(
-                text(item.title.clone()).font(theme.font_base()).color(if row_dis {
+            let mut line = row().w_full().min_w(0.0).gap(6.0).center_y().child(
+                text(item.title.clone()).shrink_by(0.0).font(theme.font_base()).color(if row_dis {
                     theme.color_text_disabled
                 } else {
                     theme.color_text
@@ -251,13 +249,15 @@ pub(crate) fn render_transfer_panel(cx: &UiCtx, p: TransferPanelParams<'_>) -> E
             if let Some(ref desc) = item.description {
                 line = line.child(
                     text(format!("- {desc}"))
+                        .grow(1.0)
+                        .min_w(0.0)
                         .truncate()
                         .font(theme.font_sm())
                         .color(theme.color_text_tertiary),
                 );
             }
             if let Some(ref tg) = item.tag {
-                line = line.child(Tag::new(tg.clone()).build(cx));
+                line = line.child(Tag::new(tg.clone()).build(cx).shrink_by(0.0));
             }
             line
         } else {
@@ -387,6 +387,8 @@ pub(crate) fn render_transfer_panel(cx: &UiCtx, p: TransferPanelParams<'_>) -> E
     let mut panel = col()
         .key(format!("{}/{}", p.base_key, p.side_name))
         .w(p.panel_w)
+        .min_w(120.0)
+        .shrink()
         .radius(theme.border_radius_lg)
         .fill(if p.all_disabled {
             theme.color_bg_container_disabled

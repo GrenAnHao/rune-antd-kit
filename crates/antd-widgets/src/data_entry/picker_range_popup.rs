@@ -63,7 +63,7 @@ pub(crate) struct RangePopupCfg<'a> {
     pub(crate) extra_footer: Option<ExtraFooterFn>,
     pub(crate) popup_styles: &'a PickerPopupStyles,
     pub(crate) enter_tween: Option<rune::Tween<f32>>,
-    pub(crate) user_pick: Option<Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)>>,
+    pub(crate) user_pick: Option<super::picker_date_mod::DateSelectCb>,
     pub(crate) user_view: Option<DateViewCb>,
     pub(crate) user_ok: Option<TxHandler>,
     pub(crate) emit_range: EmitRangeFn,
@@ -179,7 +179,8 @@ pub(crate) fn push_range_popup(cfg: RangePopupCfg<'_>, cx: &UiCtx) {
     let k_hov = cfg.key.to_owned();
     let store_hov = store.clone();
     let scope_hov = scope.to_owned();
-    let on_hover: Option<Rc<dyn Fn(CalendarDate, bool, &mut Tx)>> = hover_from.is_some().then(|| {
+    type HoverCellCb = Rc<dyn Fn(CalendarDate, bool, &mut Tx)>;
+    let on_hover: Option<HoverCellCb> = hover_from.is_some().then(|| {
         Rc::new(move |d: CalendarDate, entered: bool, tx: &mut Tx| {
             let cur = get_range_ui_scoped(&store_hov, &scope_hov, &k_hov).hover_date;
             let next = if entered {
@@ -222,6 +223,7 @@ pub(crate) fn push_range_popup(cfg: RangePopupCfg<'_>, cx: &UiCtx) {
         hover_date: cfg.hover_date,
         hover_from,
         today: cfg.today,
+        explicit_today: None,
         buddhist_era: cfg.buddhist_era,
         min_date: cfg.min_date,
         max_date: cfg.max_date,
@@ -283,6 +285,7 @@ pub(crate) fn push_range_popup(cfg: RangePopupCfg<'_>, cx: &UiCtx) {
             hover_date: cfg.hover_date,
             hover_from,
             today: cfg.today,
+            explicit_today: None,
             buddhist_era: cfg.buddhist_era,
             min_date: cfg.min_date,
             max_date: cfg.max_date,

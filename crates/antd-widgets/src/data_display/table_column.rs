@@ -128,6 +128,7 @@ pub enum TablePaginationPosition {
 /// Column width specification inside [`Table`](super::Table).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ColumnWidth {
+    Auto,
     Fixed(f32),
     Flex(f32),
 }
@@ -155,30 +156,36 @@ pub struct TableColumn<T: 'static> {
     pub filterable: bool,
     pub filter_multiple: bool,
     pub filter_icon: Option<IconSource>,
-    pub filter_match: Option<Rc<dyn Fn(&T, &str) -> bool>>,
-    pub render: Rc<dyn Fn(&T, usize, &UiCtx) -> El>,
+    pub filter_match: Option<TableFilterMatchFn<T>>,
+    pub render: TableCellRenderFn<T>,
     pub title_slot: Option<Slot>,
     pub hidden: bool,
     pub fixed: Option<TableFixed>,
     pub sort_directions: Vec<SortOrder>,
     pub default_sort_order: Option<SortOrder>,
     pub sorter_multiple: Option<i32>,
-    pub comparator: Option<Rc<dyn Fn(&T, &T) -> Ordering>>,
-    pub text_sort_key: Option<Rc<dyn Fn(&T) -> String>>,
+    pub comparator: Option<TableComparatorFn<T>>,
+    pub text_sort_key: Option<TableTextSortKeyFn<T>>,
     pub sorter_tooltip: Option<TableSorterTooltipMode>,
     pub filter_mode: TableFilterMode,
     pub filter_search: bool,
     pub default_filtered_values: Vec<String>,
     pub filter_dropdown: Option<TableFilterDropdownFn>,
-    pub on_cell: Option<Rc<dyn Fn(&T, usize) -> TableCellSpan>>,
+    pub on_cell: Option<TableOnCellFn<T>>,
     pub header_col_span: Option<usize>,
-    pub ellipsis_tooltip: Option<Rc<dyn Fn(&T, usize, &UiCtx) -> El>>,
+    pub ellipsis_tooltip: Option<TableCellRenderFn<T>>,
     pub ellipsis_show_title: bool,
     pub children: Vec<TableColumn<T>>,
     pub drag_handle: bool,
     pub align_explicit: bool,
     pub ellipsis_explicit: bool,
 }
+
+type TableFilterMatchFn<T> = Rc<dyn Fn(&T, &str) -> bool>;
+type TableCellRenderFn<T> = Rc<dyn Fn(&T, usize, &UiCtx) -> El>;
+type TableComparatorFn<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
+type TableTextSortKeyFn<T> = Rc<dyn Fn(&T) -> String>;
+type TableOnCellFn<T> = Rc<dyn Fn(&T, usize) -> TableCellSpan>;
 
 impl<T: 'static> Clone for TableColumn<T> {
     fn clone(&self) -> Self {
@@ -222,7 +229,7 @@ impl<T: 'static> Clone for TableColumn<T> {
 }
 
 impl<T: 'static> TableColumn<T> {
-    fn base_empty(key: String, title: String, width: ColumnWidth, render: Rc<dyn Fn(&T, usize, &UiCtx) -> El>) -> Self {
+    fn base_empty(key: String, title: String, width: ColumnWidth, render: TableCellRenderFn<T>) -> Self {
         Self {
             key,
             title,

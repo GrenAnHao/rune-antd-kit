@@ -228,6 +228,7 @@ impl CascaderPanel {
         let panel = el()
             .key(format!("{}/panel", self.key))
             .w_fit()
+            .max_w_full()
             .radius(theme.border_radius_lg)
             .fill(if self.disabled {
                 theme.color_bg_container_disabled

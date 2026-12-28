@@ -45,7 +45,7 @@ pub struct AutoComplete<'a> {
     popup_match_select_width: PopupMatchWidth,
     placeholder: String,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     disabled: bool,
     allow_clear: bool,
@@ -90,7 +90,7 @@ impl<'a> AutoComplete<'a> {
             popup_match_select_width: PopupMatchWidth::MatchTrigger,
             placeholder: String::new(),
             size: None,
-            variant: Variant::Outlined,
+            variant: None,
             status: None,
             disabled: false,
             allow_clear: false,
@@ -158,7 +158,7 @@ impl<'a> AutoComplete<'a> {
     pub fn popup_match_select_width(mut self, w: PopupMatchWidth) -> Self { self.popup_match_select_width = w; self }
     pub fn placeholder(mut self, ph: impl Into<String>) -> Self { self.placeholder = ph.into(); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
@@ -290,9 +290,16 @@ impl<'a> AutoComplete<'a> {
             }
         };
 
+        let variant = self
+            .variant
+            .or_else(|| super::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
+        let eff_w = self
+            .width
+            .or_else(|| super::form::active_form_inline(cx).then_some(180.0));
         let size = self.size.unwrap_or(theme.component_size);
         let resolved_styles = if let Some(f) = &self.styles_fn {
-            f(AutoCompleteStyleInfo { variant: self.variant, size, open: is_open, disabled: self.disabled })
+            f(AutoCompleteStyleInfo { variant, size, open: is_open, disabled: self.disabled })
         } else {
             self.styles.unwrap_or_default()
         };
@@ -373,7 +380,7 @@ impl<'a> AutoComplete<'a> {
         let font = theme.size_font(size);
         let radius = resolved_styles
             .root_radius
-            .unwrap_or_else(|| FieldChrome::default_radius(theme, self.variant, size));
+            .unwrap_or_else(|| FieldChrome::default_radius(theme, variant, size));
         let pad_x = if size == ComponentSize::Small { 7.0 } else { 11.0 };
         let is_active = !self.disabled && (is_open || snap.focused);
         let affix_c = field_affix_color(theme, self.status, self.disabled);
@@ -567,7 +574,7 @@ impl<'a> AutoComplete<'a> {
             AutoCompleteInputKind::Search {
                 enter_button: Some(_)
             }
-        ) && self.variant == Variant::Outlined;
+        ) && variant == Variant::Outlined;
         let is_search_kind = matches!(&self.input_kind, AutoCompleteInputKind::Search { .. });
         let textarea_eff_h = match self.input_kind {
             AutoCompleteInputKind::TextArea { height } => {
@@ -660,7 +667,7 @@ impl<'a> AutoComplete<'a> {
 
         // In Search mode with primary enterButton on Outlined, keep left/top/bottom 3-side border flush
         let mut chrome = FieldChrome::new(&box_key)
-            .variant(self.variant)
+            .variant(variant)
             .status(self.status)
             .disabled(self.disabled)
             .focused(is_active)
@@ -713,7 +720,7 @@ impl<'a> AutoComplete<'a> {
             _ => box_row,
         };
         root_el = root_el.role("group").label(a11y_lbl);
-        root_el = if let Some(w) = self.width { root_el.w(w) } else { root_el.w_full() };
+        root_el = if let Some(w) = eff_w { root_el.w(w) } else { root_el.w_full() };
 
         let k_layout = self.key.clone();
         let a_layout = anchor_key.clone();

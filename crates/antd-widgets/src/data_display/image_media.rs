@@ -211,9 +211,7 @@ pub(crate) fn decode_bytes_to_pixels(bytes: &[u8], max_side: u32) -> Option<(Pix
         return None;
     }
     let capped_side = max_side.clamp(32, 4096);
-    let decoded = if is_svg_bytes(bytes) {
-        svg_rgba_with_options(bytes, &SvgRasterOptions::new(capped_side)).ok()
-    } else if bytes.starts_with(&[0x1f, 0x8b]) {
+    let decoded = if is_svg_bytes(bytes) || bytes.starts_with(&[0x1f, 0x8b]) {
         svg_rgba_with_options(bytes, &SvgRasterOptions::new(capped_side)).ok()
     } else {
         let limits = ImageLimits::new()
@@ -277,7 +275,9 @@ pub(crate) fn resolve_media(
 
     let store = cx.store();
     let scope = cx.scope();
-    let cache_key = format!("{store_key}/__media/{slot}");
+    let _ = store_key;
+    let _ = slot;
+    let cache_key = format!("__media_fp/{fingerprint:016x}");
     if let Some(cached) = store.get::<MediaDecodeCache>(scope, &cache_key)
         && cached.fingerprint == fingerprint
     {

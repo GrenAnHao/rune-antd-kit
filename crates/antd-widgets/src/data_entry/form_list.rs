@@ -144,11 +144,13 @@ pub struct FormList<T: Clone + 'static> {
     insert_at_head_label: Option<String>,
     show_add_button: bool,
     disabled: bool,
-    render_row: Rc<dyn Fn(&UiCtx, FormListRowCtx<'_, T>) -> El>,
+    render_row: FormListRowRenderFn<T>,
     on_add: Option<AddCb<T>>,
     on_remove: Option<RemoveCb>,
     on_move: Option<MoveCb>,
 }
+
+type FormListRowRenderFn<T> = Rc<dyn Fn(&UiCtx, FormListRowCtx<'_, T>) -> El>;
 
 impl<T: Clone + 'static> FormList<T> {
     pub fn new(
@@ -499,7 +501,7 @@ impl<T: Clone + 'static> FormList<T> {
             let msg_el = text(err_txt)
                 .key(format!("{}/err-text", self.key))
                 .font(theme.font_base())
-                .color(theme.error.base)
+                .color(theme.error.text)
                 .pt(2.0);
             list_col = list_col.child(
                 MotionPrimitives::animated_disclosure_box(msg_el, has_err, theme)

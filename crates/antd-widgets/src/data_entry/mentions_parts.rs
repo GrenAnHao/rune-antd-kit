@@ -197,7 +197,7 @@ pub(crate) fn render_mentions_popup(
     not_found: Option<Slot>,
     popup_render: Option<MentionPopupRender>,
     parts: &PartModifiers<MentionsPart>,
-    emit_pick: Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>,
+    emit_pick: super::MentionPickFn,
     close_handler: TxHandler,
 ) -> El {
     let theme = cx.theme();

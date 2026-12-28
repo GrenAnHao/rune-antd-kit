@@ -1,4 +1,4 @@
-//! Runtime timer loop (`tick`), target management, Growl presets, Window rendering,
+//! Runtime timer loop (`tick`), target management, desktop presets, Window rendering,
 //! Canvas container helpers, and Desktop preview stage for [`NotificationState`].
 
 use std::rc::Rc;
@@ -22,7 +22,7 @@ use super::{NotificationState, same_target_bucket};
 use crate::feedback::message::NoticeKind;
 
 impl NotificationState {
-    pub fn growl_info(
+    pub fn desktop_info(
         &mut self,
         title: impl Into<String>,
         description: impl Into<String>,
@@ -32,7 +32,7 @@ impl NotificationState {
         self.open_entry(NotificationSpec::info(title, description).placement(pl), tx)
     }
 
-    pub fn growl_success(
+    pub fn desktop_success(
         &mut self,
         title: impl Into<String>,
         description: impl Into<String>,
@@ -42,7 +42,7 @@ impl NotificationState {
         self.open_entry(NotificationSpec::success(title, description).placement(pl), tx)
     }
 
-    pub fn growl_warning(
+    pub fn desktop_warning(
         &mut self,
         title: impl Into<String>,
         description: impl Into<String>,
@@ -52,7 +52,7 @@ impl NotificationState {
         self.open_entry(NotificationSpec::warning(title, description).placement(pl), tx)
     }
 
-    pub fn growl_error(
+    pub fn desktop_error(
         &mut self,
         title: impl Into<String>,
         description: impl Into<String>,
@@ -62,7 +62,7 @@ impl NotificationState {
         self.open_entry(NotificationSpec::error(title, description).placement(pl), tx)
     }
 
-    pub fn growl_fatal(
+    pub fn desktop_fatal(
         &mut self,
         title: impl Into<String>,
         description: impl Into<String>,
@@ -72,7 +72,7 @@ impl NotificationState {
         self.open_entry(NotificationSpec::fatal(title, description).placement(pl), tx)
     }
 
-    pub fn growl_ask(
+    pub fn desktop_ask(
         &mut self,
         title: impl Into<String>,
         description: impl Into<String>,

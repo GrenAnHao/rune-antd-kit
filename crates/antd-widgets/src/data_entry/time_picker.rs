@@ -62,13 +62,12 @@ pub(crate) fn format_time_with_spec(tv: TimeValue, spec: &TimeFormatSpec) -> Str
     let mut i = 0;
     let bytes = fmt.as_bytes();
     while i < bytes.len() {
-        if bytes[i] == b'[' {
-            if let Some(end) = fmt[i + 1..].find(']') {
+        if bytes[i] == b'['
+            && let Some(end) = fmt[i + 1..].find(']') {
                 out.push_str(&fmt[i + 1..i + 1 + end]);
                 i += 2 + end;
                 continue;
             }
-        }
         let rest = &fmt[i..];
         if rest.starts_with("HH") {
             out.push_str(&format!("{:02}", tv.hour));
@@ -329,7 +328,7 @@ pub(crate) fn build_time_columns(cx: &UiCtx, cfg: &TimeColumnsCfg<'_>) -> El {
 pub struct TimePicker {
     key: String,
     value: Option<TimeValue>,
-    now: TimeValue,
+    now: Option<TimeValue>,
     default_open_value: Option<TimeValue>,
     open: Option<bool>,
     format_str: Option<String>,
@@ -348,7 +347,7 @@ pub struct TimePicker {
     prefix: Option<TimeAffix>,
     suffix: Option<TimeAffix>,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     placement: Placement,
     width: Option<f32>,
@@ -358,18 +357,20 @@ pub struct TimePicker {
     on_toggle: Option<rune::TxHandler>,
     on_close: Option<rune::TxHandler>,
     on_change: Option<TimeSelectCb>,
-    on_change_opt: Option<Rc<dyn Fn(rune::StateAccess<'_>, Option<TimeValue>, &mut Tx)>>,
+    on_change_opt: Option<OptTimeSelectCb>,
     on_ok: Option<TimeSelectCb>,
     on_clear: Option<rune::TxHandler>,
     parts: PartModifiers<TimePickerPart>,
 }
+
+type OptTimeSelectCb = Rc<dyn Fn(rune::StateAccess<'_>, Option<TimeValue>, &mut Tx)>;
 
 impl TimePicker {
     pub fn new(key: impl Into<String>, value: Option<TimeValue>) -> Self {
         Self {
             key: key.into(),
             value,
-            now: TimeValue::new(12, 0, 0),
+            now: None,
             default_open_value: None,
             open: None,
             format_str: None,
@@ -388,7 +389,7 @@ impl TimePicker {
             prefix: None,
             suffix: None,
             size: None,
-            variant: Variant::Outlined,
+            variant: None,
             status: None,
             placement: Placement::BottomLeft,
             width: None,
@@ -405,7 +406,7 @@ impl TimePicker {
         }
     }
 
-    pub fn now(mut self, now: TimeValue) -> Self { self.now = now; self }
+    pub fn now(mut self, now: TimeValue) -> Self { self.now = Some(now); self }
     pub fn default_open_value(mut self, val: TimeValue) -> Self { self.default_open_value = Some(val); self }
     pub fn open(mut self, open: bool) -> Self { self.open = Some(open); self }
     pub fn format(mut self, fmt: impl Into<String>) -> Self { self.format_str = Some(fmt.into()); self }
@@ -440,7 +441,7 @@ impl TimePicker {
     pub fn suffix_el(mut self, suf: El) -> Self { self.suffix = Some(TimeAffix::El(suf)); self }
     pub fn suffix_icon(mut self, icon: impl Into<IconSource>) -> Self { self.suffix = Some(TimeAffix::Icon(icon.into())); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn placement(mut self, placement: Placement) -> Self { self.placement = placement; self }
@@ -489,8 +490,12 @@ impl TimePicker {
         let size = self.size.unwrap_or(theme.component_size);
         let h = theme.size_height(size);
         let font = theme.size_font(size);
-        let radius = field_radius(theme, self.variant, size);
-        let fg = field_text_color(theme, self.variant, self.status, self.disabled);
+        let variant = self
+            .variant
+            .or_else(|| super::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
+        let radius = field_radius(theme, variant, size);
+        let fg = field_text_color(theme, variant, self.status, self.disabled);
         let pre_c = picker_prefix_color(theme, self.status, self.disabled);
         let suf_c = picker_suffix_color(theme, self.status, self.disabled);
 
@@ -559,7 +564,7 @@ impl TimePicker {
         } else if self.block {
             trigger.w_full()
         } else {
-            trigger.w_fit()
+            trigger.w_fit().max_w_full()
         };
         if let Some(pre) = self.prefix {
             let pre_el = self.parts.apply_part(TimePickerPart::Prefix, build_time_affix(cx, pre, font, pre_c), theme);
@@ -573,7 +578,7 @@ impl TimePicker {
         let disp = if constrained {
             text(formatted.unwrap_or(placeholder)).grow(1.0).min_w(0.0).truncate()
         } else {
-            text(formatted.unwrap_or(placeholder)).min_w(disp_min_w)
+            text(formatted.unwrap_or(placeholder)).w(disp_min_w).shrink().min_w(0.0).truncate()
         };
         trigger = trigger.child(
             disp.font(font)
@@ -614,7 +619,7 @@ impl TimePicker {
         );
         trigger = trigger.child(build_suffix_with_clear(suf_el, clear_btn, is_open));
         trigger = style_picker_trigger_styled(
-            cx, trigger, self.variant, self.status, self.disabled, is_open, toggle_handler.clone(), &PickerStyles::default(),
+            cx, trigger, variant, self.status, self.disabled, is_open, toggle_handler.clone(), &PickerStyles::default(),
         );
         if !self.disabled {
             trigger = attach_picker_open_keys(trigger, is_open, true, toggle_handler, Some(close_handler.clone()));
@@ -666,12 +671,13 @@ impl TimePicker {
                     .w_full().h(40.0).px(12.0).center_y().justify_between()
                     .border_sides([1.0, 0.0, 0.0, 0.0], theme.color_split).border_layout();
                 if self.show_now {
-                    let now_val = self.now;
+                    let explicit_now = self.now;
                     let (chg_now, cl_now) = (emit_change.clone(), close_handler.clone());
                     let now_btn = el()
                         .key(format!("{}/now", self.key)).role("button").label(now_label.clone()).h(24.0).center()
                         .radius(theme.border_radius_sm).hover_group_pointer().cursor(Cursor::Pointer).keyboard_focus_only()
                         .on_press(rune::TxHandler::from_erased(move |mut s, tx| {
+                            let now_val = explicit_now.unwrap_or_else(TimeValue::now);
                             chg_now(s.reborrow(), now_val, tx);
                             cl_now.call(s, tx);
                         }))

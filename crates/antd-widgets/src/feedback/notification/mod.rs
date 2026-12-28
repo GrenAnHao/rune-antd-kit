@@ -1,8 +1,8 @@
-//! Ant Design `NotificationState` & HandyControl `Growl` extensions:
-//! - 6-corner Window & Desktop OS overlay (`DesktopNotificationHost` / `GrowlWindow`)
-//! - Designated clipped Canvas containers (`NotificationContainer` / `Growl.Token`)
+//! Ant Design `NotificationState` desktop extensions:
+//! - 6-corner Window & Desktop OS overlay (`DesktopNotificationHost`)
+//! - Designated clipped Canvas containers (`NotificationContainer`)
 //! - Multi-window routing (`UiCtx::window_key()` / `NotificationTarget::WindowKey`)
-//! - Growl `Fatal` / `Ask` (`on_before_close` veto), `ShowDateTime`, `ShowMode`, `TransitionMode`,
+//! - `Fatal` / `Ask` variants (`on_before_close` veto), `ShowDateTime`, `ShowMode`, `TransitionMode`,
 //!   `CloseOnHover`, collapsible `stack` + hover pause, and `PartModifiers<NotificationPart>`.
 
 pub mod container;
@@ -65,7 +65,7 @@ pub(crate) fn same_target_bucket(a: &NotificationTarget, b: &NotificationTarget)
     }
 }
 
-/// App-owned queue for Ant Design & Growl notifications across Primary Window, Named Windows,
+/// App-owned queue for Ant Design desktop notifications across Primary Window, Named Windows,
 /// Designated Canvas containers, and Floating OS Desktop Overlays.
 #[derive(Clone, Debug)]
 pub struct NotificationState {
@@ -329,6 +329,8 @@ impl NotificationState {
         );
     }
 
+    // Public convenience method matching Ant Design's keyed notification.open(...) API.
+    #[allow(clippy::too_many_arguments)]
     pub fn open_or_update(
         &mut self,
         key: impl Into<String>,
@@ -377,7 +379,7 @@ impl NotificationState {
         self.open_entry(spec, tx);
     }
 
-    /// Inserts or updates a rich [`NotificationSpec`] entry with Growl & multi-target routing support.
+    /// Inserts or updates a rich [`NotificationSpec`] entry with multi-target routing support.
     pub fn open_entry(&mut self, mut spec: NotificationSpec, tx: &mut Tx) -> u64 {
         let dur = if spec.stays_open {
             0.0

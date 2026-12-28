@@ -266,7 +266,8 @@ impl RadioGroup {
             store.get::<RadioGroupUiState>(scope, &self.key).map(|s| s.0).unwrap_or(self.value)
         };
 
-        let pick_fn: Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)> = if let Some(h) = self.on_change.clone() {
+        type RadioPickFn = Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>;
+        let pick_fn: RadioPickFn = if let Some(h) = self.on_change.clone() {
             h
         } else {
             let (g_key, store, scope) = (self.key.clone(), store.clone(), scope.to_owned());
@@ -302,7 +303,7 @@ impl RadioGroup {
                 let next_idx = (pos + delta).rem_euclid(n) as usize;
                 let next_val = &vals[next_idx];
                 pf(s, next_val, tx);
-                tx.focus(&format!("{g_key}/{next_val}"), true);
+                tx.focus(format!("{g_key}/{next_val}"), true);
                 true
             })
         };
@@ -351,7 +352,7 @@ impl RadioGroup {
         } else if self.block {
             row().gap(0.0).w_full().center_y()
         } else {
-            row().gap(0.0).w_fit().center_y()
+            row().gap(0.0).w_fit().max_w_full().shrink().center_y()
         }
         .key(self.key.clone()).role("radiogroup").label(group_aria);
 
@@ -375,7 +376,7 @@ impl RadioGroup {
             } else if active {
                 match self.button_style {
                     RadioButtonStyle::Solid => (theme.primary.base, theme.components.button_primary_color, theme.primary.base),
-                    RadioButtonStyle::Outline => (theme.color_bg_container, theme.primary.base, theme.primary.base),
+                    RadioButtonStyle::Outline => (theme.color_bg_container, theme.primary.text, theme.primary.text),
                 }
             } else {
                 (theme.color_bg_container, theme.color_text, theme.color_border)
@@ -389,11 +390,14 @@ impl RadioGroup {
             };
 
             let mut label_el = text(opt.label.clone()).font(font).color(fg);
+            if !self.vertical {
+                label_el = label_el.truncate();
+            }
             if !dis {
                 if active && self.button_style == RadioButtonStyle::Outline {
-                    label_el = label_el.group_color(theme.primary.hover);
+                    label_el = label_el.group_color(theme.primary.text_hover);
                 } else if !active {
-                    label_el = label_el.group_color(theme.primary.base);
+                    label_el = label_el.group_color(theme.primary.text);
                 }
             }
             let label_el = self.parts.apply_part(RadioPart::Label, label_el, theme);
@@ -403,7 +407,13 @@ impl RadioGroup {
                 .h(h).px(pad_x).center().corners(corners).fill(bg)
                 .border_sides(sides, border_c).border_layout()
                 .focusable(!dis).keyboard_focus_only().child(label_el);
-            if self.vertical { item = item.w_full(); } else if self.block { item = item.w(0.0).grow(1.0); }
+            if self.vertical {
+                item = item.w_full();
+            } else if self.block {
+                item = item.w(0.0).grow(1.0);
+            } else {
+                item = item.shrink().min_w(0.0);
+            }
 
             if !dis {
                 item = item.hover_group_pointer().cursor(Cursor::Pointer);
@@ -414,7 +424,7 @@ impl RadioGroup {
                                 .press_fill(theme.primary.active).press_border(theme.primary.active);
                         }
                         RadioButtonStyle::Outline => {
-                            item = item.hover_border(theme.primary.hover).press_border(theme.primary.active);
+                            item = item.hover_border(theme.primary.text_hover).press_border(theme.primary.text_active);
                         }
                     }
                 }

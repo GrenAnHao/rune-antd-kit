@@ -61,6 +61,8 @@ pub(crate) fn render_cascader_columns(cx: &UiCtx, args: CascaderColumnsArgs<'_>)
         let active_val = args.active_cols_path.get(depth).cloned();
         let mut col_list = col()
             .key(format!("{}/col-{depth}", args.widget_key))
+            .role("group")
+            .label(format!("Cascader level {}", depth + 1))
             .min_w(120.0)
             .hit()
             .on_press(TxHandler::any(|tx: &mut Tx| tx.live_only()))
@@ -136,6 +138,9 @@ pub(crate) fn render_cascader_columns(cx: &UiCtx, args: CascaderColumnsArgs<'_>)
                 let indet = sel_cnt > 0 && sel_cnt < node_leaves.len();
                 let mut chk_el = el()
                     .key(format!("{}/col-{depth}-chk-{i}", args.widget_key))
+                    .role("checkbox")
+                    .label(node.label.clone())
+                    .checked(all_checked)
                     .w(18.0)
                     .h(18.0)
                     .center()
@@ -321,7 +326,7 @@ pub(crate) fn render_cascader_columns(cx: &UiCtx, args: CascaderColumnsArgs<'_>)
     (
         cols_row
             .key(format!("{}/cols-{col_count}", args.widget_key))
-            .w(col_count as f32 * 120.0),
+            .w_fit(),
         col_count,
     )
 }

@@ -74,13 +74,17 @@ pub struct Upload {
     on_trigger: Option<TxHandler>,
     on_change: Option<OnChangeFn>,
     drop_wire: Option<DropWireFn>,
-    on_remove: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
-    on_preview: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
-    on_download: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
+    on_remove: Option<UploadKeyActionFn>,
+    on_preview: Option<UploadKeyActionFn>,
+    on_download: Option<UploadKeyActionFn>,
     on_start_upload: Option<TxHandler>,
-    on_file_reorder: Option<Rc<dyn Fn(rune::StateAccess<'_>, &[UploadFile], &mut Tx)>>,
+    on_file_reorder: Option<UploadReorderFn>,
     parts: PartModifiers<UploadPart>,
 }
+
+pub(crate) type UploadKeyActionFn = Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>;
+pub(crate) type UploadPreviewActionFn = Rc<dyn Fn(rune::StateAccess<'_>, &str, &str, &str, &mut Tx)>;
+pub(crate) type UploadReorderFn = Rc<dyn Fn(rune::StateAccess<'_>, &[UploadFile], &mut Tx)>;
 
 impl Upload {
     pub fn new(key: impl Into<String>, files: Vec<UploadFile>) -> Self {
@@ -219,7 +223,7 @@ impl Upload {
     /// State-erased variant of [`Self::on_file_reorder`].
     pub fn on_file_reorder_erased(
         mut self,
-        f: Rc<dyn Fn(rune::StateAccess<'_>, &[UploadFile], &mut Tx)>,
+        f: UploadReorderFn,
     ) -> Self {
         self.on_file_reorder = Some(f);
         self
@@ -357,7 +361,7 @@ impl Upload {
 
         let init_rem = files.clone();
         let k_rem = self.key.clone();
-        let remove_h: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>> =
+        let remove_h: Option<UploadKeyActionFn> =
             if controlled && self.on_change.is_none() && self.on_remove.is_none() {
                 None
             } else {
@@ -391,7 +395,7 @@ impl Upload {
                 }))
             };
 
-        let preview_h: Rc<dyn Fn(rune::StateAccess<'_>, &str, &str, &str, &mut Tx)> =
+        let preview_h: UploadPreviewActionFn =
             if let Some(h) = self.on_preview {
                 Rc::new(move |s, uid, _, _, tx| h(s, uid, tx))
             } else {
@@ -546,7 +550,7 @@ impl Upload {
                 (None, None)
             };
 
-        let preview_h: Rc<dyn Fn(rune::StateAccess<'_>, &str, &str, &str, &mut Tx)> =
+        let preview_h: UploadPreviewActionFn =
             if let Some(ref dnd) = list_dnd {
                 let dnd_c = dnd.clone();
                 let inner = preview_h;

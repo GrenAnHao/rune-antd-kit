@@ -83,6 +83,8 @@ fn compute_preview_box(
     ((nat_w * ratio).max(48.0), (nat_h * ratio).max(48.0))
 }
 
+type ImageStepIndexFn = Rc<dyn Fn(rune::StateAccess<'_>, isize, &mut Tx)>;
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_preview_modal(
     cx: &UiCtx,
@@ -100,10 +102,10 @@ pub(crate) fn build_preview_modal(
     count_render: Option<&Rc<dyn Fn(usize, usize) -> String>>,
     image_render: Option<&ImageRenderFn>,
     toolbar_render: Option<&ImageRenderFn>,
-    on_step_index: Option<Rc<dyn Fn(rune::StateAccess<'_>, isize, &mut Tx)>>,
+    on_step_index: Option<ImageStepIndexFn>,
     _reserved: Option<()>,
-    on_zoom: Option<Rc<dyn Fn(rune::StateAccess<'_>, f32, &mut Tx)>>,
-    on_rotate: Option<Rc<dyn Fn(rune::StateAccess<'_>, f32, &mut Tx)>>,
+    on_zoom: Option<super::ImageScalarFn>,
+    on_rotate: Option<super::ImageScalarFn>,
     close_h: rune::TxHandler,
     group_store_key: Option<String>,
     parts: &PartModifiers<ImagePart>,
@@ -336,7 +338,7 @@ pub(crate) fn build_preview_modal(
             .w(base_w)
             .h(base_h)
             .radius(item.radius)
-            .linear_gradient(0.8, &[(0.0, item.accent), (1.0, item.accent_end)])
+            .linear_gradient(0.8, [(0.0, item.accent), (1.0, item.accent_end)])
             .center()
             .gap(10.0);
         if let Some(c) = &item.custom_content {
@@ -458,11 +460,12 @@ pub(crate) fn build_preview_modal(
     let k_w = store_key.clone();
     let oz_w = on_zoom;
 
+    let top_inset = cx.titlebar_top_inset();
     let mut modal = col()
         .key(format!("{key}/modal"))
         .role("dialog")
         .label(format!("{} preview", item.alt))
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .pin(Some(0.0), Some(top_inset), Some(0.0), Some(0.0))
         .paint_order(10)
         .fill(if mask_enabled {
             theme.color_bg_mask

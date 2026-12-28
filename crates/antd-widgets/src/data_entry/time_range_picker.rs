@@ -66,7 +66,7 @@ pub struct TimeRangePicker {
     suffix: Option<TimeAffix>,
     separator: Option<El>,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     placement: Placement,
     width: Option<f32>,
@@ -107,7 +107,7 @@ impl TimeRangePicker {
             suffix: None,
             separator: None,
             size: None,
-            variant: Variant::Outlined,
+            variant: None,
             status: None,
             placement: Placement::BottomLeft,
             width: None,
@@ -160,7 +160,7 @@ impl TimeRangePicker {
     pub fn suffix_icon(mut self, icon: impl Into<IconSource>) -> Self { self.suffix = Some(TimeAffix::Icon(icon.into())); self }
     pub fn separator(mut self, sep: El) -> Self { self.separator = Some(sep); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn placement(mut self, placement: Placement) -> Self { self.placement = placement; self }
@@ -204,9 +204,13 @@ impl TimeRangePicker {
         let size = self.size.unwrap_or(theme.component_size);
         let h = theme.size_height(size);
         let font = theme.size_font(size);
-        let radius = field_radius(theme, self.variant, size);
+        let variant = self
+            .variant
+            .or_else(|| crate::data_entry::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
+        let radius = field_radius(theme, variant, size);
         let all_disabled = self.disabled_pair[0] && self.disabled_pair[1];
-        let fg = field_text_color(theme, self.variant, self.status, all_disabled);
+        let fg = field_text_color(theme, variant, self.status, all_disabled);
         let pre_c = picker_prefix_color(theme, self.status, all_disabled);
         let suf_c = picker_suffix_color(theme, self.status, all_disabled);
         let trigger_key = format!("{}/trigger", self.key);
@@ -310,8 +314,20 @@ impl TimeRangePicker {
             let bar_active = is_open && active_part == part && !part_dis;
             let text_c = if part_dis { theme.color_text_disabled } else if has_val { fg } else { theme.color_text_placeholder };
             let mut half = row().key(format!("{}/{sub}", self.key)).h_full().center_y();
-            half = if constrained { half.grow(1.0).min_w(0.0) } else { half.min_w(part_min_w) };
-            half = half.child(text(txt).font(font).color(text_c).truncate().motion(rune::Spring::NONE));
+            half = if constrained {
+                half.grow(1.0).min_w(0.0)
+            } else {
+                half.w(part_min_w).shrink().min_w(0.0)
+            };
+            half = half.child(
+                text(txt)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .font(font)
+                    .color(text_c)
+                    .truncate()
+                    .motion(rune::Spring::NONE),
+            );
             if bar_active {
                 let mut bar = el()
                     .key(format!("{}/active-bar-{sub}", self.key))
@@ -366,7 +382,7 @@ impl TimeRangePicker {
         let mut trigger = row()
             .key(trigger_key.clone()).role("combobox").label(aria).expanded(is_open)
             .shrink().h(h).px(field_pad_x(size)).gap(0.0).center_y().radius(radius);
-        trigger = if let Some(w) = self.width { trigger.w(w) } else if self.block { trigger.w_full() } else { trigger.w_fit() };
+        trigger = if let Some(w) = self.width { trigger.w(w) } else if self.block { trigger.w_full() } else { trigger.w_fit().max_w_full() };
         if let Some(pre) = pre_el { trigger = trigger.child(pre.mr(4.0)); }
         trigger = trigger
             .child(build_part_el(RangePart::Start, s_txt, shown_start.is_some(), self.disabled_pair[0]))
@@ -403,7 +419,7 @@ impl TimeRangePicker {
             });
         trigger = trigger.child(build_suffix_with_clear(suf_el, clear_btn, is_open).ml(4.0));
         trigger = style_picker_trigger_styled(
-            cx, trigger, self.variant, self.status, all_disabled, is_open, toggle_handler.clone(), &PickerStyles::default(),
+            cx, trigger, variant, self.status, all_disabled, is_open, toggle_handler.clone(), &PickerStyles::default(),
         );
         if !all_disabled {
             trigger = attach_picker_open_keys(trigger, is_open, true, toggle_handler, Some(close_handler.clone()));

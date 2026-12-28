@@ -299,18 +299,21 @@ pub struct ColorPicker<'a> {
     pub(crate) panel_render: Option<PanelRenderFn>,
     pub(crate) hex_edit: Option<&'a TextEdit>,
     pub(crate) hex_acts: EditActs,
-    pub(crate) hex_reader: Option<Rc<dyn Fn(rune::StateAccess<'_>) -> String>>,
+    pub(crate) hex_reader: Option<ColorHexReaderFn>,
     on_toggle: Option<rune::TxHandler>,
     on_close: Option<rune::TxHandler>,
     on_change: Option<ColorEmit>,
     on_change_complete: Option<ColorEmit>,
     on_gradient_change: Option<GradientEmit>,
     on_gradient_change_complete: Option<GradientEmit>,
-    pub(crate) on_mode_change: Option<Rc<dyn Fn(rune::StateAccess<'_>, ColorPickerMode, &mut Tx)>>,
+    pub(crate) on_mode_change: Option<ColorModeChangeFn>,
     pub(crate) on_format_change: Option<FormatEmit>,
     pub(crate) on_clear: Option<rune::TxHandler>,
     pub(crate) parts: PartModifiers<ColorPickerPart>,
 }
+
+pub(crate) type ColorHexReaderFn = Rc<dyn Fn(rune::StateAccess<'_>) -> String>;
+pub(crate) type ColorModeChangeFn = Rc<dyn Fn(rune::StateAccess<'_>, ColorPickerMode, &mut Tx)>;
 
 impl<'a> ColorPicker<'a> {
     pub fn new(key: impl Into<String>, value: Color) -> Self {
@@ -625,16 +628,19 @@ impl<'a> ColorPicker<'a> {
         } else {
             let mut t = row()
                 .key(trigger_key.clone()).role("button").label(format!("Color {display_str}"))
-                .w_fit().min_w(h).h(h).padding(pad).gap(theme.margin_xs).center_y()
+                .w_fit().max_w_full().shrink().min_w(h).h(h).padding(pad).gap(theme.margin_xs).center_y()
                 .radius(trigger_r)
                 .fill(if self.disabled { theme.color_bg_container_disabled } else { theme.color_bg_elevated })
                 .border(1.0, if is_open { theme.primary.base } else { theme.color_border })
                 .border_layout()
                 .focusable(!self.disabled).keyboard_focus_only()
-                .child(swatch);
+                .child(swatch.shrink_by(0.0));
             if self.show_text {
                 t = t.child(
                     text(trigger_text)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate()
                         .font(if self.custom_text.is_some() { theme.font_base() } else { theme.font_code() })
                         .color(if self.disabled { theme.color_text_disabled } else { theme.color_text })
                         .pr((theme.margin_xs - pad).max(4.0)),

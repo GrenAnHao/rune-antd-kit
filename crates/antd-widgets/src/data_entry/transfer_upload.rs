@@ -159,7 +159,7 @@ impl TransferState {
     }
 
     pub fn move_to_left(&mut self) {
-        let moving: Vec<String> = self.right_checked.drain(..).collect();
+        let moving: Vec<String> = std::mem::take(&mut self.right_checked);
         self.target_keys.retain(|k| !moving.contains(k));
     }
 
@@ -198,13 +198,18 @@ pub struct Transfer {
     status: Option<ValidateStatus>,
     item_render: Option<TransferItemRenderFn>,
     footer_render: Option<TransferFooterRenderFn>,
-    on_toggle_item: Option<Rc<dyn Fn(rune::StateAccess<'_>, bool, &str, &mut Tx)>>,
-    on_toggle_all: Option<Rc<dyn Fn(rune::StateAccess<'_>, bool, &mut Tx)>>,
-    on_replace_checked: Option<Rc<dyn Fn(rune::StateAccess<'_>, bool, Vec<String>, &mut Tx)>>,
-    on_move: Option<Rc<dyn Fn(rune::StateAccess<'_>, bool, &mut Tx)>>,
-    on_remove_target: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
+    on_toggle_item: Option<TransferSideKeyFn>,
+    on_toggle_all: Option<TransferBoolFn>,
+    on_replace_checked: Option<TransferReplaceCheckedFn>,
+    on_move: Option<TransferBoolFn>,
+    on_remove_target: Option<TransferKeyFn>,
     parts: PartModifiers<TransferPart>,
 }
+
+pub(crate) type TransferSideKeyFn = Rc<dyn Fn(rune::StateAccess<'_>, bool, &str, &mut Tx)>;
+pub(crate) type TransferBoolFn = Rc<dyn Fn(rune::StateAccess<'_>, bool, &mut Tx)>;
+pub(crate) type TransferReplaceCheckedFn = Rc<dyn Fn(rune::StateAccess<'_>, bool, Vec<String>, &mut Tx)>;
+pub(crate) type TransferKeyFn = Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>;
 
 impl Transfer {
     pub fn new(key: impl Into<String>, items: Vec<TransferItem>) -> Self {
@@ -441,7 +446,7 @@ impl Transfer {
         let init_st = cur_state.clone();
         let (k_item, st_item, sc_item) = (self.key.clone(), store.clone(), scope.to_owned());
         let user_item = self.on_toggle_item.clone();
-        let emit_toggle_item: Rc<dyn Fn(rune::StateAccess<'_>, bool, &str, &mut Tx)> =
+        let emit_toggle_item: TransferSideKeyFn =
             Rc::new(move |s, is_r, k, tx| {
                 if let Some(h) = &user_item {
                     h(s, is_r, k, tx);
@@ -465,7 +470,7 @@ impl Transfer {
         let (k_rep, st_rep, sc_rep) = (self.key.clone(), store.clone(), scope.to_owned());
         let user_rep = self.on_replace_checked.clone();
         let item_rep_fallback = emit_toggle_item.clone();
-        let emit_replace_checked: Rc<dyn Fn(rune::StateAccess<'_>, bool, Vec<String>, &mut Tx)> =
+        let emit_replace_checked: TransferReplaceCheckedFn =
             Rc::new(move |mut s, is_r, keys, tx| {
                 if let Some(h) = &user_rep {
                     h(s, is_r, keys, tx);
@@ -493,7 +498,7 @@ impl Transfer {
         let init_mv = cur_state.clone();
         let (k_mv, st_mv, sc_mv) = (self.key.clone(), store.clone(), scope.to_owned());
         let user_mv = self.on_move.clone();
-        let emit_move: Rc<dyn Fn(rune::StateAccess<'_>, bool, &mut Tx)> =
+        let emit_move: TransferBoolFn =
             Rc::new(move |s, to_r, tx| {
                 if let Some(h) = &user_mv {
                     h(s, to_r, tx);
@@ -516,7 +521,7 @@ impl Transfer {
         let init_rm = cur_state.clone();
         let (k_rm, st_rm, sc_rm) = (self.key.clone(), store.clone(), scope.to_owned());
         let user_rm = self.on_remove_target.clone();
-        let emit_remove_target: Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)> =
+        let emit_remove_target: TransferKeyFn =
             Rc::new(move |s, k, tx| {
                 if let Some(h) = &user_rm {
                     h(s, k, tx);
@@ -636,7 +641,8 @@ impl Transfer {
         let root = row()
             .key(self.key)
             .w_fit()
-            .flex_wrap()
+            .max_w_full()
+            .min_w(0.0)
             .gap(8.0)
             .center_y()
             .child(left_panel)

@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use rune::{El, ScrollPos, ScrollSpec, col, el};
+use rune::{El, ScrollPos, ScrollSpec, col};
 
 use crate::data_display::overlay_scrollbar::{
     self, OverlayScrollBarHandles, OverlayScrollBarStyle, ScrollBarConfig, ScrollBarVisibility,
@@ -166,7 +166,9 @@ pub(crate) fn build_table_scroll_frame(args: TableScrollFrameArgs<'_>) -> El {
     if let Some(sum_el) = args.summary_el {
         table_content = table_content.child(args.parts.apply_part(
             TablePart::Summary,
-            el().w_full()
+            col()
+                .w_full()
+                .min_w(0.0)
                 .px(args.pad_x)
                 .py(args.pad_y)
                 .fill(theme.color_fill_alter)

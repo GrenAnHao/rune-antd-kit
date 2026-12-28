@@ -54,8 +54,10 @@ pub struct TypographyEditable {
     pub text_override: Option<String>,
     pub on_start: Option<rune::TxHandler>,
     pub on_cancel: Option<rune::TxHandler>,
-    pub on_change: Option<Rc<dyn Fn(rune::StateAccess<'_>, String, &mut Tx)>>,
+    pub on_change: Option<TypographyChangeFn>,
 }
+
+type TypographyChangeFn = Rc<dyn Fn(rune::StateAccess<'_>, String, &mut Tx)>;
 
 impl Default for TypographyEditable {
     fn default() -> Self {
@@ -169,11 +171,15 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
 
 static SHIMMER_SHADER: OnceLock<ShaderSpec> = OnceLock::new();
 
+pub(crate) fn shader_spec() -> ShaderSpec {
+    SHIMMER_SHADER
+        .get_or_init(|| ShaderSpec::new(SHIMMER_WGSL))
+        .clone()
+}
+
 pub(crate) fn apply_shimmer_shader(el_node: El, theme: &AntTheme) -> El {
     let hi = rgba(255, 255, 255, 1.0);
-    let spec = SHIMMER_SHADER
-        .get_or_init(|| ShaderSpec::new(SHIMMER_WGSL))
-        .clone();
+    let spec = shader_spec();
     let uniforms = ShaderUniforms::new()
         .vec4([
             linear_to_srgb(hi.r),

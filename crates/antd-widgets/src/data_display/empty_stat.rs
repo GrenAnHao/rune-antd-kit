@@ -111,15 +111,14 @@ impl Empty {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
-        if let Some(comp) = self.component_name.as_deref() {
-            if let Some(rendered) = theme.try_render_empty(comp, cx) {
+        if let Some(comp) = self.component_name.as_deref()
+            && let Some(rendered) = theme.try_render_empty(comp, cx) {
                 return if let Some(key) = self.key {
                     rendered.key(key)
                 } else {
                     rendered
                 };
             }
-        }
 
         let illustration = if let Some(custom) = self.custom_image {
             custom
@@ -308,7 +307,7 @@ impl Statistic {
         let val_node = if self.loading {
             el().w_full().h(16.0).mt(16.0).radius(theme.border_radius_sm).fill(theme.color_fill_secondary)
         } else {
-            let mut val_row = row().center_y().gap(4.0);
+            let mut val_row = row().max_w_full().min_w(0.0).flex_wrap().center_y().gap(4.0);
             if let Some(pel) = self.prefix_el {
                 val_row = val_row.child(self.parts.apply_part(StatisticPart::Prefix, pel, theme));
             } else if let Some(ic) = self.prefix {
@@ -322,7 +321,7 @@ impl Statistic {
                 val_row = val_row.child(self.parts.apply_part(
                     StatisticPart::Prefix,
                     text(pt)
-                        .font(content_font.clone())
+                        .font(content_font)
                         .color(fg)
                         .selectable(true)
                         .selection_color(sel_tint),
@@ -331,7 +330,9 @@ impl Statistic {
             }
             val_row = val_row.child(
                 text(self.value)
-                    .font(content_font.clone())
+                    .shrink()
+                    .min_w(0.0)
+                    .font(content_font)
                     .color(fg)
                     .selectable(true)
                     .selection_color(sel_tint),
@@ -358,11 +359,15 @@ impl Statistic {
                 .font(theme.font_base())
                 .color(theme.color_text_tertiary)
                 .selectable(true)
-                .selection_color(sel_tint),
+                .selection_color(sel_tint)
+                .wrap(),
             theme,
         );
 
         let mut c = col()
+            .max_w_full()
+            .shrink()
+            .min_w(0.0)
             .gap(4.0)
             .selection_group(true)
             .child(title_el)

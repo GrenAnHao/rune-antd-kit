@@ -77,6 +77,8 @@ pub(crate) fn update_tree_state<R>(
 }
 
 /// Synchronizes uncontrolled `WidgetStore` state, search auto-expand, and async loading status.
+type ResolvedTreeState = (Vec<TreeNode>, Vec<String>, Vec<String>, Vec<String>, Vec<String>, Option<TreeDragUiState>);
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_tree_state(
     env: &TreeRenderEnv,
@@ -85,7 +87,7 @@ pub(crate) fn resolve_tree_state(
     selected_prop: &[String],
     checked_prop: &[String],
     auto_expand_parent: bool,
-) -> (Vec<TreeNode>, Vec<String>, Vec<String>, Vec<String>, Vec<String>, Option<TreeDragUiState>) {
+) -> ResolvedTreeState {
     let prop_sig = nodes_prop_signature(nodes_prop);
     update_tree_state(&env.store, &env.scope, &env.tree_key, |st| {
         if st.has_prop_sig && st.last_prop_sig != prop_sig && st.drag.is_none() {

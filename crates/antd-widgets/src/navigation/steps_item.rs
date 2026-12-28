@@ -1,8 +1,8 @@
 //! Per-item rendering helper for Ant Design `Steps`.
 
-use std::rc::Rc;
 
-use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
+
+use rune::{Color, Cursor, El, TextStyle, col, el, row, text};
 
 use crate::context::UiCtx;
 use crate::data_display::Tooltip;
@@ -37,7 +37,7 @@ pub(super) struct StepsBuildEnv<'a> {
     pub variant: StepsVariant,
     pub controlled: bool,
     pub clickable_uncontrolled: bool,
-    pub on_change: &'a Option<Rc<dyn Fn(rune::StateAccess<'_>, usize, &mut Tx)>>,
+    pub on_change: &'a Option<super::StepsChangeFn>,
     pub title_ov: Option<Color>,
     pub sub_ov: Option<Color>,
     pub rail_ov: Option<Color>,
@@ -94,14 +94,14 @@ pub(super) fn append_step_item(
         theme,
     );
 
-    let title_c = env.title_ov.unwrap_or_else(|| {
+    let title_c = env.title_ov.unwrap_or({
         if env.is_inline {
             theme.color_text_secondary
         } else {
             pal.title
         }
     });
-    let sub_c = env.sub_ov.unwrap_or_else(|| {
+    let sub_c = env.sub_ov.unwrap_or({
         if env.is_inline {
             theme.color_text_quaternary
         } else {

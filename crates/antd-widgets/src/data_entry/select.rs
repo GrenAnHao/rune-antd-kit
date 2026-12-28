@@ -52,7 +52,7 @@ pub struct Select<'a> {
     not_found_content: Option<String>,
     not_found_slot: Option<Slot>,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     placement: Placement,
     match_select_width: PopupMatchWidth,
@@ -107,7 +107,7 @@ impl<'a> Select<'a> {
             not_found_content: None,
             not_found_slot: None,
             size: None,
-            variant: Variant::Outlined,
+            variant: None,
             status: None,
             placement: Placement::BottomLeft,
             match_select_width: PopupMatchWidth::MatchTrigger,
@@ -182,7 +182,7 @@ impl<'a> Select<'a> {
     pub fn not_found_content(mut self, msg: impl Into<String>) -> Self { self.not_found_content = Some(msg.into()); self }
     pub fn not_found_slot(mut self, slot: impl Into<Slot>) -> Self { self.not_found_slot = Some(slot.into()); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn placement(mut self, placement: Placement) -> Self { self.placement = placement; self }
     pub fn popup_match_select_width(mut self, mode: impl Into<PopupMatchWidth>) -> Self {
@@ -335,8 +335,12 @@ impl<'a> Select<'a> {
             .not_found_content
             .unwrap_or_else(|| locale.select.not_found.clone());
 
+        let variant = self
+            .variant
+            .or_else(|| super::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
         let size = self.size.unwrap_or(theme.component_size);
-        let radius = FieldChrome::default_radius(theme, self.variant, size);
+        let radius = FieldChrome::default_radius(theme, variant, size);
         let trigger_key = format!("{}/trigger", self.key);
         let is_multi = self.mode != SelectMode::Single;
         let has_builtin_search = self.search_edit.is_none()
@@ -581,7 +585,7 @@ impl<'a> Select<'a> {
                 cur_selected: &cur_selected,
                 placeholder,
                 size,
-                variant: self.variant,
+                variant,
                 status: self.status,
                 radius,
                 corners_override: self.corners_override,

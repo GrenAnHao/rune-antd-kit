@@ -190,6 +190,12 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
 
 static BORDER_BEAM_SHADER: OnceLock<ShaderSpec> = OnceLock::new();
 
+pub(crate) fn shader_spec() -> ShaderSpec {
+    BORDER_BEAM_SHADER
+        .get_or_init(|| ShaderSpec::new(BORDER_BEAM_WGSL))
+        .clone()
+}
+
 #[inline]
 fn srgb_rgb(c: Color) -> [f32; 3] {
     [
@@ -436,9 +442,7 @@ impl BorderBeam {
             uniforms = uniforms.vec4([rgb[0], rgb[1], rgb[2], item.size.unwrap_or(self.size)]);
         }
 
-        let spec = BORDER_BEAM_SHADER
-            .get_or_init(|| ShaderSpec::new(BORDER_BEAM_WGSL))
-            .clone();
+        let spec = shader_spec();
         let pad_out = -self.outset;
         let beam_overlay = el()
             .pin(Some(pad_out), Some(pad_out), Some(pad_out), Some(pad_out))

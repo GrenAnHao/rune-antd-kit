@@ -187,7 +187,7 @@ pub(crate) fn build_mask_trigger_inner(
     } else if block {
         trigger.w_full()
     } else {
-        trigger.w_fit()
+        trigger.w_fit().max_w_full().shrink()
     };
     if let Some(pre) = prefix {
         trigger = trigger.child(pre);
@@ -207,7 +207,7 @@ pub(crate) fn build_mask_trigger_inner(
     field = if constrained {
         field.grow(1.0).min_w(0.0)
     } else {
-        field.min_w(if has_time { 165.0 } else { 107.0 })
+        field.w(if has_time { 165.0 } else { 107.0 }).shrink().min_w(0.0)
     };
     field = field
         .h_full()
@@ -270,6 +270,8 @@ pub(crate) struct DatePopupCfg<'a> {
     pub(crate) pmode: PickerPanelMode,
     pub(crate) mode: PickerMode,
     pub(crate) today: CalendarDate,
+    pub(crate) explicit_today: Option<CalendarDate>,
+    pub(crate) explicit_now: Option<TimeValue>,
     pub(crate) multiple: bool,
     pub(crate) has_time: bool,
     pub(crate) show_sec: bool,
@@ -365,17 +367,24 @@ pub(crate) fn push_date_popup(cfg: DatePopupCfg<'_>, cx: &UiCtx) {
         let ec = cfg.emit_commit.clone();
         let vw = cfg.emit_view.clone();
         let cl = cfg.close_handler.clone();
-        let t = cfg.today;
+        let explicit_today = cfg.explicit_today;
+        let explicit_now = cfg.explicit_now;
         let k_n = cfg.key.to_owned();
         let store_n = store.clone();
         let scope_n = scope.to_owned();
         TxHandler::from_erased(move |mut s, tx| {
-            let now_tv = TimeValue::new(12, 0, 0);
+            let (t, now_tv) = match (explicit_today, explicit_now) {
+                (Some(d), Some(tv)) => (d, tv),
+                _ => {
+                    let (live_d, live_t) = CalendarDate::now_local();
+                    (explicit_today.unwrap_or(live_d), explicit_now.unwrap_or(live_t))
+                }
+            };
             update_date_ui(&store_n, &scope_n, &k_n, |st| {
                 st.pending = Some(t);
                 st.pending_time = Some(now_tv);
             });
-            vw(s.reborrow(), CalendarDate::new(t.year, t.month, 1), tx);
+            vw(s.reborrow(), t.first_of_month(), tx);
             ec(s.reborrow(), Some(t), Some(now_tv), tx);
             cl.call(s, tx);
         })
@@ -423,6 +432,7 @@ pub(crate) fn push_date_popup(cfg: DatePopupCfg<'_>, cx: &UiCtx) {
         hover_date: None,
         hover_from: None,
         today: cfg.today,
+        explicit_today: cfg.explicit_today,
         buddhist_era: cfg.buddhist_era,
         min_date: cfg.min_date,
         max_date: cfg.max_date,

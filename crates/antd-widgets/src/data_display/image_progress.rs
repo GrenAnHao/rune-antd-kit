@@ -105,6 +105,12 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
 
 static WATERCOLOR_SHADER: OnceLock<ShaderSpec> = OnceLock::new();
 
+pub(crate) fn shader_spec() -> ShaderSpec {
+    WATERCOLOR_SHADER
+        .get_or_init(|| ShaderSpec::new(WATERCOLOR_PROGRESS_WGSL))
+        .clone()
+}
+
 #[inline]
 fn srgb_rgb(c: Color) -> [f32; 3] {
     [
@@ -137,9 +143,7 @@ pub(crate) fn build_watercolor_progress(
             0.0,
         ]);
 
-    let spec = WATERCOLOR_SHADER
-        .get_or_init(|| ShaderSpec::new(WATERCOLOR_PROGRESS_WGSL))
-        .clone();
+    let spec = shader_spec();
 
     let backdrop = el()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -162,7 +166,7 @@ pub(crate) fn build_watercolor_progress(
         };
         let fill_bar = el().w_frac(frac).h_full().radius(2.0).linear_gradient(
             FRAC_PI_2,
-            &[
+            [
                 (0.0, hex(0x78AAFF)),
                 (0.5, hex(0xA096F5)),
                 (1.0, hex(0x82C8DC)),

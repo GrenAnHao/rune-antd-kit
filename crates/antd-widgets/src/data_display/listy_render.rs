@@ -41,7 +41,7 @@ pub(crate) struct ListyRenderCfg {
     pub drag_handle: bool,
     pub user_version: Option<u64>,
     pub group: Option<ListyGroupSpec>,
-    pub on_reorder: Option<Rc<dyn Fn(StateAccess<'_>, usize, usize, &mut Tx)>>,
+    pub on_reorder: Option<ListyReorderFn>,
     pub row_key: RowKeyFn,
     pub item_render: ItemRenderFn,
     pub parts: PartModifiers<ListyPart>,
@@ -74,6 +74,8 @@ fn make_row_ctx(
     )
 }
 
+pub(crate) type ListyReorderFn = Rc<dyn Fn(StateAccess<'_>, usize, usize, &mut Tx)>;
+
 pub(crate) fn build_listy_rows(cx: &UiCtx, cfg: ListyRenderCfg) -> El {
     let theme = cx.theme();
     let store = cx.store();
@@ -99,7 +101,7 @@ pub(crate) fn build_listy_rows(cx: &UiCtx, cfg: ListyRenderCfg) -> El {
     let user_reorder = cfg.on_reorder;
     let init_order = cfg.custom_order.clone();
     let (st_mv, sc_mv, ok_mv) = (store.clone(), scope.to_owned(), cfg.order_key);
-    let emit_reorder: Rc<dyn Fn(StateAccess<'_>, usize, usize, &mut Tx)> =
+    let emit_reorder: ListyReorderFn =
         Rc::new(move |s, from, to, tx| {
             if let Some(cb) = &user_reorder {
                 cb(s, from, to, tx);

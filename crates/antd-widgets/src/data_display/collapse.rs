@@ -435,23 +435,30 @@ impl Collapse {
                 ) {
                     // Header mode covers icon click via trigger_box or header; icon-only gets its own handler.
                 }
-                if effective_collapsible == Some(CollapsibleType::Icon) {
-                    if let Some(ref cb) = toggle_cb {
+                if effective_collapsible == Some(CollapsibleType::Icon)
+                    && let Some(ref cb) = toggle_cb {
                         icon_slot = make_press_clickable(
                             icon_slot,
                             format!("Toggle {}", item.key),
                             Rc::clone(cb),
                         );
                     }
-                }
                 self.parts
                     .apply_part(CollapsePart::ExpandIcon, icon_slot, theme)
             });
 
-            let title_content = item.label.render_styled(cx, hdr_font, hdr_fg);
-            let mut title_el = el()
+            let title_content = item.label.render_text_with(cx, |s, _| {
+                rune::text(s.to_owned())
+                    .font(hdr_font)
+                    .color(hdr_fg)
+                    .wrap()
+                    .shrink()
+                    .min_w(0.0)
+            });
+            let mut title_el = col()
                 .key(format!("{}/title-{}", self.key, item.key))
                 .min_w(0.0)
+                .shrink()
                 .child(title_content);
             if effective_collapsible != Some(CollapsibleType::Header) {
                 title_el = title_el.grow(1.0);
@@ -465,7 +472,10 @@ impl Collapse {
                     .child(extra.render(cx));
                 if effective_collapsible.is_none() {
                     // Isolate extra clicks from whole-header toggle unless nested controls consume first.
-                    ex = ex.on_press(TxHandler::from_erased(|_, _| {}));
+                    ex = ex
+                        .role("group")
+                        .label("Panel actions")
+                        .on_press(TxHandler::from_erased(|_, _| {}));
                 }
                 self.parts.apply_part(CollapsePart::Extra, ex, theme)
             });
@@ -484,7 +494,7 @@ impl Collapse {
 
             if effective_collapsible == Some(CollapsibleType::Header) {
                 if self.expand_icon_placement == ExpandIconPlacement::Start {
-                    let mut trigger_group = row().w_fit().gap(12.0).center_y();
+                    let mut trigger_group = row().w_fit().min_w(0.0).shrink().gap(12.0).center_y();
                     if let Some(a) = arrow_el {
                         trigger_group = trigger_group.child(a);
                     }
@@ -496,9 +506,10 @@ impl Collapse {
                             Rc::clone(cb),
                         );
                     }
-                    hdr = hdr.child(trigger_group).child(el().grow(1.0));
                     if let Some(ex) = extra_el {
-                        hdr = hdr.child(ex);
+                        hdr = hdr.child(trigger_group).child(el().grow(1.0).min_w(0.0)).child(ex);
+                    } else {
+                        hdr = hdr.child(trigger_group.grow(1.0));
                     }
                 } else {
                     let mut title_trigger = title_el;
@@ -509,7 +520,7 @@ impl Collapse {
                             Rc::clone(cb),
                         );
                     }
-                    let mut tail = row().w_fit().gap(12.0).center_y();
+                    let mut tail = row().w_fit().shrink_by(0.0).gap(12.0).center_y();
                     if let Some(ex) = extra_el {
                         tail = tail.child(ex);
                     }
@@ -522,8 +533,7 @@ impl Collapse {
                         tail = tail.child(icon_trigger);
                     }
                     hdr = hdr
-                        .child(title_trigger)
-                        .child(el().grow(1.0))
+                        .child(title_trigger.grow(1.0))
                         .child(tail);
                 }
             } else {

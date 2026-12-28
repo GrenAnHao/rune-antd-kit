@@ -69,7 +69,7 @@ pub(crate) fn build_select_key_handler(
                 chosen_idx = next;
             });
             if let Some(idx) = chosen_idx {
-                tx.scroll_into_view(&format!("{}/opt-{idx}", cfg.key));
+                tx.scroll_into_view(format!("{}/opt-{idx}", cfg.key));
             }
             true
         }
@@ -389,6 +389,8 @@ pub(crate) fn build_select_trigger(cx: &UiCtx, args: SelectTriggerArgs<'_>) -> E
         PopupFrame::attach_trigger_width_observer(trigger, cx, args.trigger_key.clone(), args.is_open);
     trigger = if let Some(w) = args.width {
         trigger.w(w)
+    } else if crate::data_entry::form::active_form_inline(cx) {
+        trigger.min_w(120.0)
     } else {
         trigger.w_full()
     };

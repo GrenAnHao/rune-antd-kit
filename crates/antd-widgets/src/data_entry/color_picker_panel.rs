@@ -5,7 +5,7 @@
 use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
 
-use rune::{Align, Color, Cursor, Drag, DragHandler, El, Phase, Shadow, Side, Tx, Tween, col, el, row, text};
+use rune::{Align, Color, Cursor, Drag, DragHandler, El, Phase, Shadow, Tx, Tween, col, el, row, text};
 
 use super::color_picker_gradient::{build_gradient_bar, build_mode_switcher};
 use super::{
@@ -224,7 +224,7 @@ pub(super) fn build_panel_content(cfg: ColorPanelBuildCfg<'_, '_>) -> El {
         .w(SLIDER_W).h(THUMB_SZ).center_y().cursor(Cursor::Pointer)
         .child(
             el().w(SLIDER_W).h(8.0).radius(4.0)
-                .linear_gradient(FRAC_PI_2, &hue_stops)
+                .linear_gradient(FRAC_PI_2, hue_stops)
                 .border(1.0, Color::BLACK.alpha(0.06)).inert(),
         )
         .child(slider_thumb(format!("{}/hue-thumb", picker.key), hue_thumb_x, pure_hue))
@@ -266,7 +266,7 @@ pub(super) fn build_panel_content(cfg: ColorPanelBuildCfg<'_, '_>) -> El {
                     .child(checkerboard(SLIDER_W, 8.0, 4.0, 4.0, theme.dark))
                     .child(
                         el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                            .linear_gradient(FRAC_PI_2, &[(0.0, solid_cur.alpha(0.0)), (1.0, solid_cur.alpha(1.0))])
+                            .linear_gradient(FRAC_PI_2, [(0.0, solid_cur.alpha(0.0)), (1.0, solid_cur.alpha(1.0))])
                             .inert(),
                     )
                     .child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(4.0).border(1.0, Color::BLACK.alpha(0.06)).inert())
@@ -389,7 +389,7 @@ pub(super) fn build_panel_content(cfg: ColorPanelBuildCfg<'_, '_>) -> El {
         let mut hdr = row().w(PANEL_W).gap(8.0).center_y();
         if picker.mode == ColorPickerMode::Both {
             let (k_m, st_m, sc_m, u_mode) = (picker.key.clone(), store.clone(), scope.to_owned(), picker.on_mode_change.clone());
-            let on_m: Rc<dyn Fn(rune::StateAccess<'_>, ColorPickerMode, &mut Tx)> =
+            let on_m: super::ColorModeChangeFn =
                 Rc::new(move |s, m: ColorPickerMode, tx: &mut Tx| {
                     let _ = st_m.update::<PickerUiState>(&sc_m, &k_m, PickerUiState::default, |u| u.active_mode = Some(m));
                     if let Some(cb) = &u_mode { cb(s, m, tx); }

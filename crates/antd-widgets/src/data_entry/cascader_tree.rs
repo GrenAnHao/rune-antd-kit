@@ -64,7 +64,7 @@ pub struct Cascader {
     not_found_content: Option<String>,
     not_found_slot: Option<Slot>,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     disabled: bool,
     allow_clear: bool,
@@ -110,7 +110,7 @@ impl Cascader {
             not_found_content: None,
             not_found_slot: None,
             size: None,
-            variant: Variant::Outlined,
+            variant: None,
             status: None,
             disabled: false,
             allow_clear: false,
@@ -144,7 +144,7 @@ impl Cascader {
     pub fn not_found_content(mut self, msg: impl Into<String>) -> Self { self.not_found_content = Some(msg.into()); self }
     pub fn not_found_slot(mut self, slot: impl Into<Slot>) -> Self { self.not_found_slot = Some(slot.into()); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
@@ -303,8 +303,12 @@ impl Cascader {
             .not_found_content
             .clone()
             .unwrap_or_else(|| locale.select.not_found.clone());
+        let variant = self
+            .variant
+            .or_else(|| super::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
         let size = self.size.unwrap_or(theme.component_size);
-        let radius = field_radius(theme, self.variant, size);
+        let radius = field_radius(theme, variant, size);
 
         let controlled_open = self.open.is_some() || self.on_toggle.is_some();
         let trigger_key = format!("{}/trigger", self.key);
@@ -445,7 +449,8 @@ impl Cascader {
             on_search: self.on_search.clone(),
         });
 
-        let trigger = build_cascader_trigger(
+        let has_custom_trigger = self.custom_trigger.is_some();
+        let mut trigger = build_cascader_trigger(
             cx,
             CascaderTriggerArgs {
                 key: &self.key,
@@ -455,7 +460,7 @@ impl Cascader {
                 cur_multi: &cur_multi,
                 placeholder,
                 size,
-                variant: self.variant,
+                variant,
                 status: self.status,
                 radius,
                 width: self.width,
@@ -484,6 +489,9 @@ impl Cascader {
                 parts: &self.parts,
             },
         );
+        if !has_custom_trigger && self.width.is_none() && super::form::active_form_inline(cx) {
+            trigger = trigger.w_fit().min_w(120.0);
+        }
 
         if is_open {
             crate::primitives::PopupDismiss::new(

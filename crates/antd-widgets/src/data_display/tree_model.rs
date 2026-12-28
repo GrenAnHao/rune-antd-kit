@@ -369,6 +369,8 @@ pub fn apply_tree_drop(
         None
     }
 
+    // Returns the unplaced node directly on failure without heap boxing during drag-drop.
+    #[allow(clippy::result_large_err)]
     fn place_node(
         nodes: &mut Vec<TreeNode>,
         drop_key: &str,
@@ -505,6 +507,8 @@ pub(crate) fn flatten_visible_tree(
     search_query: &str,
     filter_search: bool,
 ) -> Vec<FlatTreeRow> {
+    // Internal recursive tree flattener threading ancestor connector flags and search context.
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         list: &[TreeNode],
         depth: usize,

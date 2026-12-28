@@ -6,7 +6,7 @@ pub use empty_stat::{
     Countdown, Empty, EmptyPart, Statistic, StatisticPart, format_statistic_number,
 };
 
-use rune::{El, col, row, text};
+use rune::{Anim, El, GridTrack, Transition, col, el, row, text};
 
 use crate::context::UiCtx;
 use crate::primitives::PartModifiers;
@@ -114,11 +114,10 @@ fn resolve_breakpoint_usize(
         (0.0, xs),
     ];
     for (min_w, val) in candidates {
-        if w >= min_w {
-            if let Some(v) = val {
+        if w >= min_w
+            && let Some(v) = val {
                 return Some(v);
             }
-        }
     }
     None
 }
@@ -133,14 +132,23 @@ pub struct DescriptionItem {
 
 impl DescriptionItem {
     pub fn text(label: impl Into<String>, val: impl Into<String>, theme: &AntTheme) -> Self {
+        let val_str = val.into();
+        let has_overlong_token = val_str
+            .split_whitespace()
+            .any(|tok| tok.chars().count() > 24);
+        let value = text(val_str)
+            .font(theme.font_base())
+            .color(theme.color_text)
+            .selectable(true)
+            .selection_color(theme.primary.base.alpha(0.22));
+        let value = if has_overlong_token {
+            value.wrap_anywhere()
+        } else {
+            value.wrap()
+        };
         Self {
             label: label.into(),
-            value: text(val.into())
-                .font(theme.font_base())
-                .color(theme.color_text)
-                .selectable(true)
-                .selection_color(theme.primary.base.alpha(0.22))
-                .wrap(),
+            value,
             span: 1,
             span_spec: None,
         }
@@ -281,16 +289,24 @@ impl Descriptions {
             .unwrap_or(self.column);
 
         let (cell_px, cell_py, borderless_pb) = match self.size {
-            ComponentSize::Small => (16.0, 8.0, 8.0),
-            ComponentSize::Middle => (24.0, 12.0, 12.0),
-            ComponentSize::Large => (24.0, 16.0, 16.0),
+            ComponentSize::Small => (theme.padding, theme.padding_xs, theme.padding_xs),
+            ComponentSize::Middle => (theme.padding_lg, theme.padding_sm, theme.padding_sm),
+            ComponentSize::Large => (theme.padding_lg, theme.padding, theme.padding),
         };
+        let item_end_pad = theme.padding;
+        let colon_gap = theme.margin_xs;
+        let border_col = theme.color_border_secondary;
+        let root_key = self.key;
         let mut root = col().w_full().gap(0.0).selection_group(true);
-        if let Some(key) = self.key {
-            root = root.key(key);
+        if let Some(ref key) = root_key {
+            root = root.key(key.clone());
         }
         if self.title.is_some() || self.extra.is_some() {
-            let mut hdr = row().w_full().pb(20.0).justify_between().center_y();
+            let mut hdr = row()
+                .w_full()
+                .pb(theme.line_height_sm)
+                .justify_between()
+                .center_y();
             if let Some(t) = self.title {
                 let t_el = text(t)
                     .font(theme.font_lg_strong())
@@ -310,99 +326,156 @@ impl Descriptions {
         let mut used = 0usize;
         for item in self.items {
             let spec = item.span_spec.unwrap_or(DescriptionSpan::Fixed(item.span));
-            let is_filled = matches!(spec, DescriptionSpan::Filled);
-            if is_filled && used >= cols && !cur_row.is_empty() {
+            if matches!(spec, DescriptionSpan::Filled) {
+                let rem = cols.saturating_sub(used).max(1);
+                cur_row.push((item, rem));
                 rows_vec.push(std::mem::take(&mut cur_row));
                 used = 0;
+                continue;
             }
-            let sp = spec.resolve_item_span(theme.viewport_width, cols, used, item.span);
-            if !is_filled && used + sp > cols && !cur_row.is_empty() {
-                if let Some(last) = cur_row.last_mut() {
-                    last.1 += cols - used;
-                }
+            let raw_sp = spec.resolve_item_span(theme.viewport_width, cols, used, item.span);
+            let rest_span = cols.saturating_sub(used).max(1);
+            if used + raw_sp >= cols {
+                let final_sp = if used + raw_sp > cols {
+                    rest_span
+                } else {
+                    raw_sp
+                };
+                cur_row.push((item, final_sp));
                 rows_vec.push(std::mem::take(&mut cur_row));
                 used = 0;
-            }
-            cur_row.push((item, sp));
-            used += sp;
-            if used >= cols {
-                rows_vec.push(std::mem::take(&mut cur_row));
-                used = 0;
+            } else {
+                cur_row.push((item, raw_sp));
+                used += raw_sp;
             }
         }
         if !cur_row.is_empty() {
             if let Some(last) = cur_row.last_mut() {
-                last.1 += cols - used;
+                last.1 += cols.saturating_sub(used);
             }
             rows_vec.push(cur_row);
         }
 
-        let mut table = col().w_full();
+        let phys_cols = if self.bordered && self.layout == DescriptionsLayout::Horizontal {
+            (cols * 2).max(2)
+        } else {
+            cols.max(1)
+        };
+        let tracks = vec![GridTrack::auto(); phys_cols];
+        let mut table = col()
+            .w_full()
+            .grid_columns(&tracks)
+            .instant_changes()
+            .instant_entrances()
+            .child_exit(Transition::none())
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT);
         if self.bordered {
             table = table
                 .radius(theme.border_radius_lg)
-                .border(1.0, theme.color_border_secondary)
+                .border(1.0, border_col)
                 .border_layout()
                 .fill(theme.color_bg_container)
                 .clip_soft(0.0);
         }
 
+        let has_row_mod = self.parts.has_part(&DescriptionsPart::Row);
         let row_total = rows_vec.len();
         for (ri, r_items) in rows_vec.into_iter().enumerate() {
             let has_next = ri + 1 < row_total;
             let row_len = r_items.len();
+            let mut col_cursor = 0usize;
             if self.layout == DescriptionsLayout::Vertical && self.bordered {
-                let mut lbl_row = row()
-                    .w_full()
-                    .items_stretch()
-                    .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary);
-                let mut val_row = row().w_full().items_stretch();
+                let lbl_grid_row = ri * 2;
+                let val_grid_row = ri * 2 + 1;
+                if has_row_mod {
+                    table = table
+                        .child(self.parts.apply_part(
+                            DescriptionsPart::Row,
+                            el().grid_place(0, phys_cols, lbl_grid_row, 1)
+                                .transition(Transition::none())
+                                .frame_motion(Anim::INSTANT),
+                            theme,
+                        ))
+                        .child(self.parts.apply_part(
+                            DescriptionsPart::Row,
+                            el().grid_place(0, phys_cols, val_grid_row, 1)
+                                .transition(Transition::none())
+                                .frame_motion(Anim::INSTANT),
+                            theme,
+                        ));
+                }
                 for (ci, (item, sp)) in r_items.into_iter().enumerate() {
-                    let left_b = if ci > 0 { 1.0 } else { 0.0 };
-                    let lbl_cell = col()
-                        .w(0.0)
-                        .grow(sp as f32)
-                        .min_w(0.0)
+                    let right_b = if col_cursor + sp < cols { 1.0 } else { 0.0 };
+                    let val_bottom_b = if has_next { 1.0 } else { 0.0 };
+                    let mut lbl_cell = col()
+                        .grid_place(col_cursor, sp, lbl_grid_row, 1)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
                         .justify_center()
+                        .px(cell_px)
+                        .py(cell_py)
                         .fill(theme.color_fill_alter)
-                        .border_sides([0.0, 0.0, 0.0, left_b], theme.color_border_secondary)
+                        .border_sides([0.0, right_b, 1.0, 0.0], border_col)
+                        .border_layout()
                         .child(
-                            col().w_full().px(cell_px).py(cell_py).child(
-                                text(item.label)
-                                    .font(theme.font_base())
-                                    .color(theme.color_text_secondary)
-                                    .selectable(true)
-                                    .selection_color(sel_tint)
-                                    .wrap(),
-                            ),
+                            text(item.label)
+                                .font(theme.font_base())
+                                .color(theme.color_text_secondary)
+                                .selectable(true)
+                                .selection_color(sel_tint)
+                                .wrap(),
                         );
-                    let val_cell = col()
-                        .w(0.0)
-                        .grow(sp as f32)
-                        .min_w(0.0)
+                    let mut val_cell = col()
+                        .grid_place(col_cursor, sp, val_grid_row, 1)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
                         .justify_center()
-                        .border_sides([0.0, 0.0, 0.0, left_b], theme.color_border_secondary)
-                        .child(col().w_full().px(cell_px).py(cell_py).child(item.value));
-                    lbl_row = lbl_row.child(self.parts.apply_part(DescriptionsPart::Label, lbl_cell, theme));
-                    val_row = val_row.child(self.parts.apply_part(DescriptionsPart::Content, val_cell, theme));
+                        .px(cell_px)
+                        .py(cell_py)
+                        .border_sides([0.0, right_b, val_bottom_b, 0.0], border_col)
+                        .border_layout()
+                        .child(item.value);
+                    if let Some(ref k) = root_key {
+                        lbl_cell = lbl_cell.key(format!("{k}/lbl-{ri}-{ci}"));
+                        val_cell = val_cell.key(format!("{k}/val-{ri}-{ci}"));
+                    }
+                    table = table
+                        .child(self.parts.apply_part(DescriptionsPart::Label, lbl_cell, theme))
+                        .child(self.parts.apply_part(DescriptionsPart::Content, val_cell, theme));
+                    col_cursor += sp;
                 }
-                if has_next {
-                    val_row = val_row.border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary);
-                }
-                table = table
-                    .child(self.parts.apply_part(DescriptionsPart::Row, lbl_row, theme))
-                    .child(self.parts.apply_part(DescriptionsPart::Row, val_row, theme));
             } else if self.layout == DescriptionsLayout::Vertical {
-                let mut lbl_row = row().w_full().items_start();
-                let mut val_row = row().w_full().items_start();
+                let lbl_grid_row = ri * 2;
+                let val_grid_row = ri * 2 + 1;
+                if has_row_mod {
+                    table = table
+                        .child(self.parts.apply_part(
+                            DescriptionsPart::Row,
+                            el().grid_place(0, phys_cols, lbl_grid_row, 1)
+                                .transition(Transition::none())
+                                .frame_motion(Anim::INSTANT),
+                            theme,
+                        ))
+                        .child(self.parts.apply_part(
+                            DescriptionsPart::Row,
+                            el().grid_place(0, phys_cols, val_grid_row, 1)
+                                .transition(Transition::none())
+                                .frame_motion(Anim::INSTANT),
+                            theme,
+                        ));
+                }
                 for (ci, (item, sp)) in r_items.into_iter().enumerate() {
-                    let item_pr = if ci + 1 < row_len { 16.0 } else { 0.0 };
-                    let lbl_txt = if self.colon { format!("{}:", item.label) } else { item.label };
-                    let lbl_cell = col()
-                        .w(0.0)
-                        .grow(sp as f32)
-                        .min_w(0.0)
-                        .clip_x()
+                    let item_pr = if ci + 1 < row_len { item_end_pad } else { 0.0 };
+                    let lbl_txt = if self.colon {
+                        format!("{}:", item.label)
+                    } else {
+                        item.label
+                    };
+                    let mut lbl_cell = col()
+                        .grid_place(col_cursor, sp, lbl_grid_row, 1)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
                         .pb(borderless_pb)
                         .pr(item_pr)
                         .child(
@@ -410,94 +483,119 @@ impl Descriptions {
                                 .font(theme.font_base())
                                 .color(theme.color_text_tertiary)
                                 .selectable(true)
-                                .selection_color(sel_tint),
+                                .selection_color(sel_tint)
+                                .wrap(),
                         );
-                    let val_cell = col()
-                        .w(0.0)
-                        .grow(sp as f32)
-                        .min_w(0.0)
-                        .clip_x()
+                    let mut val_cell = col()
+                        .grid_place(col_cursor, sp, val_grid_row, 1)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
                         .pb(if has_next { borderless_pb } else { 0.0 })
                         .pr(item_pr)
-                        .child(item.value.w_full().min_w(0.0));
-                    lbl_row = lbl_row.child(self.parts.apply_part(DescriptionsPart::Label, lbl_cell, theme));
-                    val_row = val_row.child(self.parts.apply_part(DescriptionsPart::Content, val_cell, theme));
-                }
-                table = table
-                    .child(self.parts.apply_part(DescriptionsPart::Row, lbl_row, theme))
-                    .child(self.parts.apply_part(DescriptionsPart::Row, val_row, theme));
-            } else {
-                let mut r = row().w_full().items_stretch();
-                for (ci, (item, sp)) in r_items.into_iter().enumerate() {
-                    if self.bordered {
-                        let val_grow = (sp.saturating_mul(2).saturating_sub(1)).max(1) as f32;
-                        let lbl = col()
-                            .w(0.0)
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .clip_x()
-                            .justify_center()
-                            .fill(theme.color_fill_alter)
-                            .border_sides([0.0, 1.0, 0.0, if ci > 0 { 1.0 } else { 0.0 }], theme.color_border_secondary)
-                            .child(
-                                col().w_full().px(cell_px).py(cell_py).child(
-                                    text(item.label)
-                                        .font(theme.font_base())
-                                        .color(theme.color_text_secondary)
-                                        .selectable(true)
-                                        .selection_color(sel_tint)
-                                        .wrap(),
-                                ),
-                            );
-                        let val = col()
-                            .w(0.0)
-                            .grow(val_grow)
-                            .min_w(0.0)
-                            .clip_x()
-                            .justify_center()
-                            .child(
-                                col()
-                                    .w_full()
-                                    .px(cell_px)
-                                    .py(cell_py)
-                                    .child(item.value.w_full().min_w(0.0)),
-                            );
-                        r = r.child(
-                            row()
-                                .w(0.0)
-                                .grow(sp as f32)
-                                .min_w(0.0)
-                                .items_stretch()
-                                .child(self.parts.apply_part(DescriptionsPart::Label, lbl, theme))
-                                .child(self.parts.apply_part(DescriptionsPart::Content, val, theme)),
-                        );
-                    } else {
-                        let lbl_txt = if self.colon { format!("{}:", item.label) } else { item.label };
-                        let lbl = text(lbl_txt)
-                            .font(theme.font_base())
-                            .color(theme.color_text_tertiary)
-                            .selectable(true)
-                            .selection_color(sel_tint);
-                        let item_pr = if ci + 1 < row_len { 16.0 } else { 0.0 };
-                        r = r.child(
-                            row()
-                                .w(0.0)
-                                .grow(sp as f32)
-                                .min_w(0.0)
-                                .clip_x()
-                                .pb(if has_next { borderless_pb } else { 0.0 })
-                                .pr(item_pr)
-                                .gap(8.0)
-                                .items_start()
-                                .child(self.parts.apply_part(DescriptionsPart::Label, lbl, theme))
-                                .child(self.parts.apply_part(DescriptionsPart::Content, item.value.w(0.0).grow(1.0).min_w(0.0), theme)),
-                        );
+                        .child(item.value);
+                    if let Some(ref k) = root_key {
+                        lbl_cell = lbl_cell.key(format!("{k}/lbl-{ri}-{ci}"));
+                        val_cell = val_cell.key(format!("{k}/val-{ri}-{ci}"));
                     }
+                    table = table
+                        .child(self.parts.apply_part(DescriptionsPart::Label, lbl_cell, theme))
+                        .child(self.parts.apply_part(DescriptionsPart::Content, val_cell, theme));
+                    col_cursor += sp;
                 }
-                if self.bordered && has_next {
-                    r = r.border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary);
+            } else if self.bordered {
+                if has_row_mod {
+                    table = table.child(self.parts.apply_part(
+                        DescriptionsPart::Row,
+                        el().grid_place(0, phys_cols, ri, 1)
+                            .transition(Transition::none())
+                            .frame_motion(Anim::INSTANT),
+                        theme,
+                    ));
                 }
-                table = table.child(self.parts.apply_part(DescriptionsPart::Row, r, theme));
+                for (ci, (item, sp)) in r_items.into_iter().enumerate() {
+                    let bottom_b = if has_next { 1.0 } else { 0.0 };
+                    let val_right_b = if col_cursor + sp < cols { 1.0 } else { 0.0 };
+                    let mut lbl = col()
+                        .grid_place(col_cursor * 2, 1, ri, 1)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
+                        .justify_center()
+                        .px(cell_px)
+                        .py(cell_py)
+                        .fill(theme.color_fill_alter)
+                        .border_sides([0.0, 1.0, bottom_b, 0.0], border_col)
+                        .border_layout()
+                        .child(
+                            text(item.label)
+                                .font(theme.font_base())
+                                .color(theme.color_text_secondary)
+                                .selectable(true)
+                                .selection_color(sel_tint)
+                                .wrap(),
+                        );
+                    let mut val = col()
+                        .grid_place(col_cursor * 2 + 1, sp * 2 - 1, ri, 1)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
+                        .justify_center()
+                        .px(cell_px)
+                        .py(cell_py)
+                        .border_sides([0.0, val_right_b, bottom_b, 0.0], border_col)
+                        .border_layout()
+                        .child(item.value);
+                    if let Some(ref k) = root_key {
+                        lbl = lbl.key(format!("{k}/lbl-{ri}-{ci}"));
+                        val = val.key(format!("{k}/val-{ri}-{ci}"));
+                    }
+                    table = table
+                        .child(self.parts.apply_part(DescriptionsPart::Label, lbl, theme))
+                        .child(self.parts.apply_part(DescriptionsPart::Content, val, theme));
+                    col_cursor += sp;
+                }
+            } else {
+                if has_row_mod {
+                    table = table.child(self.parts.apply_part(
+                        DescriptionsPart::Row,
+                        el().grid_place(0, phys_cols, ri, 1)
+                            .transition(Transition::none())
+                            .frame_motion(Anim::INSTANT),
+                        theme,
+                    ));
+                }
+                for (ci, (item, sp)) in r_items.into_iter().enumerate() {
+                    let item_pr = if ci + 1 < row_len { item_end_pad } else { 0.0 };
+                    let lbl_txt = if self.colon {
+                        format!("{}:", item.label)
+                    } else {
+                        item.label
+                    };
+                    let mut lbl = text(lbl_txt)
+                        .shrink()
+                        .font(theme.font_base())
+                        .color(theme.color_text_tertiary)
+                        .selectable(true)
+                        .selection_color(sel_tint)
+                        .wrap();
+                    if let Some(ref k) = root_key {
+                        lbl = lbl.key(format!("{k}/lbl-{ri}-{ci}"));
+                    }
+                    let val = item.value.shrink();
+                    let mut cell = row()
+                        .grid_place(col_cursor, sp, ri, 1)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
+                        .pb(if has_next { borderless_pb } else { 0.0 })
+                        .pr(item_pr)
+                        .gap(colon_gap)
+                        .items_start()
+                        .child(self.parts.apply_part(DescriptionsPart::Label, lbl, theme))
+                        .child(self.parts.apply_part(DescriptionsPart::Content, val, theme));
+                    if let Some(ref k) = root_key {
+                        cell = cell.key(format!("{k}/item-{ri}-{ci}"));
+                    }
+                    table = table.child(cell);
+                    col_cursor += sp;
+                }
             }
         }
 

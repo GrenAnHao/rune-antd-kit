@@ -2,9 +2,8 @@
 //! for `ColorPicker` (`mode: Gradient | Both`, drag/Escape rollback, add/delete stops).
 
 use std::f32::consts::FRAC_PI_2;
-use std::rc::Rc;
 
-use rune::{Color, Cursor, Drag, DragHandler, El, Key, KeyEvent, KeyHandler, Phase, Shadow, Tx, el, row, text};
+use rune::{Color, Cursor, Drag, DragHandler, El, Key, KeyEvent, KeyHandler, Phase, Shadow, el, row, text};
 
 use super::{
     ColorPickerMode, GradientEmit, GradientStop, PickerUiState, checkerboard,
@@ -96,7 +95,7 @@ pub(crate) fn build_mode_switcher(
     cx: &UiCtx,
     key: &str,
     active_mode: ColorPickerMode,
-    on_mode: Rc<dyn Fn(rune::StateAccess<'_>, ColorPickerMode, &mut Tx)>,
+    on_mode: super::ColorModeChangeFn,
 ) -> El {
     let theme = cx.theme();
     let zh = is_zh_cn_tag(cx.locale().lang_tag());

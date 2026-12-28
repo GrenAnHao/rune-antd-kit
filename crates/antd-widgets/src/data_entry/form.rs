@@ -2,7 +2,7 @@
 //! animated alert disclosure (`animated_disclosure_box`), `RequiredMark`, `hasFeedback`,
 //! `tooltip`, `scrollToFirstError` viewport tracking, and `PartModifiers` (`Data Entry`).
 
-use rune::{Anim, Curve, El, LiveRegion, col, el, row, text};
+use rune::{Anim, Curve, El, GridTrack, LiveRegion, Transition, col, el, row, text};
 
 use crate::context::{FieldScope, UiCtx};
 use crate::data_entry::form_validation::{FormModel, register_form_item_target};
@@ -11,7 +11,7 @@ use crate::locale::is_zh_cn_tag;
 use crate::primitives::motion::{DISCLOSURE_DURATION, SLIDE_EASING};
 use crate::primitives::{MotionPrimitives, PartModifiers, Slot};
 use crate::theme::AntTheme;
-use crate::types::{ComponentSize, ValidateStatus};
+use crate::types::{ComponentSize, ValidateStatus, Variant};
 
 pub use super::form_container::{Form, FormPart};
 
@@ -66,15 +66,52 @@ pub(crate) struct FormInheritedCfg {
     pub(crate) colon: bool,
     pub(crate) label_align: FormLabelAlign,
     pub(crate) label_wrap: bool,
-    pub(crate) label_width: f32,
+    pub(crate) label_width: Option<f32>,
+    pub(crate) label_col: Option<u8>,
+    pub(crate) wrapper_col: Option<u8>,
+    pub(crate) variant: Option<Variant>,
+    pub(crate) inline_item: bool,
     pub(crate) disabled: bool,
     pub(crate) size: Option<ComponentSize>,
+}
+
+/// Returns `true` when the currently rendering [`FormItem`] uses [`FormLayout::Inline`].
+pub(crate) fn active_form_inline(cx: &UiCtx) -> bool {
+    cx.store()
+        .get::<FormInheritedCfg>(cx.scope(), FORM_INHERITED_CTX_KEY)
+        .is_some_and(|c| c.inline_item)
+}
+
+/// Returns the cascaded [`Variant`] from the enclosing [`Form`], if configured.
+pub(crate) fn active_form_variant(cx: &UiCtx) -> Option<Variant> {
+    cx.store()
+        .get::<FormInheritedCfg>(cx.scope(), FORM_INHERITED_CTX_KEY)
+        .and_then(|c| c.variant)
+}
+
+/// Grid layout mode passed by [`Form::build`] to [`FormItem::build_grid_row`].
+#[derive(Clone, Copy)]
+pub(super) enum FormGridMode {
+    TwoCol { grid_row: usize, has_fixed_col0: bool },
+    Col24 { grid_row: usize },
+}
+
+/// Output of building a [`FormItem`] inside [`Form`]'s shared horizontal CSS Grid.
+pub(super) enum FormGridRow {
+    Pair { label: Option<El>, control: El },
+    FullSpan(El),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct FormHelpCache {
     text: String,
     status: Option<ValidateStatus>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FormSpacerState {
+    is_inline: bool,
+    has_help: bool,
 }
 
 enum FormItemControl {
@@ -92,6 +129,7 @@ pub struct FormItem {
     control_key: Option<String>,
     form_key: Option<String>,
     label: Option<String>,
+    label_null: bool,
     required: Option<bool>,
     required_mark: Option<RequiredMark>,
     optional_text: Option<String>,
@@ -101,6 +139,9 @@ pub struct FormItem {
     label_wrap: Option<bool>,
     size: Option<ComponentSize>,
     label_width: Option<f32>,
+    label_col: Option<u8>,
+    wrapper_col: Option<u8>,
+    wrapper_offset: Option<u8>,
     tooltip: Option<String>,
     has_feedback: bool,
     disabled: bool,
@@ -140,6 +181,7 @@ impl FormItem {
             control_key: None,
             form_key: None,
             label: None,
+            label_null: false,
             required: None,
             required_mark: None,
             optional_text: None,
@@ -149,6 +191,9 @@ impl FormItem {
             label_wrap: None,
             size: None,
             label_width: None,
+            label_col: None,
+            wrapper_col: None,
+            wrapper_offset: None,
             tooltip: None,
             has_feedback: false,
             disabled: false,
@@ -175,6 +220,16 @@ impl FormItem {
     pub fn label_wrap(mut self, wrap: bool) -> Self { self.label_wrap = Some(wrap); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
     pub fn label_width(mut self, w: f32) -> Self { self.label_width = Some(w); self }
+    pub fn label_col(mut self, span: u8) -> Self { self.label_col = Some(span); self }
+    pub fn wrapper_col(mut self, span: u8) -> Self { self.wrapper_col = Some(span); self }
+    pub fn wrapper_offset(mut self, offset: u8) -> Self { self.wrapper_offset = Some(offset); self }
+    /// Marks this item as `<Form.Item label={null}>` so it aligns with the control column inside
+    /// a horizontal `Form` (inheriting `label_col` as its offset when `wrapper_offset` is unset).
+    pub fn label_null(mut self) -> Self {
+        self.label = None;
+        self.label_null = true;
+        self
+    }
     pub fn tooltip(mut self, tip: impl Into<String>) -> Self { self.tooltip = Some(tip.into()); self }
     pub fn has_feedback(mut self, show: bool) -> Self { self.has_feedback = show; self }
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
@@ -262,6 +317,36 @@ impl FormItem {
     }
 
     pub fn build(self, cx: &UiCtx) -> El {
+        match self.build_inner(cx, None) {
+            FormGridRow::FullSpan(el) => el,
+            FormGridRow::Pair { control, .. } => control,
+        }
+    }
+
+    pub(super) fn is_no_style(&self) -> bool {
+        self.no_style
+    }
+
+    pub(super) fn has_col_spans(&self) -> bool {
+        self.label_col.is_some() || self.wrapper_col.is_some() || self.wrapper_offset.is_some()
+    }
+
+    pub(super) fn effective_layout(&self, form_layout: FormLayout, viewport_w: f32) -> FormLayout {
+        let base = self.layout.unwrap_or(form_layout);
+        if base == FormLayout::Horizontal && viewport_w < 576.0 {
+            FormLayout::Vertical
+        } else {
+            base
+        }
+    }
+
+    /// Builds this item into grid cells for a parent horizontal `Form` (2-column or 24-column CSS
+    /// Grid), or a full-row span when `no_style`, unlabelled at X=0, or layout is overridden.
+    pub(super) fn build_grid_row(self, cx: &UiCtx, mode: FormGridMode) -> FormGridRow {
+        self.build_inner(cx, Some(mode))
+    }
+
+    fn build_inner(self, cx: &UiCtx, grid: Option<FormGridMode>) -> FormGridRow {
         let inherited = cx
             .store()
             .get::<FormInheritedCfg>(cx.scope(), FORM_INHERITED_CTX_KEY);
@@ -275,28 +360,97 @@ impl FormItem {
             .or(cx.field_size());
         let eff_status = self.status.or(cx.field_status());
 
+        let theme = cx.theme();
+        let locale = cx.locale();
+        let base_layout = self
+            .layout
+            .or_else(|| inherited.as_ref().map(|c| c.layout))
+            .unwrap_or(FormLayout::Vertical);
+        // Official Ant Design v6: horizontal layout stacks vertically at viewport width < 576px.
+        let effective_layout =
+            if base_layout == FormLayout::Horizontal && theme.screens().width < 576.0 {
+                FormLayout::Vertical
+            } else {
+                base_layout
+            };
+        let is_inline = effective_layout == FormLayout::Inline;
+
         let child_cx = cx.with_field_context(FieldScope {
             status: eff_status,
             disabled: eff_disabled,
             size: eff_size,
         });
+        let prev_inline_override = if !self.no_style {
+            match inherited.clone() {
+                Some(mut cfg) if cfg.inline_item != is_inline => {
+                    let orig = cfg.clone();
+                    cfg.inline_item = is_inline;
+                    cx.store().set(cx.scope(), FORM_INHERITED_CTX_KEY, cfg);
+                    Some(Some(orig))
+                }
+                None if is_inline => {
+                    cx.store().set(
+                        cx.scope(),
+                        FORM_INHERITED_CTX_KEY,
+                        FormInheritedCfg {
+                            form_key: self.form_key.clone(),
+                            layout: FormLayout::Inline,
+                            required_mark: self.required_mark.unwrap_or(RequiredMark::Default),
+                            colon: self.colon.unwrap_or(true),
+                            label_align: self.label_align.unwrap_or(FormLabelAlign::End),
+                            label_wrap: self.label_wrap.unwrap_or(false),
+                            label_width: self.label_width,
+                            label_col: self.label_col,
+                            wrapper_col: self.wrapper_col,
+                            variant: None,
+                            inline_item: true,
+                            disabled: eff_disabled,
+                            size: eff_size,
+                        },
+                    );
+                    Some(None)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let built_control = match self.control {
             FormItemControl::Static(el) => el,
             FormItemControl::Render(f) => f(&child_cx),
             FormItemControl::Slot(slot) => slot.render_el(&child_cx),
         };
+        if let Some(restore) = prev_inline_override {
+            if let Some(orig) = restore {
+                cx.store().set(cx.scope(), FORM_INHERITED_CTX_KEY, orig);
+            } else {
+                cx.store().remove::<FormInheritedCfg>(cx.scope(), FORM_INHERITED_CTX_KEY);
+            }
+        }
+        let span_cols = match grid {
+            Some(FormGridMode::Col24 { .. }) => 24,
+            Some(FormGridMode::TwoCol { .. }) => 2,
+            None => 0,
+        };
         if self.no_style {
-            return built_control;
+            let out = if let Some(grid_mode) = grid {
+                let r = match grid_mode {
+                    FormGridMode::TwoCol { grid_row, .. }
+                    | FormGridMode::Col24 { grid_row } => grid_row,
+                };
+                el().key(format!("{}/ns-{r}", self.key))
+                    .grid_place(0, span_cols, r, 1)
+                    .transition(Transition::none())
+                    .frame_motion(Anim::INSTANT)
+                    .child(built_control)
+            } else {
+                built_control
+            };
+            return FormGridRow::FullSpan(out);
         }
 
-        let theme = cx.theme();
-        let locale = cx.locale();
         let size = eff_size.unwrap_or(theme.component_size);
         let control_h = theme.size_height(size);
-        let base_layout = self
-            .layout
-            .or_else(|| inherited.as_ref().map(|c| c.layout))
-            .unwrap_or(FormLayout::Vertical);
         let eff_required_mark = self
             .required_mark
             .or_else(|| inherited.as_ref().map(|c| c.required_mark))
@@ -315,18 +469,26 @@ impl FormItem {
             .unwrap_or(false);
         let eff_label_width = self
             .label_width
-            .or_else(|| inherited.as_ref().map(|c| c.label_width))
-            .unwrap_or(110.0);
+            .or_else(|| inherited.as_ref().and_then(|c| c.label_width));
+        let eff_label_col = self
+            .label_col
+            .or_else(|| inherited.as_ref().and_then(|c| c.label_col));
+        let eff_wrapper_col = self
+            .wrapper_col
+            .or_else(|| inherited.as_ref().and_then(|c| c.wrapper_col));
         let eff_required = self.required.unwrap_or(false);
 
-        // Official Ant Design v6: horizontal layout stacks vertically at viewport width < 576px.
-        let effective_layout =
-            if base_layout == FormLayout::Horizontal && theme.screens().width < 576.0 {
-                FormLayout::Vertical
-            } else {
-                base_layout
-            };
-        let show_colon = eff_colon && effective_layout != FormLayout::Vertical;
+        let in_grid = grid.filter(|_| effective_layout == FormLayout::Horizontal);
+        let standalone_24 = in_grid.is_none()
+            && effective_layout == FormLayout::Horizontal
+            && (eff_label_col.is_some()
+                || eff_wrapper_col.is_some()
+                || self.wrapper_offset.is_some());
+        let col24_l_span = eff_label_col.unwrap_or(8).clamp(1, 24) as usize;
+        let col24_stacked = self.label.is_some()
+            && col24_l_span == 24
+            && (matches!(in_grid, Some(FormGridMode::Col24 { .. })) || standalone_24);
+        let show_colon = eff_colon && effective_layout != FormLayout::Vertical && !col24_stacked;
         let lbl_color = if eff_disabled {
             theme.color_text_disabled
         } else {
@@ -385,7 +547,12 @@ impl FormItem {
                 }
                 _ => {}
             }
-            let mut lbl_txt = text(lbl).font(theme.font_base()).color(lbl_color);
+            let clean_lbl = if show_colon && !lbl.trim().is_empty() {
+                lbl.trim_end().trim_end_matches([':', '：'])
+            } else {
+                lbl.as_str()
+            };
+            let mut lbl_txt = text(clean_lbl.to_owned()).font(theme.font_base()).color(lbl_color);
             if eff_label_wrap {
                 lbl_txt = lbl_txt.shrink_by(1.0).wrap();
             }
@@ -417,19 +584,96 @@ impl FormItem {
                         .pl(theme.margin_xxs * 0.5),
                 );
             }
-            let laid_label = match effective_layout {
-                FormLayout::Horizontal => {
-                    let mut hr = r.w(eff_label_width).pr(theme.margin_xs);
-                    hr = if eff_label_wrap { hr.min_h(control_h) } else { hr.h(control_h).clip_x() };
-                    hr = match eff_label_align {
+            let laid_label = match (effective_layout, in_grid) {
+                (FormLayout::Horizontal, Some(FormGridMode::TwoCol { grid_row, has_fixed_col0 })) => {
+                    let mut hr = r
+                        .pr(theme.margin_xs)
+                        .min_h(control_h)
+                        .self_start()
+                        .grid_place(0, 1, grid_row, 1);
+                    if let Some(w) = self.label_width {
+                        hr = hr.w(w);
+                        if !eff_label_wrap {
+                            hr = hr.clip_x();
+                        }
+                    } else if has_fixed_col0 {
+                        hr = hr.min_w(0.0);
+                        if !eff_label_wrap {
+                            hr = hr.clip_x();
+                        }
+                    }
+                    match eff_label_align {
                         FormLabelAlign::Start => hr.justify_start(),
                         FormLabelAlign::End => hr.justify_end(),
-                    };
-                    hr
+                    }
                 }
-                FormLayout::Vertical => r.pb(theme.padding_xs),
-                FormLayout::Inline => r.pr(theme.margin_xs).h(control_h),
-            };
+                (FormLayout::Horizontal, Some(FormGridMode::Col24 { grid_row })) => {
+                    if col24_stacked {
+                        r.pb(theme.padding_xs)
+                    } else {
+                        let mut hr = r
+                            .pr(theme.margin_xs)
+                            .min_h(control_h)
+                            .min_w(0.0)
+                            .self_start()
+                            .grid_place(0, col24_l_span, grid_row, 1);
+                        if let Some(w) = self.label_width {
+                            hr = hr.w(w);
+                        }
+                        if !eff_label_wrap {
+                            hr = hr.clip_x();
+                        }
+                        match eff_label_align {
+                            FormLabelAlign::Start => hr.justify_start(),
+                            FormLabelAlign::End => hr.justify_end(),
+                        }
+                    }
+                }
+                (FormLayout::Horizontal, None) if standalone_24 => {
+                    if col24_stacked {
+                        r.pb(theme.padding_xs)
+                    } else {
+                        let mut hr = r
+                            .pr(theme.margin_xs)
+                            .min_h(control_h)
+                            .min_w(0.0)
+                            .self_start()
+                            .grid_place(0, col24_l_span, 0, 1);
+                        if let Some(w) = self.label_width {
+                            hr = hr.w(w);
+                        }
+                        if !eff_label_wrap {
+                            hr = hr.clip_x();
+                        }
+                        match eff_label_align {
+                            FormLabelAlign::Start => hr.justify_start(),
+                            FormLabelAlign::End => hr.justify_end(),
+                        }
+                    }
+                }
+                (FormLayout::Horizontal, None) => {
+                    let mut hr = r.pr(theme.margin_xs).self_start();
+                    if let Some(w) = eff_label_width {
+                        hr = hr.w(w);
+                        hr = if eff_label_wrap {
+                            hr.min_h(control_h)
+                        } else {
+                            hr.h(control_h).clip_x()
+                        };
+                    } else {
+                        hr = hr.min_h(control_h);
+                    }
+                    match eff_label_align {
+                        FormLabelAlign::Start => hr.justify_start(),
+                        FormLabelAlign::End => hr.justify_end(),
+                    }
+                }
+                (FormLayout::Vertical, _) => r.pb(theme.padding_xs),
+                (FormLayout::Inline, _) => r.pr(theme.margin_xs).h(control_h),
+            }
+            .key(format!("{}/label", self.key))
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT);
             self.parts.apply_part(FormItemPart::Label, laid_label, theme)
         });
 
@@ -457,12 +701,23 @@ impl FormItem {
             .parts
             .apply_part(FormItemPart::Control, built_control, theme);
         let control_row = if let Some(fb) = feedback_icon {
-            row()
-                .w_full()
-                .center_y()
-                .gap(theme.padding_xs)
-                .child(el().grow(1.0).min_w(0.0).child(control_wrap))
-                .child(fb)
+            let fb_row = if is_inline {
+                row()
+                    .center_y()
+                    .gap(theme.padding_xs)
+                    .child(el().child(control_wrap))
+                    .child(fb)
+            } else {
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(theme.padding_xs)
+                    .child(el().grow(1.0).min_w(0.0).child(control_wrap))
+                    .child(fb)
+            };
+            fb_row
+                .transition(Transition::none())
+                .frame_motion(Anim::INSTANT)
         } else {
             control_wrap
         };
@@ -483,9 +738,9 @@ impl FormItem {
 
         let help_inner = if let Some(payload) = help_payload {
             let help_c = match payload.status {
-                Some(ValidateStatus::Error) => theme.error.base,
-                Some(ValidateStatus::Warning) => theme.warning.base,
-                Some(ValidateStatus::Success) => theme.success.base,
+                Some(ValidateStatus::Error) => theme.error.text,
+                Some(ValidateStatus::Warning) => theme.warning.text,
+                Some(ValidateStatus::Success) => theme.success.text,
                 _ => theme.color_text_tertiary,
             };
             let mut msg = text(payload.text)
@@ -505,13 +760,18 @@ impl FormItem {
             .key(format!("{}/help-box", self.key))
             .w_full();
 
-        let mut field_col = col()
-            .grow(1.0)
-            .min_w(0.0)
-            .items_start()
-            .gap(2.0)
-            .child(control_row)
-            .child(help_disclosure);
+        let mut field_col = if is_inline {
+            col().items_start().gap(2.0)
+        } else {
+            col().w_full().min_w(0.0).items_start().gap(2.0)
+        }
+        .key(format!("{}/field", self.key))
+        .instant_entrances()
+        .child_exit(Transition::none())
+        .transition(Transition::none())
+        .frame_motion(Anim::INSTANT)
+        .child(control_row)
+        .child(help_disclosure);
         if let Some(extra) = self.extra {
             let ex_el = text(extra)
                 .w_full()
@@ -530,39 +790,173 @@ impl FormItem {
         } else {
             item_mb
         };
-        let mut spacer = el().w_full().h(target_spacer_h);
-        if theme.motion && effective_layout != FormLayout::Inline {
+        let spacer_state_key = format!("{}/spacer_state", self.key);
+        let prev_spacer = cx
+            .store()
+            .get::<FormSpacerState>(cx.scope(), &spacer_state_key);
+        cx.store().set(
+            cx.scope(),
+            &spacer_state_key,
+            FormSpacerState {
+                is_inline,
+                has_help,
+            },
+        );
+        let animate_spacer = theme.motion
+            && !is_inline
+            && prev_spacer.is_some_and(|p| !p.is_inline && p.has_help != has_help);
+        let mut spacer = el()
+            .key(format!("{}/spacer", self.key))
+            .w_full()
+            .h(target_spacer_h)
+            .transition(Transition::none());
+        if animate_spacer {
             spacer = spacer
                 .animated_changes()
                 .frame_motion(Curve::tween_proportional(DISCLOSURE_DURATION, SLIDE_EASING));
         } else {
-            spacer = spacer.frame_motion(Anim::INSTANT);
+            spacer = spacer.instant_changes().frame_motion(Anim::INSTANT);
         }
 
-        let body_row = match effective_layout {
-            FormLayout::Horizontal => row()
-                .w_full()
-                .items_start()
-                .children(label_el)
-                .child(field_col),
-            FormLayout::Vertical => col()
-                .w_full()
-                .children(label_el)
-                .child(field_col),
-            FormLayout::Inline => row()
-                .items_start()
-                .children(label_el)
-                .child(field_col),
+        let compute_col24_ctrl = |has_label: bool| -> (usize, usize) {
+            let base_off = if has_label {
+                col24_l_span
+            } else if self.label_null {
+                eff_label_col.unwrap_or(0) as usize
+            } else {
+                0
+            };
+            let ctrl_col = if has_label {
+                (base_off + self.wrapper_offset.unwrap_or(0) as usize).min(23)
+            } else {
+                (self.wrapper_offset.map_or(base_off, |o| o as usize)).min(23)
+            };
+            let w_span = eff_wrapper_col
+                .map(|w| w as usize)
+                .unwrap_or(24 - ctrl_col)
+                .min(24 - ctrl_col)
+                .max(1);
+            (ctrl_col, w_span)
         };
-        let mut root = if effective_layout == FormLayout::Inline {
-            body_row.key(self.key.clone())
-        } else {
-            col()
-                .key(self.key.clone())
-                .w_full()
-                .child(body_row)
-                .child(spacer)
+
+        let has_label = label_el.is_some();
+        let (mut root, grid_label, is_pair) = match in_grid {
+            Some(FormGridMode::TwoCol { grid_row, .. }) => {
+                if has_label || self.label_null || self.wrapper_offset.is_some_and(|o| o > 0) {
+                    (
+                        col()
+                            .key(self.key.clone())
+                            .child(field_col)
+                            .child(spacer)
+                            .grid_place(1, 1, grid_row, 1),
+                        label_el,
+                        true,
+                    )
+                } else {
+                    (
+                        col()
+                            .key(self.key.clone())
+                            .child(field_col)
+                            .child(spacer)
+                            .grid_place(0, 2, grid_row, 1),
+                        None,
+                        false,
+                    )
+                }
+            }
+            Some(FormGridMode::Col24 { grid_row }) => {
+                if col24_stacked {
+                    (
+                        col()
+                            .key(self.key.clone())
+                            .w_full()
+                            .children(label_el)
+                            .child(field_col)
+                            .child(spacer)
+                            .grid_place(0, 24, grid_row, 1),
+                        None,
+                        false,
+                    )
+                } else {
+                    let (ctrl_col, w_span) = compute_col24_ctrl(has_label);
+                    (
+                        col()
+                            .key(self.key.clone())
+                            .min_w(0.0)
+                            .child(field_col)
+                            .child(spacer)
+                            .grid_place(ctrl_col, w_span, grid_row, 1),
+                        label_el,
+                        true,
+                    )
+                }
+            }
+            None if is_inline => (
+                row()
+                    .key(self.key.clone())
+                    .items_start()
+                    .children(label_el)
+                    .child(field_col),
+                None,
+                false,
+            ),
+            None if standalone_24 && !col24_stacked => {
+                let (ctrl_col, w_span) = compute_col24_ctrl(has_label);
+                (
+                    el().key(self.key.clone())
+                        .w_full()
+                        .equal_columns(24)
+                        .children(label_el)
+                        .child(field_col.grid_place(ctrl_col, w_span, 0, 1))
+                        .child(spacer.grid_place(0, 24, 1, 1)),
+                    None,
+                    false,
+                )
+            }
+            None if effective_layout == FormLayout::Horizontal && !col24_stacked => {
+                let c0 = eff_label_width.map_or_else(GridTrack::auto, GridTrack::fixed);
+                let mut g = el()
+                    .key(self.key.clone())
+                    .w_full()
+                    .grid_columns(&[c0, GridTrack::new(0.0, 1.0)]);
+                if let Some(lbl) = label_el {
+                    g = g.child(lbl.grid_place(0, 1, 0, 1));
+                }
+                g = g
+                    .child(field_col.grid_place(
+                        if has_label { 1 } else { 0 },
+                        if has_label { 1 } else { 2 },
+                        0,
+                        1,
+                    ))
+                    .child(spacer.grid_place(0, 2, 1, 1));
+                (g, None, false)
+            }
+            None => (
+                col()
+                    .key(self.key.clone())
+                    .w_full()
+                    .children(label_el)
+                    .child(field_col)
+                    .child(spacer),
+                None,
+                false,
+            ),
         };
+        if in_grid.is_none()
+            && let Some(grid_mode) = grid
+        {
+            let r = match grid_mode {
+                FormGridMode::TwoCol { grid_row, .. }
+                | FormGridMode::Col24 { grid_row } => grid_row,
+            };
+            root = root.grid_place(0, span_cols, r, 1);
+        }
+        root = root
+            .instant_entrances()
+            .child_exit(Transition::none())
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT);
         if let Some(fk) = self
             .form_key
             .or_else(|| inherited.and_then(|c| c.form_key))
@@ -579,6 +973,14 @@ impl FormItem {
             );
         }
         let root = self.parts.apply_part(FormItemPart::Root, root, theme);
-        self.parts.apply_root(root, theme)
+        let root = self.parts.apply_root(root, theme);
+        if is_pair {
+            FormGridRow::Pair {
+                label: grid_label,
+                control: root,
+            }
+        } else {
+            FormGridRow::FullSpan(root)
+        }
     }
 }

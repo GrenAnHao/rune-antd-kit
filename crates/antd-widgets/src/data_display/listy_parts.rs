@@ -96,11 +96,14 @@ pub type ListyReorderHandler = Rc<dyn Fn(StateAccess<'_>, usize, usize, &mut Tx)
 /// Native scroll listener matching Ant Design `Listy.onScroll`.
 pub type ListyScrollHandler = Rc<dyn Fn(ScrollPos)>;
 
+/// Group title renderer callback for [`ListyGroupSpec`].
+pub type ListyGroupTitleFn = Rc<dyn Fn(&str, &[usize], &UiCtx) -> El>;
+
 /// Group specification for [`super::Listy`] (`group.key` and `group.title`).
 #[derive(Clone)]
 pub struct ListyGroupSpec {
     pub key_fn: Rc<dyn Fn(usize) -> String>,
-    pub title_fn: Rc<dyn Fn(&str, &[usize], &UiCtx) -> El>,
+    pub title_fn: ListyGroupTitleFn,
 }
 
 impl ListyGroupSpec {
@@ -125,7 +128,6 @@ impl ListyGroupSpec {
             text(title_text_fn(gk))
                 .font(theme.font_strong())
                 .color(theme.color_text_tertiary)
-                .into()
         })
     }
 }

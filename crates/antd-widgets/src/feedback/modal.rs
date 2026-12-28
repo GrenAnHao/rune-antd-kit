@@ -40,7 +40,7 @@ pub enum ModalMaskStyle {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct ModalViewport([f32; 2]);
+struct ModalViewport([f32; 4]);
 
 /// Custom modal container wrapper callback receiving `(modal_el, cx)`.
 pub type ModalRenderFn = Rc<dyn Fn(El, &UiCtx) -> El>;
@@ -285,11 +285,12 @@ impl Modal {
             return el();
         }
         let theme = cx.theme();
+        let top_inset = cx.titlebar_top_inset();
         let locale = cx.locale();
-        let show_cancel_in_default_footer = match self.confirm_kind {
-            Some(ModalConfirmKind::Info | ModalConfirmKind::Success | ModalConfirmKind::Warning | ModalConfirmKind::Error) => false,
-            _ => true,
-        };
+        let show_cancel_in_default_footer = !matches!(
+            self.confirm_kind,
+            Some(ModalConfirmKind::Info | ModalConfirmKind::Success | ModalConfirmKind::Warning | ModalConfirmKind::Error)
+        );
         let default_ok = if show_cancel_in_default_footer {
             locale.modal.ok_text.as_str()
         } else {
@@ -389,8 +390,13 @@ impl Modal {
         let title_el = self.parts.apply_part(ModalPart::Title, title_el, theme);
 
         let modal_drag = self.draggable.then(|| {
-            let vp_fallback = [theme.viewport_width, (theme.viewport_width * 0.75).max(480.0)];
-            let [vp_w, vp_h] = store
+            let vp_fallback = [
+                0.0,
+                top_inset,
+                theme.viewport_width,
+                (theme.viewport_height - top_inset).max(240.0),
+            ];
+            let vp_rect = store
                 .get::<ModalViewport>(scope, &vp_key)
                 .map_or(vp_fallback, |v| v.0);
             let saved = PersistentDragOffset::read(cx, &drag_key);
@@ -400,7 +406,7 @@ impl Modal {
             let dnd = DndContext::new(format!("{}/dnd", self.key))
                 .activation_distance(1.0)
                 .move_instant(true)
-                .modifier(DragModifier::RestrictToRect([0.0, 0.0, vp_w, vp_h]))
+                .modifier(DragModifier::RestrictToRect(vp_rect))
                 .on_drag_end_erased(move |_, ev, _| {
                     PersistentDragOffset::commit(&st_drag, &sc_drag, &dk_drag, ev.delta);
                 })
@@ -528,7 +534,7 @@ impl Modal {
 
         let mut backdrop = col()
             .key(format!("{}/mask", self.key))
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+            .pin(Some(0.0), Some(top_inset), Some(0.0), Some(0.0));
         if self.draggable {
             let st_vp = store.clone();
             let sc_vp = scope.to_owned();
@@ -537,7 +543,7 @@ impl Modal {
                 let w = rect[2].max(0.0);
                 let h = rect[3].max(0.0);
                 if w > 0.0 && h > 0.0 {
-                    st_vp.set(&sc_vp, &vk, ModalViewport([w, h]));
+                    st_vp.set(&sc_vp, &vk, ModalViewport([rect[0], rect[1], w, h]));
                 }
                 tx.live_only();
             });
@@ -596,6 +602,8 @@ fn confirm_kind_icon(kind: ModalConfirmKind, cx: &UiCtx) -> El {
 }
 
 /// Helper that wires typed `modal_tx` & `on_escape` directly when the caller holds `S`.
+// Public convenience helper preserving existing direct parameter list for callers.
+#[allow(clippy::too_many_arguments)]
 pub fn modal_with_typed_dismiss<S: 'static>(
     key: impl Into<String>,
     open: bool,
@@ -680,9 +688,10 @@ pub fn modal_with_typed_dismiss<S: 'static>(
     }
     dialog = modal_tr.apply_dialog(theme.apply_shadow(dialog, &theme.box_shadow));
 
+    let top_inset = cx.titlebar_top_inset();
     let backdrop = modal_tr.apply_scrim(
         el().key(format!("{key}/mask"))
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .pin(Some(0.0), Some(top_inset), Some(0.0), Some(0.0))
             .center()
             .fill(theme.color_bg_mask)
             .child(dialog),

@@ -31,6 +31,7 @@ pub(crate) struct HorizBuildCfg<'a> {
     pub(crate) popup_path: &'a [String],
     pub(crate) horiz_width: Option<f32>,
     pub(crate) horiz_bar_x: Option<f32>,
+    pub(crate) bar_height: Option<f32>,
     pub(crate) item_widths: &'a HashMap<String, f32>,
     pub(crate) item_xs: &'a HashMap<String, f32>,
     pub(crate) on_select: &'a Option<StrHandler>,
@@ -43,7 +44,9 @@ pub(crate) struct HorizBuildCfg<'a> {
 
 pub(crate) fn build_horizontal(cfg: &HorizBuildCfg<'_>, cx: &UiCtx) -> El {
     let theme = cx.theme();
-    let h_bar = (theme.control_height_lg * 1.15).round();
+    let h_bar = cfg
+        .bar_height
+        .unwrap_or_else(|| (theme.control_height_lg * 1.15).round());
     let top_items: Vec<&MenuItem> = cfg
         .items
         .iter()
@@ -290,6 +293,7 @@ fn build_horiz_item(
         let can_sel = cfg.selectable;
         let sel_ctrl = cfg.sel_controlled;
         let mult = cfg.multiple;
+        let already_selected = !mult && is_sel;
         let base_sel = cfg.selected_keys.to_vec();
         if !cfg.open_controlled {
             let store_l = store.clone();
@@ -312,16 +316,19 @@ fn build_horiz_item(
             }));
         }
         tab.on_press(TxHandler::from_erased(move |mut s, tx| {
-            if can_sel && !sel_ctrl {
+            let should_select = can_sel && !already_selected;
+            if should_select && !sel_ctrl {
                 store.update(&scope, &menu_id, MenuUiState::default, |st| {
                     toggle_key_in_selected(st, &k, mult, &base_sel);
                 });
             }
-            if can_sel && let Some(h) = &sel_h {
+            if should_select && let Some(h) = &sel_h {
                 h(s.reborrow(), &k, tx);
             }
             if let Some(h) = &clk_h {
                 h(s, &k, tx);
+            } else if !should_select {
+                tx.live_only();
             }
         }))
     };
@@ -509,9 +516,11 @@ fn horiz_item_colors(
     theme: &AntTheme,
 ) -> (Color, Option<Color>, Color) {
     let accent = if item.danger {
-        theme.error.base
-    } else {
+        theme.error.text
+    } else if dark {
         theme.primary.base
+    } else {
+        theme.primary.text
     };
     if item.disabled {
         return (
@@ -534,11 +543,11 @@ fn horiz_item_colors(
     }
     if item.danger {
         let fg = if dark && is_open {
-            theme.error.hover
+            theme.error.text_hover
         } else {
-            theme.error.base
+            theme.error.text
         };
-        return (fg, dark.then_some(theme.error.hover), theme.error.base);
+        return (fg, dark.then_some(theme.error.text_hover), theme.error.text);
     }
     if dark {
         let fg = if is_open {

@@ -655,9 +655,9 @@ fn resolve_button_tokens(
     }
 
     if ghost {
-        let base_c = ramp.map(|r| r.base).unwrap_or(theme.color_text_light_solid);
-        let hover_c = ramp.map(|r| r.hover).unwrap_or(theme.primary.hover);
-        let active_c = ramp.map(|r| r.active).unwrap_or(theme.primary.active);
+        let base_c = ramp.map(|r| r.text).unwrap_or(theme.color_text_light_solid);
+        let hover_c = ramp.map(|r| r.text_hover).unwrap_or(theme.primary.text_hover);
+        let active_c = ramp.map(|r| r.text_active).unwrap_or(theme.primary.text_active);
         let has_wave = !matches!(variant, ButtonVariant::Text | ButtonVariant::Link);
         return ButtonStyleTokens {
             bg: Color::TRANSPARENT,
@@ -726,11 +726,11 @@ fn resolve_button_tokens(
             hover_bg: theme.color_bg_container,
             active_bg: theme.color_bg_container,
             fg: theme.color_text,
-            hover_fg: theme.primary.hover,
-            active_fg: theme.primary.active,
+            hover_fg: theme.primary.text,
+            active_fg: theme.primary.text_active,
             border: Some(theme.color_border),
-            hover_border: Some(theme.primary.hover),
-            active_border: Some(theme.primary.active),
+            hover_border: Some(theme.primary.text),
+            active_border: Some(theme.primary.text_active),
             shadow: Some(Shadow {
                 y: 2.0,
                 blur: 0.0,
@@ -743,12 +743,12 @@ fn resolve_button_tokens(
             bg: theme.color_bg_container,
             hover_bg: theme.color_bg_container,
             active_bg: theme.color_bg_container,
-            fg: r.base,
-            hover_fg: r.hover,
-            active_fg: r.active,
-            border: Some(r.base),
-            hover_border: Some(r.hover),
-            active_border: Some(r.active),
+            fg: r.text,
+            hover_fg: r.text_hover,
+            active_fg: r.text_active,
+            border: Some(r.text),
+            hover_border: Some(r.text_hover),
+            active_border: Some(r.text_active),
             shadow: None,
             wave_color: Some(r.base),
         },
@@ -769,9 +769,9 @@ fn resolve_button_tokens(
             bg: r.bg,
             hover_bg: r.bg_hover,
             active_bg: r.border,
-            fg: r.base,
-            hover_fg: r.base,
-            active_fg: r.base,
+            fg: r.text,
+            hover_fg: r.text_hover,
+            active_fg: r.text_active,
             border: None,
             hover_border: None,
             active_border: None,
@@ -795,9 +795,9 @@ fn resolve_button_tokens(
             bg: Color::TRANSPARENT,
             hover_bg: r.bg,
             active_bg: r.border,
-            fg: r.base,
-            hover_fg: r.hover,
-            active_fg: r.active,
+            fg: r.text,
+            hover_fg: r.text_hover,
+            active_fg: r.text_active,
             border: None,
             hover_border: None,
             active_border: None,
@@ -809,8 +809,8 @@ fn resolve_button_tokens(
             hover_bg: Color::TRANSPARENT,
             active_bg: Color::TRANSPARENT,
             fg: theme.color_text,
-            hover_fg: theme.primary.hover,
-            active_fg: theme.primary.active,
+            hover_fg: theme.primary.text_hover,
+            active_fg: theme.primary.text_active,
             border: None,
             hover_border: None,
             active_border: None,
@@ -821,9 +821,9 @@ fn resolve_button_tokens(
             bg: Color::TRANSPARENT,
             hover_bg: Color::TRANSPARENT,
             active_bg: Color::TRANSPARENT,
-            fg: r.base,
-            hover_fg: r.hover,
-            active_fg: r.active,
+            fg: r.text,
+            hover_fg: r.text_hover,
+            active_fg: r.text_active,
             border: None,
             hover_border: None,
             active_border: None,

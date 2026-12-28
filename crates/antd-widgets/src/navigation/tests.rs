@@ -75,9 +75,8 @@ fn anchor_store_isolation_and_interaction() {
 
     h.click_key("toc/s2");
     h.assert_no_duplicate_keys();
-    assert_eq!(
+    assert!(
         h.store().active_entry_count() > 0,
-        true,
         "Anchor stores spy state inside WidgetStore"
     );
 
@@ -437,4 +436,64 @@ fn menu_bordered_false_omits_divider_in_inline_and_horizontal_modes() {
     h.assert_no_duplicate_keys();
     assert!(has_live_text(&h, "Alpha"));
     assert!(has_live_text(&h, "One"));
+}
+
+#[test]
+fn menu_single_select_reclick_debounces_on_select_while_firing_on_click() {
+    #[derive(Clone)]
+    struct State {
+        selected: String,
+        selects: usize,
+        clicks: usize,
+    }
+
+    for (mode, item_key) in [
+        (MenuMode::Inline, "m-debounce/item-b"),
+        (MenuMode::Horizontal, "m-debounce/h-b"),
+    ] {
+        let mut h = RuneTestHarness::new(
+            State {
+                selected: "a".into(),
+                selects: 0,
+                clicks: 0,
+            },
+            move |st, ui| {
+                Menu::new(
+                    "m-debounce",
+                    vec![MenuItem::new("a", "Alpha"), MenuItem::new("b", "Beta")],
+                )
+                .mode(mode)
+                .selected(st.selected.as_str())
+                .on_select::<State>(|s, key, _| {
+                    s.selected = key.to_owned();
+                    s.selects += 1;
+                })
+                .on_click::<State>(|s, _, _| {
+                    s.clicks += 1;
+                })
+                .build(ui)
+            },
+            (440.0, 220.0),
+        );
+        h.pump_frames(2, 1.0 / 60.0);
+
+        h.click_key(item_key);
+        assert_eq!(h.state().selected, "b", "mode={mode:?}: first click selects b");
+        assert_eq!(h.state().selects, 1, "mode={mode:?}: first click fires on_select");
+        assert_eq!(h.state().clicks, 1, "mode={mode:?}: first click fires on_click");
+
+        h.click_key(item_key);
+        h.click_key(item_key);
+        assert_eq!(h.state().selected, "b", "mode={mode:?}: b stays selected");
+        assert_eq!(
+            h.state().selects,
+            1,
+            "mode={mode:?}: re-clicking already selected item must debounce on_select"
+        );
+        assert_eq!(
+            h.state().clicks,
+            3,
+            "mode={mode:?}: re-clicking already selected item must still fire on_click"
+        );
+    }
 }

@@ -45,7 +45,7 @@ fn shimmer_block(base: El, radius: f32, active: bool, theme: &AntTheme) -> El {
         .h_full()
         .linear_gradient(
             std::f32::consts::FRAC_PI_2,
-            &[
+            [
                 (0.0, Color::TRANSPARENT),
                 (0.37, highlight_c),
                 (0.63, Color::TRANSPARENT),

@@ -17,8 +17,8 @@ use crate::primitives::PartModifiers;
 use crate::types::rgba;
 use carousel_parts::{
     ArrowsCfg, CarouselUiState, ChangeEmitFn, DEFAULT_CAROUSEL_SPEED_MS, DotsCfg, advance_slots,
-    build_carousel_arrows, build_carousel_dots, carousel_anim, carousel_wake_key, initial_slots,
-    sync_dot_tween, tick_carousel,
+    build_carousel_arrows, build_carousel_dots, cancel_carousel_wake, carousel_anim,
+    carousel_wake_key, initial_slots, sync_dot_tween, tick_carousel,
 };
 
 /// Slide `Carousel` aligned with Ant Design v6 (`Scrollx` / `Fade`, `vertical`, `arrows`,
@@ -44,8 +44,10 @@ pub struct Carousel {
     pause_on_hover: bool,
     fade: bool,
     parts: PartModifiers<CarouselPart>,
-    on_change: Option<Rc<dyn Fn(rune::StateAccess<'_>, usize, &mut Tx)>>,
+    on_change: Option<CarouselChangeFn>,
 }
+
+type CarouselChangeFn = Rc<dyn Fn(rune::StateAccess<'_>, usize, &mut Tx)>;
 
 impl Carousel {
     pub fn new(key: impl Into<String>, active: usize, slides: Vec<El>) -> Self {
@@ -88,6 +90,10 @@ impl Carousel {
         tx: &mut Tx,
     ) -> Option<usize> {
         tick_carousel(cx, key.as_ref(), slide_count, autoplay_speed_ms, now, tx)
+    }
+
+    pub fn cancel_autoplay_wake(cx: &UiCtx, key: impl AsRef<str>, tx: &mut Tx) {
+        cancel_carousel_wake(cx, key.as_ref(), tx);
     }
 
     pub fn height(mut self, h: f32) -> Self {
@@ -417,7 +423,7 @@ impl Carousel {
                     .opacity(if is_cur { 1.0 } else { 0.0 })
                     .transition(Transition::none())
                     .frame_motion(Anim::INSTANT)
-                    .opacity_motion(slide_anim.clone())
+                    .opacity_motion(slide_anim)
                     .child(slide.w_full().h_full());
                 if is_cur {
                     wrapped = wrapped.paint_order(1);
@@ -460,7 +466,7 @@ impl Carousel {
                     };
                     el().key(format!("{}/slide-{i}-w{tgen}", self.key))
                         .transition(enter_tr)
-                        .transition_motion(slide_anim.clone(), Anim::INSTANT)
+                        .transition_motion(slide_anim, Anim::INSTANT)
                         .animated_changes()
                 } else {
                     let use_instant = !theme.motion
@@ -471,7 +477,7 @@ impl Carousel {
                     let mut node = el()
                         .key(format!("{}/slide-{i}", self.key))
                         .transition(Transition::none())
-                        .offset_motion(if use_instant { Anim::INSTANT } else { slide_anim.clone() });
+                        .offset_motion(if use_instant { Anim::INSTANT } else { slide_anim });
                     node = if use_instant { node.instant_changes() } else { node.animated_changes() };
                     node
                 };

@@ -202,7 +202,7 @@ impl Card {
                 .unwrap_or_default()
                 .0;
 
-        let mut card = col().w_full().fill(theme.color_bg_container);
+        let mut card = col().w_full().min_w(0.0).fill(theme.color_bg_container);
         card = if has_grids {
             if has_header {
                 card.corners([r, r, 0.0, 0.0])
@@ -239,12 +239,13 @@ impl Card {
         if has_header {
             let mut hdr_wrap = col()
                 .w_full()
+                .min_w(0.0)
                 .corners([r, r, 0.0, 0.0])
                 .fill(if is_inner { theme.color_fill_alter } else { Color::TRANSPARENT })
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary);
 
             if has_title_row {
-                let mut hdr = row().w_full().px(pad).gap(12.0).center_y().justify_between();
+                let mut hdr = row().w_full().min_w(0.0).px(pad).gap(12.0).center_y().justify_between();
                 hdr = if has_tabs {
                     hdr.pt(if is_sm { 8.0 } else { 16.0 })
                 } else {
@@ -264,7 +265,7 @@ impl Card {
                     hdr = hdr.child(spacer());
                 }
                 if let Some(ex) = self.extra {
-                    let wrapped = el().color(theme.color_text).child(ex);
+                    let wrapped = el().shrink().min_w(0.0).color(theme.color_text).child(ex);
                     hdr = hdr.child(self.parts.apply_part(CardPart::Extra, wrapped, theme));
                 }
                 hdr_wrap = hdr_wrap.child(self.parts.apply_part(CardPart::Header, hdr, theme));
@@ -327,6 +328,7 @@ impl Card {
             let body_el = if self.loading {
                 col()
                     .w_full()
+                    .min_w(0.0)
                     .px(eff_pad)
                     .py(eff_py)
                     .child(
@@ -337,7 +339,7 @@ impl Card {
             } else if has_grids {
                 build_card_grid_body(cx, &card_key_str, self.grids)
             } else {
-                col().w_full().px(eff_pad).py(eff_py).gap(8.0).children(self.body)
+                col().w_full().min_w(0.0).px(eff_pad).py(eff_py).gap(8.0).children(self.body)
             };
             card = card.child(self.parts.apply_part(CardPart::Body, body_el, theme));
         }
@@ -618,7 +620,7 @@ fn build_card_tab_bar(cx: &UiCtx, cfg: CardTabBarCfg<'_>) -> El {
         let fg = if tab.disabled {
             theme.color_text_disabled
         } else if is_act {
-            theme.primary.base
+            theme.primary.text
         } else {
             theme.color_text
         };
@@ -654,7 +656,7 @@ fn build_card_tab_bar(cx: &UiCtx, cfg: CardTabBarCfg<'_>) -> El {
             let mut ink = el()
                 .key(format!("{}/ink/{}", cfg.card_key, tab.key))
                 .matched(format!("card-tabs-ink:{}", cfg.card_key))
-                .matched_motion(ink_anim.clone())
+                .matched_motion(ink_anim)
                 .pin(Some(0.0), None, Some(0.0), Some(0.0))
                 .h(2.0)
                 .fill(theme.components.tabs_ink_bar_color)

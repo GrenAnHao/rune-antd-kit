@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, Tx, col, el, row, text};
+use rune::{Anim, Color, Cursor, El, GridTrack, Transition, Tx, col, el, row, text};
 
 use crate::context::UiCtx;
 use antd_tokens::CalendarDate;
@@ -21,12 +21,14 @@ pub enum CalendarPart {
     Cell,
 }
 
+type DateCallbackFn = Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)>;
+
 /// Context passed to [`Calendar::header_render`] (`calendar/demo/customize-header.tsx`).
 #[derive(Clone)]
 pub struct CalendarHeaderCtx {
     pub value: CalendarDate,
     pub mode: CalendarMode,
-    emit_date: Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)>,
+    emit_date: DateCallbackFn,
     emit_mode: ModeChangeFn,
 }
 
@@ -63,7 +65,7 @@ type ModeChangeFn = Rc<dyn Fn(rune::StateAccess<'_>, CalendarMode, &mut Tx)>;
 pub struct Calendar {
     key: String,
     selected: CalendarDate,
-    today: CalendarDate,
+    today: Option<CalendarDate>,
     fullscreen: bool,
     show_today: bool,
     show_week: bool,
@@ -74,8 +76,8 @@ pub struct Calendar {
     cell_render: Option<CellRenderFn>,
     cell_render_ctx: Option<CellRenderCtxFn>,
     header_render: Option<HeaderRenderFn>,
-    on_select: Option<Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)>>,
-    on_month_step: Option<Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)>>,
+    on_select: Option<DateCallbackFn>,
+    on_month_step: Option<DateCallbackFn>,
     on_mode_change: Option<ModeChangeFn>,
     parts: PartModifiers<CalendarPart>,
 }
@@ -85,7 +87,7 @@ impl Calendar {
         Self {
             key: key.into(),
             selected,
-            today: CalendarDate::new(2026, 12, 12),
+            today: None,
             fullscreen: true,
             show_today: true,
             show_week: false,
@@ -104,7 +106,7 @@ impl Calendar {
     }
 
     pub fn today(mut self, today: CalendarDate) -> Self {
-        self.today = today;
+        self.today = Some(today);
         self
     }
 
@@ -217,7 +219,7 @@ impl Calendar {
         let scope_sel = scope.to_owned();
         let key_sel = self.key.clone();
         let user_select = self.on_select.clone();
-        let emit_select: Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)> = Rc::new(move |s, d, tx| {
+        let emit_select: DateCallbackFn = Rc::new(move |s, d, tx| {
             if let Some(cb) = &user_select {
                 cb(s, d, tx);
             } else {
@@ -237,7 +239,7 @@ impl Calendar {
         let scope_step = scope.to_owned();
         let key_step = self.key.clone();
         let user_step = self.on_month_step.clone();
-        let emit_step: Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)> = Rc::new(move |s, d, tx| {
+        let emit_step: DateCallbackFn = Rc::new(move |s, d, tx| {
             if let Some(cb) = &user_step {
                 cb(s, d, tx);
             } else {
@@ -325,7 +327,7 @@ impl Calendar {
                 .child(
                     text(lbl)
                         .font(theme.font_sm())
-                        .color(if active { theme.primary.base } else { theme.color_text_secondary }),
+                        .color(if active { theme.primary.text } else { theme.color_text_secondary }),
                 )
         };
 
@@ -346,12 +348,13 @@ impl Calendar {
             .child(mode_pill("month", month_txt, CalendarMode::Month))
             .child(mode_pill("year", year_txt, CalendarMode::Year));
 
+        let today = self.today.unwrap_or_else(CalendarDate::today);
         let today_btn = self.show_today.then(|| {
             let today_txt = self
                 .today_label
                 .as_deref()
                 .unwrap_or(cal_loc.today.as_str());
-            let today_d = self.today;
+            let explicit_today = self.today;
             let es_today = emit_select.clone();
             el()
                 .key(format!("{}/today", self.key))
@@ -368,8 +371,11 @@ impl Calendar {
                 .cursor(Cursor::Pointer)
                 .focusable(true)
                 .keyboard_focus_only()
-                .on_press(rune::TxHandler::from_erased(move |s, tx| es_today(s, today_d, tx)))
-                .child(text(today_txt).font(theme.font_sm()).color(theme.primary.base))
+                .on_press(rune::TxHandler::from_erased(move |s, tx| {
+                    let d = explicit_today.unwrap_or_else(CalendarDate::today);
+                    es_today(s, d, tx);
+                }))
+                .child(text(today_txt).font(theme.font_sm()).color(theme.primary.text))
         });
 
         let hdr = if let Some(custom_hdr) = &self.header_render {
@@ -390,6 +396,7 @@ impl Calendar {
             };
             row()
                 .w_full()
+                .min_w(0.0)
                 .flex_wrap()
                 .px(if self.fullscreen { 16.0 } else { 12.0 })
                 .py(if self.fullscreen { 12.0 } else { 10.0 })
@@ -406,6 +413,8 @@ impl Calendar {
                 )
                 .child(
                     row()
+                        .min_w(0.0)
+                        .shrink()
                         .flex_wrap()
                         .gap(6.0)
                         .center_y()
@@ -417,16 +426,21 @@ impl Calendar {
         let hdr = self.parts.apply_part(CalendarPart::Header, hdr, theme);
 
         let body = if cur_mode == CalendarMode::Year {
-            self.render_year_grid(cur_date, emit_select, cx)
+            self.render_year_grid(cur_date, today, emit_select, cx)
         } else {
-            self.render_month_grid(cur_date, emit_select, cx)
+            self.render_month_grid(cur_date, today, emit_select, cx)
         };
         let body = self.parts.apply_part(CalendarPart::Grid, body, theme);
 
         let mut root = col()
             .key(self.key)
             .w_full()
+            .min_w(0.0)
             .fill(theme.color_bg_container)
+            .instant_changes()
+            .instant_entrances()
+            .child_exit(Transition::none())
+            .transition(Transition::none())
             .child(hdr)
             .child(body);
         if !self.fullscreen {
@@ -443,89 +457,101 @@ impl Calendar {
     fn render_year_grid(
         &self,
         cur_date: CalendarDate,
-        emit_select: Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)>,
+        today: CalendarDate,
+        emit_select: DateCallbackFn,
         cx: &UiCtx,
     ) -> El {
         let theme = cx.theme();
         let cal_loc = &cx.locale().calendar;
         let cell_h = if self.fullscreen { 84.0 } else { 54.0 };
-        let mut grid = col()
+        let gap = if self.fullscreen { 8.0 } else { 4.0 };
+        let mut grid = el()
             .key(format!("{}/year-grid", self.key))
             .w_full()
+            .equal_columns(3)
             .padding(if self.fullscreen { 12.0 } else { 8.0 })
-            .gap(if self.fullscreen { 8.0 } else { 4.0 });
-        for row_idx in 0..4 {
-            let mut r = row().w_full().gap(if self.fullscreen { 8.0 } else { 4.0 });
-            for col_idx in 0..3 {
-                let m = (row_idx * 3 + col_idx + 1) as u8;
-                let max_d = CalendarDate::days_in_month(cur_date.year, m);
-                let target = CalendarDate::new(cur_date.year, m, cur_date.day.min(max_d));
-                let is_sel = m == cur_date.month;
-                let is_this_month = cur_date.year == self.today.year && m == self.today.month;
-                let sh = emit_select.clone();
-                let fg = if is_sel {
-                    if self.fullscreen {
-                        theme.primary.base
-                    } else {
-                        theme.components.button_primary_color
-                    }
-                } else {
-                    theme.color_text
-                };
-                let label_el = text(cal_loc.short_month(m))
-                    .font(if is_sel || is_this_month { theme.font_strong() } else { theme.font_base() })
-                    .color(fg);
+            .gaps(gap, gap)
+            .instant_changes()
+            .instant_entrances()
+            .child_exit(Transition::none())
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT);
+        for m in 1u8..=12 {
+            let max_d = CalendarDate::days_in_month(cur_date.year, m);
+            let target = CalendarDate::new(cur_date.year, m, cur_date.day.min(max_d));
+            let is_sel = m == cur_date.month;
+            let is_this_month = cur_date.year == today.year && m == today.month;
+            let sh = emit_select.clone();
+            let fg = if is_sel {
                 if self.fullscreen {
-                    let cell = el()
-                        .key(format!("{}/m-{m}", self.key))
-                        .role("button")
-                        .label(cal_loc.format_year_month(cur_date.year, m))
-                        .w(0.0)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .h(cell_h)
-                        .radius(theme.border_radius)
-                        .center()
-                        .fill(if is_sel { theme.primary.bg } else { Color::TRANSPARENT })
-                        .hover_fill(if is_sel { theme.primary.bg_hover } else { theme.color_fill_tertiary })
-                        .border_sides(
-                            [2.0, 0.0, 0.0, 0.0],
-                            if is_sel || is_this_month {
-                                theme.primary.base
-                            } else {
-                                theme.color_border_secondary
-                            },
-                        )
-                        .cursor(Cursor::Pointer)
-                        .focusable(true)
-                        .keyboard_focus_only()
-                        .on_press(rune::TxHandler::from_erased(move |s, tx| sh(s, target, tx)))
-                        .child(label_el);
-                    r = r.child(cell);
+                    theme.primary.base
                 } else {
-                    let mut pill = el()
-                        .key(format!("{}/m-{m}", self.key))
-                        .role("button")
-                        .label(cal_loc.format_year_month(cur_date.year, m))
-                        .min_w(60.0)
-                        .h(24.0)
-                        .px(8.0)
-                        .radius(theme.border_radius_sm)
-                        .center()
-                        .fill(if is_sel { theme.primary.base } else { Color::TRANSPARENT })
-                        .hover_fill(if is_sel { theme.primary.hover } else { theme.color_fill_tertiary })
-                        .cursor(Cursor::Pointer)
-                        .focusable(true)
-                        .keyboard_focus_only()
-                        .on_press(rune::TxHandler::from_erased(move |s, tx| sh(s, target, tx)))
-                        .child(label_el);
-                    if is_this_month && !is_sel {
-                        pill = pill.border(1.0, theme.primary.base);
-                    }
-                    r = r.child(el().w(0.0).grow(1.0).min_w(0.0).h(cell_h).center().child(pill));
+                    theme.components.button_primary_color
                 }
+            } else {
+                theme.color_text
+            };
+            let label_el = text(cal_loc.short_month(m))
+                .font(if is_sel || is_this_month { theme.font_strong() } else { theme.font_base() })
+                .color(fg);
+            if self.fullscreen {
+                let cell = el()
+                    .key(format!("{}/m-{m}", self.key))
+                    .role("button")
+                    .label(cal_loc.format_year_month(cur_date.year, m))
+                    .min_w(0.0)
+                    .h(cell_h)
+                    .radius(theme.border_radius)
+                    .center()
+                    .fill(if is_sel { theme.primary.bg } else { Color::TRANSPARENT })
+                    .hover_fill(if is_sel { theme.primary.bg_hover } else { theme.color_fill_tertiary })
+                    .border_sides(
+                        [2.0, 0.0, 0.0, 0.0],
+                        if is_sel || is_this_month {
+                            theme.primary.base
+                        } else {
+                            theme.color_border_secondary
+                        },
+                    )
+                    .cursor(Cursor::Pointer)
+                    .focusable(true)
+                    .keyboard_focus_only()
+                    .transition(Transition::none())
+                    .frame_motion(Anim::INSTANT)
+                    .on_press(rune::TxHandler::from_erased(move |s, tx| sh(s, target, tx)))
+                    .child(label_el);
+                grid = grid.child(cell);
+            } else {
+                let mut pill = el()
+                    .key(format!("{}/m-{m}", self.key))
+                    .role("button")
+                    .label(cal_loc.format_year_month(cur_date.year, m))
+                    .min_w(60.0)
+                    .h(24.0)
+                    .px(8.0)
+                    .radius(theme.border_radius_sm)
+                    .center()
+                    .fill(if is_sel { theme.primary.base } else { Color::TRANSPARENT })
+                    .hover_fill(if is_sel { theme.primary.hover } else { theme.color_fill_tertiary })
+                    .cursor(Cursor::Pointer)
+                    .focusable(true)
+                    .keyboard_focus_only()
+                    .transition(Transition::none())
+                    .frame_motion(Anim::INSTANT)
+                    .on_press(rune::TxHandler::from_erased(move |s, tx| sh(s, target, tx)))
+                    .child(label_el);
+                if is_this_month && !is_sel {
+                    pill = pill.border(1.0, theme.primary.base);
+                }
+                grid = grid.child(
+                    el().min_w(0.0)
+                        .h(cell_h)
+                        .center()
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
+                        .child(pill),
+                );
             }
-            grid = grid.child(r);
         }
         grid
     }
@@ -533,27 +559,66 @@ impl Calendar {
     fn render_month_grid(
         &self,
         cur_date: CalendarDate,
-        emit_select: Rc<dyn Fn(rune::StateAccess<'_>, CalendarDate, &mut Tx)>,
+        today: CalendarDate,
+        emit_select: DateCallbackFn,
         cx: &UiCtx,
     ) -> El {
         let theme = cx.theme();
         let cal_loc = &cx.locale().calendar;
         let cell_h = if self.fullscreen { 112.0 } else { 32.0 };
-        let mut week_hdr = row().w_full().px(if self.fullscreen { 4.0 } else { 8.0 }).pt(8.0).pb(4.0).gap(4.0);
+        let day_col_offset = usize::from(self.show_week);
+        let phys_cols = if self.show_week { 8 } else { 7 };
+
+        let mut grid = el()
+            .key(format!("{}/month-grid", self.key))
+            .w_full()
+            .px(8.0)
+            .pt(6.0)
+            .pb(8.0)
+            .gaps(4.0, 4.0)
+            .instant_changes()
+            .instant_entrances()
+            .child_exit(Transition::none())
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT);
         if self.show_week {
-            week_hdr = week_hdr.child(el().w(30.0));
+            let tracks = [
+                GridTrack::auto(),
+                GridTrack::fr(1.0),
+                GridTrack::fr(1.0),
+                GridTrack::fr(1.0),
+                GridTrack::fr(1.0),
+                GridTrack::fr(1.0),
+                GridTrack::fr(1.0),
+                GridTrack::fr(1.0),
+            ];
+            grid = grid.grid_columns(&tracks);
+        } else {
+            grid = grid.equal_columns(7);
         }
-        week_hdr = week_hdr.children(
-            cal_loc.ordered_short_weekdays().into_iter().map(|w| {
-                let mut col_hdr = el().w(0.0).grow(1.0).min_w(0.0);
-                col_hdr = if self.fullscreen {
-                    col_hdr.pr(8.0).justify_end().center_y()
-                } else {
-                    col_hdr.center()
-                };
-                col_hdr.child(text(w).font(theme.font_sm()).color(theme.color_text_secondary))
-            }),
-        );
+
+        if self.show_week {
+            grid = grid.child(
+                el().grid_place(0, 1, 0, 1)
+                    .transition(Transition::none())
+                    .frame_motion(Anim::INSTANT),
+            );
+        }
+        for (wd, w) in cal_loc.ordered_short_weekdays().into_iter().enumerate() {
+            let mut col_hdr = el()
+                .min_w(0.0)
+                .grid_place(day_col_offset + wd, 1, 0, 1)
+                .transition(Transition::none())
+                .frame_motion(Anim::INSTANT);
+            col_hdr = if self.fullscreen {
+                col_hdr.pr(8.0).justify_end().center_y()
+            } else {
+                col_hdr.center()
+            };
+            grid = grid.child(
+                col_hdr.child(text(w).font(theme.font_sm()).color(theme.color_text_secondary)),
+            );
+        }
 
         let first_of_month = CalendarDate::new(cur_date.year, cur_date.month, 1);
         let first_wd = cal_loc.leading_weekday_offset(first_of_month.weekday()) as usize;
@@ -563,8 +628,8 @@ impl Calendar {
         let next_m = first_of_month.add_months(1);
         let sel_iso_week = iso_week_number(cur_date);
 
-        let mut grid = col().w_full().px(8.0).pt(2.0).pb(8.0).gap(4.0);
         for wk in 0..6 {
+            let grid_row = wk + 1;
             let row_days: Vec<(CalendarDate, bool)> = (0..7)
                 .map(|wd| {
                     let idx = wk * 7 + wd;
@@ -584,19 +649,26 @@ impl Calendar {
             let row_wk_num = iso_week_number(row_mid);
             let is_sel_wk = self.show_week && row_days.iter().any(|(d, in_m)| *in_m && *d == cur_date);
 
-            let mut r = row().w_full().gap(4.0);
             if is_sel_wk && !self.fullscreen {
-                r = r.radius(theme.border_radius_sm).fill(theme.primary.bg.alpha(0.45));
+                grid = grid.child(
+                    el().radius(theme.border_radius_sm)
+                        .fill(theme.primary.bg.alpha(0.45))
+                        .grid_place(0, phys_cols, grid_row, 1)
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT),
+                );
             }
             if self.show_week {
                 let mut wk_cell = el()
-                    .w(30.0)
+                    .grid_place(0, 1, grid_row, 1)
                     .h(cell_h)
+                    .transition(Transition::none())
+                    .frame_motion(Anim::INSTANT)
                     .child(
                         text(format!("{row_wk_num}"))
                             .font(theme.font_tabular(theme.font_size_sm))
                             .color(if is_sel_wk || (!self.fullscreen && row_wk_num == sel_iso_week && row_mid.year == cur_date.year) {
-                                theme.primary.base
+                                theme.primary.text
                             } else {
                                 theme.color_text_quaternary
                             }),
@@ -605,17 +677,17 @@ impl Calendar {
                     wk_cell
                         .pt(4.0)
                         .pr(8.0)
+                        .pl(4.0)
                         .justify_end()
                         .border_sides([2.0, 0.0, 0.0, 0.0], theme.color_split)
                 } else {
-                    wk_cell.center()
+                    wk_cell.px(6.0).center()
                 };
-                r = r.child(wk_cell);
+                grid = grid.child(wk_cell);
             }
-            for (d, in_month) in row_days {
-
+            for (wd, (d, in_month)) in row_days.into_iter().enumerate() {
                 let is_sel = in_month && d == cur_date;
-                let is_today = d == self.today;
+                let is_today = d == today;
                 let cell_key = if in_month {
                     format!("{}/d-{}", self.key, d.day)
                 } else {
@@ -628,8 +700,7 @@ impl Calendar {
                         .key(cell_key)
                         .role("button")
                         .label(d.format_iso())
-                        .w(0.0)
-                        .grow(1.0)
+                        .grid_place(day_col_offset + wd, 1, grid_row, 1)
                         .min_w(0.0)
                         .h(cell_h)
                         .px(8.0)
@@ -654,10 +725,12 @@ impl Calendar {
                         .cursor(Cursor::Pointer)
                         .focusable(true)
                         .keyboard_focus_only()
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
                         .on_press(rune::TxHandler::from_erased(move |s, tx| sh(s, d, tx)));
 
                     let fg = if is_sel {
-                        theme.primary.base
+                        theme.primary.text
                     } else if in_month {
                         theme.color_text
                     } else {
@@ -677,13 +750,12 @@ impl Calendar {
                             if let Some(extra) = render_fn(d, cx) {
                                 cell = cell.child(extra);
                             }
-                        } else if let Some(ref render_fn) = self.cell_render {
-                            if let Some(extra) = render_fn(d, theme) {
+                        } else if let Some(ref render_fn) = self.cell_render
+                            && let Some(extra) = render_fn(d, theme) {
                                 cell = cell.child(extra);
                             }
-                        }
                     }
-                    r = r.child(self.parts.apply_part(CalendarPart::Cell, cell, theme));
+                    grid = grid.child(self.parts.apply_part(CalendarPart::Cell, cell, theme));
                 } else {
                     let (bg, hover_bg, fg) = if is_sel {
                         (
@@ -710,32 +782,35 @@ impl Calendar {
                         .cursor(Cursor::Pointer)
                         .focusable(true)
                         .keyboard_focus_only()
+                        .transition(Transition::none())
+                        .frame_motion(Anim::INSTANT)
                         .on_press(rune::TxHandler::from_erased(move |s, tx| sh(s, d, tx)))
                         .child(
                             text(format!("{:02}", d.day))
                                 .font(theme.font_tabular(theme.font_size))
                                 .color(fg),
                         );
-                    if is_today && !is_sel {
+                    if in_month && is_today && !is_sel {
                         pill = pill.border(1.0, theme.primary.base);
                     }
-                    r = r.child(
+                    grid = grid.child(
                         self.parts.apply_part(
                             CalendarPart::Cell,
-                            el().w(0.0).grow(1.0).min_w(0.0).h(cell_h).center().child(pill),
+                            el().grid_place(day_col_offset + wd, 1, grid_row, 1)
+                                .min_w(0.0)
+                                .h(cell_h)
+                                .center()
+                                .transition(Transition::none())
+                                .frame_motion(Anim::INSTANT)
+                                .child(pill),
                             theme,
                         ),
                     );
                 }
             }
-            grid = grid.child(r);
         }
 
-        col()
-            .key(format!("{}/month-grid", self.key))
-            .w_full()
-            .child(week_hdr)
-            .child(grid)
+        grid
     }
 }
 

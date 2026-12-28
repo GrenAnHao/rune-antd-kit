@@ -1,10 +1,11 @@
 //! Ant Design `Form` container cascading `FieldScope`, layout configuration,
 //! scroll viewport binding, and `PartModifiers<FormPart>` (`Data Entry`).
 
-use rune::{El, ScrollSpec, Tx, col, row};
+use rune::{Anim, El, GridTrack, ScrollSpec, Transition, Tx, col, el, row};
 
 use super::form::{
-    FORM_INHERITED_CTX_KEY, FormInheritedCfg, FormItem, FormLabelAlign, FormLayout, RequiredMark,
+    FORM_INHERITED_CTX_KEY, FormGridMode, FormGridRow, FormInheritedCfg, FormItem, FormLabelAlign,
+    FormLayout, RequiredMark,
 };
 use super::form_validation::{
     FormModel, FormScrollOptions, bind_form_viewport, scroll_form_to_field, submit_form_and_scroll,
@@ -12,7 +13,7 @@ use super::form_validation::{
 use crate::context::{FieldScope, UiCtx};
 use crate::primitives::PartModifiers;
 use crate::theme::AntTheme;
-use crate::types::ComponentSize;
+use crate::types::{ComponentSize, Variant};
 
 /// Semantic sub-parts of [`Form`] customizable via [`PartModifiers<FormPart>`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,6 +21,8 @@ pub enum FormPart {
     Root,
 }
 
+// Private container entry enum keeps El and FormItem inline without extra heap allocation.
+#[allow(clippy::large_enum_variant)]
 enum FormEntry {
     Element(El),
     Render(Box<dyn FnOnce(&UiCtx) -> El>),
@@ -35,7 +38,10 @@ pub struct Form {
     colon: bool,
     label_align: FormLabelAlign,
     label_wrap: bool,
-    label_width: f32,
+    label_width: Option<f32>,
+    label_col: Option<u8>,
+    wrapper_col: Option<u8>,
+    variant: Option<Variant>,
     disabled: bool,
     size: Option<ComponentSize>,
     gap: Option<f32>,
@@ -56,7 +62,10 @@ impl Form {
             colon: true,
             label_align: FormLabelAlign::End,
             label_wrap: false,
-            label_width: 110.0,
+            label_width: None,
+            label_col: None,
+            wrapper_col: None,
+            variant: None,
             disabled: false,
             size: None,
             gap: None,
@@ -94,7 +103,19 @@ impl Form {
         self
     }
     pub fn label_width(mut self, width: f32) -> Self {
-        self.label_width = width;
+        self.label_width = Some(width);
+        self
+    }
+    pub fn label_col(mut self, span: u8) -> Self {
+        self.label_col = Some(span);
+        self
+    }
+    pub fn wrapper_col(mut self, span: u8) -> Self {
+        self.wrapper_col = Some(span);
+        self
+    }
+    pub fn variant(mut self, variant: Variant) -> Self {
+        self.variant = Some(variant);
         self
     }
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -217,20 +238,102 @@ impl Form {
             label_align: self.label_align,
             label_wrap: self.label_wrap,
             label_width: self.label_width,
+            label_col: self.label_col,
+            wrapper_col: self.wrapper_col,
+            variant: self.variant,
+            inline_item: self.layout == FormLayout::Inline,
             disabled: self.disabled,
             size: self.size,
         };
         store.set(scope, FORM_INHERITED_CTX_KEY, next_cfg);
 
-        let children: Vec<El> = self
-            .entries
-            .into_iter()
-            .map(|entry| match entry {
-                FormEntry::Element(el) => el,
-                FormEntry::Render(f) => f(&form_cx),
-                FormEntry::Item(item) => item.build(&form_cx),
-            })
-            .collect();
+        let viewport_w = theme.screens().width;
+        let has_horizontal_item = self.layout == FormLayout::Horizontal
+            && viewport_w >= 576.0
+            && self.entries.iter().any(|entry| {
+                matches!(
+                    entry,
+                    FormEntry::Item(item)
+                        if !item.is_no_style()
+                            && item.effective_layout(self.layout, viewport_w)
+                                == FormLayout::Horizontal
+                )
+            });
+        let use_24_grid = has_horizontal_item
+            && (self.label_col.is_some()
+                || self.wrapper_col.is_some()
+                || self.entries.iter().any(|entry| {
+                    matches!(
+                        entry,
+                        FormEntry::Item(item) if !item.is_no_style() && item.has_col_spans()
+                    )
+                }));
+        let use_shared_grid = has_horizontal_item && !use_24_grid;
+        let span_cols = if use_24_grid { 24 } else { 2 };
+
+        let (col0, col1, has_fixed_col0) = if let Some(w) = self.label_width {
+            (GridTrack::fixed(w), GridTrack::new(0.0, 1.0), true)
+        } else {
+            (GridTrack::auto(), GridTrack::new(0.0, 1.0), false)
+        };
+
+        let children: Vec<El> = if use_24_grid || use_shared_grid {
+            let base_key = self.key.as_deref().unwrap_or("form");
+            let mut cells = Vec::with_capacity(self.entries.len() * 2);
+            for (grid_row, entry) in self.entries.into_iter().enumerate() {
+                match entry {
+                    FormEntry::Element(item_el) => {
+                        cells.push(
+                            el().key(format!("{base_key}/entry-{grid_row}"))
+                                .grid_place(0, span_cols, grid_row, 1)
+                                .transition(Transition::none())
+                                .frame_motion(Anim::INSTANT)
+                                .child(item_el),
+                        );
+                    }
+                    FormEntry::Render(f) => {
+                        cells.push(
+                            el().key(format!("{base_key}/entry-{grid_row}"))
+                                .grid_place(0, span_cols, grid_row, 1)
+                                .transition(Transition::none())
+                                .frame_motion(Anim::INSTANT)
+                                .child(f(&form_cx)),
+                        );
+                    }
+                    FormEntry::Item(item) => {
+                        let mode = if use_24_grid {
+                            FormGridMode::Col24 { grid_row }
+                        } else {
+                            FormGridMode::TwoCol {
+                                grid_row,
+                                has_fixed_col0,
+                            }
+                        };
+                        match item.build_grid_row(&form_cx, mode) {
+                            FormGridRow::Pair { label, control } => {
+                                if let Some(lbl) = label {
+                                    cells.push(lbl);
+                                }
+                                cells.push(control);
+                            }
+                            FormGridRow::FullSpan(span_el) => {
+                                cells.push(span_el);
+                            }
+                        }
+                    }
+                }
+            }
+            cells
+        } else {
+            self.entries
+                .into_iter()
+                .map(|entry| match entry {
+                    FormEntry::Element(el) => el,
+                    FormEntry::Render(f) => f(&form_cx),
+                    FormEntry::Item(item) => item.build(&form_cx),
+                })
+                .collect()
+        };
 
         if let Some(prev) = prev_cfg {
             store.set(scope, FORM_INHERITED_CTX_KEY, prev);
@@ -243,10 +346,24 @@ impl Form {
         } else {
             0.0
         });
-        let mut container = match self.layout {
-            FormLayout::Inline => row().w_full().flex_wrap().gap(gap).items_start(),
-            _ => col().w_full().gap(gap),
-        };
+        let mut container = if use_24_grid {
+            col().w_full().equal_columns(24).gaps(gap, 0.0)
+        } else if use_shared_grid {
+            col()
+                .w_full()
+                .grid_columns(&[col0, col1])
+                .gaps(gap, 0.0)
+        } else {
+            match self.layout {
+                FormLayout::Inline => row().w_full().flex_wrap().gap(gap).items_start(),
+                _ => col().w_full().gap(gap),
+            }
+        }
+        .instant_changes()
+        .instant_entrances()
+        .child_exit(Transition::none())
+        .transition(Transition::none())
+        .frame_motion(Anim::INSTANT);
         if let Some(mw) = self.max_width {
             container = container.max_w(mw);
         }

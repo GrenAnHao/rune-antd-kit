@@ -110,9 +110,11 @@ pub struct Progress {
     rail_color: Option<Color>,
     percent_align: ProgressPercentAlign,
     percent_type: ProgressPercentType,
-    formatter: Option<Rc<dyn Fn(f32, Option<f32>) -> String>>,
+    formatter: Option<ProgressFormatterFn>,
     parts: PartModifiers<ProgressPart>,
 }
+
+type ProgressFormatterFn = Rc<dyn Fn(f32, Option<f32>) -> String>;
 
 impl Progress {
     pub fn new(percent: f32) -> Self {
@@ -293,7 +295,7 @@ impl Progress {
                     .h_full()
                     .linear_gradient(
                         std::f32::consts::FRAC_PI_2,
-                        &[
+                        [
                             (0.0, Color::WHITE.alpha(0.0)),
                             (0.5, Color::WHITE.alpha(0.45)),
                             (1.0, Color::WHITE.alpha(0.0)),
@@ -450,7 +452,7 @@ impl Progress {
             .active_color(active_c)
             .success_color(success_c)
             .gradient_stops_opt(self.stroke_gradient)
-            .build(theme);
+            .build_ctx(cx);
 
         let center_info = if let Some(lbl) = custom_label {
             text(lbl)

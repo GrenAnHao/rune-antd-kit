@@ -78,7 +78,7 @@ impl Default for FormScrollState {
 struct FormScrollHandle(Rc<RefCell<FormScrollState>>);
 
 fn ensure_scroll_reg(store: &WidgetStore, scope: &str, form_key: &str) -> FormScrollHandle {
-    store.get_or_insert_with(scope, &format!("__form_scroll/{form_key}"), FormScrollHandle::default)
+    store.get_or_insert_with(scope, format!("__form_scroll/{form_key}"), FormScrollHandle::default)
 }
 
 pub(crate) fn bind_form_viewport(

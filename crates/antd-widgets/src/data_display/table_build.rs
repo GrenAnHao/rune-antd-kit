@@ -9,6 +9,7 @@ use rune::{El, col, el, row, spacer};
 use crate::context::UiCtx;
 use crate::types::ComponentSize;
 use crate::data_display::collapse_desc::Empty;
+use crate::data_display::overlay_scrollbar::ScrollBarVisibility;
 use crate::data_display::table_column::{
     ColumnWidth, EXPAND_COLUMN, SELECTION_COLUMN, SortOrder, TableColumn, TableColumnDefaults,
     TableFixed, TablePaginationPosition, TablePart, TableSortState, collect_visible_leaves,
@@ -20,7 +21,7 @@ use crate::navigation::pagination::Pagination;
 use super::Table;
 use super::table_body::{
     body_has_row_spans, render_data_row, render_spanned_body, render_summary_rows,
-    render_virtual_body,
+    render_unified_grid_table, render_virtual_body,
 };
 use super::table_drag::{
     build_col_drag_overlay, open_table_col_dnd, open_table_row_dnd, update_table_state,
@@ -81,7 +82,7 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
                         ));
                     }
                 }
-                st.multi_sorts.sort_by(|a, b| b.priority.cmp(&a.priority));
+                st.multi_sorts.sort_by_key(|a| std::cmp::Reverse(a.priority));
             }
             if !st.seeded_expand {
                 st.seeded_expand = true;
@@ -205,16 +206,47 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
             }
         }
 
+        let (pad_y, pad_x): (f32, f32) = match t.size {
+            ComponentSize::Small => (8.0, 8.0),
+            ComponentSize::Middle => (12.0, 8.0),
+            ComponentSize::Large => (16.0, 16.0),
+        };
         let any_fixed = slots.iter().any(|s| s.fixed.is_some());
-        let effective_scroll_x = t.scroll_x.or_else(|| {
+        let explicit_scroll_x = t.scroll_x.or_else(|| {
             any_fixed.then(|| slots.iter().map(|s| match s.width {
+                ColumnWidth::Auto => 120.0,
                 ColumnWidth::Fixed(w) => w,
                 ColumnWidth::Flex(f) => f * 150.0,
             }).sum::<f32>().max(680.0))
         });
-        compute_sticky_offsets(&mut slots, effective_scroll_x, (vp_w - 64.0).max(480.0));
-        let has_flex_without_scroll = effective_scroll_x.is_none()
-            && slots.iter().any(|s| matches!(s.width, ColumnWidth::Flex(_)));
+        compute_sticky_offsets(&mut slots, explicit_scroll_x, (vp_w - 64.0).max(480.0));
+        let has_flex_without_scroll = explicit_scroll_x.is_none()
+            && slots
+                .iter()
+                .any(|s| matches!(s.width, ColumnWidth::Flex(_) | ColumnWidth::Auto));
+        let auto_min_x: f32 = slots
+            .iter()
+            .map(|s| match s.width {
+                ColumnWidth::Auto | ColumnWidth::Flex(_) => (pad_x * 2.0 + 32.0).max(56.0),
+                ColumnWidth::Fixed(w) => w,
+            })
+            .sum();
+        let is_auto_scroll_x = explicit_scroll_x.is_none()
+            && t.virtual_height.is_none()
+            && auto_min_x > 360.0;
+        let effective_scroll_x = explicit_scroll_x.or_else(|| is_auto_scroll_x.then_some(auto_min_x));
+        let eff_show_scroll_bar = if is_auto_scroll_x {
+            t.show_scroll_bar.or(Some(ScrollBarVisibility::Optional))
+        } else {
+            t.show_scroll_bar
+        };
+        let use_unified_grid = !slots.is_empty()
+            && slots.iter().any(|s| matches!(s.width, ColumnWidth::Auto))
+            && t.virtual_height.is_none()
+            && !any_fixed
+            && t.scroll_y.is_none()
+            && t.sticky.is_none()
+            && !t.draggable_rows;
 
         // Active filters & uncontrolled row filtering
         let mut active_filters: HashMap<String, Vec<String>> = if let Some(ext) = t.filtered_values {
@@ -355,11 +387,6 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
             .collect();
         let has_drag_handle_col = leaf_cols.iter().any(|c| c.drag_handle);
 
-        let (pad_y, pad_x) = match t.size {
-            ComponentSize::Small => (8.0, 8.0),
-            ComponentSize::Middle => (12.0, 8.0),
-            ComponentSize::Large => (16.0, 16.0),
-        };
         let row_min_h = (theme.density.base_control_height() + pad_y).max(36.0);
         let row_hover_bg = if theme.dark {
             theme.color_fill_secondary
@@ -425,10 +452,15 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
             parts: t.parts.clone(),
         };
 
-        let mut hdr_el = render_table_header(cx, &raw_columns, &slots, &env);
-        if let Some(st_cfg) = t.sticky {
-            hdr_el = hdr_el.sticky_top(st_cfg.offset_header);
-        }
+        let hdr_el = if use_unified_grid {
+            el()
+        } else {
+            let mut h = render_table_header(cx, &raw_columns, &slots, &env);
+            if let Some(st_cfg) = t.sticky {
+                h = h.sticky_top(st_cfg.offset_header);
+            }
+            h
+        };
 
         let prepared_scroll = prepare_table_scroll_handles(
             &t.key,
@@ -439,7 +471,7 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
             t.scroll_y,
             t.virtual_height,
             flat_entries.is_empty(),
-            t.show_scroll_bar,
+            eff_show_scroll_bar,
         );
 
         let empty_el = if flat_entries.is_empty() {
@@ -464,7 +496,40 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
             None
         };
 
-        let body_el = if let Some(empty_node) = empty_el {
+        let top_summaries: Vec<TableSummaryRow> = t
+            .summary_rows
+            .iter()
+            .filter(|r| r.fixed == Some(TableSummaryFixed::Top))
+            .cloned()
+            .collect();
+        let bottom_summaries: Vec<TableSummaryRow> = t
+            .summary_rows
+            .iter()
+            .filter(|r| r.fixed != Some(TableSummaryFixed::Top))
+            .cloned()
+            .collect();
+        let total_col_w = if let Some(min_x) = explicit_scroll_x {
+            slots.iter().map(|s| s.resolved_px).sum::<f32>().max(min_x)
+        } else if is_auto_scroll_x {
+            auto_min_x
+        } else {
+            0.0
+        };
+
+        let body_el = if use_unified_grid {
+            render_unified_grid_table(
+                cx,
+                &raw_columns,
+                &slots,
+                t.show_header,
+                &top_summaries,
+                &flat_entries,
+                empty_el,
+                &bottom_summaries,
+                total_col_w,
+                &env,
+            )
+        } else if let Some(empty_node) = empty_el {
             empty_node
         } else if let Some(vh) = t.virtual_height {
             let rendered_rows: Vec<El> = flat_entries
@@ -499,32 +564,16 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
             )
         };
 
-        let top_summaries: Vec<TableSummaryRow> = t
-            .summary_rows
-            .iter()
-            .filter(|r| r.fixed == Some(TableSummaryFixed::Top))
-            .cloned()
-            .collect();
-        let bottom_summaries: Vec<TableSummaryRow> = t
-            .summary_rows
-            .iter()
-            .filter(|r| r.fixed != Some(TableSummaryFixed::Top))
-            .cloned()
-            .collect();
-
-        let top_sum_els = if !top_summaries.is_empty() {
+        let top_sum_els = if !use_unified_grid && !top_summaries.is_empty() {
             render_summary_rows(cx, &top_summaries, &slots, &env)
         } else {
             Vec::new()
         };
-        let bottom_sum_els = if !bottom_summaries.is_empty() {
+        let bottom_sum_els = if !use_unified_grid && !bottom_summaries.is_empty() {
             render_summary_rows(cx, &bottom_summaries, &slots, &env)
         } else {
             Vec::new()
         };
-        let total_col_w = effective_scroll_x
-            .map(|min_x| slots.iter().map(|s| s.resolved_px).sum::<f32>().max(min_x))
-            .unwrap_or(0.0);
         let col_drag_overlay = if t.draggable_columns
             && let Some(ref c_dnd) = col_dnd
         {
@@ -550,7 +599,7 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
         let inner_frame = build_table_scroll_frame(TableScrollFrameArgs {
             key: &t.key,
             theme,
-            show_header: t.show_header,
+            show_header: t.show_header && !use_unified_grid,
             hdr_el,
             col_drag_overlay,
             top_summaries: top_sum_els,
@@ -583,7 +632,9 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
 
         if let Some(t) = t.title {
             table_card = table_card.child(
-                el().w_full()
+                col()
+                    .w_full()
+                    .min_w(0.0)
                     .px(pad_x)
                     .py(pad_y)
                     .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary)
@@ -593,7 +644,9 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
         table_card = table_card.child(inner_frame);
         if let Some(f) = t.footer {
             table_card = table_card.child(
-                el().w_full()
+                col()
+                    .w_full()
+                    .min_w(0.0)
                     .px(pad_x)
                     .py(pad_y)
                     .fill(theme.color_fill_alter)
@@ -603,7 +656,9 @@ pub(crate) fn build_table<'a, T: 'static>(t: Table<'a, T>, cx: &UiCtx) -> El {
         }
 
         let main_el = if t.loading {
-            el().w_full()
+            col()
+                .w_full()
+                .min_w(0.0)
                 .child(table_card)
                 .child(
                     el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

@@ -2,9 +2,8 @@
 //! (`Data Entry`).
 
 use std::collections::HashMap;
-use std::rc::Rc;
 
-use rune::{Color, Cursor, El, Pixels, SurfaceFit, Tx, TxHandler, col, el, row, text};
+use rune::{Color, Cursor, El, Pixels, SurfaceFit, TxHandler, col, el, row, text};
 
 use super::upload_parts::{
     DragHoverKind, UploadFile, UploadListType, UploadPart, UploadProgressConfig,
@@ -31,8 +30,8 @@ pub(crate) struct CardUploadCfg<'a> {
     pub(crate) drag_hover: DragHoverKind,
     pub(crate) notice: Option<&'a str>,
     pub(crate) trigger_h: Option<TxHandler>,
-    pub(crate) remove_h: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
-    pub(crate) preview_h: Rc<dyn Fn(rune::StateAccess<'_>, &str, &str, &str, &mut Tx)>,
+    pub(crate) remove_h: Option<super::UploadKeyActionFn>,
+    pub(crate) preview_h: super::UploadPreviewActionFn,
     pub(crate) dnd: Option<&'a DndHandle>,
     pub(crate) sortable: Option<&'a SortableContext>,
     pub(crate) parts: &'a PartModifiers<UploadPart>,
@@ -208,6 +207,9 @@ pub(crate) fn render_picture_card_upload(
             tile = tile.child(
                 col().w_full().center().gap(8.0).child(
                     text(locale.upload.uploading.clone())
+                        .w_full()
+                        .align(rune::Align::Center)
+                        .truncate()
                         .font(theme.font_base())
                         .color(theme.color_text),
                 )
@@ -256,7 +258,7 @@ pub(crate) fn render_picture_card_upload(
                             .truncate()
                             .font(theme.font_base())
                             .color(if is_err {
-                                theme.error.base
+                                theme.error.text
                             } else {
                                 theme.color_text_secondary
                             }),

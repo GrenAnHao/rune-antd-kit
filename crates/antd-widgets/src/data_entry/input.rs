@@ -52,7 +52,7 @@ pub struct Input<'a> {
     edit: &'a TextEdit,
     placeholder: String,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     disabled: bool,
     read_only: bool,
@@ -89,7 +89,7 @@ pub struct Input<'a> {
 impl<'a> Input<'a> {
     pub fn new(key: impl Into<String>, edit: &'a TextEdit) -> Self {
         Self {
-            key: key.into(), edit, placeholder: String::new(), size: None, variant: Variant::Outlined,
+            key: key.into(), edit, placeholder: String::new(), size: None, variant: None,
             status: None, disabled: false, read_only: false, allow_clear: false, clear_icon: None,
             show_count: false, max_length: None, count_max: None, count_cfg: None,
             prefix: None, suffix: None, addon_before: None, addon_after: None, width: None,
@@ -103,7 +103,7 @@ impl<'a> Input<'a> {
 
     pub fn placeholder(mut self, ph: impl Into<String>) -> Self { self.placeholder = ph.into(); self }
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
@@ -204,18 +204,25 @@ impl<'a> Input<'a> {
             self.status
         };
 
+        let variant = self
+            .variant
+            .or_else(|| super::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
+        let eff_w = self
+            .width
+            .or_else(|| super::form::active_form_inline(cx).then_some(180.0));
         let focused = !self.disabled && FieldChrome::is_focused(cx, &self.key);
         let resolved_styles = if let Some(f) = &self.styles_fn {
-            f(InputStyleInfo { size, variant: self.variant, status: eff_status, disabled: self.disabled, focused })
+            f(InputStyleInfo { size, variant, status: eff_status, disabled: self.disabled, focused })
         } else {
             self.styles.unwrap_or_default()
         };
-        let radius = resolved_styles.root_radius.unwrap_or_else(|| field_radius(theme, self.variant, size));
+        let radius = resolved_styles.root_radius.unwrap_or_else(|| field_radius(theme, variant, size));
         let fg = resolved_styles.input_color.unwrap_or_else(|| {
             if over_limit && !self.disabled {
-                theme.error.base
+                theme.error.text
             } else {
-                field_text_color(theme, self.variant, eff_status, self.disabled)
+                field_text_color(theme, variant, eff_status, self.disabled)
             }
         });
         let affix_c = field_affix_color(theme, eff_status, self.disabled);
@@ -289,7 +296,7 @@ impl<'a> Input<'a> {
             .key(format!("{}/box", self.key)).h(h).px(pad_x).gap(theme.padding_xxs)
             .center_y().corners(box_corners);
         if self.addon_before.is_none() && self.addon_after.is_none() {
-            box_row = if let Some(w) = self.width { box_row.w(w) } else { box_row.w_full() };
+            box_row = if let Some(w) = eff_w { box_row.w(w) } else { box_row.w_full() };
         }
 
         if let Some(prefix) = self.prefix {
@@ -316,7 +323,7 @@ impl<'a> Input<'a> {
         if self.show_count {
             let count_c = resolved_styles
                 .count_color
-                .unwrap_or_else(|| if over_limit { theme.error.base } else { theme.color_text_tertiary });
+                .unwrap_or(if over_limit { theme.error.text } else { theme.color_text_tertiary });
             let count_el = text(count_str).font(theme.font_sm()).color(count_c);
             box_row = box_row.child(self.parts.apply_part(InputPart::Count, count_el, theme));
         }
@@ -326,7 +333,7 @@ impl<'a> Input<'a> {
         }
 
         let chrome_row = apply_focus_field_chrome(
-            box_row, cx, self.key, self.variant, eff_status, self.disabled,
+            box_row, cx, self.key, variant, eff_status, self.disabled,
             FieldChromeOpts {
                 border_sides_override: self.border_sides_override,
                 border_override: resolved_styles.root_border_color,
@@ -341,7 +348,7 @@ impl<'a> Input<'a> {
         } else {
             let (addon_bg, addon_border, addon_fg) = if self.disabled {
                 (theme.color_bg_container_disabled, theme.color_border, theme.color_text_disabled)
-            } else if self.variant == Variant::Filled {
+            } else if variant == Variant::Filled {
                 match eff_status {
                     Some(ValidateStatus::Error) => (theme.error.bg, Color::TRANSPARENT, theme.error.base),
                     Some(ValidateStatus::Warning) => (theme.warning.bg, Color::TRANSPARENT, theme.warning.base),
@@ -356,7 +363,7 @@ impl<'a> Input<'a> {
             };
 
             let mut outer = row().center_y().gap(0.0);
-            outer = if let Some(w) = self.width { outer.w(w) } else { outer.w_full() };
+            outer = if let Some(w) = eff_w { outer.w(w) } else { outer.w_full() };
             if let Some(before) = self.addon_before {
                 outer = outer.child(
                     rune::el().h(h).px(pad_x).center().fill(addon_bg)

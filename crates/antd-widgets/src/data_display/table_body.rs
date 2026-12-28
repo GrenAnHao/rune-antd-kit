@@ -4,12 +4,14 @@
 use std::rc::Rc;
 
 use antd_primitives::dnd::{DndHandle, SortableDragStyle};
-use rune::{Color, Cursor, El, ScrollPos, ScrollSpec, TxHandler, col, el, icon, row};
+use rune::{Anim, Color, Cursor, El, ScrollPos, ScrollSpec, Transition, TxHandler, col, el, icon, row};
 use rune::el::GrowthSpec;
 
 use crate::context::UiCtx;
 use crate::data_display::overlay_scrollbar::OverlayScrollBarHandles;
-use crate::data_display::table_column::{TableCellSpan, TablePart, TableSelectionType};
+use crate::data_display::table_column::{
+    ColumnWidth, TableCellSpan, TableColumn, TablePart, TableSelectionType,
+};
 use crate::data_display::tooltip::Tooltip;
 use crate::data_entry::{Checkbox, Radio};
 use crate::icons;
@@ -18,10 +20,10 @@ use crate::types::Placement;
 
 use super::table_drag::{apply_col_drag_cell_chrome, update_table_state};
 use super::table_expand::{FlatRowEntry, TableExpandIconProps};
-use super::table_header::{TableBodyEnv, slot_sized_el};
+use super::table_header::{TableBodyEnv, render_unified_header_cells, slot_sized_el};
 use super::table_sticky::{
     ResolvedColumnSlot, TableSlotKind, TableSummaryRow, apply_sticky_cell_chrome,
-    build_summary_cell_el,
+    build_summary_cell_el, slots_to_grid_tracks,
 };
 
 /// Renders one data row (plus optional expandable detail child row right beneath it).
@@ -91,6 +93,7 @@ pub(crate) fn render_data_row<T: 'static>(
             is_exp,
             row_disabled,
             row_bg,
+            false,
             env,
         );
         row_el = row_el.child(cell);
@@ -152,23 +155,47 @@ fn render_cell_content<T: 'static>(
     is_exp: bool,
     row_disabled: bool,
     row_bg: Color,
+    grid_mode: bool,
     env: &TableBodyEnv<T>,
 ) -> El {
     let theme = cx.theme();
     let table_loc = &cx.locale().table;
     let rk = entry.key.clone();
+    let row_drag_active =
+        env.draggable_rows && env.row_dnd.as_ref().is_some_and(DndHandle::is_dragging);
+    let hover_bg = if is_sel {
+        theme.primary.bg_hover
+    } else {
+        env.row_hover_bg
+    };
 
-    let mut cell = slot_sized_el(slot, span_slots, env.has_flex_without_scroll)
-        .px(env.cell_pad_x)
-        .py(env.cell_pad_y)
-        .center_y();
+    let mut cell = if grid_mode {
+        row().min_h(env.row_min_h)
+    } else {
+        slot_sized_el(slot, span_slots, env.has_flex_without_scroll)
+    }
+    .px(env.cell_pad_x)
+    .py(env.cell_pad_y)
+    .center_y();
     if span.col_span > 1 {
         cell = cell.column_span(span.col_span);
     }
     if span.row_span > 1 {
         cell = cell.row_span(span.row_span);
     }
-    if env.bordered {
+    if grid_mode {
+        cell = cell
+            .border_sides(
+                [0.0, if env.bordered { 1.0 } else { 0.0 }, 1.0, 0.0],
+                theme.color_border_secondary,
+            )
+            .border_layout()
+            .transition(Transition::none())
+            .frame_motion(Anim::INSTANT);
+        if span.row_span == 1 && !row_drag_active {
+            cell = cell.hover_fill(hover_bg);
+        }
+    } else if env.bordered {
         cell = cell.border_sides([0.0, 1.0, 0.0, 0.0], theme.color_border_secondary);
     }
 
@@ -179,13 +206,16 @@ fn render_cell_content<T: 'static>(
                     ex.expanded_row_render.is_some()
                         && ex.row_expandable.as_ref().is_none_or(|pred| pred(entry.item))
                 });
+            if grid_mode {
+                cell = cell.fill(row_bg);
+            }
             cell = cell.center();
             if can_expand {
                 let btn = build_expand_button(cx, &rk, entry.depth, is_exp, true, env);
                 cell = cell.child(btn);
             }
             cell = apply_sticky_cell_chrome(cell, slot, row_bg, theme, true, env.bordered);
-            return env.parts.apply_part(TablePart::Cell, cell, theme);
+            env.parts.apply_part(TablePart::Cell, cell, theme)
         }
         TableSlotKind::Selection => {
             let is_radio = env
@@ -239,10 +269,13 @@ fn render_cell_content<T: 'static>(
                 cb.build(cx)
             };
 
+            if grid_mode {
+                cell = cell.fill(row_bg);
+            }
             cell = cell.center().child(ctrl);
             cell = apply_sticky_cell_chrome(cell, slot, row_bg, theme, true, env.bordered);
             let c_part = env.parts.apply_part(TablePart::SelectionCell, cell, theme);
-            return env.parts.apply_part(TablePart::Cell, c_part, theme);
+            env.parts.apply_part(TablePart::Cell, c_part, theme)
         }
         TableSlotKind::Data(col_def) => {
             if col_def.drag_handle {
@@ -261,39 +294,47 @@ fn render_cell_content<T: 'static>(
                         .drag_style(SortableDragStyle::Lift)
                         .attach_handle(handle);
                 }
+                if grid_mode {
+                    cell = cell.fill(row_bg);
+                }
                 cell = cell.center().child(handle);
                 cell = apply_sticky_cell_chrome(cell, slot, row_bg, theme, true, env.bordered);
                 return env.parts.apply_part(TablePart::Cell, cell, theme);
             }
 
+            let is_grid_auto = grid_mode && matches!(slot.width, ColumnWidth::Auto);
             let mut content = (col_def.render)(entry.item, row_idx, cx);
             if env.draggable_rows && !env.has_drag_handle_col {
                 content = content.selectable(false);
             }
             if let Some(tip_fn) = &col_def.ellipsis_tooltip {
                 let tip_el = tip_fn(entry.item, row_idx, cx);
-                content = Tooltip::new(
+                let mut tip = Tooltip::new(
                     format!("{}/cell-tip-{}-{}", env.key, col_def.key, rk),
                     Slot::render(move |_| tip_el.clone()),
                     content,
                 )
                 .placement(Placement::Top)
-                .build(cx)
-                .grow(1.0)
-                .min_w(0.0);
+                .build(cx);
+                if !is_grid_auto {
+                    tip = tip.grow(1.0).min_w(0.0);
+                }
+                content = tip;
             } else if col_def.ellipsis
                 && col_def.ellipsis_show_title
                 && let Some(s) = col_def.text_sort_key.as_ref()
             {
-                content = Tooltip::new(
+                let mut tip = Tooltip::new(
                     format!("{}/cell-tip-{}-{}", env.key, col_def.key, rk),
                     s(entry.item),
                     content,
                 )
                 .placement(Placement::Top)
-                .build(cx)
-                .grow(1.0)
-                .min_w(0.0);
+                .build(cx);
+                if !is_grid_auto {
+                    tip = tip.grow(1.0).min_w(0.0);
+                }
+                content = tip;
             }
 
             if !*first_data_seen && env.has_tree_data {
@@ -304,11 +345,16 @@ fn render_cell_content<T: 'static>(
                 } else {
                     el().w(22.0).h(22.0)
                 };
+                let content_wrap = if is_grid_auto {
+                    el().shrink_by(0.0).child(content)
+                } else {
+                    el().grow(1.0).min_w(0.0).child(content)
+                };
                 cell = cell
                     .gap(4.0)
                     .child(indent)
                     .child(tree_exp)
-                    .child(el().grow(1.0).min_w(0.0).child(content));
+                    .child(content_wrap);
             } else {
                 cell = cell.child(content);
             }
@@ -318,7 +364,7 @@ fn render_cell_content<T: 'static>(
             } else {
                 row_bg
             };
-            if is_sorted_col && !is_sel {
+            if grid_mode || (is_sorted_col && !is_sel) {
                 cell = cell.fill(cell_bg);
             }
             let _ = table_loc;
@@ -335,7 +381,7 @@ fn render_cell_content<T: 'static>(
                     theme,
                 );
             }
-            return env.parts.apply_part(TablePart::Cell, cell, theme);
+            env.parts.apply_part(TablePart::Cell, cell, theme)
         }
     }
 }
@@ -489,7 +535,8 @@ pub(crate) fn body_has_row_spans<T: 'static>(
     false
 }
 
-/// Renders rows supporting arbitrary `colSpan` and `rowSpan` merging (`colspan-rowspan.tsx`).
+/// Renders rows supporting arbitrary `colSpan` and `rowSpan` merging (`colspan-rowspan.tsx`)
+/// on a shared CSS Grid so multi-line spanned cells distribute height cleanly across rows.
 pub(crate) fn render_spanned_body<T: 'static>(
     cx: &UiCtx,
     entries: &[FlatRowEntry<'_, T>],
@@ -497,29 +544,123 @@ pub(crate) fn render_spanned_body<T: 'static>(
     env: &TableBodyEnv<T>,
 ) -> El {
     let theme = cx.theme();
-    let n_rows = entries.len();
-    let band_h = (env.row_min_h * n_rows as f32).max(env.row_min_h);
-    let total_w: f32 = slots.iter().map(|s| s.resolved_px).sum();
-    let mut canvas = el().w(total_w).h(band_h).fill(theme.color_bg_container);
+    if slots.is_empty() {
+        return el().w_full();
+    }
+    let tracks = slots_to_grid_tracks(slots);
+    let grid = el()
+        .w_full()
+        .fill(theme.color_bg_container)
+        .grid_columns(&tracks)
+        .instant_changes()
+        .instant_entrances()
+        .child_exit(Transition::none())
+        .transition(Transition::none())
+        .frame_motion(Anim::INSTANT);
+    let (grid, _) = append_grid_data_rows(cx, grid, entries, slots, 0, false, env);
+    grid
+}
 
-    let mut x_acc = Vec::with_capacity(slots.len());
-    let mut cur_x = 0.0f32;
-    for s in slots {
-        x_acc.push(cur_x);
-        cur_x += s.resolved_px;
+/// Renders header, top/bottom summary rows, and body (or empty state) on a single shared CSS Grid.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_unified_grid_table<T: 'static>(
+    cx: &UiCtx,
+    raw_columns: &[TableColumn<T>],
+    slots: &[ResolvedColumnSlot<T>],
+    show_header: bool,
+    top_summaries: &[TableSummaryRow],
+    entries: &[FlatRowEntry<'_, T>],
+    empty_el: Option<El>,
+    bottom_summaries: &[TableSummaryRow],
+    total_col_w: f32,
+    env: &TableBodyEnv<T>,
+) -> El {
+    let theme = cx.theme();
+    let n_cols = slots.len();
+    if n_cols == 0 {
+        return empty_el.unwrap_or_else(|| el().w_full());
+    }
+    let tracks = slots_to_grid_tracks(slots);
+    let mut grid = el()
+        .w_full()
+        .fill(theme.color_bg_container)
+        .grid_columns(&tracks)
+        .instant_changes()
+        .instant_entrances()
+        .child_exit(Transition::none())
+        .transition(Transition::none())
+        .frame_motion(Anim::INSTANT);
+    if total_col_w > 0.0 {
+        grid = grid.min_w(total_col_w);
+    }
+    if env.draggable_columns
+        && let Some(ref col_dnd) = env.col_dnd
+    {
+        grid = col_dnd.attach_container(grid);
+    }
+
+    let mut next_row = 0usize;
+    if show_header {
+        let (g, hdr_rows) = render_unified_header_cells(cx, grid, raw_columns, slots, env);
+        grid = g;
+        next_row = hdr_rows;
+    }
+    if !top_summaries.is_empty() {
+        let (g, r) = append_grid_summary_rows(cx, grid, top_summaries, slots, next_row, env);
+        grid = g;
+        next_row = r;
+    }
+    if let Some(empty_node) = empty_el {
+        grid = grid.child(
+            empty_node
+                .transition(Transition::none())
+                .frame_motion(Anim::INSTANT)
+                .grid_place(0, n_cols, next_row, 1),
+        );
+        next_row += 1;
+    } else {
+        let (g, r) = append_grid_data_rows(cx, grid, entries, slots, next_row, true, env);
+        grid = g;
+        next_row = r;
+    }
+    if !bottom_summaries.is_empty() {
+        let (g, _) = append_grid_summary_rows(cx, grid, bottom_summaries, slots, next_row, env);
+        grid = g;
+    }
+    grid
+}
+
+fn append_grid_data_rows<T: 'static>(
+    cx: &UiCtx,
+    mut grid: El,
+    entries: &[FlatRowEntry<'_, T>],
+    slots: &[ResolvedColumnSlot<T>],
+    start_grid_row: usize,
+    allow_expand_detail: bool,
+    env: &TableBodyEnv<T>,
+) -> (El, usize) {
+    let theme = cx.theme();
+    let n_cols = slots.len();
+    let n_entries = entries.len();
+
+    let mut entry_grid_rows = Vec::with_capacity(n_entries);
+    let mut cursor = start_grid_row;
+    for entry in entries {
+        entry_grid_rows.push(cursor);
+        cursor += 1;
+        if allow_expand_detail
+            && env.expandable.as_ref().is_some_and(|ex| {
+                ex.expanded_row_render.is_some()
+                    && ex.row_expandable.as_ref().is_none_or(|pred| pred(entry.item))
+            })
+        {
+            cursor += 1;
+        }
     }
 
     for (r_idx, entry) in entries.iter().enumerate() {
         let rk = &entry.key;
-        let y_pos = r_idx as f32 * env.row_min_h;
-        canvas = canvas.child(
-            el().key(format!("{}/row-{}", env.key, rk))
-                .pin(Some(0.0), Some(y_pos), None, None)
-                .w(total_w)
-                .h(env.row_min_h),
-        );
-
-        let mut first_data_seen = false;
+        let grid_row = entry_grid_rows[r_idx];
         let is_sel = env.selected_keys.iter().any(|k| k == rk);
         let is_exp = env.expanded_keys.iter().any(|k| k == rk);
         let row_bg = if is_sel {
@@ -527,9 +668,29 @@ pub(crate) fn render_spanned_body<T: 'static>(
         } else {
             theme.color_bg_container
         };
+        let row_disabled = env
+            .selection_cfg
+            .as_ref()
+            .and_then(|s| s.get_disabled.as_ref())
+            .is_some_and(|f| f(entry.item));
 
+        let row_underlay = env.parts.apply_part(
+            TablePart::Row,
+            el().key(format!("{}/row-{}", env.key, rk))
+                .min_h(env.row_min_h)
+                .fill(row_bg)
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary)
+                .border_layout()
+                .transition(Transition::none())
+                .frame_motion(Anim::INSTANT)
+                .grid_place(0, n_cols, grid_row, 1),
+            theme,
+        );
+        grid = grid.child(row_underlay);
+
+        let mut first_data_seen = false;
         let mut c_idx = 0usize;
-        while c_idx < slots.len() {
+        while c_idx < n_cols {
             let slot = &slots[c_idx];
             let mut span = TableCellSpan::default();
             if let TableSlotKind::Data(col_def) = &slot.kind
@@ -541,10 +702,11 @@ pub(crate) fn render_spanned_body<T: 'static>(
                 c_idx += 1;
                 continue;
             }
-            let end_c = (c_idx + span.col_span).min(slots.len());
-            let span_w: f32 = slots[c_idx..end_c].iter().map(|s| s.resolved_px).sum();
-            let eff_rs = span.row_span.min(n_rows - r_idx);
-            let span_h = eff_rs as f32 * env.row_min_h;
+            let end_c = (c_idx + span.col_span).min(n_cols);
+            let col_span = (end_c - c_idx).max(1);
+            let eff_rs = span.row_span.min(n_entries - r_idx).max(1);
+            let end_entry = (r_idx + eff_rs - 1).min(n_entries - 1);
+            let grid_row_span = (entry_grid_rows[end_entry] + 1) - grid_row;
 
             let cell = render_cell_content(
                 cx,
@@ -552,27 +714,95 @@ pub(crate) fn render_spanned_body<T: 'static>(
                 r_idx,
                 slot,
                 &slots[c_idx..end_c],
-                TableCellSpan::new(span.col_span, eff_rs),
+                TableCellSpan::new(col_span, eff_rs),
                 &mut first_data_seen,
                 is_sel,
                 is_exp,
-                false,
+                row_disabled,
                 row_bg,
+                true,
                 env,
             )
-            .pin(Some(x_acc[c_idx]), Some(y_pos), None, None)
-            .w(span_w)
-            .h(span_h)
-            .fill(row_bg)
-            .border_sides(
-                [0.0, if env.bordered { 1.0 } else { 0.0 }, 1.0, 0.0],
-                theme.color_border_secondary,
-            );
-            canvas = canvas.child(cell);
+            .grid_place(c_idx, col_span, grid_row, grid_row_span);
+            grid = grid.child(cell);
             c_idx = end_c;
         }
+
+        if allow_expand_detail
+            && let Some(ex) = &env.expandable
+            && let Some(render_fn) = &ex.expanded_row_render
+            && ex.row_expandable.as_ref().is_none_or(|pred| pred(entry.item))
+        {
+            let detail = if is_exp {
+                el().key(format!("{}/exp-row-{}", env.key, rk))
+                    .w_full()
+                    .px(env.cell_pad_x + 24.0)
+                    .py(env.cell_pad_y)
+                    .fill(theme.color_fill_alter)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_border_secondary)
+                    .border_layout()
+                    .child(render_fn(entry.item, r_idx, cx))
+            } else {
+                el().w_full()
+            };
+            let disc = MotionPrimitives::animated_disclosure_box(detail, is_exp, theme)
+                .key(format!("{}/exp-disc-{}", env.key, rk))
+                .grid_place(0, n_cols, grid_row + 1, 1);
+            grid = grid.child(disc);
+        }
     }
-    canvas
+
+    (grid, cursor)
+}
+
+fn append_grid_summary_rows<T: 'static>(
+    cx: &UiCtx,
+    mut grid: El,
+    rows: &[TableSummaryRow],
+    slots: &[ResolvedColumnSlot<T>],
+    mut grid_row: usize,
+    env: &TableBodyEnv<T>,
+) -> (El, usize) {
+    let theme = cx.theme();
+    let bg = theme.color_fill_alter;
+    let n_cols = slots.len();
+    for srow in rows {
+        let underlay = env.parts.apply_part(
+            TablePart::Summary,
+            el().fill(bg)
+                .border_sides([1.0, 0.0, 0.0, 0.0], theme.color_border_secondary)
+                .border_layout()
+                .transition(Transition::none())
+                .frame_motion(Anim::INSTANT)
+                .grid_place(0, n_cols, grid_row, 1),
+            theme,
+        );
+        grid = grid.child(underlay);
+        let mut col_cursor = 0usize;
+        for c in &srow.cells {
+            if col_cursor >= n_cols {
+                break;
+            }
+            let span = c.col_span.max(1).min(n_cols - col_cursor);
+            let el_c = build_summary_cell_el(
+                c,
+                col_cursor,
+                slots,
+                false,
+                env.cell_pad_x,
+                env.cell_pad_y,
+                env.bordered,
+                bg,
+                true,
+                cx,
+            )
+            .grid_place(col_cursor, span, grid_row, 1);
+            grid = grid.child(el_c);
+            col_cursor += span;
+        }
+        grid_row += 1;
+    }
+    (grid, grid_row)
 }
 
 /// Renders virtualized rows via `El::virtual_rows_erased` with optional `scroll_to`.
@@ -690,6 +920,7 @@ pub(crate) fn render_summary_rows<T: 'static>(
                 env.cell_pad_y,
                 env.bordered,
                 bg,
+                false,
                 cx,
             );
             col_cursor += c.col_span.max(1);

@@ -119,7 +119,7 @@ pub struct Tag {
     href_style: bool,
     animated: bool,
     icon: Option<IconSource>,
-    icon_spin: bool,
+    icon_spin: Option<bool>,
     closable: bool,
     close_icon: Option<IconSource>,
     close_label: Option<String>,
@@ -143,7 +143,7 @@ impl Tag {
             href_style: false,
             animated: false,
             icon: None,
-            icon_spin: false,
+            icon_spin: None,
             closable: false,
             close_icon: None,
             close_label: None,
@@ -219,7 +219,7 @@ impl Tag {
 
     /// Spins the leading icon (matching Ant Design `processing` Tag with `<SyncOutlined spin />`).
     pub fn icon_spin(mut self, spin: bool) -> Self {
-        self.icon_spin = spin;
+        self.icon_spin = Some(spin);
         self
     }
 
@@ -284,16 +284,14 @@ impl Tag {
         let theme = cx.theme();
         let store = cx.store();
         let scope = cx.scope();
-        if self.on_close.is_none() && self.closable {
-            if let Some(ref k) = self.key {
-                if store
+        if self.on_close.is_none() && self.closable
+            && let Some(ref k) = self.key
+                && store
                     .get::<TagClosedState>(scope, k)
                     .is_some_and(|st| st.0)
                 {
                     return el().w(0.0).h(0.0);
                 }
-            }
-        }
 
         let effective_variant = self.variant.unwrap_or(if self.solid {
             TagVariant::Solid
@@ -331,28 +329,28 @@ impl Tag {
                     if is_solid {
                         (theme.success.base, theme.success.base, theme.color_text_light_solid)
                     } else {
-                        (theme.success.bg, theme.success.border, theme.success.base)
+                        (theme.success.bg, theme.success.border, theme.success.text)
                     }
                 }
                 TagColor::Processing => {
                     if is_solid {
                         (theme.info.base, theme.info.base, theme.color_text_light_solid)
                     } else {
-                        (theme.info.bg, theme.info.border, theme.info.base)
+                        (theme.info.bg, theme.info.border, theme.info.text)
                     }
                 }
                 TagColor::Warning => {
                     if is_solid {
                         (theme.warning.base, theme.warning.base, theme.color_text_light_solid)
                     } else {
-                        (theme.warning.bg, theme.warning.border, theme.warning.base)
+                        (theme.warning.bg, theme.warning.border, theme.warning.text)
                     }
                 }
                 TagColor::Error => {
                     if is_solid {
                         (theme.error.base, theme.error.base, theme.color_text_light_solid)
                     } else {
-                        (theme.error.bg, theme.error.border, theme.error.base)
+                        (theme.error.bg, theme.error.border, theme.error.text)
                     }
                 }
                 TagColor::Preset(p) => {
@@ -420,12 +418,11 @@ impl Tag {
             }
         }
         if let Some(ic) = self.icon {
-            let ic_el = AntIcon::new(ic)
-                .size(12.0)
-                .color(fg)
-                .spin(self.icon_spin)
-                .build(cx);
-            tag = tag.child(self.parts.apply_part(TagPart::Icon, ic_el, theme));
+            let mut ic_builder = AntIcon::new(ic).size(12.0).color(fg);
+            if let Some(sp) = self.icon_spin {
+                ic_builder = ic_builder.spin(sp);
+            }
+            tag = tag.child(self.parts.apply_part(TagPart::Icon, ic_builder.build(cx), theme));
         }
         let lbl_el = text(self.label).font(theme.font_sm()).color(fg);
         tag = tag.child(self.parts.apply_part(TagPart::Label, lbl_el, theme));
@@ -560,7 +557,7 @@ impl CheckableTag {
         } else {
             (Color::TRANSPARENT, theme.color_text)
         };
-        let hover_fg = if is_checked { fg } else { theme.primary.base };
+        let hover_fg = if is_checked { fg } else { theme.primary.text };
         let mut lbl = text(self.label.clone()).font(theme.font_sm()).color(fg);
         if !self.disabled {
             lbl = lbl.group_color(hover_fg);
@@ -664,10 +661,13 @@ pub struct TagGroup {
     gap: f32,
     animated: bool,
     draggable: bool,
-    on_close: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
-    on_reorder: Option<Rc<dyn Fn(rune::StateAccess<'_>, Vec<String>, &mut Tx)>>,
+    on_close: Option<TagCloseFn>,
+    on_reorder: Option<TagReorderFn>,
     parts: PartModifiers<TagPart>,
 }
+
+type TagCloseFn = Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>;
+type TagReorderFn = Rc<dyn Fn(rune::StateAccess<'_>, Vec<String>, &mut Tx)>;
 
 impl TagGroup {
     pub fn new(key: impl Into<String>, items: Vec<TagGroupItem>) -> Self {

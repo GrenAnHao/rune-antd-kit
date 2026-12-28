@@ -22,11 +22,16 @@ pub mod watermark;
 
 pub use alert::{Alert, AlertErrorBoundary, AlertPart, AlertType, AlertVariant};
 pub use app_feedback::{AppFeedback, AppModalDialog};
-pub use drawer::{Drawer, DrawerClosePlacement, DrawerPart, DrawerPlacement, DrawerSize};
+pub use drawer::{
+    Drawer, DrawerClosePlacement, DrawerPart, DrawerPlacement, DrawerResizeFn, DrawerSize,
+};
 pub use message::{
     MessageEntry, MessagePart, MessageStackConfig, MessageState, MessageStyle, NoticeKind,
 };
-pub use modal::{Modal, ModalConfirmKind, ModalMaskStyle, ModalPart, modal_with_typed_dismiss};
+pub use modal::{
+    Modal, ModalConfirmKind, ModalFooterRenderFn, ModalMaskStyle, ModalPart, ModalRenderFn,
+    modal_with_typed_dismiss,
+};
 pub use modal_queue::{ModalConfirmInstance, ModalConfirmQueue};
 pub use notification::{
     DEFAULT_NOTIFICATION_DURATION_SECS, DesktopIcon, DesktopNotificationEvent,

@@ -52,7 +52,7 @@ pub(super) fn resolve_step_palette(
             theme.color_text_secondary,
             theme.primary.hover,
         ),
-        StepStatus::Error => (theme.error.base, theme.error.base, theme.error.hover),
+        StepStatus::Error => (theme.error.text, theme.error.text, theme.error.text_hover),
     };
     let title = if is_ellipsis { theme.color_text_secondary } else { title };
     let subtitle = content;
@@ -75,7 +75,7 @@ pub(super) fn resolve_step_palette(
                 hover_text,
                 hover_icon_bg: theme.primary.bg_hover,
                 hover_icon_border: Color::TRANSPARENT,
-                hover_icon_text: theme.primary.base,
+                hover_icon_text: theme.primary.text,
             },
             StepStatus::Process | StepStatus::Finish => StepPalette {
                 title,
@@ -84,7 +84,7 @@ pub(super) fn resolve_step_palette(
                 custom_icon,
                 icon_bg: theme.primary.bg,
                 icon_border: Color::TRANSPARENT,
-                icon_text: theme.primary.base,
+                icon_text: theme.primary.text,
                 icon_active_bg: theme.primary.base,
                 icon_active_border: Color::TRANSPARENT,
                 icon_active_text: theme.color_text_light_solid,
@@ -93,7 +93,7 @@ pub(super) fn resolve_step_palette(
                 hover_text,
                 hover_icon_bg: theme.primary.bg_hover,
                 hover_icon_border: Color::TRANSPARENT,
-                hover_icon_text: theme.primary.base,
+                hover_icon_text: theme.primary.text,
             },
             StepStatus::Error => StepPalette {
                 title,
@@ -102,7 +102,7 @@ pub(super) fn resolve_step_palette(
                 custom_icon,
                 icon_bg: theme.error.bg,
                 icon_border: Color::TRANSPARENT,
-                icon_text: theme.error.base,
+                icon_text: theme.error.text,
                 icon_active_bg: theme.error.base,
                 icon_active_border: Color::TRANSPARENT,
                 icon_active_text: theme.color_text_light_solid,
@@ -111,7 +111,7 @@ pub(super) fn resolve_step_palette(
                 hover_text,
                 hover_icon_bg: theme.error.bg_hover,
                 hover_icon_border: Color::TRANSPARENT,
-                hover_icon_text: theme.error.base,
+                hover_icon_text: theme.error.text,
             },
         },
         StepsVariant::Outlined => match status {
@@ -140,16 +140,16 @@ pub(super) fn resolve_step_palette(
                 custom_icon,
                 icon_bg: theme.color_bg_container,
                 icon_border: theme.primary.base,
-                icon_text: theme.primary.base,
+                icon_text: theme.primary.text,
                 icon_active_bg: theme.primary.bg,
                 icon_active_border: theme.primary.base,
-                icon_active_text: theme.primary.base,
+                icon_active_text: theme.primary.text,
                 dot_bg: Color::TRANSPARENT,
                 dot_border: theme.primary.base,
                 hover_text,
                 hover_icon_bg: Color::TRANSPARENT,
                 hover_icon_border: theme.primary.hover,
-                hover_icon_text: theme.primary.hover,
+                hover_icon_text: theme.primary.text_hover,
             },
             StepStatus::Error => StepPalette {
                 title,
@@ -158,16 +158,16 @@ pub(super) fn resolve_step_palette(
                 custom_icon,
                 icon_bg: theme.color_bg_container,
                 icon_border: theme.error.base,
-                icon_text: theme.error.base,
+                icon_text: theme.error.text,
                 icon_active_bg: theme.error.bg,
                 icon_active_border: theme.error.base,
-                icon_active_text: theme.error.base,
+                icon_active_text: theme.error.text,
                 dot_bg: Color::TRANSPARENT,
                 dot_border: theme.error.base,
                 hover_text,
                 hover_icon_bg: Color::TRANSPARENT,
                 hover_icon_border: theme.error.hover,
-                hover_icon_text: theme.error.hover,
+                hover_icon_text: theme.error.text_hover,
             },
         },
     }
@@ -320,13 +320,15 @@ pub(super) fn build_step_indicator(
             .w(icon_sz)
             .h(icon_sz)
             .center()
-            .child(
-                AntIcon::new(custom_ic.clone())
+            .child({
+                let mut ic_builder = AntIcon::new(custom_ic.clone())
                     .size(ic_sz)
-                    .color(pal.custom_icon)
-                    .spin(item.icon_spin)
-                    .build(cx),
-            );
+                    .color(pal.custom_icon);
+                if item.icon_spin {
+                    ic_builder = ic_builder.spin(true);
+                }
+                ic_builder.build(cx)
+            });
     }
 
     if is_dot {
@@ -491,7 +493,7 @@ pub(super) fn build_step_indicator(
             .trail_color(theme.color_split)
             .active_color(theme.primary.base)
             .success_color(theme.success.base)
-            .build(theme)
+            .build_ctx(cx)
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
         return el()
             .w(outer_sz)

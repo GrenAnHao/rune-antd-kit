@@ -145,6 +145,8 @@ impl std::fmt::Debug for FormRulePattern {
 }
 
 /// Declarative validation rule kind for [`FormRule`].
+pub type FormRuleValidatorFn = Rc<dyn Fn(&FormModel, &FormValue) -> Result<(), String>>;
+
 #[derive(Clone)]
 pub enum FormRuleKind {
     Required,
@@ -153,7 +155,7 @@ pub enum FormRuleKind {
     MinNum(f64),
     MaxNum(f64),
     Pattern(FormRulePattern),
-    Validator(Rc<dyn Fn(&FormModel, &FormValue) -> Result<(), String>>),
+    Validator(FormRuleValidatorFn),
 }
 
 impl std::fmt::Debug for FormRuleKind {

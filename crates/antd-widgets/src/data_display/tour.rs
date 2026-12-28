@@ -116,9 +116,11 @@ pub struct Tour {
     actions_render: Option<ActionsRenderFn>,
     indicators_render: Option<IndicatorsRenderFn>,
     parts: PartModifiers<TourPart>,
-    on_step: Option<Rc<dyn Fn(rune::StateAccess<'_>, usize, &mut Tx)>>,
+    on_step: Option<TourStepFn>,
     on_close: Option<rune::TxHandler>,
 }
+
+type TourStepFn = Rc<dyn Fn(rune::StateAccess<'_>, usize, &mut Tx)>;
 
 impl Tour {
     pub fn new(key: impl Into<String>, open: bool, current: usize, steps: Vec<TourStep>) -> Self {
@@ -780,7 +782,7 @@ impl Tour {
                 }
                 spot = self.parts.apply_part(TourPart::Spotlight, spot, theme);
                 mask = mask
-                    .child(build_cutout_mask_el(&live_hole, mask_bg, eff_gap.radius))
+                    .child(build_cutout_mask_el(cx, &live_hole, mask_bg, eff_gap.radius))
                     .child(spot);
             } else {
                 mask = mask.fill(mask_bg);
@@ -1160,10 +1162,24 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
 
 static TOUR_CUTOUT_SHADER: OnceLock<ShaderSpec> = OnceLock::new();
 
-fn build_cutout_mask_el(live_hole: &Live<[f32; 4]>, mask_bg: Color, radius: f32) -> El {
-    let spec = TOUR_CUTOUT_SHADER
+pub(crate) fn shader_spec() -> ShaderSpec {
+    TOUR_CUTOUT_SHADER
         .get_or_init(|| ShaderSpec::new(TOUR_CUTOUT_WGSL))
-        .clone();
+        .clone()
+}
+
+fn build_cutout_mask_el(
+    cx: &UiCtx,
+    live_hole: &Live<[f32; 4]>,
+    mask_bg: Color,
+    radius: f32,
+) -> El {
+    let spec = shader_spec();
+    let ready_bit = if cx.shader_status(&spec) == Some(rune::ShaderStatus::Ready) {
+        1.0
+    } else {
+        0.0
+    };
     let mask_srgb = [
         linear_to_srgb(mask_bg.r),
         linear_to_srgb(mask_bg.g),
@@ -1173,7 +1189,7 @@ fn build_cutout_mask_el(live_hole: &Live<[f32; 4]>, mask_bg: Color, radius: f32)
     let uniforms = ShaderUniforms::new()
         .live_vec4(live_hole)
         .vec4(mask_srgb)
-        .vec4([radius.max(0.0), 0.0, 0.0, 0.0]);
+        .vec4([radius.max(0.0), ready_bit, 0.0, 0.0]);
     el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert()
         .shader(ElementShader::new(spec).uniforms(uniforms))

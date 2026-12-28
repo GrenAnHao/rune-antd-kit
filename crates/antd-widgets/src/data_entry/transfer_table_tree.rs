@@ -30,8 +30,10 @@ pub struct TableTransfer<S: 'static> {
     one_way: bool,
     show_search: bool,
     status: Option<ValidateStatus>,
-    on_change: Option<Rc<dyn Fn(&mut S, &TransferState, &mut Tx)>>,
+    on_change: Option<TransferStateChangeFn<S>>,
 }
+
+type TransferStateChangeFn<S> = Rc<dyn Fn(&mut S, &TransferState, &mut Tx)>;
 
 impl<S: 'static> TableTransfer<S> {
     pub fn new(
@@ -430,7 +432,7 @@ pub struct TreeTransfer<S: 'static> {
     list_size: (f32, f32),
     disabled: bool,
     status: Option<ValidateStatus>,
-    on_change: Option<Rc<dyn Fn(&mut S, &TransferState, &mut Tx)>>,
+    on_change: Option<TransferStateChangeFn<S>>,
 }
 
 impl<S: 'static> TreeTransfer<S> {
@@ -569,6 +571,8 @@ impl<S: 'static> TreeTransfer<S> {
         let left_panel = col()
             .key(format!("{}/left", self.key))
             .w(pw)
+            .min_w(120.0)
+            .shrink()
             .min_h(ph)
             .radius(theme.border_radius_lg)
             .fill(if all_disabled {
@@ -672,6 +676,8 @@ impl<S: 'static> TreeTransfer<S> {
         let right_panel = col()
             .key(format!("{}/right", self.key))
             .w(pw)
+            .min_w(120.0)
+            .shrink()
             .h(ph)
             .radius(theme.border_radius_lg)
             .fill(if all_disabled {
@@ -744,7 +750,8 @@ impl<S: 'static> TreeTransfer<S> {
         row()
             .key(self.key)
             .w_fit()
-            .flex_wrap()
+            .max_w_full()
+            .min_w(0.0)
             .gap(8.0)
             .center_y()
             .child(left_panel)

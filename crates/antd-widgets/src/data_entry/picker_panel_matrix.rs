@@ -3,6 +3,7 @@
 use rune::Color;
 use rune::Cursor;
 use rune::El;
+use rune::Transition;
 use rune::TxHandler;
 use rune::col;
 use rune::el;
@@ -88,41 +89,47 @@ pub(crate) fn build_month_grid(opts: &CalendarPanelOpts<'_>) -> El {
     let dp_loc = &opts.cx.locale().date_picker;
     let active_range = active_matrix_range(opts, |d| d.month_index());
 
-    let mut grid = col().w_full().px(8.0).py(4.0);
-    for r in 0..4 {
-        let mut line = row().w_full().h(64.0).center_y();
-        for c in 0..3 {
-            let month = (r * 3 + c + 1) as u8;
-            let d = CalendarDate::new(view.year, month, 1);
-            let m_idx = d.month_index();
-            let dis = is_cell_disabled(
-                d,
-                PickerPanelMode::Month,
-                opts.min_date,
-                opts.max_date,
-                opts.disabled_date,
-                opts.hover_from,
-            );
-            let sel = opts.selected_start.is_some_and(|s| s.month_index() == m_idx)
-                || opts.selected_end.is_some_and(|e| e.month_index() == m_idx);
-            let state = MatrixCellState::compute(m_idx, true, dis, sel, active_range);
+    let mut grid = el()
+        .w_full()
+        .equal_columns(3)
+        .gaps(0.0, 0.0)
+        .px(8.0)
+        .py(4.0)
+        .instant_changes()
+        .instant_entrances()
+        .child_exit(Transition::none())
+        .transition(Transition::none())
+        .frame_motion(rune::Anim::INSTANT);
+    for month in 1u8..=12 {
+        let d = CalendarDate::new(view.year, month, 1);
+        let m_idx = d.month_index();
+        let dis = is_cell_disabled(
+            d,
+            PickerPanelMode::Month,
+            opts.min_date,
+            opts.max_date,
+            opts.disabled_date,
+            opts.hover_from,
+        );
+        let sel = opts.selected_start.is_some_and(|s| s.month_index() == m_idx)
+            || opts.selected_end.is_some_and(|e| e.month_index() == m_idx);
+        let state = MatrixCellState::compute(m_idx, true, dis, sel, active_range);
 
-            let pill = build_matrix_pill(
-                format!("{}/m-{month}", opts.key),
-                dp_loc.short_month(month).to_owned(),
-                60.0,
-                state,
-                theme,
-            );
-            let pill = wire_submode_cell(pill, d, false, opts);
-            line = line.child(build_matrix_range_cell(
-                format!("{}/m-{month}-cell", opts.key),
-                pill,
-                state,
-                theme,
-            ));
-        }
-        grid = grid.child(line);
+        let pill = build_matrix_pill(
+            format!("{}/m-{month}", opts.key),
+            dp_loc.short_month(month).to_owned(),
+            60.0,
+            state,
+            theme,
+        );
+        let pill = wire_submode_cell(pill, d, false, opts);
+        grid = grid.child(build_matrix_range_cell(
+            format!("{}/m-{month}-cell", opts.key),
+            pill,
+            state,
+            64.0,
+            theme,
+        ));
     }
     grid
 }
@@ -133,7 +140,16 @@ pub(crate) fn build_quarter_grid(opts: &CalendarPanelOpts<'_>) -> El {
     let q_idx = |d: CalendarDate| d.year * 4 + d.quarter() as i32 - 1;
     let active_range = active_matrix_range(opts, q_idx);
 
-    let mut line = row().w_full().h(56.0).px(8.0).center_y();
+    let mut grid = el()
+        .w_full()
+        .equal_columns(4)
+        .gaps(0.0, 0.0)
+        .px(8.0)
+        .instant_changes()
+        .instant_entrances()
+        .child_exit(Transition::none())
+        .transition(Transition::none())
+        .frame_motion(rune::Anim::INSTANT);
     for q in 1u8..=4 {
         let d = CalendarDate::new(view.year, (q - 1) * 3 + 1, 1);
         let qi = q_idx(d);
@@ -157,14 +173,15 @@ pub(crate) fn build_quarter_grid(opts: &CalendarPanelOpts<'_>) -> El {
             theme,
         );
         let pill = wire_submode_cell(pill, d, false, opts);
-        line = line.child(build_matrix_range_cell(
+        grid = grid.child(build_matrix_range_cell(
             format!("{}/q-{q}-cell", opts.key),
             pill,
             state,
+            56.0,
             theme,
         ));
     }
-    line
+    grid
 }
 
 pub(crate) fn build_year_grid(opts: &CalendarPanelOpts<'_>) -> El {
@@ -173,42 +190,49 @@ pub(crate) fn build_year_grid(opts: &CalendarPanelOpts<'_>) -> El {
     let ds = view.decade_start();
     let active_range = active_matrix_range(opts, |d| d.year);
 
-    let mut grid = col().w_full().px(8.0).py(4.0);
-    for r in 0..4 {
-        let mut line = row().w_full().h(64.0).center_y();
-        for c in 0..3 {
-            let yr = ds - 1 + (r * 3 + c) as i32;
-            let in_decade = yr >= ds && yr <= ds + 9;
-            let d = CalendarDate::new(yr, view.month, 1);
-            let dis = is_cell_disabled(
-                d,
-                PickerPanelMode::Year,
-                opts.min_date,
-                opts.max_date,
-                opts.disabled_date,
-                opts.hover_from,
-            );
-            let sel = opts.selected_start.is_some_and(|s| s.year == yr)
-                || opts.selected_end.is_some_and(|e| e.year == yr);
-            let state = MatrixCellState::compute(yr, in_decade, dis, sel, active_range);
-            let lbl = if opts.buddhist_era { yr + 543 } else { yr }.to_string();
+    let mut grid = el()
+        .w_full()
+        .equal_columns(3)
+        .gaps(0.0, 0.0)
+        .px(8.0)
+        .py(4.0)
+        .instant_changes()
+        .instant_entrances()
+        .child_exit(Transition::none())
+        .transition(Transition::none())
+        .frame_motion(rune::Anim::INSTANT);
+    for idx in 0..12 {
+        let yr = ds - 1 + idx;
+        let in_decade = yr >= ds && yr <= ds + 9;
+        let d = CalendarDate::new(yr, view.month, 1);
+        let dis = is_cell_disabled(
+            d,
+            PickerPanelMode::Year,
+            opts.min_date,
+            opts.max_date,
+            opts.disabled_date,
+            opts.hover_from,
+        );
+        let sel = opts.selected_start.is_some_and(|s| s.year == yr)
+            || opts.selected_end.is_some_and(|e| e.year == yr);
+        let state = MatrixCellState::compute(yr, in_decade, dis, sel, active_range);
+        let lbl = if opts.buddhist_era { yr + 543 } else { yr }.to_string();
 
-            let pill = build_matrix_pill(
-                format!("{}/y-{yr}", opts.key),
-                lbl,
-                60.0,
-                state,
-                theme,
-            );
-            let pill = wire_submode_cell(pill, d, !in_decade, opts);
-            line = line.child(build_matrix_range_cell(
-                format!("{}/y-{yr}-cell", opts.key),
-                pill,
-                state,
-                theme,
-            ));
-        }
-        grid = grid.child(line);
+        let pill = build_matrix_pill(
+            format!("{}/y-{yr}", opts.key),
+            lbl,
+            60.0,
+            state,
+            theme,
+        );
+        let pill = wire_submode_cell(pill, d, !in_decade, opts);
+        grid = grid.child(build_matrix_range_cell(
+            format!("{}/y-{yr}-cell", opts.key),
+            pill,
+            state,
+            64.0,
+            theme,
+        ));
     }
     grid
 }
@@ -218,48 +242,66 @@ pub(crate) fn build_decade_grid(opts: &CalendarPanelOpts<'_>) -> El {
     let theme = opts.cx.theme();
     let cs = view.century_start();
 
-    let mut grid = col().w_full().px(8.0).py(4.0);
-    for r in 0..4 {
-        let mut line = row().w_full().h(64.0).center_y();
-        for c in 0..3 {
-            let dec_start = cs - 10 + (r * 3 + c) as i32 * 10;
-            let in_century = dec_start >= cs && dec_start <= cs + 90;
-            let d = CalendarDate::new(dec_start, view.month, 1);
-            let is_sel = dec_start == view.decade_start();
-            let lo_disp = if opts.buddhist_era { dec_start + 543 } else { dec_start };
-            let state = MatrixCellState {
-                in_view: in_century,
-                disabled: false,
-                is_selected: is_sel,
-                is_range_start: false,
-                is_range_end: false,
-                in_active_range: false,
-                has_span: false,
-            };
-            let mut pill = build_matrix_pill(
-                format!("{}/dec-{dec_start}", opts.key),
-                format!("{lo_disp}-{}", lo_disp + 9),
-                82.0,
-                state,
-                theme,
-            );
-            if let Some(vw) = opts.on_view_change.clone() {
-                let pm = opts.on_panel_mode_change.clone();
-                pill = pill.cursor(Cursor::Pointer).on_press(TxHandler::from_erased(move |s, tx| {
-                    vw(s, d, tx);
-                    if let Some(cb) = &pm {
-                        cb(PickerPanelMode::Year);
-                    }
-                }));
-            }
-            line = line.child(el().grow(1.0).h(30.0).center().child(pill));
+    let mut grid = el()
+        .w_full()
+        .equal_columns(3)
+        .gaps(0.0, 0.0)
+        .px(8.0)
+        .py(4.0)
+        .instant_changes()
+        .instant_entrances()
+        .child_exit(Transition::none())
+        .transition(Transition::none())
+        .frame_motion(rune::Anim::INSTANT);
+    for idx in 0..12 {
+        let dec_start = cs - 10 + idx * 10;
+        let in_century = dec_start >= cs && dec_start <= cs + 90;
+        let d = CalendarDate::new(dec_start, view.month, 1);
+        let is_sel = dec_start == view.decade_start();
+        let lo_disp = if opts.buddhist_era { dec_start + 543 } else { dec_start };
+        let state = MatrixCellState {
+            in_view: in_century,
+            disabled: false,
+            is_selected: is_sel,
+            is_range_start: false,
+            is_range_end: false,
+            in_active_range: false,
+            has_span: false,
+        };
+        let mut pill = build_matrix_pill(
+            format!("{}/dec-{dec_start}", opts.key),
+            format!("{lo_disp}-{}", lo_disp + 9),
+            82.0,
+            state,
+            theme,
+        );
+        if let Some(vw) = opts.on_view_change.clone() {
+            let pm = opts.on_panel_mode_change.clone();
+            pill = pill.cursor(Cursor::Pointer).on_press(TxHandler::from_erased(move |s, tx| {
+                vw(s, d, tx);
+                if let Some(cb) = &pm {
+                    cb(PickerPanelMode::Year);
+                }
+            }));
         }
-        grid = grid.child(line);
+        grid = grid.child(
+            el().h(64.0)
+                .center()
+                .transition(Transition::none())
+                .frame_motion(rune::Anim::INSTANT)
+                .child(pill),
+        );
     }
     grid
 }
 
-fn build_matrix_range_cell(key: String, pill: El, state: MatrixCellState, theme: &AntTheme) -> El {
+fn build_matrix_range_cell(
+    key: String,
+    pill: El,
+    state: MatrixCellState,
+    row_h: f32,
+    theme: &AntTheme,
+) -> El {
     let (left_bg, right_bg) = if state.disabled {
         (theme.color_bg_container_disabled, theme.color_bg_container_disabled)
     } else if state.in_view && state.in_active_range {
@@ -271,14 +313,16 @@ fn build_matrix_range_cell(key: String, pill: El, state: MatrixCellState, theme:
     } else {
         (Color::TRANSPARENT, Color::TRANSPARENT)
     };
+    let band_inset_y = (row_h - 24.0) * 0.5;
     el().key(key.clone())
-        .grow(1.0)
-        .h(30.0)
+        .h(row_h)
         .center()
+        .transition(Transition::none())
+        .frame_motion(rune::Anim::INSTANT)
         .child(
             row()
                 .key(format!("{key}/band"))
-                .pin(Some(0.0), Some(3.0), Some(0.0), Some(3.0))
+                .pin(Some(0.0), Some(band_inset_y), Some(0.0), Some(band_inset_y))
                 .motion(rune::Spring::NONE)
                 .frame_motion(rune::Anim::INSTANT)
                 .instant_changes()
@@ -324,6 +368,8 @@ fn build_matrix_pill(
         .role("button")
         .label(label.clone())
         .w(width)
+        .transition(Transition::none())
+        .frame_motion(rune::Anim::INSTANT)
         .h(24.0)
         .center()
         .corners(corners)

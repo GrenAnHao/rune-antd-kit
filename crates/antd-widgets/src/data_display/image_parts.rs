@@ -100,21 +100,13 @@ pub enum ImagePlaceholder {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[derive(Default)]
 pub(crate) struct ImageUiState {
     pub(crate) open: bool,
     pub(crate) transform: ImageTransform,
     pub(crate) interacted: bool,
 }
 
-impl Default for ImageUiState {
-    fn default() -> Self {
-        Self {
-            open: false,
-            transform: ImageTransform::default(),
-            interacted: false,
-        }
-    }
-}
 
 pub(crate) fn resolve_thumb_dimensions(
     width: Option<f32>,
@@ -192,12 +184,12 @@ pub(crate) fn build_thumb_surface(
         };
     } else if let Some(content) = custom_content {
         thumb = thumb
-            .linear_gradient(0.8, &[(0.0, c1), (1.0, c2)])
+            .linear_gradient(0.8, [(0.0, c1), (1.0, c2)])
             .center()
             .child(content.render_el(cx));
     } else {
         thumb = thumb
-            .linear_gradient(0.8, &[(0.0, c1), (1.0, c2)])
+            .linear_gradient(0.8, [(0.0, c1), (1.0, c2)])
             .center()
             .gap(6.0)
             .child(

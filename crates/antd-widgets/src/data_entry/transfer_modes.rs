@@ -90,6 +90,7 @@ pub(crate) fn build_shuttle_ops(
         btn_right = btn_right.on_press_handler(h);
     }
     let mut ops_col = col()
+        .shrink_by(0.0)
         .gap(4.0)
         .child(btn_right.build(cx).label("Move selected to target"));
 
@@ -119,6 +120,8 @@ pub(crate) fn build_shuttle_ops(
     parts.apply_part(TransferPart::Operations, ops_col, theme)
 }
 
+// Internal transfer search bar builder parameterized by side metadata.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_panel_search_bar(
     cx: &UiCtx,
     base_key: &str,
@@ -235,6 +238,8 @@ pub(crate) fn build_panel_search_bar(
     el().w_full().padding(12.0).child(sb)
 }
 
+// Internal transfer bulk-selection dropdown popup builder.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_selection_menu_popup(
     cx: &UiCtx,
     base_key: &str,
@@ -244,7 +249,7 @@ pub(crate) fn build_selection_menu_popup(
     all_keys: Vec<String>,
     page_keys: Vec<String>,
     checked: &[String],
-    on_replace: Rc<dyn Fn(rune::StateAccess<'_>, bool, Vec<String>, &mut Tx)>,
+    on_replace: super::transfer_upload::TransferReplaceCheckedFn,
 ) {
     let theme = cx.theme();
     let store = cx.store();

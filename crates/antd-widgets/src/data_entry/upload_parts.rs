@@ -14,7 +14,7 @@ use crate::host::{FileDropHooks, FileFilter, HostState};
 use crate::icons::AntIcon;
 use crate::primitives::IconSource;
 use crate::store::WidgetStore;
-use crate::types::{ComponentSize, rgba};
+use crate::types::ComponentSize;
 
 /// Semantic sub-parts of [`super::upload::Upload`] customizable via `PartModifiers`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -63,6 +63,8 @@ pub struct UploadFile {
 }
 
 /// Fine-grained customization for upload file list icons and extra content (`showUploadList`).
+pub type UploadFileExtraFn = Rc<dyn Fn(&UploadFile) -> String>;
+
 #[derive(Clone)]
 pub struct UploadShowListConfig {
     pub show_preview_icon: bool,
@@ -71,7 +73,7 @@ pub struct UploadShowListConfig {
     pub preview_icon: Option<IconSource>,
     pub remove_icon: Option<IconSource>,
     pub download_icon: Option<IconSource>,
-    pub extra: Option<Rc<dyn Fn(&UploadFile) -> String>>,
+    pub extra: Option<UploadFileExtraFn>,
 }
 
 impl Default for UploadShowListConfig {
@@ -544,7 +546,7 @@ pub(crate) fn push_preview_modal(
     } else {
         preview.name.clone()
     };
-    let modal = Modal::new(modal_key, true, title_str, body)
+    let _ = Modal::new(modal_key, true, title_str, body)
         .width(460.0)
         .keyboard(true)
         .focus_return(preview.trigger_key.clone())
@@ -563,6 +565,4 @@ pub(crate) fn push_preview_modal(
             tx.instant();
         }))
         .build(cx);
-    let _ = rgba(0, 0, 0, 0.0);
-    cx.push_modal(modal);
 }

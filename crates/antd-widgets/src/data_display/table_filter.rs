@@ -453,7 +453,8 @@ pub(crate) fn build_filter_trigger_and_popup(
         let st_close = store.clone();
         let sc_close = scope.clone();
         let tk_close = table_key.to_owned();
-        let close_fn: Rc<dyn Fn(StateAccess<'_>, &mut Tx)> = Rc::new(move |_, _| {
+        type CloseFilterFn = Rc<dyn Fn(StateAccess<'_>, &mut Tx)>;
+        let close_fn: CloseFilterFn = Rc::new(move |_, _| {
             st_close.update(&sc_close, &tk_close, TableFilterUiState::default, |state| {
                 state.open_col = None;
             });

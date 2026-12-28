@@ -40,7 +40,7 @@ pub struct Mentions<'a> {
     split: String,
     placeholder: String,
     size: Option<ComponentSize>,
-    variant: Variant,
+    variant: Option<Variant>,
     status: Option<ValidateStatus>,
     placement: Placement,
     disabled: bool,
@@ -59,10 +59,12 @@ pub struct Mentions<'a> {
     acts: EditActs,
     on_user_change: Option<rune::TxHandler>,
     on_search: Option<MentionSearchHandler>,
-    on_pick: Option<Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>>,
+    on_pick: Option<MentionPickFn>,
     on_close: Option<rune::TxHandler>,
     on_clear: Option<rune::TxHandler>,
 }
+
+pub(crate) type MentionPickFn = Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)>;
 
 impl<'a> Mentions<'a> {
     pub fn new(key: impl Into<String>, edit: &'a TextEdit, suggestions: Vec<String>) -> Self {
@@ -74,7 +76,7 @@ impl<'a> Mentions<'a> {
             split: " ".into(),
             placeholder: "Type @ to mention someone".into(),
             size: None,
-            variant: Variant::Outlined,
+            variant: None,
             status: None,
             placement: Placement::BottomLeft,
             disabled: false,
@@ -144,7 +146,7 @@ impl<'a> Mentions<'a> {
     }
 
     pub fn size(mut self, size: ComponentSize) -> Self { self.size = Some(size); self }
-    pub fn variant(mut self, variant: Variant) -> Self { self.variant = variant; self }
+    pub fn variant(mut self, variant: Variant) -> Self { self.variant = Some(variant); self }
     pub fn status(mut self, status: ValidateStatus) -> Self { self.status = Some(status); self }
     pub fn status_opt(mut self, status: Option<ValidateStatus>) -> Self { self.status = status; self }
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
@@ -243,13 +245,18 @@ impl<'a> Mentions<'a> {
         let theme = cx.theme();
         let store = cx.store();
         let scope = cx.scope();
+        let variant = self
+            .variant
+            .or_else(|| super::form::active_form_variant(cx))
+            .unwrap_or(Variant::Outlined);
+        let inline_w = super::form::active_form_inline(cx).then_some(180.0);
         let size = self.size.unwrap_or(theme.component_size);
         let h = theme.size_height(size);
         let font = theme.size_font(size);
-        let radius = field_radius(theme, self.variant, size);
+        let radius = field_radius(theme, variant, size);
         let (bg, _border, accent, _hover_bg) =
-            field_colors(theme, self.variant, self.status, self.disabled);
-        let fg = field_text_color(theme, self.variant, self.status, self.disabled);
+            field_colors(theme, variant, self.status, self.disabled);
+        let fg = field_text_color(theme, variant, self.status, self.disabled);
 
         let box_key = format!("{}/box", self.key);
         let is_focused = !self.disabled
@@ -331,7 +338,7 @@ impl<'a> Mentions<'a> {
         let active_idx_pref = active_match
             .as_ref()
             .map(|(idx, pref, _, _)| (*idx, pref.clone()));
-        let emit_pick: Rc<dyn Fn(rune::StateAccess<'_>, &str, &mut Tx)> =
+        let emit_pick: MentionPickFn =
             Rc::new(move |mut s, val, tx| {
                 if let Some((p_idx, pref)) = &active_idx_pref {
                     let prefix_part = &base_text[..*p_idx];
@@ -556,7 +563,6 @@ impl<'a> Mentions<'a> {
             };
             let mut r = row()
                 .key(box_key.clone())
-                .w_full()
                 .px(field_pad_x(size))
                 .py(pad_y)
                 .gap(theme.padding_xxs)
@@ -564,6 +570,7 @@ impl<'a> Mentions<'a> {
                 .fill(bg)
                 .radius(radius)
                 .child(auto_grow(field, min_r, max_r).grow(1.0).min_w(0.0));
+            r = if let Some(w) = inline_w { r.w(w) } else { r.w_full() };
             if let Some(clr) = clear_el {
                 r = r.child(clr);
             }
@@ -571,7 +578,6 @@ impl<'a> Mentions<'a> {
         } else {
             let mut r = row()
                 .key(box_key.clone())
-                .w_full()
                 .h(h)
                 .px(field_pad_x(size))
                 .gap(theme.padding_xxs)
@@ -579,6 +585,7 @@ impl<'a> Mentions<'a> {
                 .fill(bg)
                 .radius(radius)
                 .child(field);
+            r = if let Some(w) = inline_w { r.w(w) } else { r.w_full() };
             if let Some(clr) = clear_el {
                 r = r.child(clr);
             }
@@ -589,7 +596,7 @@ impl<'a> Mentions<'a> {
             box_el,
             cx,
             box_key.clone(),
-            self.variant,
+            variant,
             self.status,
             self.disabled,
             FieldChromeOpts::default(),

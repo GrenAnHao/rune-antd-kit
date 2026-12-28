@@ -29,13 +29,20 @@ pub enum TableSelectionItemKind {
     Custom,
 }
 
+type TableSelectionTransformFn = Rc<dyn Fn(&[String]) -> Vec<String>>;
+type TableRowPredicateFn<T> = Rc<dyn Fn(&T) -> bool>;
+type TableKeysChangeFn = Rc<dyn Fn(StateAccess<'_>, &[String], &mut Tx)>;
+type TableExpandedRowRenderFn<T> = Rc<dyn Fn(&T, usize, &UiCtx) -> El>;
+type TableExpandIconFn = Rc<dyn Fn(&TableExpandIconProps, &UiCtx) -> El>;
+type TableRowExpandFn = Rc<dyn Fn(StateAccess<'_>, bool, &str, &mut Tx)>;
+
 /// One action entry in `TableRowSelection::selections`.
 #[derive(Clone)]
 pub struct TableSelectionItem {
     pub key: String,
     pub text: String,
     pub kind: TableSelectionItemKind,
-    pub on_select: Option<Rc<dyn Fn(&[String]) -> Vec<String>>>,
+    pub on_select: Option<TableSelectionTransformFn>,
 }
 
 impl TableSelectionItem {
@@ -115,9 +122,9 @@ pub struct TableRowSelection<T: 'static> {
     pub hide_select_all: bool,
     pub column_width: f32,
     pub column_title: Option<Slot>,
-    pub get_disabled: Option<Rc<dyn Fn(&T) -> bool>>,
+    pub get_disabled: Option<TableRowPredicateFn<T>>,
     pub selections: Vec<TableSelectionItem>,
-    pub on_change: Option<Rc<dyn Fn(StateAccess<'_>, &[String], &mut Tx)>>,
+    pub on_change: Option<TableKeysChangeFn>,
 }
 
 impl<T: 'static> Default for TableRowSelection<T> {
@@ -207,17 +214,17 @@ impl<T: 'static> TableRowSelection<T> {
 /// Expandable row configuration (`expandedRowRender`, `rowExpandable`, `showExpandAll`, etc.).
 #[derive(Clone)]
 pub struct TableExpandable<T: 'static> {
-    pub expanded_row_render: Option<Rc<dyn Fn(&T, usize, &UiCtx) -> El>>,
-    pub row_expandable: Option<Rc<dyn Fn(&T) -> bool>>,
+    pub expanded_row_render: Option<TableExpandedRowRenderFn<T>>,
+    pub row_expandable: Option<TableRowPredicateFn<T>>,
     pub expanded_row_keys: Option<Vec<String>>,
     pub default_expanded_row_keys: Vec<String>,
     pub default_expand_all_rows: bool,
     pub show_expand_all: bool,
     pub expand_row_by_click: bool,
     pub column_width: f32,
-    pub expand_icon: Option<Rc<dyn Fn(&TableExpandIconProps, &UiCtx) -> El>>,
-    pub on_expand: Option<Rc<dyn Fn(StateAccess<'_>, bool, &str, &mut Tx)>>,
-    pub on_expanded_rows_change: Option<Rc<dyn Fn(StateAccess<'_>, &[String], &mut Tx)>>,
+    pub expand_icon: Option<TableExpandIconFn>,
+    pub on_expand: Option<TableRowExpandFn>,
+    pub on_expanded_rows_change: Option<TableKeysChangeFn>,
 }
 
 impl<T: 'static> Default for TableExpandable<T> {

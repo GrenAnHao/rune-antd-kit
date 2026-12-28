@@ -319,11 +319,16 @@ pub(crate) fn build_cascader_trigger(cx: &UiCtx, args: CascaderTriggerArgs<'_>) 
     let fg = field_text_color(theme, args.variant, args.status, args.disabled);
     let affix_c = field_affix_color(theme, args.status, args.disabled);
 
+    let a11y_label = if args.placeholder.trim().is_empty() {
+        cx.locale().select.placeholder.clone()
+    } else {
+        args.placeholder.clone()
+    };
     let trigger = if let Some(custom) = args.custom_trigger {
         let mut trig = el()
             .key(args.trigger_key.clone())
             .role("combobox")
-            .label(args.placeholder)
+            .label(a11y_label)
             .expanded(args.is_open)
             .w_fit()
             .focusable(!args.disabled)
@@ -443,7 +448,7 @@ pub(crate) fn build_cascader_trigger(cx: &UiCtx, args: CascaderTriggerArgs<'_>) 
         let mut trig = row()
             .key(args.trigger_key.clone())
             .role("combobox")
-            .label(args.placeholder)
+            .label(a11y_label)
             .expanded(args.is_open)
             .min_w(120.0)
             .shrink()

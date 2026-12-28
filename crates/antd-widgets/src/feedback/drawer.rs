@@ -267,7 +267,7 @@ impl Drawer {
         if let Some(ref pkey) = self.parent_key {
             store.set(
                 scope,
-                &format!("{pkey}/push"),
+                format!("{pkey}/push"),
                 DrawerPushState {
                     child_open: self.open,
                     distance: self.push_distance,
@@ -288,6 +288,17 @@ impl Drawer {
         }
 
         let theme = cx.theme();
+        let top_inset = if self.render_in_current {
+            0.0
+        } else {
+            cx.titlebar_top_inset()
+        };
+        let has_mask = !matches!(self.mask_style, ModalMaskStyle::None);
+        let panel_top = if has_mask || self.render_in_current {
+            0.0
+        } else {
+            top_inset
+        };
         let close_label = self
             .close_aria_label
             .unwrap_or_else(|| cx.locale().drawer.close_aria_label.clone());
@@ -303,7 +314,7 @@ impl Drawer {
             DrawerPlacement::Top | DrawerPlacement::Bottom => {
                 let vp_h = stored_resize
                     .and_then(|st| st.viewport_h)
-                    .unwrap_or_else(|| (theme.viewport_width * 0.75).max(self.resize_min));
+                    .unwrap_or_else(|| (theme.viewport_height - top_inset).max(self.resize_min));
                 self.resize_max.min((vp_h - 24.0).max(self.resize_min))
             }
         };
@@ -340,7 +351,8 @@ impl Drawer {
                 .key(format!("{}/close", self.key))
                 .label(close_label)
                 .on_press_opt(self.on_close.clone())
-                .build(cx);
+                .build(cx)
+                .shrink_by(0.0);
             self.parts.apply_part(DrawerPart::CloseButton, btn, theme)
         });
 
@@ -355,21 +367,30 @@ impl Drawer {
                     .key(format!("{}/title", self.key))
                     .grow(1.0)
                     .min_w(0.0)
+                    .shrink()
+                    .truncate()
                     .font(theme.font_lg_strong())
                     .color(theme.color_text)
                     .selectable(true)
                     .selection_color(sel_tint),
-                Slot::Custom { render, .. } => render(cx).key(format!("{}/title", self.key)),
+                Slot::Custom { render, .. } => row()
+                    .key(format!("{}/title", self.key))
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .shrink()
+                    .clip_x()
+                    .center_y()
+                    .child(render(cx)),
             };
             let title_el = self.parts.apply_part(DrawerPart::Title, title_el, theme);
             let extra_el = self
                 .extra
-                .map(|e| self.parts.apply_part(DrawerPart::Extra, e, theme));
+                .map(|e| self.parts.apply_part(DrawerPart::Extra, e.shrink_by(0.0), theme));
             let mut hdr = row()
                 .w_full()
                 .px(24.0)
                 .py(16.0)
-                .gap(8.0)
+                .gap(12.0)
                 .center_y()
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.color_split);
             match self.close_placement {
@@ -444,9 +465,9 @@ impl Drawer {
             eff_size.min((theme.viewport_width - 24.0).max(200.0))
         };
         panel = match self.placement {
-            DrawerPlacement::Right => panel.w(horiz_w).h_full().pin(None, Some(0.0), Some(0.0), Some(0.0)),
-            DrawerPlacement::Left => panel.w(horiz_w).h_full().pin(Some(0.0), Some(0.0), None, Some(0.0)),
-            DrawerPlacement::Top => panel.w_full().h(eff_size).pin(Some(0.0), Some(0.0), Some(0.0), None),
+            DrawerPlacement::Right => panel.w(horiz_w).pin(None, Some(panel_top), Some(0.0), Some(0.0)),
+            DrawerPlacement::Left => panel.w(horiz_w).pin(Some(0.0), Some(panel_top), None, Some(0.0)),
+            DrawerPlacement::Top => panel.w_full().h(eff_size).pin(Some(0.0), Some(panel_top), Some(0.0), None),
             DrawerPlacement::Bottom => panel.w_full().h(eff_size).pin(Some(0.0), None, Some(0.0), Some(0.0)),
         };
 
@@ -531,7 +552,6 @@ impl Drawer {
         if let Some(ret) = self.focus_return_key {
             panel = panel.focus_return(ret);
         }
-        let has_mask = !matches!(self.mask_style, ModalMaskStyle::None);
         panel = panel.hit();
         let apply_modal_isolation =
             has_mask && (!self.render_in_current || self.container_key.is_some());
@@ -560,7 +580,7 @@ impl Drawer {
         let overlay = if has_mask || self.render_in_current {
             let mut backdrop = el()
                 .key(format!("{}/mask", self.key))
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+                .pin(Some(0.0), Some(top_inset), Some(0.0), Some(0.0));
             if self.resizable {
                 let st_vh = store.clone();
                 let sc_vh = scope.to_owned();
@@ -568,7 +588,7 @@ impl Drawer {
                 let prop_sz = self.size;
                 let place = self.placement;
                 backdrop = backdrop.on_layout_any(move |rect, tx| {
-                    let h = (rect[3] - rect[1]).max(0.0);
+                    let h = rect[3].max(0.0);
                     if h > 0.0 {
                         st_vh.update(
                             &sc_vh,

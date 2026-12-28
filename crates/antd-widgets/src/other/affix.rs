@@ -106,7 +106,7 @@ impl Affix {
         let store = cx.store();
         let scope = cx.scope();
         let k = self.key.as_deref().unwrap_or("affix");
-        let prev = store.get::<AffixTrackedState>(scope, k).map_or(false, |st| st.0);
+        let prev = store.get::<AffixTrackedState>(scope, k).is_some_and(|st| st.0);
         if prev != next {
             store.set(scope, k, AffixTrackedState(next));
             if let Some(cb) = &self.on_change {

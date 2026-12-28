@@ -201,6 +201,8 @@ fn option_matches_fields(needle: &str, opt: &SelectOption, props: &[String]) -> 
     })
 }
 
+// Internal select option filter and sorter pipeline taking all active search flags.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn filter_and_sort_options(
     options: &[SelectOption],
     cur_selected: &[String],

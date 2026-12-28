@@ -247,7 +247,7 @@ pub(super) fn build_carousel_arrows(cx: &UiCtx, root: El, cfg: ArrowsCfg<'_>) ->
         let icon_el = el()
             .center()
             .group_opacity(0.4, 1.0)
-            .group_motion(ctrl_anim.clone(), ctrl_anim.clone())
+            .group_motion(ctrl_anim, ctrl_anim)
             .child(AntIcon::new(glyph).size(16.0).color(Color::WHITE).build(cx));
         let mut btn = el()
             .key(format!("{}/{sub}", cfg.key))
@@ -264,7 +264,7 @@ pub(super) fn build_carousel_arrows(cx: &UiCtx, root: El, cfg: ArrowsCfg<'_>) ->
                 .role("button")
                 .label(a11y_label.to_owned())
                 .hover_group()
-                .hover_motion(ctrl_anim.clone(), ctrl_anim.clone())
+                .hover_motion(ctrl_anim, ctrl_anim)
                 .cursor(Cursor::Pointer)
                 .focusable(true)
                 .keyboard_focus_only()
@@ -382,8 +382,8 @@ pub(super) fn build_carousel_dots(cx: &UiCtx, cfg: DotsCfg<'_>) -> El {
     } else {
         row().gap(8.0).center_y()
     }
-    .hover_motion_within(ctrl_anim.clone(), ctrl_anim.clone())
-    .frame_motion(ctrl_anim.clone());
+    .hover_motion_within(ctrl_anim, ctrl_anim)
+    .frame_motion(ctrl_anim);
     if !theme.motion {
         dots_box = dots_box.instant_changes();
     }
@@ -435,8 +435,8 @@ pub(super) fn build_carousel_dots(cx: &UiCtx, cfg: DotsCfg<'_>) -> El {
             .cursor(Cursor::Pointer)
             .focusable(true)
             .keyboard_focus_only()
-            .frame_motion(ctrl_anim.clone())
-            .group_motion(ctrl_anim.clone(), ctrl_anim.clone())
+            .frame_motion(ctrl_anim)
+            .group_motion(ctrl_anim, ctrl_anim)
             .on_key_handler(kb)
             .on_press(TxHandler::from_erased(move |s, tx| ec_pill(s, i, None, tx)));
         if theme.motion {
@@ -489,9 +489,9 @@ pub(super) fn build_carousel_dots(cx: &UiCtx, cfg: DotsCfg<'_>) -> El {
             .h(hit_h)
             .center()
             .hover_group_pointer()
-            .hover_motion(ctrl_anim.clone(), ctrl_anim.clone())
+            .hover_motion(ctrl_anim, ctrl_anim)
             .cursor(Cursor::Pointer)
-            .frame_motion(ctrl_anim.clone())
+            .frame_motion(ctrl_anim)
             .on_press(TxHandler::from_erased(move |s, tx| ec_hit(s, i, None, tx)))
             .child(pill);
         if theme.motion {
@@ -578,6 +578,10 @@ pub(super) fn carousel_wake_key(scope: &str, key: &str) -> WakeKey {
         h = h.wrapping_mul(0x1000_0000_01b3);
     }
     WakeKey::new(h)
+}
+
+pub(super) fn cancel_carousel_wake(cx: &UiCtx, key_str: &str, tx: &mut Tx) {
+    tx.cancel_wake(carousel_wake_key(cx.scope(), key_str));
 }
 
 pub(super) fn tick_carousel(

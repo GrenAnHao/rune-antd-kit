@@ -270,7 +270,7 @@ pub(super) fn build_size_changer(
                 row_b = row_b.child(
                     AntIcon::new(&crate::icons::CHECK)
                         .size(12.0)
-                        .color(theme.primary.base)
+                        .color(theme.primary.text)
                         .build(cx),
                 );
             }

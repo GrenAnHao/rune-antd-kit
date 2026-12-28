@@ -428,11 +428,10 @@ impl Tabs {
         } else {
             (None, None)
         };
-        if !controlled && !items.is_empty() && !items.iter().any(|p| p.key == active_key) {
-            if let Some(first_enabled) = items.iter().find(|p| !p.disabled).or_else(|| items.first()) {
+        if !controlled && !items.is_empty() && !items.iter().any(|p| p.key == active_key)
+            && let Some(first_enabled) = items.iter().find(|p| !p.disabled).or_else(|| items.first()) {
                 active_key = first_enabled.key.clone();
             }
-        }
         let enabled_keys: Vec<String> = items
             .iter()
             .filter(|p| !p.disabled)
@@ -470,7 +469,7 @@ impl Tabs {
             let fg = if pane.disabled {
                 theme.color_text_disabled
             } else if is_active {
-                theme.primary.base
+                theme.primary.text
             } else {
                 theme.color_text
             };
@@ -481,7 +480,7 @@ impl Tabs {
             };
 
             let mut tab_row = row().center_y().gap(8.0);
-            let hover_tint = (!pane.disabled && !is_active).then_some(theme.primary.hover);
+            let hover_tint = (!pane.disabled && !is_active).then_some(theme.primary.text_hover);
             if let Some(ic) = pane.icon {
                 let mut builder = AntIcon::new(ic).size(icon_sz).color(fg);
                 if let Some(hc) = hover_tint {
@@ -545,7 +544,7 @@ impl Tabs {
                     let mut bar = el()
                         .key(format!("{}/ink-{}", self.key, pane.key))
                         .matched(format!("tabs-ink:{}", self.key))
-                        .matched_motion(ink_anim.clone())
+                        .matched_motion(ink_anim)
                         .w(ind_w)
                         .h(2.0)
                         .radius(1.0)
@@ -591,7 +590,7 @@ impl Tabs {
                     let mut ink = el()
                         .key(format!("{}/ink-{}", self.key, pane.key))
                         .matched(format!("tabs-ink:{}", self.key))
-                        .matched_motion(ink_anim.clone())
+                        .matched_motion(ink_anim)
                         .fill(theme.components.tabs_ink_bar_color)
                         .inert();
                     ink = match self.position {

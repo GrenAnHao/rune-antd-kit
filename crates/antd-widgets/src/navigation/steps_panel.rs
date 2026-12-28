@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use rune::{Color, Cursor, El, ElementShader, ShaderSpec, ShaderUniforms, TextStyle, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, ElementShader, ShaderSpec, ShaderUniforms, TextStyle, col, el, row, text};
 
 use crate::context::UiCtx;
 use crate::theme::AntTheme;
@@ -129,7 +129,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
 
 static PANEL_CHEVRON_SHADER: OnceLock<ShaderSpec> = OnceLock::new();
 
-fn shader_spec() -> ShaderSpec {
+pub(crate) fn shader_spec() -> ShaderSpec {
     PANEL_CHEVRON_SHADER
         .get_or_init(|| ShaderSpec::new(PANEL_CHEVRON_WGSL))
         .clone()
@@ -192,7 +192,7 @@ pub(super) fn build_panel_steps(
     subtitle_override: Option<Color>,
     clickable_uncontrolled: bool,
     controlled: bool,
-    on_change: Option<std::rc::Rc<dyn Fn(rune::StateAccess<'_>, usize, &mut Tx)>>,
+    on_change: Option<super::StepsChangeFn>,
     parts: &PartModifiers<StepsPart>,
     cx: &UiCtx,
 ) -> El {
@@ -208,7 +208,7 @@ pub(super) fn build_panel_steps(
     let desc_font = theme.font_base();
     let bw = 2.0_f32;
     let rad = if small { theme.border_radius_sm } else { theme.border_radius };
-    let arrow_w = (pad * 2.0 + icon_sz + title_font.line_height) * 0.7071;
+    let arrow_w = (pad * 2.0 + icon_sz + title_font.line_height) * std::f32::consts::FRAC_1_SQRT_2;
 
     let mut container = row()
         .key(key.to_owned())
@@ -249,17 +249,24 @@ pub(super) fn build_panel_steps(
             flags |= 4;
         }
 
+        let spec = shader_spec();
+        let ready_bit = if cx.shader_status(&spec) == Some(rune::ShaderStatus::Ready) {
+            1.0
+        } else {
+            0.0
+        };
         let uniforms = ShaderUniforms::new()
             .vec4([if is_first { 0.0 } else { arrow_w }, rad, bw, flags as f32])
             .vec4(srgb4(cur_bg))
             .vec4(srgb4(cur_bd))
             .vec4(srgb4(prev_bg))
             .vec4(srgb4(prev_bd))
-            .vec4(srgb4(theme.color_bg_container));
+            .vec4(srgb4(theme.color_bg_container))
+            .vec4([ready_bit, 0.0, 0.0, 0.0]);
 
         let bg_layer = el()
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .shader(ElementShader::new(shader_spec()).uniforms(uniforms));
+            .shader(ElementShader::new(spec).uniforms(uniforms));
 
         let clickable = ds.origin_index.is_some()
             && !ds.item.disabled
@@ -273,7 +280,7 @@ pub(super) fn build_panel_steps(
             cur_fg
         } else {
             subtitle_override.unwrap_or(if st == StepStatus::Error {
-                theme.error.base
+                theme.error.text
             } else {
                 theme.color_text_secondary
             })
@@ -281,7 +288,7 @@ pub(super) fn build_panel_steps(
         let content_c = if is_active {
             cur_fg
         } else if st == StepStatus::Error {
-            theme.error.base
+            theme.error.text
         } else {
             theme.color_text_secondary
         };

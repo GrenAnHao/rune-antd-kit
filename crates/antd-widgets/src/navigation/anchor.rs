@@ -103,12 +103,14 @@ pub struct Anchor {
     target_offset: Option<f32>,
     bounds: f32,
     items: Vec<AnchorLink>,
-    get_current_anchor: Option<Rc<dyn Fn(&str) -> String>>,
+    get_current_anchor: Option<CurrentAnchorFn>,
     live_scroll_spy: bool,
     parts: PartModifiers<AnchorPart>,
     on_click: Option<StrHandler>,
     on_change: Option<StrHandler>,
 }
+
+type CurrentAnchorFn = Rc<dyn Fn(&str) -> String>;
 
 impl Anchor {
     pub fn new(key: impl Into<String>, active_key: impl Into<String>, items: Vec<AnchorLink>) -> Self {
@@ -398,7 +400,7 @@ impl Anchor {
                     plain_title
                 };
                 let fg = if active {
-                    theme.primary.base
+                    theme.primary.text
                 } else {
                     theme.color_text
                 };
@@ -440,7 +442,7 @@ impl Anchor {
                         .matched_motion(ink_anim)
                         .pin(Some(0.0), None, Some(0.0), Some(0.0))
                         .h(2.0)
-                        .fill(theme.primary.base)
+                        .fill(theme.primary.text)
                         .inert();
                     if theme.motion && animate_ink {
                         ink = ink.animated_changes();
@@ -488,7 +490,7 @@ impl Anchor {
             spy.live_mode = true;
             spy.link_depths = depths;
             spy.link_ink_rects = ink_rects;
-            spy.palette = (theme.primary.base, theme.color_text, theme.color_text_secondary);
+            spy.palette = (theme.primary.text, theme.color_text, theme.color_text_secondary);
             spy.motion_enabled = theme.motion;
             let (primary, fg0, fg1) = spy.palette;
             let keys: Vec<(String, usize)> = spy.link_depths.iter().map(|(k, &d)| (k.clone(), d)).collect();
@@ -538,7 +540,7 @@ impl Anchor {
                 el().key(format!("{}/ink", self.key))
                     .absolute(0.0, 0.0)
                     .live_rect(ink_live.smooth_with(ink_anim))
-                    .fill(theme.primary.base)
+                    .fill(theme.primary.text)
                     .inert(),
                 theme,
             );
@@ -620,7 +622,7 @@ impl Anchor {
         let fg = if let Some((_, cached_c)) = live_entry {
             *cached_c
         } else if active {
-            theme.primary.base
+            theme.primary.text
         } else if depth == 0 {
             theme.color_text
         } else {
@@ -630,9 +632,9 @@ impl Anchor {
         let label_el = item.title.render_text_with(cx, |txt, _| {
             let mut t = text(txt).truncate().font(theme.font_base()).color(fg);
             if let Some((fg_live, _)) = live_entry {
-                t = t.live_text_color(fg_live).group_color(theme.primary.hover);
+                t = t.live_text_color(fg_live).group_color(theme.primary.text_hover);
             } else if !active {
-                t = t.group_color(theme.primary.hover);
+                t = t.group_color(theme.primary.text_hover);
             }
             t
         });
@@ -668,7 +670,7 @@ impl Anchor {
                 .matched_motion(ink_anim)
                 .pin(Some(0.0), Some(pad_block), None, Some(pad_block))
                 .w(2.0)
-                .fill(theme.primary.base)
+                .fill(theme.primary.text)
                 .inert();
             if theme.motion && animate_ink {
                 ink = ink.animated_changes();

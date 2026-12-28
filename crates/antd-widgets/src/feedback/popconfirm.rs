@@ -78,9 +78,11 @@ pub struct Popconfirm {
     pub(super) on_open_change: Option<OpenChangeFn>,
     pub(super) on_popup_click: Option<TxHandler>,
     styles: Option<PopconfirmStyles>,
-    styles_fn: Option<Rc<dyn Fn(&PopconfirmStyleInfo) -> PopconfirmStyles>>,
+    styles_fn: Option<PopconfirmStylesFn>,
     pub(super) parts: PartModifiers<PopconfirmPart>,
 }
+
+type PopconfirmStylesFn = Rc<dyn Fn(&PopconfirmStyleInfo) -> PopconfirmStyles>;
 
 impl Popconfirm {
     pub fn new(key: impl Into<String>, open: bool, title: impl Into<Slot>, trigger: El) -> Self {
@@ -464,14 +466,10 @@ fn build_dismiss_handler(
             reset_async(&store, &scope, &ak);
             ctrl_close.call(s, tx);
         }))
-    } else if let Some(oc) = on_open_change.clone() {
-        Some(TxHandler::from_erased(move |s, tx| {
+    } else { on_open_change.clone().map(|oc| TxHandler::from_erased(move |s, tx| {
             reset_async(&store, &scope, &ak);
             oc(s, false, tx);
-        }))
-    } else {
-        None
-    }
+        })) }
 }
 
 #[allow(clippy::too_many_arguments)]

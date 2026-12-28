@@ -15,11 +15,33 @@ use crate::store::WidgetStore;
 use crate::theme::AntThemeExt;
 use crate::types::ComponentSize;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct SegmentedUiState {
     value: Option<String>,
-    track_origin: Option<[f32; 2]>,
+    track_rect: Option<[f32; 4]>,
+    track_size_dirty: bool,
     item_rel_rects: HashMap<String, [f32; 4]>,
+    thumb_offset: rune::Live<[f32; 2]>,
+    thumb_w: rune::Live<f32>,
+    thumb_h: rune::Live<f32>,
+    thumb_opacity: rune::Live<f32>,
+    thumb_seeded: bool,
+}
+
+impl Default for SegmentedUiState {
+    fn default() -> Self {
+        Self {
+            value: None,
+            track_rect: None,
+            track_size_dirty: false,
+            item_rel_rects: HashMap::new(),
+            thumb_offset: rune::Live::new([0.0, 0.0]),
+            thumb_w: rune::Live::new(0.0),
+            thumb_h: rune::Live::new(0.0),
+            thumb_opacity: rune::Live::new(0.0),
+            thumb_seeded: false,
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -161,19 +183,16 @@ impl Segmented {
         let store = cx.store();
         let scope = cx.scope();
 
-        let ui = store.get::<SegmentedUiState>(scope, &self.key);
+        let ui = store.get_or_insert_with(scope, &self.key, SegmentedUiState::default);
         let mut cur_val = if self.on_change.is_some() {
             self.value.clone()
         } else {
-            ui.as_ref()
-                .and_then(|s| s.value.clone())
-                .unwrap_or_else(|| self.value.clone())
+            ui.value.clone().unwrap_or_else(|| self.value.clone())
         };
         if self.on_change.is_none()
             && !self.options.is_empty()
             && !self.options.iter().any(|o| o.value == cur_val)
-        {
-            if let Some(first) = self
+            && let Some(first) = self
                 .options
                 .iter()
                 .find(|o| !self.disabled && !o.disabled)
@@ -181,15 +200,30 @@ impl Segmented {
             {
                 cur_val = first.value.clone();
             }
-        }
         let valid_active = self.options.iter().any(|o| o.value == cur_val);
         let thumb_rect = if valid_active {
-            ui.as_ref()
-                .and_then(|s| s.item_rel_rects.get(&cur_val).copied())
+            ui.item_rel_rects
+                .get(&cur_val)
+                .copied()
                 .filter(|r| r[2] > 0.0 && r[3] > 0.0)
         } else {
             None
         };
+        if let Some([lx, ly, lw, lh]) = thumb_rect {
+            if theme.motion && ui.thumb_seeded {
+                ui.thumb_offset.set([lx, ly]);
+                ui.thumb_w.set(lw);
+                ui.thumb_h.set(lh);
+                ui.thumb_opacity.snap(1.0);
+            } else {
+                ui.thumb_offset.snap([lx, ly]);
+                ui.thumb_w.snap(lw);
+                ui.thumb_h.snap(lh);
+                ui.thumb_opacity.snap(1.0);
+            }
+        } else if !valid_active {
+            ui.thumb_opacity.snap(0.0);
+        }
 
         let size = self.size.unwrap_or(theme.component_size);
         let h = (theme.size_height(size) - 4.0).max(20.0);
@@ -222,41 +256,45 @@ impl Segmented {
             .fill(theme.color_bg_layout)
             .on_layout_any(move |rect, tx| {
                 st_track.update_in_place_silent(&sc_track, &k_track, SegmentedUiState::default, |st| {
-                    let next = [rect[0], rect[1]];
-                    if st.track_origin != Some(next) {
-                        st.track_origin = Some(next);
+                    let size_changed = st.track_rect.is_some_and(|prev| {
+                        (prev[2] - rect[2]).abs() > 0.5 || (prev[3] - rect[3]).abs() > 0.5
+                    });
+                    if st.track_rect != Some(rect) {
+                        st.track_rect = Some(rect);
+                    }
+                    if size_changed {
+                        st.track_size_dirty = true;
                     }
                 });
                 tx.live_only();
             });
         if self.block && !self.vertical {
             track = track.w_full();
+        } else if !self.vertical {
+            track = track.w_fit().max_w_full().shrink();
         } else {
             track = track.w_fit();
         }
-        if let Some([lx, ly, lw, lh]) = thumb_rect {
-            let mut thumb = el()
-                .key(format!("{}/thumb", self.key))
-                .absolute(lx, ly)
-                .w(lw)
-                .h(lh)
-                .radius(item_r)
-                .fill(theme.color_bg_elevated)
-                .frame_motion(if theme.motion {
-                    crate::motion::slide_anim(theme)
-                } else {
-                    Anim::INSTANT
-                })
-                .inert();
-            thumb = theme.apply_shadow(thumb, &theme.box_shadow_tertiary);
-            if theme.motion {
-                thumb = thumb.animated_changes();
-            } else {
-                thumb = thumb.instant_changes();
-            }
-            thumb = self.parts.apply_part(SegmentedPart::Thumb, thumb, theme);
-            track = track.child(thumb);
-        }
+        let thumb_anim = if theme.motion {
+            crate::motion::slide_anim(theme)
+        } else {
+            Anim::INSTANT
+        };
+        let mut thumb = el()
+            .key(format!("{}/thumb", self.key))
+            .absolute(0.0, 0.0)
+            .w(0.0)
+            .h(0.0)
+            .live_offset(ui.thumb_offset.smooth_with(thumb_anim))
+            .live_width(ui.thumb_w.smooth_with(thumb_anim))
+            .live_height(ui.thumb_h.smooth_with(thumb_anim))
+            .live_opacity(&ui.thumb_opacity)
+            .radius(item_r)
+            .fill(theme.color_bg_elevated)
+            .inert();
+        thumb = theme.apply_shadow(thumb, &theme.box_shadow_tertiary);
+        thumb = self.parts.apply_part(SegmentedPart::Thumb, thumb, theme);
+        track = track.child(thumb);
 
         let enabled_vals: Vec<String> = self
             .options
@@ -297,21 +335,22 @@ impl Segmented {
                 .gap(if is_icon_only { 0.0 } else { 6.0 })
                 .center()
                 .radius(item_r)
-                .fill(if active && thumb_rect.is_none() {
-                    theme.color_bg_elevated
-                } else {
-                    Color::TRANSPARENT
-                })
+                .fill(Color::TRANSPARENT)
                 .focusable(!item_disabled)
                 .keyboard_focus_only()
                 .on_layout_any(move |rect, tx| {
-                    let mut changed = false;
-                    let mut had_active = false;
+                    let is_active_item = v_seg_item == cur_val_snap;
                     st_item.update_in_place_silent(&sc_item, &k_seg_item, SegmentedUiState::default, |st| {
-                        let Some([ox, oy]) = st.track_origin else {
+                        let Some([ox, oy, tw, th]) = st.track_rect else {
                             return;
                         };
-                        had_active = st.item_rel_rects.contains_key(&cur_val_snap);
+                        let overlaps_track = rect[0] + rect[2] >= ox - 2.0
+                            && rect[0] <= ox + tw + 2.0
+                            && rect[1] + rect[3] >= oy - 2.0
+                            && rect[1] <= oy + th + 2.0;
+                        if !overlaps_track {
+                            return;
+                        }
                         let rel = [
                             (rect[0] - ox).max(0.0),
                             (rect[1] - oy).max(0.0),
@@ -319,27 +358,34 @@ impl Segmented {
                             rect[3],
                         ];
                         let prev = st.item_rel_rects.get(&v_seg_item).copied();
-                        let diff = prev.is_none_or(|p| {
-                            (p[0] - rel[0]).abs() > 0.5
-                                || (p[1] - rel[1]).abs() > 0.5
-                                || (p[2] - rel[2]).abs() > 0.5
-                                || (p[3] - rel[3]).abs() > 0.5
+                        let size_changed = prev.is_some_and(|p| {
+                            (p[2] - rel[2]).abs() > 0.5 || (p[3] - rel[3]).abs() > 0.5
                         });
-                        if diff {
+                        let moved = prev.is_some_and(|p| {
+                            (p[0] - rel[0]).abs() > 0.5 || (p[1] - rel[1]).abs() > 0.5
+                        });
+                        if prev.is_none() || size_changed || st.track_size_dirty {
                             st.item_rel_rects.insert(v_seg_item.clone(), rel);
                         }
-                        changed = diff;
-                    });
-                    if changed {
-                        st_item.update_in_place(&sc_item, &k_seg_item, SegmentedUiState::default, |_| {});
-                        if had_active && track_motion {
-                            tx.animated();
-                        } else {
-                            tx.instant();
+                        if is_active_item
+                            && (!st.thumb_seeded || size_changed || (st.track_size_dirty && moved))
+                        {
+                            if !st.thumb_seeded || !track_motion {
+                                st.thumb_offset.snap([rel[0], rel[1]]);
+                                st.thumb_w.snap(rel[2]);
+                                st.thumb_h.snap(rel[3]);
+                                st.thumb_opacity.snap(1.0);
+                                st.thumb_seeded = true;
+                            } else {
+                                st.thumb_offset.set([rel[0], rel[1]]);
+                                st.thumb_w.set(rel[2]);
+                                st.thumb_h.set(rel[3]);
+                                st.thumb_opacity.snap(1.0);
+                            }
+                            st.track_size_dirty = false;
                         }
-                    } else {
-                        tx.live_only();
-                    }
+                    });
+                    tx.live_only();
                 });
             if has_custom_slot {
                 item = item.h_fit().min_h(h).py(4.0);
@@ -353,10 +399,10 @@ impl Segmented {
                 item = item.grow(1.0).min_w(0.0);
             } else if self.vertical {
                 item = item.w_full();
+            } else {
+                item = item.shrink().min_w(0.0);
             }
-            if active && thumb_rect.is_none() {
-                item = theme.apply_shadow(item, &theme.box_shadow_tertiary);
-            } else if !active && !item_disabled {
+            if !active && !item_disabled {
                 item = item.hover_group_pointer().hover_fill(theme.color_fill_secondary);
             }
             if let Some(ic) = opt.icon {
@@ -370,13 +416,13 @@ impl Segmented {
                 item = item.child(ic_el);
             }
             if !is_icon_only {
-                let block_mode = self.block && !self.vertical;
+                let horiz_mode = !self.vertical;
                 let lbl_el = opt.label.render_text_with(cx, |txt, _| {
                     let mut t = text(txt).font(font).color(fg);
                     if !active && !item_disabled {
                         t = t.group_color(theme.color_text);
                     }
-                    if block_mode {
+                    if horiz_mode {
                         t = t.truncate();
                     }
                     t
