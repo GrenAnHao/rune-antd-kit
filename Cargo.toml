@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 
@@ -23,10 +23,11 @@ antd-widgets = { path = "crates/antd-widgets" }
 antd-desktop = { path = "crates/antd-desktop" }
 antd-pro-kit = { path = "crates/antd-pro-kit" }
 antd-rune = { path = "crates/antd-rune" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "2f12e32251a2828fcb62d2ac955e03d8eb1ee891" }
-rune-headless = { git = "https://github.com/anomalyco/rune", rev = "2f12e32251a2828fcb62d2ac955e03d8eb1ee891" }
-rune-knobs = { git = "https://github.com/anomalyco/rune", rev = "2f12e32251a2828fcb62d2ac955e03d8eb1ee891" }
-rune-mermaid = { git = "https://github.com/anomalyco/rune", rev = "2f12e32251a2828fcb62d2ac955e03d8eb1ee891" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "1bdd76cff6eb87317b854ca6e9db1b7e2a9671db" }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "1bdd76cff6eb87317b854ca6e9db1b7e2a9671db" }
+rune-knobs = { git = "https://github.com/anomalyco/rune", rev = "1bdd76cff6eb87317b854ca6e9db1b7e2a9671db" }
+rune-mermaid = { git = "https://github.com/anomalyco/rune", rev = "1bdd76cff6eb87317b854ca6e9db1b7e2a9671db" }
+rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "1bdd76cff6eb87317b854ca6e9db1b7e2a9671db", default-features = false, features = ["markdown", "syntax", "mermaid", "math"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
