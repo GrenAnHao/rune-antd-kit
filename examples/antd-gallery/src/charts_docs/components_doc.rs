@@ -1,6 +1,10 @@
-//! Upgraded docs for `LineAreaChart` + `Tiny*`/`RingProgress`, `BarChart`/`ColumnChart`,
-//! `PieDonutChart`, and `Heatmap` (Matrix & Calendar).
+//! Upgraded docs for `LineAreaChart` + `Tiny*`/`RingProgress`, `BarChart`/`ColumnChart`
+//! (including `RangeColumn`/`RangeBar`), `PieDonutChart` (2-segment Spider + pull-out),
+//! and `Heatmap` (Matrix & Calendar + interactive color-scale filter stops).
 
+use antd_rune::charts::plot_kit::{
+    ChartAnnotation, ChartLegendPosition, CrosshairMode, DataLabelPlacement,
+};
 use antd_rune::charts::{
     BarChart, BarLayoutMode, BarOrientation, BarSeries, CalendarCell, ChartReferenceLine,
     ChartRegionAnnotation, ColumnChart, Heatmap, HeatmapMode, HeatmapScale, LineAreaChart,
@@ -36,17 +40,44 @@ pub fn render_line_area(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
                 .dashed(true),
         ],
     )
-    .title(if is_zh { "折线/堆叠/100% 归一化面积 + ChartSlider" } else { "Line / Stacked / 100% Area + ChartSlider" })
+    .title(if is_zh { "折线/堆叠/100% 归一化面积 + BrushX + 注解" } else { "Line / Stacked / 100% Area + BrushX + Annotations" })
     .default_curve(LineCurveMode::Smooth)
     .default_area_mode(LineAreaMode::Standard)
     .show_curve_toggle(true)
     .show_area_mode_toggle(true)
     .show_dots(true)
     .show_slider(true)
+    .brush_x_filter(true)
+    .element_select(true)
+    .crosshair(CrosshairMode::XY)
+    .data_labels(DataLabelPlacement::Top)
+    .legend_position(ChartLegendPosition::Top)
     .unit("M")
     .reference_line(ChartReferenceLine::new(80.0).label(if is_zh { "年度目标" } else { "Goal" }).color(theme.warning.base))
     .region_annotation(ChartRegionAnnotation::new(60.0, 90.0).label(if is_zh { "健康区间" } else { "Target Band" }).color(theme.success.base))
-    .height(230.0)
+    .annotation(ChartAnnotation::region_x_labeled(0.50, 0.75, if is_zh { "旺季窗口" } else { "Peak Window" }).with_color(theme.info.base))
+    .annotation(ChartAnnotation::line_x_labeled(6.0, if is_zh { "发布节点" } else { "Launch" }).with_color(theme.primary.base))
+    .annotation(ChartAnnotation::point(11, 118.0, if is_zh { "峰值 118M" } else { "Peak 118M" }).with_color(theme.primary.base))
+    .height(235.0)
+    .build(cx);
+
+    let pct_area = LineAreaChart::new(
+        "doc-line-pct",
+        vec!["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        vec![
+            LineSeries::new("cloud", if is_zh { "云服务" } else { "Cloud" }, vec![45.0, 52.0, 61.0, 68.0, 74.0, 82.0]).area(true),
+            LineSeries::new("edge", if is_zh { "边缘节点" } else { "Edge" }, vec![25.0, 28.0, 26.0, 24.0, 22.0, 20.0]).area(true),
+            LineSeries::new("ent", if is_zh { "私有部署" } else { "On-Prem" }, vec![30.0, 20.0, 13.0, 8.0, 4.0, 6.0]).area(true),
+        ],
+    )
+    .title(if is_zh { "100% 归一化堆叠面积（PercentStacked 别名）" } else { "100% PercentStacked Area Chart" })
+    .area_mode(LineAreaMode::PercentStacked)
+    .crosshair(CrosshairMode::X)
+    .legend_position(ChartLegendPosition::Bottom)
+    .height(190.0)
     .build(cx);
 
     let spark_row = row()
@@ -99,14 +130,17 @@ pub fn render_line_area(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
         );
 
     let demos = vec![
-        CodeBoxSpec::new("chart-line-basic", if is_zh { "多序列折线/堆叠面积与 ChartSlider 缩放" } else { "LineAreaChart with Slider & Annotations" }, if is_zh { "悬停图例可高亮聚焦当前系列并淡化其余系列；底部 ChartSlider 支持拖拽手柄或窗口缩放范围并支持 Escape 回滚。" } else { "Hover legend pills to focus a series and dim siblings; drag ChartSlider handles or window to zoom with Escape rollback." }, "LineAreaChart::new(\"line\", labels, series).show_area_mode_toggle(true).show_slider(true).build(cx)", line),
+        CodeBoxSpec::new("chart-line-basic", if is_zh { "多序列折线/堆叠面积、BrushX 框选与注解" } else { "LineAreaChart with BrushX, Crosshair & Annotations" }, if is_zh { "在绘图区拖拽可框选缩放（Escape/双击重置）；Shift+点击或双击图例可独显单个系列；点击数据点触发选中高亮。" } else { "Drag on plot to brush-zoom (Escape/double-click resets); Shift-click or double-click legend pills to solo; click points to select." }, "LineAreaChart::new(\"line\", labels, series).brush_x_filter(true).crosshair(CrosshairMode::XY).data_labels(DataLabelPlacement::Top).build(cx)", line),
+        CodeBoxSpec::new("chart-line-percent", if is_zh { "100% 归一化堆叠面积" } else { "PercentStacked 100% Area" }, if is_zh { "支持 LineAreaMode::PercentStacked 别名与图例独显联动。" } else { "Supports LineAreaMode::PercentStacked alias and solo legend isolation." }, "LineAreaChart::new(\"pct\", labels, series).area_mode(LineAreaMode::PercentStacked).build(cx)", pct_area),
         CodeBoxSpec::new("chart-sparkline-basic", if is_zh { "TinyLine / TinyArea / TinyColumn / RingProgress" } else { "Tiny Micro-Charts & RingProgress" }, if is_zh { "对齐 Ant Design Charts 常用微图 API，严格 0 FPS 静止。" } else { "Ergonomic Ant Design Charts micro-chart wrappers with strict 0-FPS idle." }, "RingProgress::new(\"cpu\", 0.78).label(\"CPU\").build(cx)", spark_row),
     ];
     let api = vec![
-        ApiRow::new("LineAreaMode", "Standard / Stacked / Normalized (100%)", "enum", "Standard"),
-        ApiRow::new("ChartRegionAnnotation", "Translucent horizontal band annotation", "struct", "—"),
-        ApiRow::new("show_slider", "Enable linked ChartSlider X-axis zoom", "bool", "false"),
-        ApiRow::new("RingProgress", "4× RGSS circular_arc KPI ring", "struct", "0.0..=1.0"),
+        ApiRow::new("LineAreaMode", "Standard / Stacked / Normalized (PercentStacked)", "enum", "Standard"),
+        ApiRow::new("ChartAnnotation", "LineX / LineY / Region / RegionX / Point / Text", "enum", "—"),
+        ApiRow::new("CrosshairMode", "None / X / Y / XY with axis capsule badges", "enum", "X"),
+        ApiRow::new("DataLabelPlacement", "None / Top / Inside / Auto (collision-free)", "enum", "None"),
+        ApiRow::new("ChartLegendPosition", "Top / Bottom / Left / Right (Shift/dbl-click solo)", "enum", "Bottom"),
+        ApiRow::new("brush_x_filter", "Drag-to-zoom X range (Escape / double-click reset)", "bool", "false"),
     ];
     let tokens = vec![TokenRow::new("chart_palette_10", "10-color categorical palette", "[Color; 10]", "theme")];
     render_doc_page(meta, s, cx, false, demos, api, tokens)
@@ -115,6 +149,7 @@ pub fn render_line_area(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
 #[inline(never)]
 pub fn render_bar(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
+    let theme = cx.theme();
     let cats: Vec<String> = vec!["Q1", "Q2", "Q3", "Q4", "Q5"].into_iter().map(String::from).collect();
 
     let vertical = ColumnChart::new(
@@ -126,14 +161,41 @@ pub fn render_bar(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) ->
             BarSeries::new("s3", if is_zh { "华北" } else { "North" }, vec![64.0, 78.0, 82.0, 108.0, 96.0]),
         ],
     )
-    .title(if is_zh { "ColumnChart（分组 / 堆叠 / 100% / 排序 / 背景轨）" } else { "Interactive ColumnChart" })
+    .title(if is_zh { "ColumnChart（分组 / 堆叠 / 100% / 排序 / BrushX）" } else { "Interactive ColumnChart" })
     .default_mode(BarLayoutMode::Grouped)
     .show_mode_toggle(true)
     .show_orientation_toggle(true)
     .show_sort_toggle(true)
     .show_background_track(true)
-    .show_values(false)
+    .brush_x_filter(true)
+    .element_select(true)
+    .annotation(ChartAnnotation::line_y_labeled(150.0, if is_zh { "预算线" } else { "Budget" }).with_color(theme.warning.base))
+    .data_labels(DataLabelPlacement::Top)
+    .legend_position(ChartLegendPosition::Top)
     .height(230.0)
+    .build(cx);
+
+    let range_col = ColumnChart::new(
+        "doc-bar-range",
+        vec!["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        vec![BarSeries::range(
+            "temp",
+            if is_zh { "日温区间 (°C)" } else { "Temp Range (°C)" },
+            vec![11.0, 13.0, 9.0, 12.0, 14.0, 16.0, 15.0],
+            vec![23.0, 26.0, 21.0, 24.0, 29.0, 31.0, 27.0],
+        )],
+    )
+    .title(if is_zh { "区间柱状图（RangeColumn / RangeBar）" } else { "RangeColumn / RangeBar" })
+    .default_mode(BarLayoutMode::Range)
+    .show_orientation_toggle(true)
+    .show_values(true)
+    .element_select(true)
+    .annotation(ChartAnnotation::line_y_labeled(25.0, if is_zh { "舒适上限" } else { "Comfort Max" }).with_color(theme.error.base))
+    .unit("°C")
+    .height(210.0)
     .build(cx);
 
     let horizontal = BarChart::new(
@@ -148,15 +210,18 @@ pub fn render_bar(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) ->
     .default_orientation(BarOrientation::Horizontal)
     .default_mode(BarLayoutMode::StackedPercent)
     .show_background_track(true)
+    .element_select(true)
     .height(200.0)
     .build(cx);
 
     let demos = vec![
-        CodeBoxSpec::new("chart-bar-interactive", if is_zh { "分组 / 堆叠 / 100% / 排序" } else { "Grouped / Stacked / 100% / Sort" }, if is_zh { "支持背景轨道条、升/降序动态重排、图例显隐与悬停聚焦。" } else { "Background tracks, dynamic asc/desc category sorting, legend toggle, and hover series focus." }, "ColumnChart::new(\"bar\", cats, series).show_mode_toggle(true).show_sort_toggle(true).build(cx)", vertical),
-        CodeBoxSpec::new("chart-bar-horizontal", if is_zh { "水平 100% 堆叠" } else { "Horizontal 100% Stacked" }, if is_zh { "展示相对构成百分比。" } else { "Shows relative composition across categories." }, "BarChart::new(\"h\", cats, series).default_mode(BarLayoutMode::StackedPercent).build(cx)", horizontal),
+        CodeBoxSpec::new("chart-bar-interactive", if is_zh { "分组 / 堆叠 / 100% / 排序 / BrushX" } else { "Grouped / Stacked / 100% / Sort / BrushX" }, if is_zh { "支持背景轨道条、升/降序动态重排、防重叠数值标签、拖拽框选缩放及 Shift/双击图例独显。" } else { "Background tracks, asc/desc sorting, collision-free labels, brush zoom, and solo legend isolation." }, "ColumnChart::new(\"bar\", cats, series).show_mode_toggle(true).brush_x_filter(true).build(cx)", vertical),
+        CodeBoxSpec::new("chart-bar-range", if is_zh { "区间柱状/条形图（RangeColumn / RangeBar）" } else { "RangeColumn / RangeBar" }, if is_zh { "通过 BarSeries::range(id, label, low, high) 与 BarLayoutMode::Range 绘制浮动区间，支持横竖一键切换。" } else { "Build floating [low, high] intervals with BarSeries::range and BarLayoutMode::Range." }, "BarSeries::range(\"temp\", \"Temp\", lows, highs)", range_col),
+        CodeBoxSpec::new("chart-bar-horizontal", if is_zh { "水平 100% 堆叠" } else { "Horizontal 100% Stacked" }, if is_zh { "展示相对构成百分比并支持元素点击选中高亮。" } else { "Shows relative composition across categories with element selection." }, "BarChart::new(\"h\", cats, series).default_mode(BarLayoutMode::StackedPercent).build(cx)", horizontal),
     ];
     let api = vec![
-        ApiRow::new("BarLayoutMode", "Grouped / Stacked / StackedPercent", "enum", "Grouped"),
+        ApiRow::new("BarLayoutMode", "Grouped / Stacked / StackedPercent / Range", "enum", "Grouped"),
+        ApiRow::new("BarSeries::range", "Construct [low, high] interval bar series", "fn", "—"),
         ApiRow::new("BarSortOrder", "None / Asc / Desc", "enum", "None"),
         ApiRow::new("show_background_track", "Render recessed background tracks", "bool", "false"),
     ];
@@ -176,27 +241,32 @@ pub fn render_pie_donut(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
     ];
 
     let donut = PieDonutChart::new("doc-donut-main", slices.clone())
-        .title(if is_zh { "环形图（1px 背景分隔线 + 蜘蛛折线标签）" } else { "Donut with 1px Dividers & Spider Labels" })
+        .title(if is_zh { "环形图（两段式防碰撞蜘蛛引线 + 外移高亮）" } else { "Donut (2-Segment Spider Callouts + Pull-out)" })
         .center_label(if is_zh { "总路由" } else { "Routes" })
         .size(184.0)
+        .offset_pullout(9.0)
         .label_mode(PieLabelMode::Spider)
+        .element_select(true)
         .donut()
         .build(cx);
 
     let pie = PieDonutChart::new("doc-pie-solid", slices)
-        .title(if is_zh { "实心饼图（点击扇区外移高亮）" } else { "Solid Pie (Click / Hover Explode)" })
+        .title(if is_zh { "实心饼图（底部图例 + 点击外移）" } else { "Solid Pie (Bottom Legend + Explode)" })
         .size(178.0)
+        .offset_pullout(10.0)
         .label_mode(PieLabelMode::Inside)
+        .legend_position(ChartLegendPosition::Bottom)
         .pie()
         .build(cx);
 
     let demos = vec![
-        CodeBoxSpec::new("chart-donut-demo", if is_zh { "环形图与蜘蛛折线标签" } else { "Donut & Spider Labels" }, if is_zh { "采用 1px 背景色径向分隔线与防重叠双遍松弛蜘蛛折线标签，并在暗黑冷启动首帧自动使用 CPU 回退。" } else { "Crisp 1px background dividers, collision-relaxed spider leader labels, and cold-start CPU fallback." }, "PieDonutChart::new(\"donut\", slices).donut().label_mode(PieLabelMode::Spider).build(cx)", donut),
-        CodeBoxSpec::new("chart-pie-demo", if is_zh { "实心饼图与内部百分比" } else { "Solid Pie & Inside Labels" }, if is_zh { "支持点击或悬停扇区外移高亮，点击图例实时重算占比。" } else { "Click or hover slices to explode; toggle legend pills to recalculate percentages." }, "PieDonutChart::new(\"pie\", slices).pie().label_mode(PieLabelMode::Inside).build(cx)", pie),
+        CodeBoxSpec::new("chart-donut-demo", if is_zh { "环形图与两段式蜘蛛折线标签" } else { "Donut & 2-Segment Spider Callouts" }, if is_zh { "锚点圆点 + 两段式防重叠引导线，支持悬停与点击外移（offset_pullout）及 on_select 回调。" } else { "Anchor dots + 2-segment anti-collision leader lines with configurable offset_pullout and on_select." }, "PieDonutChart::new(\"donut\", slices).offset_pullout(9.0).label_mode(PieLabelMode::Spider).build(cx)", donut),
+        CodeBoxSpec::new("chart-pie-demo", if is_zh { "实心饼图与底部图例" } else { "Solid Pie & Bottom Legend" }, if is_zh { "支持 ChartLegendPosition 布局切换与点击图例实时重算百分比。" } else { "Supports ChartLegendPosition docking and live percentage recalculation." }, "PieDonutChart::new(\"pie\", slices).legend_position(ChartLegendPosition::Bottom).pie().build(cx)", pie),
     ];
     let api = vec![
         ApiRow::new("PieLabelMode", "None / Spider / Inside", "enum", "Spider"),
-        ApiRow::new("show_spider_labels", "Shortcut for PieLabelMode::Spider", "bool", "true"),
+        ApiRow::new("offset_pullout", "Outward radial offset (px) on hover/select", "f32", "7.0"),
+        ApiRow::new("legend_position", "Top / Bottom / Left / Right", "enum", "Right"),
     ];
     let tokens = vec![TokenRow::new("circular_arc", "4× RGSS WGSL arc shader + CPU fallback", "ShaderSpec", "prewarmed")];
     render_doc_page(meta, s, cx, false, demos, api, tokens)
@@ -224,9 +294,11 @@ pub fn render_heatmap(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx
             vec![20.0, 31.0, 55.0, 88.0, 95.0, 72.0],
         ],
     )
-    .title(if is_zh { "矩阵 / 日历热力图（一键切换）" } else { "Matrix / Calendar Heatmap Toggle" })
+    .title(if is_zh { "矩阵 / 日历热力图（色阶分段筛选 + 数值开关）" } else { "Matrix / Calendar Heatmap (Scale Filter + Label Toggle)" })
     .calendar_data(cal_data.clone())
     .show_mode_toggle(true)
+    .show_values_toggle(true)
+    .element_select(true)
     .scale(HeatmapScale::SequentialBlue)
     .build(cx);
 
@@ -238,11 +310,13 @@ pub fn render_heatmap(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx
         .build(cx);
 
     let demos = vec![
-        CodeBoxSpec::new("chart-heat-seq", if is_zh { "Matrix / Calendar 切换" } else { "Matrix / Calendar Switch" }, if is_zh { "点击右上角切换矩阵热力图与日历贡献网格，自动满足 WCAG AA 对比度。" } else { "Switch seamlessly between matrix heatmap and contribution calendar grid with AA contrast." }, "Heatmap::new(\"hm\", rows, cols, matrix).calendar_data(days).show_mode_toggle(true).build(cx)", seq),
+        CodeBoxSpec::new("chart-heat-seq", if is_zh { "色阶分段筛选与数值标签开关" } else { "Scale Filter Stops & Label Toggle" }, if is_zh { "点击底部「低 / 中 / 高」色阶按钮可即时过滤热力单元格；右上角支持一键显隐数值与切换日历视图。" } else { "Click Low / Mid / High stop chips to filter heatmap cells; toggle numeric labels or switch to calendar view." }, "Heatmap::new(\"hm\", rows, cols, matrix).show_values_toggle(true).element_select(true).build(cx)", seq),
         CodeBoxSpec::new("chart-heat-div", if is_zh { "贡献日历热力图" } else { "Contribution Calendar" }, if is_zh { "5 档离散绿阶，悬停查看日期与计数。" } else { "5-level discrete green ramp with hover date readout." }, "Heatmap::new(\"cal\", vec![], vec![], vec![]).default_mode(HeatmapMode::Calendar).calendar_data(days).build(cx)", cal),
     ];
     let api = vec![
         ApiRow::new("HeatmapMode", "Matrix / Calendar", "enum", "Matrix"),
+        ApiRow::new("show_values_toggle", "Show numeric label visibility chip", "bool", "true"),
+        ApiRow::new("element_select", "Enable cell selection highlight + on_select", "bool", "false"),
         ApiRow::new("CalendarCell", "{ date, value } day entry", "struct", "—"),
     ];
     let tokens = vec![TokenRow::new("best_contrast_ink", "Auto WCAG AA foreground selector", "fn", ">= 4.5:1")];

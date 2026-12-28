@@ -156,6 +156,112 @@ pub fn mini_sprint7(slug: &str, _cx: &UiCtx, theme: &AntTheme) -> El {
                         .fill(vec![[86.0, 44.0], [108.0, 44.0], [104.0, 56.0], [88.0, 54.0]], theme.warning.base.alpha(0.6)),
                 ),
             ),
+        "chart-violin-histogram" => row()
+            .w(124.0)
+            .h(64.0)
+            .padding(8.0)
+            .gap(10.0)
+            .center()
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .child(el().w(18.0).h(44.0).radius(9.0).fill(pri.alpha(0.32)).border(1.5, pri))
+            .child(
+                row().items_end().gap(3.0).h(42.0)
+                    .child(el().w(8.0).h(14.0).radius(2.0).fill(theme.success.base.alpha(0.75)))
+                    .child(el().w(8.0).h(28.0).radius(2.0).fill(theme.success.base.alpha(0.85)))
+                    .child(el().w(8.0).h(40.0).radius(2.0).fill(theme.success.base))
+                    .child(el().w(8.0).h(22.0).radius(2.0).fill(theme.success.base.alpha(0.8)))
+                    .child(el().w(8.0).h(12.0).radius(2.0).fill(theme.success.base.alpha(0.7))),
+            ),
+        "chart-bidirectional-mix" => col()
+            .w(124.0)
+            .h(64.0)
+            .padding(8.0)
+            .gap(5.0)
+            .justify_center()
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .children([(34.0_f32, 26.0_f32), (24.0, 38.0), (42.0, 18.0)].into_iter().map(|(l, r)| {
+                row().w_full().center_y().gap(3.0)
+                    .child(row().grow(1.0).justify_end().child(el().w(l).h(8.0).radius(2.0).fill(pri.alpha(0.85))))
+                    .child(el().w(2.0).h(10.0).fill(bdr2))
+                    .child(row().grow(1.0).justify_start().child(el().w(r).h(8.0).radius(2.0).fill(theme.success.base.alpha(0.85))))
+            })),
+        "chart-gauge-venn" => row()
+            .w(124.0)
+            .h(64.0)
+            .padding(6.0)
+            .gap(8.0)
+            .center()
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .child(antd_rune::primitives::ConcentricRing::new(40.0, 6.0, pri, surf).build())
+            .child(
+                el().size(48.0, 34.0)
+                    .child(el().pin(Some(2.0), Some(4.0), None, None).size(26.0, 26.0).radius(13.0).fill(pri.alpha(0.42)))
+                    .child(el().pin(Some(18.0), Some(4.0), None, None).size(26.0, 26.0).radius(13.0).fill(theme.warning.base.alpha(0.42))),
+            ),
+        "chart-wordcloud-packing" => el()
+            .w(124.0)
+            .h(64.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .child(el().pin(Some(14.0), Some(10.0), None, None).size(38.0, 38.0).radius(19.0).fill(pri.alpha(0.28)).border(1.0, pri.alpha(0.65)))
+            .child(el().pin(Some(58.0), Some(12.0), None, None).size(28.0, 28.0).radius(14.0).fill(theme.success.base.alpha(0.32)))
+            .child(el().pin(Some(88.0), Some(20.0), None, None).size(24.0, 24.0).radius(12.0).fill(theme.warning.base.alpha(0.35)))
+            .child(el().pin(Some(54.0), Some(42.0), None, None).size(16.0, 16.0).radius(8.0).fill(theme.error.base.alpha(0.32))),
+        "chart-sunburst-chord" => row()
+            .w(124.0)
+            .h(64.0)
+            .padding(6.0)
+            .gap(10.0)
+            .center()
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .child(
+                el().size(44.0, 44.0).center()
+                    .child(antd_rune::primitives::ConcentricRing::new(42.0, 6.0, pri, surf).build())
+                    .child(antd_rune::primitives::ConcentricRing::new(26.0, 5.0, theme.success.base, surf).build()),
+            )
+            .child(antd_rune::primitives::ConcentricRing::new(40.0, 4.0, theme.warning.base, surf).build()),
+        "chart-tree-graphs" => el()
+            .w(124.0)
+            .h(64.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .child(el().pin(Some(10.0), Some(30.0), None, None).size(86.0, 3.0).radius(1.5).fill(pri))
+            .child(el().pin(Some(94.0), Some(22.0), None, None).size(22.0, 19.0).radius(4.0).fill(pri.alpha(0.24)).border(1.0, pri))
+            .child(el().pin(Some(22.0), Some(10.0), None, None).size(24.0, 11.0).radius(3.0).fill(theme.success.base.alpha(0.3)))
+            .child(el().pin(Some(52.0), Some(10.0), None, None).size(24.0, 11.0).radius(3.0).fill(theme.warning.base.alpha(0.3)))
+            .child(el().pin(Some(32.0), Some(42.0), None, None).size(24.0, 11.0).radius(3.0).fill(theme.error.base.alpha(0.3)))
+            .child(el().pin(Some(62.0), Some(42.0), None, None).size(24.0, 11.0).radius(3.0).fill(pri.alpha(0.3))),
+        "chart-network-graph" => el()
+            .w(124.0)
+            .h(64.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert().shape(
+                    rune::Shape::with_capacity(4)
+                        .view_box(124.0, 64.0)
+                        .segment([26.0, 22.0], [62.0, 32.0], 1.5, rune::LineCap::Round, bdr2)
+                        .segment([62.0, 32.0], [98.0, 18.0], 1.5, rune::LineCap::Round, bdr2)
+                        .segment([62.0, 32.0], [92.0, 48.0], 1.5, rune::LineCap::Round, bdr2)
+                        .segment([26.0, 22.0], [38.0, 48.0], 1.5, rune::LineCap::Round, bdr2),
+                ),
+            )
+            .child(el().pin(Some(19.0), Some(15.0), None, None).size(14.0, 14.0).radius(7.0).fill(pri))
+            .child(el().pin(Some(54.0), Some(24.0), None, None).size(16.0, 16.0).radius(8.0).fill(theme.success.base))
+            .child(el().pin(Some(92.0), Some(12.0), None, None).size(12.0, 12.0).radius(6.0).fill(theme.warning.base))
+            .child(el().pin(Some(86.0), Some(42.0), None, None).size(12.0, 12.0).radius(6.0).fill(theme.error.base))
+            .child(el().pin(Some(32.0), Some(42.0), None, None).size(12.0, 12.0).radius(6.0).fill(pri.alpha(0.7))),
         "dev-diff-viewer" => row()
             .w(126.0)
             .h(64.0)
@@ -266,6 +372,56 @@ pub fn mini_sprint7(slug: &str, _cx: &UiCtx, theme: &AntTheme) -> El {
                     ),
             )
             .child(el().w_full().h(7.0).radius(2.0).fill(fill3)),
+        "blockly-workspace" => el()
+            .w(130.0)
+            .h(70.0)
+            .radius(6.0)
+            .fill(if theme.dark { Color::srgb(0x141920) } else { Color::srgb(0xF6F8FA) })
+            .border(1.0, bdr2)
+            .child(
+                // Events Hat block (#FFAB19)
+                el().pin(Some(12.0), Some(7.0), None, None)
+                    .size(72.0, 14.0)
+                    .radius(7.0)
+                    .fill(Color::srgb(0xFFAB19))
+                    .child(el().pin(Some(10.0), Some(4.0), None, None).size(32.0, 5.0).radius(2.5).fill(Color::srgb(0x141414).alpha(0.55))),
+            )
+            .child(
+                // Loops C-block spine + top/bottom arms (#5BA55B)
+                el().pin(Some(12.0), Some(20.0), None, None)
+                    .size(12.0, 38.0)
+                    .radius(3.0)
+                    .fill(Color::srgb(0x5BA55B)),
+            )
+            .child(
+                el().pin(Some(12.0), Some(20.0), None, None)
+                    .size(86.0, 12.0)
+                    .radius(3.0)
+                    .fill(Color::srgb(0x5BA55B))
+                    .child(el().pin(Some(42.0), Some(2.0), None, None).size(36.0, 8.0).radius(4.0).fill(Color::srgb(0x5B67A5))),
+            )
+            .child(
+                // Nested Logic block (#5B80A5)
+                el().pin(Some(28.0), Some(33.0), None, None)
+                    .size(86.0, 11.0)
+                    .radius(3.0)
+                    .fill(Color::srgb(0x5B80A5))
+                    .child(el().pin(Some(50.0), Some(2.0), None, None).size(28.0, 7.0).radius(3.5).fill(Color::srgb(0xFFFFFF).alpha(0.8))),
+            )
+            .child(
+                // Nested Hardware/IoT block (#00A4A6)
+                el().pin(Some(28.0), Some(45.0), None, None)
+                    .size(78.0, 11.0)
+                    .radius(3.0)
+                    .fill(Color::srgb(0x00A4A6))
+                    .child(el().pin(Some(10.0), Some(3.0), None, None).size(38.0, 5.0).radius(2.5).fill(Color::srgb(0xFFFFFF).alpha(0.75))),
+            )
+            .child(
+                el().pin(Some(12.0), Some(56.0), None, None)
+                    .size(74.0, 8.0)
+                    .radius(3.0)
+                    .fill(Color::srgb(0x5BA55B)),
+            ),
         _ => el()
             .w(130.0)
             .h(68.0)

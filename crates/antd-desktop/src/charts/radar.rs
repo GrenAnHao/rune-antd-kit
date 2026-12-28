@@ -1,6 +1,7 @@
 //! Multi-dimensional [`RadarChart`] (`@ant-design/plots` `Radar`) supporting polygon/circle
-//! concentric grids, translucent area fills, interactive legend toggle & hover-focus, vertex
-//! markers, and polar-axis hover tooltip. Strict `0-FPS` idle.
+//! concentric grids, translucent area fills, threshold-ring [`ChartAnnotation`]s, positioned
+//! legend with Shift/double-click solo isolation & hover-focus dimming, element selection
+//! callbacks, vertex markers, and polar-axis hover tooltip. Strict `0-FPS` idle.
 
 use std::collections::HashSet;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -8,12 +9,19 @@ use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
-use rune::{Color, El, LineCap, PointerEvent, PointerHandler, Shape, TxHandler, col, el, row, text};
+use rune::{
+    Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape, Tx,
+    TxHandler, col, el, row, text,
+};
 
 use super::common::{
-    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button,
-    build_interactive_legend, build_tooltip_card, paint_disc, paint_ring_stroke,
-    update_hover_series,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, build_tooltip_card,
+    paint_dashed_segment, paint_disc, paint_ring_stroke,
+};
+use super::plot_kit::{
+    ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent, ChartSelectFn,
+    LegendFilterState, build_positioned_legend, chart_select_cb, resolve_element_state,
+    toggle_selection_key, wrap_chart_with_legend,
 };
 use super::theme::{
     chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number,
@@ -62,8 +70,8 @@ impl RadarSeries {
 
 #[derive(Clone, Debug, Default)]
 struct RadarUiState {
-    hidden_ids: HashSet<String>,
-    hovered_series_id: Option<String>,
+    legend: LegendFilterState,
+    selected_keys: HashSet<String>,
     grid_override: Option<RadarGridShape>,
     hover_axis: Option<usize>,
 }
@@ -78,20 +86,25 @@ pub enum RadarPart {
     Legend,
 }
 
-/// Multi-axis radar / spider chart with polygon/circle grid toggle and polar tooltip.
+/// Multi-axis radar / spider chart with polygon/circle grid toggle, threshold ring annotations,
+/// positioned solo legend, element selection, and polar tooltip.
 pub struct RadarChart {
     key: String,
     title: Option<String>,
     indicators: Vec<String>,
     series: Vec<RadarSeries>,
+    annotations: Vec<ChartAnnotation>,
     max_value: Option<f64>,
     size: f32,
     grid_shape: Option<RadarGridShape>,
     default_grid_shape: RadarGridShape,
+    legend_position: ChartLegendPosition,
+    interaction: ChartInteraction,
     show_grid_toggle: bool,
     show_area: bool,
     show_legend: bool,
     decimals: usize,
+    on_select: Option<ChartSelectFn>,
     parts: PartModifiers<RadarPart>,
 }
 
@@ -102,20 +115,62 @@ impl RadarChart {
             title: None,
             indicators,
             series,
+            annotations: Vec::new(),
             max_value: None,
             size: 240.0,
             grid_shape: None,
             default_grid_shape: RadarGridShape::Polygon,
+            legend_position: ChartLegendPosition::Bottom,
+            interaction: ChartInteraction::default(),
             show_grid_toggle: false,
             show_area: true,
             show_legend: true,
             decimals: 0,
+            on_select: None,
             parts: PartModifiers::new(),
         }
     }
 
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn annotation(mut self, annotation: ChartAnnotation) -> Self {
+        self.annotations.push(annotation);
+        self
+    }
+
+    pub fn annotations(mut self, annotations: Vec<ChartAnnotation>) -> Self {
+        self.annotations.extend(annotations);
+        self
+    }
+
+    pub fn legend_position(mut self, position: ChartLegendPosition) -> Self {
+        self.legend_position = position;
+        self
+    }
+
+    pub fn interaction(mut self, interaction: ChartInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, ChartSelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(chart_select_cb(f));
+        self
+    }
+
+    pub fn on_select_rc(mut self, cb: ChartSelectFn) -> Self {
+        self.on_select = Some(cb);
         self
     }
 
@@ -180,14 +235,15 @@ impl RadarChart {
         let active_grid = self
             .grid_shape
             .unwrap_or_else(|| ui.grid_override.unwrap_or(self.default_grid_shape));
-        let focused = ui.hovered_series_id.as_deref();
+        let focused = ui.legend.hovered_id.as_deref();
+        let has_sel = !ui.selected_keys.is_empty();
 
         let n_axes = self.indicators.len().max(3);
         let vis_series: Vec<(usize, &RadarSeries, Color)> = self
             .series
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.visible && !ui.hidden_ids.contains(&s.id))
+            .filter(|(_, s)| ui.legend.is_visible(&s.id, s.visible))
             .map(|(i, s)| (i, s, s.color.unwrap_or(palette[i % palette.len()])))
             .collect();
 
@@ -200,6 +256,13 @@ impl RadarChart {
                     }
                 }
             }
+            for ann in &self.annotations {
+                if let ChartAnnotation::LineY { value, .. } = ann
+                    && value.is_finite()
+                {
+                    m = m.max(*value);
+                }
+            }
             if m <= 0.0 { 100.0 } else { m * 1.1 }
         });
 
@@ -209,7 +272,7 @@ impl RadarChart {
         let outer_r = self.size * 0.44;
         let angle_at = |i: usize| -FRAC_PI_2 + TAU * (i as f32 / n_axes as f32);
 
-        let mut shape = Shape::with_capacity(20).view_box(canvas_sz, canvas_sz);
+        let mut shape = Shape::with_capacity(28).view_box(canvas_sz, canvas_sz);
         // 5 concentric grid rings
         let rings = 5usize;
         for ring_i in (1..=rings).rev() {
@@ -259,10 +322,54 @@ impl RadarChart {
             );
         }
 
+        // Threshold-ring annotations (`LineY`)
+        let mut ring_badges: Vec<(f32, String, Color)> = Vec::new();
+        for ann in &self.annotations {
+            if let ChartAnnotation::LineY {
+                value,
+                label,
+                color,
+                dashed,
+            } = ann
+                && value.is_finite()
+                && *value > 0.0
+            {
+                let r = outer_r * (*value / max_v).clamp(0.0, 1.0) as f32;
+                let rc = color.unwrap_or(theme.warning.base);
+                let segs = 36usize;
+                let pts: Vec<[f32; 2]> = (0..=segs)
+                    .map(|k| {
+                        let a = -FRAC_PI_2 + TAU * (k as f32 / segs as f32);
+                        [center + a.cos() * r, center + a.sin() * r]
+                    })
+                    .collect();
+                if *dashed {
+                    for win in pts.windows(2) {
+                        shape = paint_dashed_segment(shape, win[0], win[1], 1.4, [4.0, 3.0], rc);
+                    }
+                } else {
+                    shape = shape.stroke(pts, 1.4, rc);
+                }
+                if let Some(lbl) = label
+                    && !lbl.is_empty()
+                {
+                    ring_badges.push((center - r - 8.0, lbl.clone(), rc));
+                }
+            }
+        }
+
         // Series polygons + dots
         for &(_, s, c) in &vis_series {
             let is_foc = focused == Some(s.id.as_str());
-            let dimmed = focused.is_some() && !is_foc;
+            let is_sel_series = ui.selected_keys.iter().any(|k| k.starts_with(&format!("{}:", s.id)));
+            let vs = resolve_element_state(
+                is_sel_series,
+                has_sel,
+                is_foc,
+                focused.is_some(),
+                self.interaction.element_highlight,
+            );
+            let op = vs.opacity_multiplier();
             let pts: Vec<[f32; 2]> = (0..n_axes)
                 .map(|i| {
                     let v = s.values.get(i).copied().unwrap_or(0.0).max(0.0);
@@ -272,28 +379,36 @@ impl RadarChart {
                 })
                 .collect();
             if self.show_area {
-                shape = shape.fill(pts.clone(), c.alpha(if dimmed { 0.06 } else if is_foc { 0.30 } else { 0.18 }));
+                let fa = if is_foc || is_sel_series { 0.30 } else { 0.18 };
+                shape = shape.fill(pts.clone(), c.alpha(fa * op));
             }
             shape = shape.stroke_with(
                 pts.clone(),
                 true,
-                if is_foc { 2.8 } else { 2.0 },
+                2.0 + vs.stroke_boost(),
                 LineCap::Round,
-                c.alpha(if dimmed { 0.25 } else { 1.0 }),
+                c.alpha(op),
             );
             for (i, &[px, py]) in pts.iter().enumerate() {
-                let dr = if hover_axis == Some(i) { 4.5 } else { 2.8 };
-                shape = paint_disc(shape, px, py, dr, c.alpha(if dimmed { 0.28 } else { 1.0 }));
-                shape = paint_disc(shape, px, py, (dr - 1.5).max(1.0), bg);
+                let skey = format!("{}:{i}", s.id);
+                let pt_sel = ui.selected_keys.contains(&skey);
+                let dr = if pt_sel { 5.2 } else if hover_axis == Some(i) { 4.5 } else { 2.8 };
+                shape = paint_disc(shape, px, py, dr, c.alpha(if pt_sel { 1.0 } else { op }));
+                shape = paint_disc(shape, px, py, (dr - 1.6).max(1.0), bg);
             }
         }
 
-        let st_mv = store.clone();
-        let sc_mv = scope.clone();
-        let k_mv = self.key.clone();
-        let st_ex = store.clone();
-        let sc_ex = scope.clone();
-        let k_ex = self.key.clone();
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
+        let enable_select = self.interaction.element_select;
+        let multi = self.interaction.multi_select;
+        let on_sel = self.on_select.clone();
+        let pick_ind = self.indicators.clone();
+        let pick_series: Vec<(String, Vec<f64>)> = vis_series
+            .iter()
+            .map(|&(_, s, _)| (s.id.clone(), s.values.clone()))
+            .collect();
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
@@ -327,6 +442,45 @@ impl RadarChart {
                     }
                 },
             ))
+            .on_drag_handler(DragHandler::from_erased(
+                move |sa, d: &mut Drag, tx: &mut Tx| {
+                    if !enable_select || d.phase != Phase::Down || pick_series.is_empty() {
+                        return;
+                    }
+                    let dx = d.x - d.w * 0.5;
+                    let dy = d.y - d.h * 0.5;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    if dist > outer_r + 22.0 || dist < 4.0 {
+                        return;
+                    }
+                    let mut ang = dy.atan2(dx) + FRAC_PI_2;
+                    if ang < 0.0 {
+                        ang += TAU;
+                    }
+                    let sector = TAU / n_axes as f32;
+                    let ax = ((ang + sector * 0.5) / sector).floor() as usize % n_axes;
+                    let target_frac = (dist / outer_r).clamp(0.0, 1.0) as f64 * max_v;
+                    let best = pick_series
+                        .iter()
+                        .min_by(|a, b| {
+                            let va = a.1.get(ax).copied().unwrap_or(0.0);
+                            let vb = b.1.get(ax).copied().unwrap_or(0.0);
+                            (va - target_frac).abs().total_cmp(&(vb - target_frac).abs())
+                        });
+                    if let Some((sid, vals)) = best {
+                        let v = vals.get(ax).copied().unwrap_or(0.0);
+                        let additive = d.press_mods.shift || d.press_mods.ctrl || d.press_mods.cmd;
+                        let skey = format!("{sid}:{ax}");
+                        st_dn.update(&sc_dn, &k_dn, RadarUiState::default, |u| {
+                            toggle_selection_key(&mut u.selected_keys, skey, multi, additive);
+                        });
+                        if let Some(ref cb) = on_sel {
+                            let cat = pick_ind.get(ax).cloned().unwrap_or_default();
+                            cb(sa, ChartSelectEvent::new(sid.clone(), cat, ax, v), tx);
+                        }
+                    }
+                },
+            ))
             .on_hover_change_any(move |inside, _tx| {
                 if !inside {
                     let cur = st_ex
@@ -345,6 +499,22 @@ impl RadarChart {
                     .inert()
                     .shape(shape),
             );
+
+        for (ri, (ry, rlbl, rc)) in ring_badges.into_iter().enumerate() {
+            let fg = ensure_chart_aa_contrast(rc, bg, theme.dark);
+            plot = plot.child(
+                el().key(format!("{}/th-{ri}", self.key))
+                    .pin(Some(center + 4.0), Some(ry.clamp(4.0, (canvas_sz - 20.0).max(4.0))), None, None)
+                    .px(4.0)
+                    .h(14.0)
+                    .radius(3.0)
+                    .fill(bg)
+                    .border(1.0, rc.alpha(0.55))
+                    .inert()
+                    .center()
+                    .child(text(rlbl).font(theme.font_tabular(9.0).lh(11.0)).color(fg)),
+            );
+        }
 
         // Perimeter indicator labels
         for (i, lbl) in self.indicators.iter().enumerate() {
@@ -422,9 +592,7 @@ impl RadarChart {
                 (RadarGridShape::Polygon, loc.grid_polygon.as_str()),
                 (RadarGridShape::Circle, loc.grid_circle.as_str()),
             ] {
-                let st_g = store.clone();
-                let sc_g = scope.clone();
-                let k_g = self.key.clone();
+                let (st_g, sc_g, k_g) = (store.clone(), scope.clone(), self.key.clone());
                 g_row = g_row.child(build_chip_button(
                     format!("{}/grid-{gs:?}", self.key),
                     lbl,
@@ -443,19 +611,7 @@ impl RadarChart {
         }
         let header = self.parts.apply_part(RadarPart::Header, header, theme);
 
-        let mut root = col()
-            .key(self.key.clone())
-            .w_full()
-            .min_w(0.0)
-            .padding(14.0)
-            .gap(8.0)
-            .radius(theme.border_radius_lg)
-            .fill(bg)
-            .border(1.0, theme.color_border_secondary)
-            .child(header)
-            .child(row().w_full().center().child(plot));
-
-        if self.show_legend && !self.series.is_empty() {
+        let legend_el = if self.show_legend && !self.series.is_empty() {
             let entries: Vec<ChartLegendEntry> = self
                 .series
                 .iter()
@@ -464,46 +620,84 @@ impl RadarChart {
                     id: s.id.clone(),
                     label: s.label.clone(),
                     color: s.color.unwrap_or(palette[i % palette.len()]),
-                    visible: s.visible && !ui.hidden_ids.contains(&s.id),
+                    visible: ui.legend.is_visible(&s.id, s.visible),
                     focused: focused == Some(s.id.as_str()),
                     dimmed: focused.is_some() && focused != Some(s.id.as_str()),
                     suffix: None,
                     marker: LegendMarkerKind::Circle,
                 })
                 .collect();
-            let st_t = store.clone();
-            let sc_t = scope.clone();
-            let k_t = self.key.clone();
-            let st_h = store.clone();
-            let sc_h = scope.clone();
-            let k_h = self.key.clone();
-            let legend = build_interactive_legend(
+            let (st_t, sc_t, k_t) = (store.clone(), scope.clone(), self.key.clone());
+            let (st_d, sc_d, k_d) = (store.clone(), scope.clone(), self.key.clone());
+            let (st_h, sc_h, k_h) = (store, scope, self.key.clone());
+            let legend = build_positioned_legend(
                 &self.key,
                 entries,
+                self.legend_position,
+                ui.legend.solo_id.as_deref(),
                 theme,
-                Rc::new(move |_, id, next_vis, _| {
+                Rc::new(move |_, id, shift, tx| {
                     st_t.update(&sc_t, &k_t, RadarUiState::default, |u| {
-                        if next_vis {
-                            u.hidden_ids.remove(&id);
-                        } else {
-                            u.hidden_ids.insert(id);
-                        }
+                        u.legend.toggle_click(&id, shift, tx.t);
+                    });
+                }),
+                Rc::new(move |_, id, tx| {
+                    st_d.update(&sc_d, &k_d, RadarUiState::default, |u| {
+                        u.legend.toggle_double_click(&id, tx.t);
                     });
                 }),
                 Rc::new(move |next_hov| {
-                    update_hover_series::<RadarUiState>(
-                        &st_h,
-                        &sc_h,
-                        &k_h,
-                        next_hov,
-                        |u| &u.hovered_series_id,
-                        |u, v| u.hovered_series_id = v,
-                    );
+                    let cur = st_h
+                        .get::<RadarUiState>(&sc_h, &k_h)
+                        .unwrap_or_default();
+                    if cur.legend.hovered_id != next_hov {
+                        st_h.update(&sc_h, &k_h, RadarUiState::default, |u| {
+                            u.legend.set_hover(next_hov);
+                        });
+                    }
                 }),
             );
-            root = root.child(self.parts.apply_part(RadarPart::Legend, legend, theme));
-        }
+            Some(self.parts.apply_part(RadarPart::Legend, legend, theme))
+        } else {
+            None
+        };
+
+        let root = col()
+            .key(self.key.clone())
+            .w_full()
+            .min_w(0.0)
+            .padding(14.0)
+            .radius(theme.border_radius_lg)
+            .fill(bg)
+            .border(1.0, theme.color_border_secondary)
+            .child(wrap_chart_with_legend(
+                Some(header),
+                row().w_full().center().child(plot),
+                legend_el,
+                self.legend_position,
+            ));
 
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use antd_tokens::theme::AntTheme;
+
+    use super::*;
+
+    #[test]
+    fn builds_radar_with_threshold_ring_and_positions() {
+        let ind = vec!["A", "B", "C", "D", "E"].into_iter().map(String::from).collect::<Vec<_>>();
+        let ser = vec![RadarSeries::new("s1", "Alpha", vec![80.0, 65.0, 90.0, 72.0, 88.0])];
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = RadarChart::new("rd-t", ind.clone(), ser.clone())
+                .annotation(ChartAnnotation::line_y_labeled(75.0, "Target"))
+                .element_select(true)
+                .legend_position(ChartLegendPosition::Left)
+                .build(&cx);
+        }
     }
 }

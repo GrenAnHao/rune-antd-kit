@@ -1,16 +1,36 @@
-//! Sankey flow diagram ([`SankeyChart`]) with cycle-safe topological layer layout, proportional
-//! cubic Bezier ribbon bands, hover node/link path highlighting & dimming, and flow tooltips.
-//! Strict `0-FPS` idle.
+//! Sankey flow diagram ([`SankeyChart`]) with cycle-safe topological layer layout supporting
+//! [`SankeyAlign`] (`Left` / `Right` / `Justify`), proportional cubic Bezier ribbon bands via
+//! `canvas_with`, hover & click-to-lock node/link path highlighting (`Escape` clears lock),
+//! `on_select` callback, and inflow/outflow/net breakdown tooltips. Strict `0-FPS` idle.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
-use rune::{Color, Cursor, El, Shape, TextStyle, col, el, row, text};
+use antd_tokens::locale::is_zh_cn_tag;
+use rune::{
+    Color, Cursor, Drag, DragHandler, El, Phase, Shape, StateAccess, TextStyle, Tx, TxHandler,
+    canvas_with, col, el, row, text,
+};
 
-use super::common::{ChartTooltipRow, build_tooltip_card, sample_cubic_points};
+use super::common::{
+    ChartTooltipRow, build_chip_button, build_tooltip_card, sample_cubic_points,
+};
 use super::theme::{chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number};
 use crate::locale::DesktopLocale;
+
+/// Horizontal column alignment mode for [`SankeyChart`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SankeyAlign {
+    /// Source nodes flush left; others placed at longest distance from sources.
+    #[default]
+    Left,
+    /// Sink nodes flush right; others placed as close to sinks as topological order allows.
+    Right,
+    /// Sources flush left and sinks flush right (`@ant-design/plots` justified default).
+    Justify,
+}
 
 /// One node in [`SankeyChart`].
 #[derive(Clone, Debug)]
@@ -48,14 +68,29 @@ impl SankeyLink {
         Self {
             source: source.into(),
             target: target.into(),
-            value: value.max(0.0),
+            value: if value.is_finite() { value.max(0.0) } else { 0.0 },
         }
     }
 }
 
+/// Payload emitted when a node or ribbon link is clicked inside [`SankeyChart`].
+#[derive(Clone, Debug)]
+pub struct SankeySelectEvent {
+    pub node_id: Option<String>,
+    pub source: Option<String>,
+    pub target: Option<String>,
+    pub value: f64,
+}
+
+/// Type-erased selection handler for [`SankeyChart`].
+pub type SankeySelectFn = Rc<dyn Fn(StateAccess<'_>, SankeySelectEvent, &mut Tx)>;
+
 #[derive(Clone, Debug)]
 struct SankeyUiState {
     hover_node: Option<String>,
+    locked_node: Option<String>,
+    locked_link: Option<(String, String)>,
+    align_override: Option<SankeyAlign>,
     measured_w: f32,
 }
 
@@ -63,6 +98,9 @@ impl Default for SankeyUiState {
     fn default() -> Self {
         Self {
             hover_node: None,
+            locked_node: None,
+            locked_link: None,
+            align_override: None,
             measured_w: 580.0,
         }
     }
@@ -77,15 +115,112 @@ pub enum SankeyPart {
     Tooltip,
 }
 
+/// Computes cycle-safe column assignments `(layers, max_layer)` for a directed graph under `align`.
+pub fn compute_sankey_layers(
+    n_nodes: usize,
+    links: &[(usize, usize, f64)],
+    align: SankeyAlign,
+) -> (Vec<usize>, usize) {
+    if n_nodes == 0 {
+        return (Vec::new(), 0);
+    }
+    let mut layer = vec![0usize; n_nodes];
+    let mut has_out = vec![false; n_nodes];
+    let mut has_in = vec![false; n_nodes];
+    for &(s, t, _) in links {
+        if s < n_nodes && t < n_nodes && s != t {
+            has_out[s] = true;
+            has_in[t] = true;
+        }
+    }
+    for _ in 0..n_nodes {
+        let mut changed = false;
+        for &(s, t, _) in links {
+            if s < n_nodes && t < n_nodes && s != t && layer[t] <= layer[s] && layer[s] + 1 < n_nodes {
+                layer[t] = layer[s] + 1;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let max_layer = layer.iter().copied().max().unwrap_or(0);
+    if max_layer == 0 {
+        return (layer, 0);
+    }
+
+    match align {
+        SankeyAlign::Left => {}
+        SankeyAlign::Justify => {
+            for i in 0..n_nodes {
+                if !has_out[i] && has_in[i] {
+                    layer[i] = max_layer;
+                }
+            }
+        }
+        SankeyAlign::Right => {
+            // Pull every node with outgoing edges as far right as its earliest successor allows.
+            let mut right_l = vec![max_layer; n_nodes];
+            for _ in 0..n_nodes {
+                let mut changed = false;
+                for &(s, t, _) in links {
+                    if s < n_nodes && t < n_nodes && s != t && right_l[t] > 0 && right_l[s] >= right_l[t] {
+                        let next_s = right_l[t].saturating_sub(1);
+                        if next_s < right_l[s] {
+                            right_l[s] = next_s;
+                            changed = true;
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            for i in 0..n_nodes {
+                if !has_out[i] {
+                    right_l[i] = max_layer;
+                }
+            }
+            layer = right_l;
+        }
+    }
+    (layer, max_layer)
+}
+
+fn point_in_polygon(pt: [f32; 2], poly: &[[f32; 2]]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let pi = poly[i];
+        let pj = poly[j];
+        let intersects = (pi[1] > pt[1]) != (pj[1] > pt[1])
+            && pt[0] < (pj[0] - pi[0]) * (pt[1] - pi[1]) / (pj[1] - pi[1]) + pi[0];
+        if intersects {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
 /// Layered Sankey flow diagram (`@ant-design/plots` `Sankey`) with proportional Bezier ribbons.
 pub struct SankeyChart {
     key: String,
     title: Option<String>,
     nodes: Vec<SankeyNode>,
     links: Vec<SankeyLink>,
+    align: Option<SankeyAlign>,
+    default_align: SankeyAlign,
+    show_align_toggle: bool,
     height: f32,
     unit: String,
     decimals: usize,
+    on_select: Option<SankeySelectFn>,
     parts: PartModifiers<SankeyPart>,
 }
 
@@ -96,15 +231,34 @@ impl SankeyChart {
             title: None,
             nodes,
             links,
+            align: None,
+            default_align: SankeyAlign::Left,
+            show_align_toggle: false,
             height: 260.0,
             unit: String::new(),
             decimals: 0,
+            on_select: None,
             parts: PartModifiers::new(),
         }
     }
 
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn align(mut self, align: SankeyAlign) -> Self {
+        self.align = Some(align);
+        self
+    }
+
+    pub fn default_align(mut self, align: SankeyAlign) -> Self {
+        self.default_align = align;
+        self
+    }
+
+    pub fn show_align_toggle(mut self, show: bool) -> Self {
+        self.show_align_toggle = show;
         self
     }
 
@@ -123,6 +277,16 @@ impl SankeyChart {
         self
     }
 
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, SankeySelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(move |sa, ev, tx| {
+            f(sa.downcast::<S>(), ev, tx);
+        }));
+        self
+    }
+
     pub fn parts(mut self, parts: PartModifiers<SankeyPart>) -> Self {
         self.parts = parts;
         self
@@ -130,6 +294,7 @@ impl SankeyChart {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
         let loc = &cx.locale_ext::<DesktopLocale>().charts;
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
@@ -140,6 +305,10 @@ impl SankeyChart {
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
+        let ctrl_align = self.align.is_some();
+        let active_align = self
+            .align
+            .unwrap_or_else(|| ui.align_override.unwrap_or(self.default_align));
 
         let n_nodes = self.nodes.len();
         let idx_by_id: HashMap<&str, usize> = self
@@ -156,7 +325,8 @@ impl SankeyChart {
             if l.value <= 0.0 || !l.value.is_finite() {
                 continue;
             }
-            if let (Some(&s), Some(&t)) = (idx_by_id.get(l.source.as_str()), idx_by_id.get(l.target.as_str()))
+            if let (Some(&s), Some(&t)) =
+                (idx_by_id.get(l.source.as_str()), idx_by_id.get(l.target.as_str()))
                 && s != t
             {
                 out_sum[s] += l.value;
@@ -168,21 +338,7 @@ impl SankeyChart {
             .map(|i| in_sum[i].max(out_sum[i]).max(1.0))
             .collect();
 
-        // Cycle-safe longest-path layer assignment
-        let mut layer = vec![0usize; n_nodes];
-        for _ in 0..n_nodes {
-            let mut changed = false;
-            for &(s, t, _) in &valid_links {
-                if layer[t] <= layer[s] && layer[s] + 1 < n_nodes {
-                    layer[t] = layer[s] + 1;
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        let max_layer = layer.iter().copied().max().unwrap_or(0);
+        let (layer, max_layer) = compute_sankey_layers(n_nodes, &valid_links, active_align);
         let mut columns: Vec<Vec<usize>> = vec![Vec::new(); max_layer + 1];
         for (i, &l) in layer.iter().enumerate() {
             columns[l].push(i);
@@ -208,7 +364,6 @@ impl SankeyChart {
             }
         };
 
-        // Choose common vertical value-to-pixel scale fitting the densest column
         let mut px_per_val = f64::INFINITY;
         for col_nodes in &columns {
             if col_nodes.is_empty() {
@@ -238,13 +393,28 @@ impl SankeyChart {
             }
         }
 
-        // Compute connected set when a node is hovered
-        let hover_idx = ui
+        let locked_node_idx = ui
+            .locked_node
+            .as_deref()
+            .and_then(|id| idx_by_id.get(id).copied());
+        let hover_node_idx = ui
             .hover_node
             .as_deref()
             .and_then(|id| idx_by_id.get(id).copied());
+        let locked_link_idx = ui.locked_link.as_ref().and_then(|(ls, lt)| {
+            valid_links.iter().position(|&(s, t, _)| {
+                self.nodes[s].id == *ls && self.nodes[t].id == *lt
+            })
+        });
+        let active_node_idx = hover_node_idx.or(if locked_link_idx.is_none() {
+            locked_node_idx
+        } else {
+            None
+        });
+        let has_focus = active_node_idx.is_some() || locked_link_idx.is_some();
+
         let mut related_nodes: HashSet<usize> = HashSet::new();
-        if let Some(hi) = hover_idx {
+        if let Some(hi) = active_node_idx {
             related_nodes.insert(hi);
             for &(s, t, _) in &valid_links {
                 if s == hi || t == hi {
@@ -252,12 +422,18 @@ impl SankeyChart {
                     related_nodes.insert(t);
                 }
             }
+        } else if let Some(li) = locked_link_idx {
+            let (s, t, _) = valid_links[li];
+            related_nodes.insert(s);
+            related_nodes.insert(t);
         }
 
-        // Paint cubic Bezier ribbons
+        // Build ribbon polygons once for both drawing and click hit-testing.
         let mut out_off = vec![0.0_f32; n_nodes];
         let mut in_off = vec![0.0_f32; n_nodes];
-        let mut shape = Shape::with_capacity(valid_links.len()).view_box(plot_w, plot_h);
+        type RibbonPoly = (usize, usize, f64, Vec<[f32; 2]>, Color);
+        let mut ribbon_polys: Vec<RibbonPoly> =
+            Vec::with_capacity(valid_links.len());
         for &(s, t, val) in &valid_links {
             let thick = ((val * px_per_val) as f32).max(2.0);
             let sr = node_rect[s];
@@ -278,41 +454,92 @@ impl SankeyChart {
             let mut poly = Vec::with_capacity(top_curve.len() + bot_curve.len());
             poly.extend_from_slice(&top_curve);
             poly.extend_from_slice(&bot_curve);
-
             let sc = self.nodes[s].color.unwrap_or(palette[s % palette.len()]);
-            let alpha = match hover_idx {
-                Some(hi) if s == hi || t == hi => 0.68,
-                Some(_) => 0.10,
-                None => 0.36,
-            };
-            shape = shape.fill(poly, sc.alpha(alpha));
+            ribbon_polys.push((s, t, val, poly, sc));
         }
 
-        let st_lay = store.clone();
-        let sc_lay = scope.clone();
-        let k_lay = self.key.clone();
+        let draw_polys = ribbon_polys.clone();
+        let ribbon_canvas = canvas_with(move |_sz: [f32; 2], _sc: f32| {
+            let mut shape = Shape::with_capacity(draw_polys.len());
+            for (li, (s, t, _, poly, sc)) in draw_polys.iter().enumerate() {
+                let alpha = if let Some(hi) = active_node_idx {
+                    if *s == hi || *t == hi { 0.72 } else { 0.10 }
+                } else if let Some(sel_li) = locked_link_idx {
+                    if li == sel_li { 0.80 } else { 0.10 }
+                } else {
+                    0.36
+                };
+                shape = shape.fill(poly.clone(), sc.alpha(alpha));
+            }
+            shape
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_rclick, sc_rclick, k_rclick) = (store.clone(), scope.clone(), self.key.clone());
+        let hit_polys = ribbon_polys;
+        let hit_node_ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
+        let on_sel_link = self.on_select.clone();
 
         let mut inner_stage = el()
             .key(format!("{}/stage", self.key))
             .size(plot_w, plot_h)
             .shrink_by(0.0)
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .inert()
-                    .shape(shape),
-            );
+            .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                if d.phase != Phase::Up || d.cancelled() || d.dx.hypot(d.dy) > 4.0 {
+                    return;
+                }
+                let pt = [d.x, d.y];
+                if let Some(&(s, t, val, _, _)) = hit_polys
+                    .iter()
+                    .rev()
+                    .find(|(_, _, _, poly, _)| point_in_polygon(pt, poly))
+                {
+                    let sid = hit_node_ids[s].clone();
+                    let tid = hit_node_ids[t].clone();
+                    st_rclick.update(&sc_rclick, &k_rclick, SankeyUiState::default, |u| {
+                        let pair = (sid.clone(), tid.clone());
+                        if u.locked_link.as_ref() == Some(&pair) {
+                            u.locked_link = None;
+                        } else {
+                            u.locked_link = Some(pair);
+                            u.locked_node = None;
+                        }
+                    });
+                    if let Some(cb) = &on_sel_link {
+                        cb(
+                            sa,
+                            SankeySelectEvent {
+                                node_id: None,
+                                source: Some(sid),
+                                target: Some(tid),
+                                value: val,
+                            },
+                            tx,
+                        );
+                    }
+                } else {
+                    st_rclick.update(&sc_rclick, &k_rclick, SankeyUiState::default, |u| {
+                        u.locked_node = None;
+                        u.locked_link = None;
+                    });
+                }
+            }))
+            .child(ribbon_canvas);
 
-        // Node rectangles + crisp AA labels (share `inner_stage` so ribbons & nodes never detach)
         for (i, n) in self.nodes.iter().enumerate() {
             let [nx, ny, nw, nh] = node_rect[i];
             let nc = n.color.unwrap_or(palette[i % palette.len()]);
-            let is_hov = hover_idx == Some(i);
-            let dimmed = hover_idx.is_some() && !related_nodes.contains(&i);
+            let is_active = active_node_idx == Some(i) || locked_node_idx == Some(i);
+            let dimmed = has_focus && !related_nodes.contains(&i);
             let nid = n.id.clone();
             let nid_h = n.id.clone();
-            let st_h = store.clone();
-            let sc_h = scope.clone();
-            let k_h = self.key.clone();
+            let nid_p = n.id.clone();
+            let nv = node_val[i];
+            let (st_h, sc_h, k_h) = (store.clone(), scope.clone(), self.key.clone());
+            let (st_p, sc_p, k_p) = (store.clone(), scope.clone(), self.key.clone());
+            let on_sel_node = self.on_select.clone();
 
             inner_stage = inner_stage.child(
                 el().key(format!("{}/node-{nid}", self.key))
@@ -320,20 +547,21 @@ impl SankeyChart {
                     .label(format!(
                         "{}: {}{}",
                         n.label,
-                        format_chart_number(node_val[i], self.decimals),
+                        format_chart_number(nv, self.decimals),
                         self.unit
                     ))
                     .pin(Some(nx), Some(ny), None, None)
                     .size(nw, nh)
                     .radius(3.0)
-                    .fill(nc.alpha(if dimmed { 0.32 } else { 1.0 }))
+                    .fill(nc.alpha(if dimmed { 0.30 } else { 1.0 }))
                     .border(
-                        if is_hov { 2.0 } else { 0.0 },
-                        if is_hov { theme.color_text } else { Color::TRANSPARENT },
+                        if is_active { 2.0 } else { 0.0 },
+                        if is_active { theme.color_text } else { Color::TRANSPARENT },
                     )
                     .cursor(Cursor::Pointer)
                     .focusable(true)
                     .keyboard_focus_only()
+                    .press_on_return()
                     .on_hover_change_any(move |inside, _| {
                         let cur = st_h
                             .get::<SankeyUiState>(&sc_h, &k_h)
@@ -348,11 +576,33 @@ impl SankeyChart {
                                 u.hover_node = None;
                             });
                         }
-                    }),
+                    })
+                    .on_press(TxHandler::from_erased(move |sa, tx| {
+                        st_p.update(&sc_p, &k_p, SankeyUiState::default, |u| {
+                            if u.locked_node.as_deref() == Some(nid_p.as_str()) {
+                                u.locked_node = None;
+                            } else {
+                                u.locked_node = Some(nid_p.clone());
+                                u.locked_link = None;
+                            }
+                        });
+                        if let Some(cb) = &on_sel_node {
+                            cb(
+                                sa,
+                                SankeySelectEvent {
+                                    node_id: Some(nid_p.clone()),
+                                    source: None,
+                                    target: None,
+                                    value: nv,
+                                },
+                                tx,
+                            );
+                        }
+                    })),
             );
 
             let put_left = layer[i] == max_layer && max_layer > 0;
-            let lbl_w = 74.0_f32;
+            let lbl_w = 84.0_f32;
             let lx = if put_left {
                 (nx - lbl_w - 4.0).max(2.0)
             } else {
@@ -365,9 +615,9 @@ impl SankeyChart {
                 .fill(bg.alpha(0.92))
                 .center_y()
                 .child(
-                    text(format!("{} {}", n.label, format_chart_number(node_val[i], self.decimals)))
+                    text(format!("{} {}", n.label, format_chart_number(nv, self.decimals)))
                         .font(theme.font_tabular(10.0).lh(12.0))
-                        .color(if is_hov {
+                        .color(if is_active {
                             ensure_chart_aa_contrast(theme.color_text, bg, theme.dark)
                         } else {
                             sec_fg
@@ -412,35 +662,97 @@ impl SankeyChart {
                     .child(inner_stage),
             );
 
-        if let Some(hi) = hover_idx {
+        // Tooltip for hovered/locked node OR locked link
+        if let Some(hi) = active_node_idx {
             let n = &self.nodes[hi];
-            let mut rows = vec![ChartTooltipRow::new(
-                loc.total.clone(),
-                format!("{}{}", format_chart_number(node_val[hi], self.decimals), self.unit),
-                Some(n.color.unwrap_or(palette[hi % palette.len()])),
-            )];
-            for &(s, t, val) in &valid_links {
-                if s == hi {
-                    rows.push(ChartTooltipRow::new(
-                        format!("→ {}", self.nodes[t].label),
-                        format!("{}{}", format_chart_number(val, self.decimals), self.unit),
-                        None,
-                    ));
-                } else if t == hi {
-                    rows.push(ChartTooltipRow::new(
-                        format!("← {}", self.nodes[s].label),
-                        format!("{}{}", format_chart_number(val, self.decimals), self.unit),
-                        None,
-                    ));
-                }
+            let locked = hover_node_idx.is_none() && locked_node_idx == Some(hi);
+            let net = out_sum[hi] - in_sum[hi];
+            let title = if locked {
+                format!("{} {}", n.label, if is_zh { "(已锁定)" } else { "(Locked)" })
+            } else {
+                n.label.clone()
+            };
+            let mut rows = vec![
+                ChartTooltipRow::new(
+                    if is_zh { "总流入 / 流出" } else { "In / Out" },
+                    format!(
+                        "{}{} / {}{}",
+                        format_chart_number(in_sum[hi], self.decimals),
+                        self.unit,
+                        format_chart_number(out_sum[hi], self.decimals),
+                        self.unit
+                    ),
+                    Some(n.color.unwrap_or(palette[hi % palette.len()])),
+                ),
+                ChartTooltipRow::new(
+                    if is_zh { "净流量" } else { "Net" },
+                    format!(
+                        "{}{}",
+                        format_chart_number(net, self.decimals),
+                        self.unit
+                    ),
+                    None,
+                ),
+            ];
+            let mut incoming: Vec<(usize, f64)> = valid_links
+                .iter()
+                .filter_map(|&(s, t, val)| (t == hi).then_some((s, val)))
+                .collect();
+            incoming.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for (s, val) in incoming.into_iter().take(4) {
+                rows.push(ChartTooltipRow::new(
+                    format!("← {}", self.nodes[s].label),
+                    format!("{}{}", format_chart_number(val, self.decimals), self.unit),
+                    Some(self.nodes[s].color.unwrap_or(palette[s % palette.len()])),
+                ));
             }
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), n.label.clone(), rows, theme);
+            let mut outgoing: Vec<(usize, f64)> = valid_links
+                .iter()
+                .filter_map(|&(s, t, val)| (s == hi).then_some((t, val)))
+                .collect();
+            outgoing.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for (t, val) in outgoing.into_iter().take(4) {
+                rows.push(ChartTooltipRow::new(
+                    format!("→ {}", self.nodes[t].label),
+                    format!("{}{}", format_chart_number(val, self.decimals), self.unit),
+                    Some(self.nodes[t].color.unwrap_or(palette[t % palette.len()])),
+                ));
+            }
+            let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme);
+            let tip = self.parts.apply_part(SankeyPart::Tooltip, tip, theme);
+            plot = plot.child(tip.pin(Some(8.0), Some(8.0), None, None));
+        } else if let Some(li) = locked_link_idx {
+            let (s, t, val) = valid_links[li];
+            let rows = vec![
+                ChartTooltipRow::new(
+                    if is_zh { "流量" } else { "Flow" },
+                    format!("{}{}", format_chart_number(val, self.decimals), self.unit),
+                    Some(self.nodes[s].color.unwrap_or(palette[s % palette.len()])),
+                ),
+                ChartTooltipRow::new(
+                    if is_zh { "占源节点流出" } else { "of Source Out" },
+                    format!("{:.1}%", (val / out_sum[s].max(1e-9)) * 100.0),
+                    None,
+                ),
+                ChartTooltipRow::new(
+                    if is_zh { "占目标流入" } else { "of Target In" },
+                    format!("{:.1}%", (val / in_sum[t].max(1e-9)) * 100.0),
+                    None,
+                ),
+            ];
+            let tip = build_tooltip_card(
+                format!("{}/tooltip", self.key),
+                format!("{} → {}", self.nodes[s].label, self.nodes[t].label),
+                rows,
+                theme,
+            );
             let tip = self.parts.apply_part(SankeyPart::Tooltip, tip, theme);
             plot = plot.child(tip.pin(Some(8.0), Some(8.0), None, None));
         }
 
         let plot = self.parts.apply_part(SankeyPart::Plot, plot, theme);
 
+        let (st_esc, sc_esc, k_esc) = (store.clone(), scope.clone(), self.key.clone());
         let mut root = col()
             .key(self.key.clone())
             .w_full()
@@ -449,23 +761,121 @@ impl SankeyChart {
             .gap(10.0)
             .radius(theme.border_radius_lg)
             .fill(bg)
-            .border(1.0, theme.color_border_secondary);
+            .border(1.0, theme.color_border_secondary)
+            .on_escape_handler(TxHandler::from_erased(move |_, _| {
+                st_esc.update(&sc_esc, &k_esc, SankeyUiState::default, |u| {
+                    u.locked_node = None;
+                    u.locked_link = None;
+                });
+            }));
 
-        if let Some(t) = self.title {
-            let hdr = row().w_full().justify_between().center_y().child(
-                text(t)
-                    .font(theme.font_strong())
-                    .color(theme.color_text)
-                    .truncate(),
-            ).child(
-                text(loc.hover_hint.clone())
-                    .font(TextStyle::new(10.5, 400.0).lh(13.0))
-                    .color(sec_fg),
-            );
+        if self.title.is_some() || self.show_align_toggle || locked_node_idx.is_some() || locked_link_idx.is_some() {
+            let mut hdr = row()
+                .w_full()
+                .min_w(0.0)
+                .justify_between()
+                .center_y()
+                .flex_wrap()
+                .gap(8.0);
+            if let Some(t) = self.title {
+                hdr = hdr.child(
+                    text(t)
+                        .font(theme.font_strong())
+                        .color(theme.color_text)
+                        .truncate(),
+                );
+            }
+            let mut right = row().gap(4.0).flex_wrap().center_y();
+            if self.show_align_toggle {
+                for (mode, lbl) in [
+                    (SankeyAlign::Left, if is_zh { "左对齐" } else { "Left" }),
+                    (SankeyAlign::Justify, if is_zh { "两端" } else { "Justify" }),
+                    (SankeyAlign::Right, if is_zh { "右对齐" } else { "Right" }),
+                ] {
+                    let (st_a, sc_a, k_a) = (store.clone(), scope.clone(), self.key.clone());
+                    right = right.child(build_chip_button(
+                        format!("{}/align-{mode:?}", self.key),
+                        lbl,
+                        active_align == mode,
+                        theme,
+                        TxHandler::from_erased(move |_, _| {
+                            if !ctrl_align {
+                                st_a.update(&sc_a, &k_a, SankeyUiState::default, |u| {
+                                    u.align_override = Some(mode);
+                                });
+                            }
+                        }),
+                    ));
+                }
+            }
+            if locked_node_idx.is_some() || locked_link_idx.is_some() {
+                let (st_c, sc_c, k_c) = (store, scope, self.key.clone());
+                right = right.child(build_chip_button(
+                    format!("{}/clear-lock", self.key),
+                    if is_zh { "解除锁定" } else { "Unlock" },
+                    true,
+                    theme,
+                    TxHandler::from_erased(move |_, _| {
+                        st_c.update(&sc_c, &k_c, SankeyUiState::default, |u| {
+                            u.locked_node = None;
+                            u.locked_link = None;
+                        });
+                    }),
+                ));
+            } else if !self.show_align_toggle {
+                right = right.child(
+                    text(loc.hover_hint.clone())
+                        .font(TextStyle::new(10.5, 400.0).lh(13.0))
+                        .color(sec_fg),
+                );
+            }
+            hdr = hdr.child(right);
             root = root.child(self.parts.apply_part(SankeyPart::Header, hdr, theme));
         }
 
         root = root.child(plot);
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use antd_tokens::locale::AntLocale;
+    use antd_tokens::theme::AntTheme;
+
+    #[test]
+    fn sankey_align_places_orphan_sinks_correctly() {
+        // 0 -> 1 -> 2, and 0 -> 3 (3 is a sink directly attached to 0)
+        let links = [(0, 1, 10.0), (1, 2, 10.0), (0, 3, 5.0)];
+        let (left, ml) = compute_sankey_layers(4, &links, SankeyAlign::Left);
+        let (just, mj) = compute_sankey_layers(4, &links, SankeyAlign::Justify);
+        let (right, mr) = compute_sankey_layers(4, &links, SankeyAlign::Right);
+        assert_eq!((ml, mj, mr), (2, 2, 2));
+        assert_eq!(left[3], 1, "Left keeps sink 3 at layer 1");
+        assert_eq!(just[3], 2, "Justify stretches sink 3 to max_layer 2");
+        assert_eq!(right[3], 2, "Right aligns sink 3 to max_layer 2");
+        assert_eq!(right[0], 0);
+    }
+
+    #[test]
+    fn builds_light_dark_zh_and_edge_cases() {
+        let nodes = vec![
+            SankeyNode::new("a", "A"),
+            SankeyNode::new("b", "B"),
+            SankeyNode::new("c", "C"),
+        ];
+        let links = vec![SankeyLink::new("a", "b", 12.0), SankeyLink::new("b", "c", 8.0)];
+        for (theme, loc) in [
+            (AntTheme::light(), AntLocale::en_us()),
+            (AntTheme::dark(), AntLocale::zh_cn()),
+        ] {
+            let cx = UiCtx::standalone_with(&theme, &loc);
+            let _ = SankeyChart::new("sk-t", nodes.clone(), links.clone())
+                .title("Flow")
+                .show_align_toggle(true)
+                .build(&cx);
+            let _ = SankeyChart::new("sk-empty", vec![], vec![]).build(&cx);
+        }
     }
 }

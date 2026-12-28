@@ -317,6 +317,13 @@ pub struct DesktopShowcaseState {
     pub markdown_stream_active: bool,
     pub markdown_stream_len: usize,
     pub markdown_stream_last_tick: f64,
+
+    // 17. BlocklyWorkspace
+    pub blockly_preset: antd_rune::desktop::BlocklyPreset,
+    pub blockly_renderer: antd_rune::desktop::BlocklyRendererStyle,
+    pub blockly_code_target: antd_rune::desktop::CodeTarget,
+    pub blockly_focus_mode: bool,
+    pub blockly_demo2_renderer: antd_rune::desktop::BlocklyRendererStyle,
 }
 
 impl Default for DesktopShowcaseState {
@@ -469,6 +476,12 @@ impl Default for DesktopShowcaseState {
             markdown_stream_active: false,
             markdown_stream_len: crate::desktop_docs::markdown_doc::MARKDOWN_STREAM_SAMPLE.len(),
             markdown_stream_last_tick: 0.0,
+
+            blockly_preset: antd_rune::desktop::BlocklyPreset::SmartTempController,
+            blockly_renderer: antd_rune::desktop::BlocklyRendererStyle::Zelos,
+            blockly_code_target: antd_rune::desktop::CodeTarget::Python,
+            blockly_focus_mode: false,
+            blockly_demo2_renderer: antd_rune::desktop::BlocklyRendererStyle::Geras,
         }
     }
 }

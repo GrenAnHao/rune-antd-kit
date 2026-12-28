@@ -3,11 +3,14 @@
 //! overflow warnings, supporting click-to-drilldown hierarchy navigation with breadcrumb return,
 //! dynamic WCAG AA tile ink contrast, and hover tooltip. Strict `0-FPS` idle.
 
+use std::rc::Rc;
+
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_primitives::store::WidgetStore;
+use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::theme::AntTheme;
-use rune::{Color, Cursor, El, TextStyle, TxHandler, col, el, row, text};
+use rune::{Color, Cursor, El, StateAccess, TextStyle, Tx, TxHandler, col, el, row, text};
 
 use super::common::{ChartTooltipRow, build_tooltip_card};
 use super::theme::{
@@ -66,10 +69,24 @@ impl TreemapNode {
     }
 }
 
+/// Payload emitted when a tile is clicked inside [`TreemapChart`].
+#[derive(Clone, Debug)]
+pub struct TreemapSelectEvent {
+    pub id: String,
+    pub label: String,
+    pub value: f64,
+    pub path: Vec<String>,
+    pub is_group: bool,
+}
+
+/// Type-erased selection handler for [`TreemapChart`].
+pub type TreemapSelectFn = Rc<dyn Fn(StateAccess<'_>, TreemapSelectEvent, &mut Tx)>;
+
 #[derive(Clone, Debug, Default)]
 struct TreemapUiState {
     drill_path: Vec<String>,
     hover_id: Option<String>,
+    selected_id: Option<String>,
 }
 
 /// Semantic sub-parts exposed by [`TreemapChart`].
@@ -92,9 +109,11 @@ struct TileBuildCtx<'a> {
     store: &'a WidgetStore,
     scope: &'a str,
     hover_id: Option<&'a str>,
+    selected_id: Option<&'a str>,
     active_drill: &'a [String],
     unit: &'a str,
     decimals: usize,
+    on_select: Option<&'a TreemapSelectFn>,
 }
 
 fn build_tile(ctx: &TileBuildCtx<'_>, idx: usize, grow_weight: f32, vertical_strip: bool) -> El {
@@ -102,10 +121,14 @@ fn build_tile(ctx: &TileBuildCtx<'_>, idx: usize, grow_weight: f32, vertical_str
     let tile_c = node.color.unwrap_or(ctx.palette[idx % ctx.palette.len()]);
     let ink = best_contrast_ink(tile_c);
     let is_hov = ctx.hover_id == Some(node.id.as_str());
+    let is_sel = ctx.selected_id == Some(node.id.as_str());
+    let has_focus = ctx.hover_id.is_some() || ctx.selected_id.is_some();
+    let is_dim = has_focus && !is_hov && !is_sel;
     let has_children = !node.children.is_empty();
     let nid = node.id.clone();
     let nid_h = node.id.clone();
     let nid_p = node.id.clone();
+    let nlabel_p = node.label.clone();
     let val = ctx.values[idx];
     let frac = val / ctx.total_v.max(1e-9);
     let pct = frac * 100.0;
@@ -117,6 +140,7 @@ fn build_tile(ctx: &TileBuildCtx<'_>, idx: usize, grow_weight: f32, vertical_str
     let sc_p = ctx.scope.to_owned();
     let k_p = ctx.chart_key.to_owned();
     let path_for_click = ctx.active_drill.to_vec();
+    let on_sel_p = ctx.on_select.cloned();
 
     let mut tile = el()
         .key(format!("{}/tile-{nid}", ctx.chart_key))
@@ -139,20 +163,16 @@ fn build_tile(ctx: &TileBuildCtx<'_>, idx: usize, grow_weight: f32, vertical_str
     let mut tile = tile
         .padding(8.0)
         .radius(4.0)
-        .fill(tile_c)
+        .fill(tile_c.alpha(if is_dim { 0.42 } else { 1.0 }))
         .border(
-            if is_hov { 2.0 } else { 0.0 },
-            if is_hov {
+            if is_hov || is_sel { 2.0 } else { 0.0 },
+            if is_hov || is_sel {
                 ctx.theme.color_text
             } else {
                 Color::TRANSPARENT
             },
         )
-        .cursor(if has_children {
-            Cursor::Pointer
-        } else {
-            Cursor::Default
-        })
+        .cursor(Cursor::Pointer)
         .focusable(true)
         .keyboard_focus_only()
         .press_on_return()
@@ -173,14 +193,36 @@ fn build_tile(ctx: &TileBuildCtx<'_>, idx: usize, grow_weight: f32, vertical_str
                 });
             }
         })
-        .on_press(TxHandler::from_erased(move |_, _| {
+        .on_press(TxHandler::from_erased(move |sa, tx| {
+            let mut next_path = path_for_click.clone();
+            next_path.push(nid_p.clone());
             if has_children {
-                let mut next_path = path_for_click.clone();
-                next_path.push(nid_p.clone());
                 st_p.update(&sc_p, &k_p, TreemapUiState::default, |u| {
-                    u.drill_path = next_path;
+                    u.drill_path = next_path.clone();
                     u.hover_id = None;
+                    u.selected_id = None;
                 });
+            } else {
+                st_p.update(&sc_p, &k_p, TreemapUiState::default, |u| {
+                    u.selected_id = if u.selected_id.as_deref() == Some(nid_p.as_str()) {
+                        None
+                    } else {
+                        Some(nid_p.clone())
+                    };
+                });
+            }
+            if let Some(cb) = &on_sel_p {
+                cb(
+                    sa,
+                    TreemapSelectEvent {
+                        id: nid_p.clone(),
+                        label: nlabel_p.clone(),
+                        value: val,
+                        path: next_path,
+                        is_group: has_children,
+                    },
+                    tx,
+                );
             }
         }));
 
@@ -329,6 +371,7 @@ pub struct TreemapChart {
     height: f32,
     unit: String,
     decimals: usize,
+    on_select: Option<TreemapSelectFn>,
     parts: PartModifiers<TreemapPart>,
 }
 
@@ -341,6 +384,7 @@ impl TreemapChart {
             height: 250.0,
             unit: String::new(),
             decimals: 0,
+            on_select: None,
             parts: PartModifiers::new(),
         }
     }
@@ -365,6 +409,16 @@ impl TreemapChart {
         self
     }
 
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, TreemapSelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(move |sa, ev, tx| {
+            f(sa.downcast::<S>(), ev, tx);
+        }));
+        self
+    }
+
     pub fn parts(mut self, parts: PartModifiers<TreemapPart>) -> Self {
         self.parts = parts;
         self
@@ -372,6 +426,7 @@ impl TreemapChart {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
         let loc = &cx.locale_ext::<DesktopLocale>().charts;
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
@@ -411,6 +466,12 @@ impl TreemapChart {
             .collect();
         indexed.sort_by(|a, b| b.1.total_cmp(&a.1));
 
+        let valid_sel_id = ui
+            .selected_id
+            .as_deref()
+            .filter(|id| cur_slice.iter().any(|n| n.id == *id));
+        let active_tip_id = ui.hover_id.as_deref().or(valid_sel_id);
+
         let plot_h = self.height;
         let ctx = TileBuildCtx {
             chart_key: &self.key,
@@ -422,9 +483,11 @@ impl TreemapChart {
             store: &store,
             scope: &scope,
             hover_id: ui.hover_id.as_deref(),
+            selected_id: valid_sel_id,
             active_drill: &active_drill,
             unit: &self.unit,
             decimals: self.decimals,
+            on_select: self.on_select.as_ref(),
         };
         let tree_body = build_squarified_flex(&indexed, 640.0, plot_h as f64, &ctx);
 
@@ -437,26 +500,34 @@ impl TreemapChart {
             .clip_y()
             .child(tree_body);
 
-        if let Some(hid) = ui.hover_id.as_deref()
+        if let Some(hid) = active_tip_id
             && let Some((idx, node)) = cur_slice.iter().enumerate().find(|(_, n)| n.id == hid)
         {
             let val = values[idx];
             let c = node.color.unwrap_or(palette[idx % palette.len()]);
+            let mut full_path: Vec<&str> = crumbs.iter().map(|(_, l)| l.as_str()).collect();
+            full_path.push(node.label.as_str());
+            let tip_rows = vec![
+                ChartTooltipRow::new(
+                    loc.actual.clone(),
+                    format!("{}{}", format_chart_number(val, self.decimals), self.unit),
+                    Some(c),
+                ),
+                ChartTooltipRow::new(
+                    loc.total.clone(),
+                    format!("{:.1}%", (val / total_v) * 100.0),
+                    None,
+                ),
+                ChartTooltipRow::new(
+                    if is_zh { "路径" } else { "Path" },
+                    full_path.join(" / "),
+                    None,
+                ),
+            ];
             let tip = build_tooltip_card(
                 format!("{}/tooltip", self.key),
                 node.label.clone(),
-                vec![
-                    ChartTooltipRow::new(
-                        loc.actual.clone(),
-                        format!("{}{}", format_chart_number(val, self.decimals), self.unit),
-                        Some(c),
-                    ),
-                    ChartTooltipRow::new(
-                        loc.total.clone(),
-                        format!("{:.1}%", (val / total_v) * 100.0),
-                        None,
-                    ),
-                ],
+                tip_rows,
                 theme,
             );
             let tip = self.parts.apply_part(TreemapPart::Tooltip, tip, theme);
@@ -503,6 +574,7 @@ impl TreemapChart {
                         st_b.update(&sc_b, &k_b, TreemapUiState::default, |u| {
                             u.drill_path = target_path.clone();
                             u.hover_id = None;
+                            u.selected_id = None;
                         });
                     }))
                     .child(text(lbl.clone()).font(TextStyle::new(10.5, 500.0).lh(13.0)).color(fg)),
@@ -535,6 +607,7 @@ impl TreemapChart {
         header = header.child(bc);
         let header = self.parts.apply_part(TreemapPart::Header, header, theme);
 
+        let (st_esc, sc_esc, k_esc) = (store, scope, self.key.clone());
         let root = col()
             .key(self.key.clone())
             .w_full()
@@ -544,9 +617,50 @@ impl TreemapChart {
             .radius(theme.border_radius_lg)
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
+            .on_escape_handler(TxHandler::from_erased(move |_, _| {
+                st_esc.update(&sc_esc, &k_esc, TreemapUiState::default, |u| {
+                    if u.selected_id.is_some() {
+                        u.selected_id = None;
+                    } else {
+                        u.drill_path.pop();
+                        u.hover_id = None;
+                    }
+                });
+            }))
             .child(header)
             .child(plot);
 
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use antd_tokens::locale::AntLocale;
+    use antd_tokens::theme::AntTheme;
+
+    #[test]
+    fn treemap_total_value_and_builds_light_dark() {
+        let nodes = vec![
+            TreemapNode::group(
+                "grp",
+                "Group",
+                vec![
+                    TreemapNode::leaf("c1", "One", 40.0),
+                    TreemapNode::leaf("c2", "Two", 60.0),
+                ],
+            ),
+            TreemapNode::leaf("solo", "Solo", 25.0),
+        ];
+        assert!((nodes[0].total_value() - 100.0).abs() < 1e-6);
+        for (theme, loc) in [
+            (AntTheme::light(), AntLocale::en_us()),
+            (AntTheme::dark(), AntLocale::zh_cn()),
+        ] {
+            let cx = UiCtx::standalone_with(&theme, &loc);
+            let _ = TreemapChart::new("tm-test", nodes.clone()).title("TM").build(&cx);
+            let _ = TreemapChart::new("tm-empty", vec![]).build(&cx);
+        }
     }
 }

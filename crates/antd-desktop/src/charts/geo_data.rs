@@ -1,7 +1,21 @@
-//! Pure-Rust offline vector polygon tables for [`GeoRegionScope::World`] and
-//! [`GeoRegionScope::China`] (zero network calls, zero external GeoJSON assets).
+//! Compact offline vector basemap storage (`AGMP` v1 little-endian `i16` fixed-point format),
+//! lazy `OnceLock` decoding (zero `thread_local!`), and safe custom GeoJSON loading.
 
-/// Offline geographic scope supported by [`ChoroplethMap`](super::ChoroplethMap) and
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use serde_json::Value;
+
+const WORLD_BIN: &[u8] = include_bytes!("data/world_110m.bin");
+const CHINA_BIN: &[u8] = include_bytes!("data/china_34.bin");
+
+const AGMP_MAGIC: &[u8; 4] = b"AGMP";
+const AGMP_VERSION: u16 = 1;
+
+static WORLD_MAP: OnceLock<GeoMapData> = OnceLock::new();
+static CHINA_MAP: OnceLock<GeoMapData> = OnceLock::new();
+
+/// Built-in offline geographic scope supported by [`ChoroplethMap`](super::ChoroplethMap) and
 /// [`GeoScatterMap`](super::GeoScatterMap).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GeoRegionScope {
@@ -10,336 +24,568 @@ pub enum GeoRegionScope {
     China,
 }
 
-/// Static polygon descriptor in `(longitude, latitude)` degrees.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct GeoFeature {
-    pub code: &'static str,
-    pub name_en: &'static str,
-    pub name_zh: &'static str,
-    pub polygon: &'static [(f32, f32)],
+/// One geographic region (country, province, or custom GeoJSON feature) with one or more outer
+/// polygon rings in `(longitude, latitude)` degrees.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeoFeature {
+    /// Primary identifier (ISO-2 for World e.g. `"CN"`, 6-digit adcode for China e.g. `"440000"`).
+    pub code: String,
+    /// Secondary identifier (ISO-3 for World e.g. `"CHN"`, 2-letter abbr for China e.g. `"GD"`).
+    pub alt_code: String,
+    /// English display name.
+    pub name_en: String,
+    /// Simplified Chinese display name (falls back to English when unavailable).
+    pub name_zh: String,
+    /// Representative centroid/label point in `(lon, lat)` degrees.
+    pub center: (f32, f32),
+    /// Outer polygon rings in `(lon, lat)` degrees (closing duplicate vertex stripped; `len >= 3`).
+    pub rings: Vec<Vec<(f32, f32)>>,
 }
 
-/// Bounding box `[lon_min, lon_max, lat_min, lat_max]` for each scope.
-pub(crate) fn scope_bounds(scope: GeoRegionScope) -> [f32; 4] {
-    match scope {
-        GeoRegionScope::World => [-170.0, 180.0, -56.0, 78.0],
-        GeoRegionScope::China => [72.0, 136.0, 17.0, 54.5],
+/// Complete vector map dataset including main bounds and optional South China Sea inset geometry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeoMapData {
+    /// Regions sorted in draw order (largest area first so enclaves render on top and hit-test first).
+    pub features: Vec<GeoFeature>,
+    /// Main geographic bounding box `[lon_min, lon_max, lat_min, lat_max]` (excludes inset-only data).
+    pub bounds: [f32; 4],
+    /// Optional inset line segments (e.g. China `100000_JD` ten-dash line).
+    pub inset_lines: Vec<Vec<(f32, f32)>>,
+    /// Optional inset small-island polygon rings (e.g. South China Sea islands/reefs).
+    pub inset_islands: Vec<Vec<(f32, f32)>>,
+}
+
+impl GeoMapData {
+    /// Returns the lazily decoded Natural Earth 110m world basemap (175 countries, Taiwan merged into `CN`).
+    pub fn builtin_world() -> &'static Self {
+        WORLD_MAP.get_or_init(|| {
+            Self::decode_binary(WORLD_BIN).expect("embedded world_110m.bin must be valid AGMP v1")
+        })
     }
-}
 
-/// Projects `(lon, lat)` to viewport `[x, y]` with equirectangular scaling preserving aspect ratio.
-pub(crate) fn project_lon_lat(
-    lon: f32,
-    lat: f32,
-    bounds: [f32; 4],
-    w: f32,
-    h: f32,
-    zoom: f32,
-) -> [f32; 2] {
-    let [lon_min, lon_max, lat_min, lat_max] = bounds;
-    let d_lon = (lon_max - lon_min).max(1.0);
-    let d_lat = (lat_max - lat_min).max(1.0);
-    let pad = 14.0_f32;
-    let avail_w = (w - pad * 2.0).max(10.0);
-    let avail_h = (h - pad * 2.0).max(10.0);
-    let sx = avail_w / d_lon;
-    let sy = avail_h / d_lat;
-    let s = sx.min(sy) * zoom.clamp(0.8, 3.0);
-    let ox = (w - d_lon * s) * 0.5;
-    let oy = (h - d_lat * s) * 0.5;
-    [ox + (lon - lon_min) * s, oy + (lat_max - lat) * s]
-}
-
-/// Ray-casting point-in-polygon hit test in projected screen space.
-pub(crate) fn point_in_polygon(pt: [f32; 2], poly: &[[f32; 2]]) -> bool {
-    let n = poly.len();
-    if n < 3 {
-        return false;
+    /// Returns the lazily decoded China 34-province basemap (plus separate `100000_JD` inset data).
+    pub fn builtin_china() -> &'static Self {
+        CHINA_MAP.get_or_init(|| {
+            Self::decode_binary(CHINA_BIN).expect("embedded china_34.bin must be valid AGMP v1")
+        })
     }
-    let [px, py] = pt;
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let [xi, yi] = poly[i];
-        let [xj, yj] = poly[j];
-        let dy = yj - yi;
-        let denom = if dy.abs() < 1e-6 {
-            1e-6_f32.copysign(dy)
-        } else {
-            dy
-        };
-        let intersects = ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / denom + xi);
-        if intersects {
-            inside = !inside;
+
+    /// Returns the built-in basemap for the given [`GeoRegionScope`].
+    pub fn for_scope(scope: GeoRegionScope) -> &'static Self {
+        match scope {
+            GeoRegionScope::World => Self::builtin_world(),
+            GeoRegionScope::China => Self::builtin_china(),
         }
-        j = i;
     }
-    inside
+
+    /// Decodes a little-endian `AGMP` v1 binary basemap payload without `unsafe`.
+    pub fn decode_binary(bytes: &[u8]) -> Result<Self, String> {
+        let mut c = Cursor::new(bytes);
+        let magic = c.read_bytes(4)?;
+        if magic != AGMP_MAGIC {
+            return Err("invalid AGMP magic header".into());
+        }
+        let version = c.read_u16()?;
+        if version != AGMP_VERSION {
+            return Err(format!("unsupported AGMP version: {version}"));
+        }
+        let _flags = c.read_u16()?;
+        let feature_count = c.read_u16()? as usize;
+        let inset_line_count = c.read_u16()? as usize;
+        let inset_island_count = c.read_u16()? as usize;
+        let bounds = [
+            f32::from(c.read_i16()?) * 0.01,
+            f32::from(c.read_i16()?) * 0.01,
+            f32::from(c.read_i16()?) * 0.01,
+            f32::from(c.read_i16()?) * 0.01,
+        ];
+
+        let mut features = Vec::with_capacity(feature_count);
+        for _ in 0..feature_count {
+            let code = c.read_str()?;
+            let alt_code = c.read_str()?;
+            let name_en = c.read_str()?;
+            let name_zh = c.read_str()?;
+            let center = (
+                f32::from(c.read_i16()?) * 0.01,
+                f32::from(c.read_i16()?) * 0.01,
+            );
+            let ring_count = c.read_u16()? as usize;
+            let mut rings = Vec::with_capacity(ring_count);
+            for _ in 0..ring_count {
+                let pt_count = c.read_u16()? as usize;
+                if pt_count < 3 {
+                    return Err(format!("ring in feature `{code}` has < 3 vertices ({pt_count})"));
+                }
+                let mut ring = Vec::with_capacity(pt_count);
+                for _ in 0..pt_count {
+                    let lon = f32::from(c.read_i16()?) * 0.01;
+                    let lat = f32::from(c.read_i16()?) * 0.01;
+                    ring.push((lon, lat));
+                }
+                rings.push(ring);
+            }
+            features.push(GeoFeature {
+                code,
+                alt_code,
+                name_en,
+                name_zh,
+                center,
+                rings,
+            });
+        }
+
+        let mut inset_lines = Vec::with_capacity(inset_line_count);
+        for _ in 0..inset_line_count {
+            let pt_count = c.read_u16()? as usize;
+            if pt_count < 2 {
+                return Err(format!("inset line has < 2 vertices ({pt_count})"));
+            }
+            let mut line = Vec::with_capacity(pt_count);
+            for _ in 0..pt_count {
+                let lon = f32::from(c.read_i16()?) * 0.01;
+                let lat = f32::from(c.read_i16()?) * 0.01;
+                line.push((lon, lat));
+            }
+            inset_lines.push(line);
+        }
+
+        let mut inset_islands = Vec::with_capacity(inset_island_count);
+        for _ in 0..inset_island_count {
+            let pt_count = c.read_u16()? as usize;
+            if pt_count < 3 {
+                return Err(format!("inset island has < 3 vertices ({pt_count})"));
+            }
+            let mut ring = Vec::with_capacity(pt_count);
+            for _ in 0..pt_count {
+                let lon = f32::from(c.read_i16()?) * 0.01;
+                let lat = f32::from(c.read_i16()?) * 0.01;
+                ring.push((lon, lat));
+            }
+            inset_islands.push(ring);
+        }
+
+        if c.pos != bytes.len() {
+            return Err(format!(
+                "unexpected trailing bytes in AGMP payload: {} of {}",
+                bytes.len() - c.pos,
+                bytes.len()
+            ));
+        }
+
+        Ok(Self {
+            features,
+            bounds,
+            inset_lines,
+            inset_islands,
+        })
+    }
+
+    /// Parses a custom offline GeoJSON `FeatureCollection` (or single `Feature`) containing
+    /// `Polygon` and/or `MultiPolygon` geometries.
+    pub fn from_geojson(geojson: &str) -> Result<Self, String> {
+        let root: Value =
+            serde_json::from_str(geojson).map_err(|e| format!("invalid GeoJSON: {e}"))?;
+        let raw_features: &[Value] = match root.get("type").and_then(Value::as_str) {
+            Some("FeatureCollection") => root
+                .get("features")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .ok_or_else(|| "FeatureCollection missing `features` array".to_owned())?,
+            Some("Feature") => std::slice::from_ref(&root),
+            Some(other) => {
+                return Err(format!(
+                    "unsupported GeoJSON root type `{other}` (expected FeatureCollection or Feature)"
+                ));
+            }
+            None => return Err("GeoJSON missing `type` field".into()),
+        };
+
+        let mut features_with_area: Vec<(f64, GeoFeature)> = Vec::new();
+        let mut bounds = [f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY];
+
+        for (idx, item) in raw_features.iter().enumerate() {
+            let Some(geom) = item.get("geometry").filter(|g| !g.is_null()) else {
+                continue;
+            };
+            let rings = extract_outer_rings(geom)?;
+            if rings.is_empty() {
+                continue;
+            }
+
+            let props = item.get("properties").and_then(Value::as_object);
+            let fallback_code = format!("F{idx}");
+            let code = props
+                .and_then(|p| {
+                    first_non_empty_prop(p, &["iso_a2", "ISO_A2", "ISO_A2_EH", "adcode", "code"])
+                })
+                .or_else(|| item.get("id").and_then(value_to_code))
+                .unwrap_or(fallback_code);
+            let alt_code = props
+                .and_then(|p| first_non_empty_prop(p, &["ISO_A3", "ISO_A3_EH", "iso_a3", "short_code"]))
+                .unwrap_or_default();
+            let name_en = props
+                .and_then(|p| first_non_empty_prop(p, &["name_en", "NAME", "name", "ADMIN"]))
+                .unwrap_or_else(|| code.clone());
+            let name_zh = props
+                .and_then(|p| first_non_empty_prop(p, &["name_zh", "NAME_ZH", "name"]))
+                .unwrap_or_else(|| name_en.clone());
+
+            let total_area: f64 = rings.iter().map(|r| ring_abs_area(r)).sum();
+            let center = props
+                .and_then(|p| parse_center(p.get("center")))
+                .unwrap_or_else(|| {
+                    let largest = rings
+                        .iter()
+                        .max_by(|a, b| ring_abs_area(a).total_cmp(&ring_abs_area(b)))
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    ring_centroid(largest)
+                });
+
+            for r in &rings {
+                for &(lon, lat) in r {
+                    bounds[0] = bounds[0].min(lon);
+                    bounds[1] = bounds[1].max(lon);
+                    bounds[2] = bounds[2].min(lat);
+                    bounds[3] = bounds[3].max(lat);
+                }
+            }
+
+            features_with_area.push((
+                total_area,
+                GeoFeature {
+                    code,
+                    alt_code,
+                    name_en,
+                    name_zh,
+                    center,
+                    rings,
+                },
+            ));
+        }
+
+        if features_with_area.is_empty() {
+            return Err("GeoJSON contained no valid Polygon or MultiPolygon features".into());
+        }
+        features_with_area.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let features = features_with_area.into_iter().map(|(_, f)| f).collect();
+
+        Ok(Self {
+            features,
+            bounds,
+            inset_lines: Vec::new(),
+            inset_islands: Vec::new(),
+        })
+    }
+
+    /// Finds a feature matching `query` by `code`, `alt_code`, `name_zh` (or short Chinese province
+    /// name), or `name_en` (case-insensitive ASCII).
+    pub fn find_feature(&self, query: &str) -> Option<&GeoFeature> {
+        let q = normalize_lookup_key(query);
+        let q_short = strip_cn_admin_suffix(&q);
+        self.features.iter().find(|f| {
+            let c = normalize_lookup_key(&f.code);
+            let a = normalize_lookup_key(&f.alt_code);
+            let zh = normalize_lookup_key(&f.name_zh);
+            let en = normalize_lookup_key(&f.name_en);
+            c == q
+                || (!a.is_empty() && a == q)
+                || zh == q
+                || en == q
+                || strip_cn_admin_suffix(&zh) == q_short
+        })
+    }
 }
 
-/// Returns static offline features for the given geographic scope.
-pub(crate) fn features_for(scope: GeoRegionScope) -> &'static [GeoFeature] {
-    match scope {
-        GeoRegionScope::World => WORLD_FEATURES,
-        GeoRegionScope::China => CHINA_FEATURES,
+/// Normalizes a region code/name for tolerant case-insensitive lookup.
+pub(crate) fn normalize_lookup_key(raw: &str) -> String {
+    raw.trim().to_ascii_lowercase()
+}
+
+/// Strips standard Chinese provincial administrative suffixes so `"广东"` matches `"广东省"`, etc.
+pub(crate) fn strip_cn_admin_suffix(name: &str) -> &str {
+    const SUFFIXES: &[&str] = &[
+        "维吾尔自治区",
+        "壮族自治区",
+        "回族自治区",
+        "特别行政区",
+        "自治区",
+        "省",
+        "市",
+    ];
+    for suf in SUFFIXES {
+        if let Some(stem) = name.strip_suffix(suf)
+            && !stem.is_empty()
+        {
+            return stem;
+        }
+    }
+    name
+}
+
+/// Matches a [`GeoFeature`] against a normalized lookup map built from `GeoRegionDatum`.
+pub(crate) fn match_datum<'a>(
+    feat_code: &str,
+    feat_alt: &str,
+    feat_zh: &str,
+    feat_en: &str,
+    lookup: &HashMap<String, &'a super::geo_map::GeoRegionDatum>,
+) -> Option<&'a super::geo_map::GeoRegionDatum> {
+    let keys = [
+        normalize_lookup_key(feat_code),
+        normalize_lookup_key(feat_alt),
+        normalize_lookup_key(feat_zh),
+        normalize_lookup_key(strip_cn_admin_suffix(feat_zh)),
+        normalize_lookup_key(feat_en),
+    ];
+    for k in &keys {
+        if !k.is_empty()
+            && let Some(hit) = lookup.get(k)
+        {
+            return Some(*hit);
+        }
+    }
+    None
+}
+
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    fn read_bytes(&mut self, len: usize) -> Result<&'a [u8], String> {
+        let end = self
+            .pos
+            .checked_add(len)
+            .ok_or_else(|| "AGMP offset overflow".to_owned())?;
+        if end > self.bytes.len() {
+            return Err("unexpected EOF while decoding AGMP binary".into());
+        }
+        let slice = &self.bytes[self.pos..end];
+        self.pos = end;
+        Ok(slice)
+    }
+
+    fn read_u8(&mut self) -> Result<u8, String> {
+        Ok(self.read_bytes(1)?[0])
+    }
+
+    fn read_u16(&mut self) -> Result<u16, String> {
+        let b = self.read_bytes(2)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+
+    fn read_i16(&mut self) -> Result<i16, String> {
+        let b = self.read_bytes(2)?;
+        Ok(i16::from_le_bytes([b[0], b[1]]))
+    }
+
+    fn read_str(&mut self) -> Result<String, String> {
+        let len = self.read_u8()? as usize;
+        let b = self.read_bytes(len)?;
+        std::str::from_utf8(b)
+            .map(str::to_owned)
+            .map_err(|e| format!("invalid UTF-8 string in AGMP binary: {e}"))
     }
 }
 
-pub(crate) const WORLD_FEATURES: &[GeoFeature] = &[
-    GeoFeature {
-        code: "CA",
-        name_en: "Canada",
-        name_zh: "加拿大",
-        polygon: &[
-            (-141.0, 69.0), (-124.0, 70.0), (-100.0, 71.0), (-78.0, 68.0), (-64.0, 60.0),
-            (-55.0, 52.0), (-67.0, 45.0), (-82.0, 42.5), (-95.0, 49.0), (-123.0, 49.0),
-            (-136.0, 57.0), (-141.0, 60.0),
-        ],
-    },
-    GeoFeature {
-        code: "US",
-        name_en: "United States",
-        name_zh: "美国",
-        polygon: &[
-            (-124.5, 48.5), (-95.0, 49.0), (-82.0, 42.5), (-67.0, 45.0), (-70.0, 41.5),
-            (-76.0, 36.0), (-80.5, 25.2), (-84.0, 29.8), (-97.2, 26.0), (-105.0, 31.2),
-            (-117.2, 32.5), (-124.5, 40.5),
-        ],
-    },
-    GeoFeature {
-        code: "MX",
-        name_en: "Mexico",
-        name_zh: "墨西哥",
-        polygon: &[
-            (-117.0, 32.5), (-105.0, 31.2), (-97.2, 26.0), (-94.5, 18.0), (-87.0, 21.0),
-            (-92.0, 15.0), (-104.5, 19.0), (-111.0, 25.0),
-        ],
-    },
-    GeoFeature {
-        code: "BR",
-        name_en: "Brazil",
-        name_zh: "巴西",
-        polygon: &[
-            (-70.0, 2.0), (-60.0, 4.5), (-50.0, 0.5), (-35.0, -6.5), (-38.5, -14.0),
-            (-42.0, -23.0), (-53.0, -33.5), (-58.0, -26.0), (-60.0, -18.0), (-71.0, -10.0),
-        ],
-    },
-    GeoFeature {
-        code: "AR",
-        name_en: "South Cone",
-        name_zh: "南美南部",
-        polygon: &[
-            (-71.0, -18.0), (-60.0, -18.0), (-58.0, -26.0), (-53.0, -33.5), (-65.0, -43.0),
-            (-69.0, -54.5), (-74.0, -50.0), (-72.0, -33.0),
-        ],
-    },
-    GeoFeature {
-        code: "CO",
-        name_en: "Andean North",
-        name_zh: "安第斯北区",
-        polygon: &[
-            (-79.0, 9.0), (-72.0, 12.0), (-62.0, 8.5), (-60.0, 4.5), (-70.0, 2.0),
-            (-71.0, -10.0), (-71.0, -18.0), (-80.5, -4.5),
-        ],
-    },
-    GeoFeature {
-        code: "GL",
-        name_en: "Greenland",
-        name_zh: "格陵兰",
-        polygon: &[
-            (-52.0, 60.0), (-36.0, 65.0), (-20.0, 74.0), (-34.0, 77.5), (-56.0, 76.0),
-            (-60.0, 68.0),
-        ],
-    },
-    GeoFeature {
-        code: "EU",
-        name_en: "Western Europe",
-        name_zh: "西欧",
-        polygon: &[
-            (-9.5, 37.0), (-5.0, 43.0), (-4.0, 48.0), (4.0, 52.0), (9.5, 54.5),
-            (15.0, 54.0), (16.5, 48.0), (13.0, 41.0), (5.0, 43.0), (2.0, 39.0), (-5.5, 36.0),
-        ],
-    },
-    GeoFeature {
-        code: "GB",
-        name_en: "United Kingdom",
-        name_zh: "英国",
-        polygon: &[
-            (-5.5, 50.0), (1.5, 51.5), (0.0, 54.5), (-2.0, 58.2), (-6.0, 57.5), (-5.0, 53.0),
-        ],
-    },
-    GeoFeature {
-        code: "NO",
-        name_en: "Nordics",
-        name_zh: "北欧",
-        polygon: &[
-            (5.0, 59.0), (10.0, 64.0), (18.0, 69.5), (30.0, 70.0), (29.0, 61.0),
-            (20.0, 60.0), (13.0, 56.0),
-        ],
-    },
-    GeoFeature {
-        code: "RU",
-        name_en: "Russia",
-        name_zh: "俄罗斯",
-        polygon: &[
-            (28.0, 60.0), (42.0, 68.0), (72.0, 72.0), (110.0, 74.0), (150.0, 70.0),
-            (172.0, 66.0), (158.0, 54.0), (134.0, 46.0), (120.0, 53.0), (88.0, 49.0),
-            (60.0, 51.0), (40.0, 46.0), (30.0, 52.0),
-        ],
-    },
-    GeoFeature {
-        code: "AFN",
-        name_en: "North Africa",
-        name_zh: "北非",
-        polygon: &[
-            (-17.0, 15.0), (-11.0, 31.0), (10.0, 36.5), (25.0, 31.5), (35.0, 29.0),
-            (40.0, 12.0), (22.0, 8.0), (-10.0, 7.0),
-        ],
-    },
-    GeoFeature {
-        code: "AFS",
-        name_en: "Sub-Saharan Africa",
-        name_zh: "撒哈拉以南非洲",
-        polygon: &[
-            (8.0, 8.0), (22.0, 8.0), (40.0, 12.0), (50.0, 10.5), (41.0, -5.0),
-            (35.0, -24.0), (24.0, -34.0), (17.0, -32.0), (12.0, -10.0),
-        ],
-    },
-    GeoFeature {
-        code: "ME",
-        name_en: "Middle East",
-        name_zh: "中东",
-        polygon: &[
-            (28.0, 37.0), (44.0, 40.0), (56.0, 36.0), (59.0, 22.0), (46.0, 14.0),
-            (35.0, 29.0), (34.0, 36.0),
-        ],
-    },
-    GeoFeature {
-        code: "KZ",
-        name_en: "Central Asia",
-        name_zh: "中亚",
-        polygon: &[
-            (50.0, 46.0), (60.0, 51.0), (88.0, 49.0), (80.0, 39.0), (66.0, 36.0), (54.0, 38.0),
-        ],
-    },
-    GeoFeature {
-        code: "IN",
-        name_en: "India",
-        name_zh: "印度",
-        polygon: &[
-            (68.0, 24.0), (74.0, 34.0), (82.0, 30.0), (92.0, 26.5), (88.0, 21.0),
-            (80.0, 13.0), (77.0, 8.0), (72.5, 19.0),
-        ],
-    },
-    GeoFeature {
-        code: "CN",
-        name_en: "China",
-        name_zh: "中国",
-        polygon: &[
-            (74.0, 39.5), (87.0, 49.0), (105.0, 42.5), (120.0, 53.0), (134.0, 48.0),
-            (130.0, 41.0), (122.0, 39.0), (122.5, 31.0), (118.0, 23.5), (109.0, 20.5),
-            (100.0, 22.0), (92.0, 28.0), (80.0, 32.0),
-        ],
-    },
-    GeoFeature {
-        code: "SEA",
-        name_en: "Southeast Asia",
-        name_zh: "东南亚",
-        polygon: &[
-            (94.0, 21.0), (102.0, 22.0), (109.0, 18.0), (108.0, 9.0), (103.5, 1.5),
-            (116.0, 1.0), (121.0, 14.0), (118.0, -7.0), (106.0, -7.5), (96.0, 5.0),
-        ],
-    },
-    GeoFeature {
-        code: "JP",
-        name_en: "Japan",
-        name_zh: "日本",
-        polygon: &[
-            (130.0, 31.0), (136.0, 34.0), (141.0, 38.0), (145.0, 44.0), (140.5, 43.0),
-            (135.0, 36.0), (129.5, 33.5),
-        ],
-    },
-    GeoFeature {
-        code: "AU",
-        name_en: "Australia",
-        name_zh: "澳大利亚",
-        polygon: &[
-            (114.0, -22.0), (129.0, -12.0), (142.0, -11.0), (153.5, -26.0), (149.5, -37.5),
-            (138.0, -35.5), (124.0, -33.5), (114.0, -32.0),
-        ],
-    },
-];
+fn value_to_code(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => {
+            let t = s.trim();
+            (!t.is_empty() && t != "-99").then(|| t.to_owned())
+        }
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
 
-pub(crate) const CHINA_FEATURES: &[GeoFeature] = &[
-    GeoFeature {
-        code: "NW",
-        name_en: "Northwest",
-        name_zh: "西北",
-        polygon: &[
-            (74.0, 39.5), (87.5, 49.0), (96.0, 43.5), (106.0, 42.0), (111.0, 37.5),
-            (108.5, 32.5), (99.0, 34.0), (90.0, 36.0), (79.5, 35.5),
-        ],
-    },
-    GeoFeature {
-        code: "NC",
-        name_en: "North China",
-        name_zh: "华北",
-        polygon: &[
-            (106.0, 42.0), (119.5, 49.5), (121.0, 44.0), (120.0, 39.5), (119.0, 37.5),
-            (115.0, 35.5), (111.0, 35.0), (111.0, 37.5),
-        ],
-    },
-    GeoFeature {
-        code: "NE",
-        name_en: "Northeast",
-        name_zh: "东北",
-        polygon: &[
-            (119.5, 49.5), (124.0, 53.5), (134.8, 48.2), (131.5, 42.5), (124.0, 39.5),
-            (120.0, 39.5), (121.0, 44.0),
-        ],
-    },
-    GeoFeature {
-        code: "EC",
-        name_en: "East China",
-        name_zh: "华东",
-        polygon: &[
-            (115.0, 35.5), (119.0, 37.5), (122.4, 37.2), (122.0, 31.2), (121.2, 27.5),
-            (118.2, 24.0), (114.8, 25.0), (114.5, 30.5), (115.5, 34.0),
-        ],
-    },
-    GeoFeature {
-        code: "CC",
-        name_en: "Central China",
-        name_zh: "华中",
-        polygon: &[
-            (108.5, 32.5), (111.0, 35.0), (115.0, 35.5), (115.5, 34.0), (114.5, 30.5),
-            (114.8, 25.0), (110.2, 25.0), (108.8, 29.0),
-        ],
-    },
-    GeoFeature {
-        code: "SC",
-        name_en: "South China",
-        name_zh: "华南",
-        polygon: &[
-            (105.0, 22.8), (110.2, 25.0), (114.8, 25.0), (117.5, 23.6), (113.5, 21.6),
-            (109.5, 20.4), (108.5, 18.3), (106.5, 20.5),
-        ],
-    },
-    GeoFeature {
-        code: "SW",
-        name_en: "Southwest",
-        name_zh: "西南",
-        polygon: &[
-            (79.5, 35.5), (90.0, 36.0), (99.0, 34.0), (108.5, 32.5), (108.8, 29.0),
-            (110.2, 25.0), (105.0, 22.8), (98.5, 23.5), (92.0, 27.8), (85.0, 28.5),
-        ],
-    },
-    GeoFeature {
-        code: "TW",
-        name_en: "Taiwan",
-        name_zh: "台湾",
-        polygon: &[
-            (120.2, 22.0), (121.6, 25.2), (122.0, 24.4), (121.2, 22.2),
-        ],
-    },
-];
+fn first_non_empty_prop(map: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
+    for &k in keys {
+        if let Some(val) = map.get(k).and_then(value_to_code) {
+            return Some(val);
+        }
+    }
+    None
+}
+
+fn parse_center(v: Option<&Value>) -> Option<(f32, f32)> {
+    let arr = v?.as_array()?;
+    if arr.len() < 2 {
+        return None;
+    }
+    let lon = arr[0].as_f64()? as f32;
+    let lat = arr[1].as_f64()? as f32;
+    (lon.is_finite() && lat.is_finite()).then_some((lon, lat))
+}
+
+fn parse_ring(v: &Value) -> Option<Vec<(f32, f32)>> {
+    let arr = v.as_array()?;
+    let mut pts = Vec::with_capacity(arr.len());
+    for coord in arr {
+        let pair = coord.as_array()?;
+        if pair.len() < 2 {
+            continue;
+        }
+        let lon = pair[0].as_f64()? as f32;
+        let lat = pair[1].as_f64()? as f32;
+        if lon.is_finite() && lat.is_finite() {
+            pts.push((lon, lat));
+        }
+    }
+    while pts.len() >= 2 && pts.first() == pts.last() {
+        pts.pop();
+    }
+    (pts.len() >= 3).then_some(pts)
+}
+
+fn extract_outer_rings(geom: &Value) -> Result<Vec<Vec<(f32, f32)>>, String> {
+    let gtype = geom
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "GeoJSON geometry missing `type`".to_owned())?;
+    let coords = geom
+        .get("coordinates")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "GeoJSON geometry missing `coordinates`".to_owned())?;
+    let mut out = Vec::new();
+    match gtype {
+        "Polygon" => {
+            if let Some(outer) = coords.first().and_then(parse_ring) {
+                out.push(outer);
+            }
+        }
+        "MultiPolygon" => {
+            for poly in coords {
+                if let Some(outer) = poly.as_array().and_then(|p| p.first()).and_then(parse_ring) {
+                    out.push(outer);
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(out)
+}
+
+fn ring_abs_area(ring: &[(f32, f32)]) -> f64 {
+    let n = ring.len();
+    if n < 3 {
+        return 0.0;
+    }
+    let mut s = 0.0_f64;
+    for i in 0..n {
+        let (x0, y0) = (f64::from(ring[i].0), f64::from(ring[i].1));
+        let (x1, y1) = (f64::from(ring[(i + 1) % n].0), f64::from(ring[(i + 1) % n].1));
+        s += x0 * y1 - x1 * y0;
+    }
+    0.5 * s.abs()
+}
+
+fn ring_centroid(ring: &[(f32, f32)]) -> (f32, f32) {
+    let n = ring.len();
+    if n == 0 {
+        return (0.0, 0.0);
+    }
+    let mut a2 = 0.0_f64;
+    let mut cx = 0.0_f64;
+    let mut cy = 0.0_f64;
+    for i in 0..n {
+        let (x0, y0) = (f64::from(ring[i].0), f64::from(ring[i].1));
+        let (x1, y1) = (f64::from(ring[(i + 1) % n].0), f64::from(ring[(i + 1) % n].1));
+        let cross = x0 * y1 - x1 * y0;
+        a2 += cross;
+        cx += (x0 + x1) * cross;
+        cy += (y0 + y1) * cross;
+    }
+    if a2.abs() < 1e-9 {
+        let sx: f64 = ring.iter().map(|p| f64::from(p.0)).sum();
+        let sy: f64 = ring.iter().map(|p| f64::from(p.1)).sum();
+        ((sx / n as f64) as f32, (sy / n as f64) as f32)
+    } else {
+        ((cx / (3.0 * a2)) as f32, (cy / (3.0 * a2)) as f32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn world_binary_decodes_175_countries_with_merged_taiwan() {
+        let world = GeoMapData::builtin_world();
+        assert!(world.features.len() >= 170, "expected >= 170 world countries, got {}", world.features.len());
+        assert_eq!(world.features.len(), 175);
+        for req in ["CN", "US", "JP", "GB", "AU", "BR", "FR", "DE", "IN"] {
+            assert!(world.find_feature(req).is_some(), "missing country {req}");
+        }
+        assert!(world.find_feature("ATA").is_none(), "Antarctica must be excluded");
+        assert!(world.find_feature("TWN").is_none(), "Taiwan must be merged into CN");
+        let cn = world.find_feature("CN").unwrap();
+        assert!(cn.rings.len() >= 3, "expected CN to contain mainland + Hainan + Taiwan rings, got {}", cn.rings.len());
+        assert_eq!(cn.name_zh, "中国");
+    }
+
+    #[test]
+    fn china_binary_decodes_34_provinces_and_ten_dash_inset() {
+        let china = GeoMapData::builtin_china();
+        assert_eq!(china.features.len(), 34);
+        assert_eq!(china.inset_lines.len(), 10);
+        assert!(!china.inset_islands.is_empty());
+        assert!(
+            china.bounds[2] >= 17.5 && china.bounds[3] <= 54.0,
+            "china main bounds polluted by South China Sea: {:?}",
+            china.bounds
+        );
+        for adcode in ["110000", "310000", "440000", "460000", "710000", "810000", "820000"] {
+            assert!(china.find_feature(adcode).is_some(), "missing province {adcode}");
+        }
+        assert!(china.find_feature("广东").is_some());
+        assert!(china.find_feature("新疆").is_some());
+    }
+
+    #[test]
+    fn geojson_parser_supports_polygon_and_multipolygon() {
+        let sample = r#"{
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": { "code": "A1", "name": "Alpha", "name_zh": "阿尔法" },
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [[[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]]]
+                    }
+                },
+                {
+                    "type": "Feature",
+                    "properties": { "ISO_A2": "B2", "ISO_A3": "BB2", "NAME": "Beta Isles" },
+                    "geometry": {
+                        "type": "MultiPolygon",
+                        "coordinates": [
+                            [[[20.0, 2.0], [24.0, 2.0], [24.0, 6.0], [20.0, 6.0], [20.0, 2.0]]],
+                            [[[26.0, 3.0], [29.0, 3.0], [29.0, 5.0], [26.0, 5.0], [26.0, 3.0]]]
+                        ]
+                    }
+                }
+            ]
+        }"#;
+        let parsed = GeoMapData::from_geojson(sample).expect("valid GeoJSON");
+        assert_eq!(parsed.features.len(), 2);
+        let a1 = parsed.find_feature("A1").expect("A1 present");
+        assert_eq!(a1.rings.len(), 1);
+        assert_eq!(a1.rings[0].len(), 4);
+        assert_eq!(a1.name_zh, "阿尔法");
+        let b2 = parsed.find_feature("BB2").expect("B2 reachable by ISO_A3");
+        assert_eq!(b2.code, "B2");
+        assert_eq!(b2.rings.len(), 2);
+        assert!((parsed.bounds[0] - 0.0).abs() < 1e-4 && (parsed.bounds[1] - 29.0).abs() < 1e-4);
+        assert!(GeoMapData::from_geojson("{not valid").is_err());
+        assert!(GeoMapData::from_geojson(r#"{"type":"Point","coordinates":[0,0]}"#).is_err());
+    }
+}

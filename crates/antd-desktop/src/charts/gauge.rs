@@ -1,0 +1,1003 @@
+//! Business KPI Gauge chart ([`GaugeChart`]) with true circular 240° sweep arc drawn 1:1 via
+//! `canvas_with`, color-segmented range bands, major/minor radial ticks, tapered anti-aliased
+//! needle, even-parity concentric pivot hub, optional `Standard` / `Meter` style toggle chips,
+//! center tabular KPI readout + status badge, and hover tooltip. Strict `0-FPS` idle.
+
+use std::f32::consts::PI;
+
+use antd_primitives::context::UiCtx;
+use antd_primitives::primitives::PartModifiers;
+use antd_tokens::locale::is_zh_cn_tag;
+use antd_tokens::theme::AntTheme;
+use antd_tokens::types::mix;
+use rune::{
+    Color, El, LineCap, PointerEvent, PointerHandler, Shape, TextStyle, TxHandler, canvas_with,
+    col, el, row, text,
+};
+
+use super::common::{
+    ChartTooltipRow, build_chip_button, build_tooltip_card, paint_disc, place_tooltip_x,
+};
+use super::theme::{chart_surface, ensure_chart_aa_contrast, format_chart_number};
+
+const START_RAD: f32 = 150.0 * PI / 180.0;
+const SWEEP_RAD: f32 = 240.0 * PI / 180.0;
+const METER_SEGMENTS: usize = 24;
+
+/// Visual arc style for [`GaugeChart`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GaugeStyle {
+    #[default]
+    Standard,
+    Meter,
+}
+
+/// Indicator pointer style for [`GaugeChart`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GaugePointerStyle {
+    /// Traditional center-pivoted tapered needle with concentric hub.
+    #[default]
+    ClassicNeedle,
+    /// Modern floating triangle marker riding just inside the arc band.
+    ModernTriangle,
+    /// Minimalist concentric dot marker anchored directly on the active band.
+    MinimalDot,
+}
+
+/// One qualitative range band rendered along the arc of [`GaugeChart`].
+#[derive(Clone, Debug)]
+pub struct GaugeRange {
+    pub label: String,
+    pub to: f64,
+    pub color: Option<Color>,
+}
+
+impl GaugeRange {
+    pub fn new(label: impl Into<String>, to: f64) -> Self {
+        Self {
+            label: label.into(),
+            to,
+            color: None,
+        }
+    }
+
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+}
+
+/// Semantic sub-parts exposed by [`GaugeChart`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GaugePart {
+    Root,
+    Header,
+    Plot,
+    Center,
+    Tooltip,
+}
+
+#[derive(Clone, Debug)]
+struct ResolvedBand {
+    from: f64,
+    to: f64,
+    label: String,
+    color: Color,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct GaugeUiState {
+    style_override: Option<GaugeStyle>,
+    pointer_override: Option<GaugePointerStyle>,
+    hovered: bool,
+    hover_pos: [f32; 2],
+    measured_w: f32,
+}
+
+impl Default for GaugeUiState {
+    fn default() -> Self {
+        Self {
+            style_override: None,
+            pointer_override: None,
+            hovered: false,
+            hover_pos: [0.0, 0.0],
+            measured_w: 280.0,
+        }
+    }
+}
+
+/// True circular geometry computed identically for canvas drawing and overlay positioning.
+#[derive(Clone, Copy, Debug)]
+struct GaugeGeometry {
+    cx: f32,
+    cy: f32,
+    outer_r: f32,
+    inner_band_r: f32,
+}
+
+fn gauge_geometry(cw: f32, ch: f32) -> GaugeGeometry {
+    let w = cw.max(1.0);
+    let h = ch.max(1.0);
+    let outer_r = ((w - 52.0) * 0.5).min((h - 40.0) / 1.72).clamp(36.0, 172.0);
+    let top = ((h - outer_r * 1.72) * 0.5 + 4.0).max(8.0);
+    let band_w = (outer_r * 0.145).clamp(7.0, 18.0);
+    GaugeGeometry {
+        cx: w * 0.5,
+        cy: top + outer_r,
+        outer_r,
+        inner_band_r: (outer_r - band_w).max(16.0),
+    }
+}
+
+fn sanitize_bounds(min_raw: f64, max_raw: f64) -> (f64, f64) {
+    let mut lo = if min_raw.is_finite() { min_raw } else { 0.0 };
+    let mut hi = if max_raw.is_finite() { max_raw } else { 100.0 };
+    if hi < lo {
+        std::mem::swap(&mut lo, &mut hi);
+    }
+    if (hi - lo).abs() < 1e-9 {
+        hi = lo + 1.0;
+    }
+    (lo, hi)
+}
+
+fn resolve_bands(
+    custom: &[GaugeRange],
+    lo: f64,
+    hi: f64,
+    theme: &AntTheme,
+    is_zh: bool,
+) -> Vec<ResolvedBand> {
+    let span = (hi - lo).max(1e-9);
+    if custom.is_empty() {
+        let p1 = lo + span * 0.40;
+        let p2 = lo + span * 0.75;
+        return vec![
+            ResolvedBand {
+                from: lo,
+                to: p1,
+                label: if is_zh { "偏低" } else { "Low" }.into(),
+                color: theme.error.base,
+            },
+            ResolvedBand {
+                from: p1,
+                to: p2,
+                label: if is_zh { "良好" } else { "Mid" }.into(),
+                color: theme.warning.base,
+            },
+            ResolvedBand {
+                from: p2,
+                to: hi,
+                label: if is_zh { "优秀" } else { "High" }.into(),
+                color: theme.success.base,
+            },
+        ];
+    }
+
+    let fallback_colors = [
+        theme.error.base,
+        theme.warning.base,
+        theme.success.base,
+        theme.primary.base,
+    ];
+    let mut sorted: Vec<&GaugeRange> = custom.iter().filter(|r| r.to.is_finite()).collect();
+    sorted.sort_by(|a, b| a.to.total_cmp(&b.to));
+
+    let mut out = Vec::with_capacity(sorted.len() + 1);
+    let mut cursor = lo;
+    for (idx, r) in sorted.iter().enumerate() {
+        let upper = r.to.clamp(lo, hi);
+        if upper - cursor <= 1e-9 {
+            continue;
+        }
+        out.push(ResolvedBand {
+            from: cursor,
+            to: upper,
+            label: r.label.clone(),
+            color: r.color.unwrap_or(fallback_colors[idx % fallback_colors.len()]),
+        });
+        cursor = upper;
+    }
+    if out.is_empty() {
+        return resolve_bands(&[], lo, hi, theme, is_zh);
+    }
+    if hi - cursor > 1e-9 {
+        let last_color = out.last().map_or(theme.success.base, |b| b.color);
+        out.push(ResolvedBand {
+            from: cursor,
+            to: hi,
+            label: if is_zh { "上限" } else { "Max" }.into(),
+            color: last_color,
+        });
+    }
+    out
+}
+
+fn find_active_band(bands: &[ResolvedBand], value: Option<f64>) -> Option<&ResolvedBand> {
+    let v = value?;
+    bands
+        .iter()
+        .find(|b| v <= b.to + 1e-9)
+        .or_else(|| bands.last())
+}
+
+fn annular_sector_poly(
+    cx: f32,
+    cy: f32,
+    r0: f32,
+    r1: f32,
+    a0: f32,
+    a1: f32,
+) -> Vec<[f32; 2]> {
+    let sweep = (a1 - a0).abs();
+    let steps = ((sweep / 0.08).ceil() as usize).clamp(4, 48);
+    let mut pts = Vec::with_capacity(steps * 2 + 2);
+    for i in 0..=steps {
+        let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+        pts.push([cx + a.cos() * r1, cy + a.sin() * r1]);
+    }
+    for i in (0..=steps).rev() {
+        let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+        pts.push([cx + a.cos() * r0, cy + a.sin() * r0]);
+    }
+    pts
+}
+
+fn band_color_at_frac(bands: &[ResolvedBand], lo: f64, span: f64, frac: f32) -> Color {
+    let v = lo + span * f64::from(frac.clamp(0.0, 1.0));
+    bands
+        .iter()
+        .find(|b| v <= b.to + 1e-9)
+        .or_else(|| bands.last())
+        .map_or(Color::WHITE, |b| b.color)
+}
+
+#[derive(Clone)]
+struct GaugeDrawSpec {
+    bands: Vec<ResolvedBand>,
+    lo: f64,
+    hi: f64,
+    frac: f32,
+    style: GaugeStyle,
+    pointer_style: GaugePointerStyle,
+    show_ticks: bool,
+    bg: Color,
+    track_bg: Color,
+    tick_major: Color,
+    tick_minor: Color,
+    needle_ink: Color,
+    active_color: Color,
+    hub_dot: Color,
+}
+
+fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> Shape {
+    let span = (spec.hi - spec.lo).max(1e-9);
+    let val_angle = START_RAD + SWEEP_RAD * spec.frac.clamp(0.0, 1.0);
+
+    // Subtle outer track halo for crisp framing on both Light & Dark cards.
+    let track_poly = annular_sector_poly(
+        geom.cx,
+        geom.cy,
+        geom.inner_band_r,
+        geom.outer_r,
+        START_RAD,
+        START_RAD + SWEEP_RAD,
+    );
+    shape = shape.fill(track_poly, spec.track_bg);
+
+    match spec.style {
+        GaugeStyle::Standard => {
+            for b in &spec.bands {
+                let f0 = ((b.from - spec.lo) / span).clamp(0.0, 1.0) as f32;
+                let f1 = ((b.to - spec.lo) / span).clamp(0.0, 1.0) as f32;
+                if f1 - f0 <= 1e-4 {
+                    continue;
+                }
+                let a0 = START_RAD + SWEEP_RAD * f0;
+                let a1 = START_RAD + SWEEP_RAD * f1;
+                let seg = annular_sector_poly(
+                    geom.cx,
+                    geom.cy,
+                    geom.inner_band_r,
+                    geom.outer_r,
+                    a0,
+                    a1,
+                );
+                shape = shape.fill(seg, b.color.alpha(0.92));
+            }
+            // Crisp 1.6px background-colored band separators.
+            for b in spec.bands.iter().skip(1) {
+                let f = ((b.from - spec.lo) / span).clamp(0.0, 1.0) as f32;
+                let a = START_RAD + SWEEP_RAD * f;
+                let p0 = [
+                    geom.cx + a.cos() * (geom.inner_band_r - 0.5),
+                    geom.cy + a.sin() * (geom.inner_band_r - 0.5),
+                ];
+                let p1 = [
+                    geom.cx + a.cos() * (geom.outer_r + 0.5),
+                    geom.cy + a.sin() * (geom.outer_r + 0.5),
+                ];
+                shape = shape.segment(p0, p1, 1.8, LineCap::Butt, spec.bg);
+            }
+            // Inner progress indicator arc echoing active KPI fraction.
+            let prog_r1 = geom.inner_band_r - 3.5;
+            let prog_r0 = (prog_r1 - 3.0).max(8.0);
+            let full_prog = annular_sector_poly(
+                geom.cx,
+                geom.cy,
+                prog_r0,
+                prog_r1,
+                START_RAD,
+                START_RAD + SWEEP_RAD,
+            );
+            shape = shape.fill(full_prog, spec.track_bg);
+            if spec.frac > 0.004 {
+                let fill_prog =
+                    annular_sector_poly(geom.cx, geom.cy, prog_r0, prog_r1, START_RAD, val_angle);
+                shape = shape.fill(fill_prog, spec.active_color.alpha(0.88));
+            }
+        }
+        GaugeStyle::Meter => {
+            let slot = SWEEP_RAD / METER_SEGMENTS as f32;
+            let gap = slot * 0.24;
+            for i in 0..METER_SEGMENTS {
+                let f0 = i as f32 / METER_SEGMENTS as f32;
+                let f1 = (i + 1) as f32 / METER_SEGMENTS as f32;
+                let fm = (f0 + f1) * 0.5;
+                let a0 = START_RAD + i as f32 * slot + gap * 0.5;
+                let a1 = START_RAD + (i + 1) as f32 * slot - gap * 0.5;
+                let c = band_color_at_frac(&spec.bands, spec.lo, span, fm);
+                let is_lit = fm <= spec.frac + 1e-4;
+                let seg = annular_sector_poly(
+                    geom.cx,
+                    geom.cy,
+                    geom.inner_band_r,
+                    geom.outer_r,
+                    a0,
+                    a1,
+                );
+                shape = shape.fill(seg, c.alpha(if is_lit { 0.96 } else { 0.22 }));
+            }
+        }
+    }
+
+    // Major (5) and minor (16) radial ticks inside the band.
+    if spec.show_ticks {
+        let major_count = 4usize;
+        let minor_per = 4usize;
+        let total = major_count * minor_per;
+        let tick_outer = (geom.inner_band_r - 9.0).max(10.0);
+        for i in 0..=total {
+            let f = i as f32 / total as f32;
+            let a = START_RAD + SWEEP_RAD * f;
+            let is_major = i % minor_per == 0;
+            let len = if is_major {
+                (geom.outer_r * 0.10).clamp(6.0, 11.0)
+            } else {
+                (geom.outer_r * 0.055).clamp(3.0, 6.0)
+            };
+            let tick_inner = (tick_outer - len).max(6.0);
+            let p0 = [geom.cx + a.cos() * tick_inner, geom.cy + a.sin() * tick_inner];
+            let p1 = [geom.cx + a.cos() * tick_outer, geom.cy + a.sin() * tick_outer];
+            shape = shape.segment(
+                p0,
+                p1,
+                if is_major { 1.6 } else { 1.0 },
+                LineCap::Round,
+                if is_major {
+                    spec.tick_major
+                } else {
+                    spec.tick_minor
+                },
+            );
+        }
+    }
+
+    // Active value indicator styled according to `spec.pointer_style`.
+    let dir = [val_angle.cos(), val_angle.sin()];
+    let perp = [-dir[1], dir[0]];
+    match spec.pointer_style {
+        GaugePointerStyle::ClassicNeedle => {
+            let tip_len = (geom.inner_band_r - 13.0).max(18.0);
+            let tail_len = (geom.outer_r * 0.16).clamp(8.0, 18.0);
+            let base_hw = (geom.outer_r * 0.036).clamp(2.4, 4.4);
+            let tip_hw = 0.7_f32;
+            let tip = [geom.cx + dir[0] * tip_len, geom.cy + dir[1] * tip_len];
+            let tail = [geom.cx - dir[0] * tail_len, geom.cy - dir[1] * tail_len];
+            let needle_poly = vec![
+                [tip[0] + perp[0] * tip_hw, tip[1] + perp[1] * tip_hw],
+                [geom.cx + perp[0] * base_hw, geom.cy + perp[1] * base_hw],
+                [tail[0] + perp[0] * (base_hw * 0.65), tail[1] + perp[1] * (base_hw * 0.65)],
+                [tail[0] - perp[0] * (base_hw * 0.65), tail[1] - perp[1] * (base_hw * 0.65)],
+                [geom.cx - perp[0] * base_hw, geom.cy - perp[1] * base_hw],
+                [tip[0] - perp[0] * tip_hw, tip[1] - perp[1] * tip_hw],
+            ];
+            shape = shape.fill(needle_poly, spec.needle_ink);
+
+            // Even-parity concentric borderless disks for the pivot hub (zero `.border(...)` circles).
+            let hub_r = (geom.outer_r * 0.095).clamp(7.0, 11.0);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r + 2.0, spec.bg);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r, spec.active_color);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.54, spec.bg);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.25, spec.hub_dot);
+        }
+        GaugePointerStyle::ModernTriangle => {
+            let tri_tip_r = (geom.inner_band_r - 1.5).max(16.0);
+            let tri_len = (geom.outer_r * 0.14).clamp(9.0, 16.0);
+            let tri_hw = tri_len * 0.56;
+            let base_r = (tri_tip_r - tri_len).max(6.0);
+            let apex = [geom.cx + dir[0] * tri_tip_r, geom.cy + dir[1] * tri_tip_r];
+            let bl = [
+                geom.cx + dir[0] * base_r + perp[0] * tri_hw,
+                geom.cy + dir[1] * base_r + perp[1] * tri_hw,
+            ];
+            let br = [
+                geom.cx + dir[0] * base_r - perp[0] * tri_hw,
+                geom.cy + dir[1] * base_r - perp[1] * tri_hw,
+            ];
+            shape = shape.fill(vec![apex, bl, br], spec.needle_ink);
+        }
+        GaugePointerStyle::MinimalDot => {
+            let mid_r = (geom.inner_band_r + geom.outer_r) * 0.5;
+            let mx = geom.cx + dir[0] * mid_r;
+            let my = geom.cy + dir[1] * mid_r;
+            let dot_r = ((geom.outer_r - geom.inner_band_r) * 0.55).clamp(5.0, 10.0);
+            shape = paint_disc(shape, mx, my, dot_r + 2.5, spec.bg);
+            shape = paint_disc(shape, mx, my, dot_r, spec.active_color);
+            shape = paint_disc(shape, mx, my, dot_r * 0.44, spec.bg);
+        }
+    }
+    shape
+}
+
+/// Business KPI Gauge chart (`@ant-design/plots` `Gauge`). Strict `0-FPS` idle.
+pub struct GaugeChart {
+    key: String,
+    title: Option<String>,
+    subtitle: Option<String>,
+    value: f64,
+    min: f64,
+    max: f64,
+    unit: String,
+    decimals: usize,
+    size: f32,
+    ranges: Vec<GaugeRange>,
+    style: Option<GaugeStyle>,
+    default_style: GaugeStyle,
+    pointer_style: Option<GaugePointerStyle>,
+    default_pointer_style: GaugePointerStyle,
+    show_style_toggle: bool,
+    show_pointer_toggle: bool,
+    show_ticks: bool,
+    parts: PartModifiers<GaugePart>,
+}
+
+impl GaugeChart {
+    pub fn new(key: impl Into<String>, value: f64) -> Self {
+        Self {
+            key: key.into(),
+            title: None,
+            subtitle: None,
+            value,
+            min: 0.0,
+            max: 100.0,
+            unit: String::new(),
+            decimals: 1,
+            size: 220.0,
+            ranges: Vec::new(),
+            style: None,
+            default_style: GaugeStyle::Standard,
+            pointer_style: None,
+            default_pointer_style: GaugePointerStyle::ClassicNeedle,
+            show_style_toggle: false,
+            show_pointer_toggle: false,
+            show_ticks: true,
+            parts: PartModifiers::new(),
+        }
+    }
+
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    pub fn min(mut self, min: f64) -> Self {
+        self.min = min;
+        self
+    }
+
+    pub fn max(mut self, max: f64) -> Self {
+        self.max = max;
+        self
+    }
+
+    pub fn unit(mut self, unit: impl Into<String>) -> Self {
+        self.unit = unit.into();
+        self
+    }
+
+    pub fn decimals(mut self, decimals: usize) -> Self {
+        self.decimals = decimals.min(3);
+        self
+    }
+
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size.clamp(140.0, 380.0);
+        self
+    }
+
+    pub fn ranges(mut self, ranges: Vec<GaugeRange>) -> Self {
+        self.ranges = ranges;
+        self
+    }
+
+    pub fn style(mut self, style: GaugeStyle) -> Self {
+        self.style = Some(style);
+        self
+    }
+
+    pub fn default_style(mut self, style: GaugeStyle) -> Self {
+        self.default_style = style;
+        self
+    }
+
+    pub fn show_style_toggle(mut self, show: bool) -> Self {
+        self.show_style_toggle = show;
+        self
+    }
+
+    pub fn pointer_style(mut self, style: GaugePointerStyle) -> Self {
+        self.pointer_style = Some(style);
+        self
+    }
+
+    pub fn default_pointer_style(mut self, style: GaugePointerStyle) -> Self {
+        self.default_pointer_style = style;
+        self
+    }
+
+    pub fn show_pointer_toggle(mut self, show: bool) -> Self {
+        self.show_pointer_toggle = show;
+        self
+    }
+
+    pub fn show_ticks(mut self, show: bool) -> Self {
+        self.show_ticks = show;
+        self
+    }
+
+    pub fn parts(mut self, parts: PartModifiers<GaugePart>) -> Self {
+        self.parts = parts;
+        self
+    }
+
+    pub fn build(self, cx: &UiCtx) -> El {
+        let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
+        let store = cx.store().clone();
+        let scope = cx.scope().to_owned();
+        let ui = store
+            .get::<GaugeUiState>(&scope, &self.key)
+            .unwrap_or_default();
+
+        let bg = chart_surface(theme);
+        let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
+        let text_fg = ensure_chart_aa_contrast(theme.color_text, bg, theme.dark);
+
+        let (lo, hi) = sanitize_bounds(self.min, self.max);
+        let span = (hi - lo).max(1e-9);
+        let finite_val = if self.value.is_finite() {
+            Some(self.value)
+        } else {
+            None
+        };
+        let frac = finite_val.map_or(0.0_f32, |v| ((v - lo) / span).clamp(0.0, 1.0) as f32);
+
+        let ctrl_style = self.style.is_some();
+        let active_style = self
+            .style
+            .unwrap_or_else(|| ui.style_override.unwrap_or(self.default_style));
+        let ctrl_ptr = self.pointer_style.is_some();
+        let active_ptr = self
+            .pointer_style
+            .unwrap_or_else(|| ui.pointer_override.unwrap_or(self.default_pointer_style));
+        let bands = resolve_bands(&self.ranges, lo, hi, theme, is_zh);
+        let active_band = find_active_band(&bands, finite_val);
+        let active_color = active_band.map_or(theme.primary.base, |b| b.color);
+
+        let plot_h = (self.size * 0.90).clamp(156.0, 320.0);
+        let plot_w = if ui.measured_w > 120.0 {
+            ui.measured_w
+        } else {
+            self.size + 40.0
+        };
+        let geom = gauge_geometry(plot_w, plot_h);
+
+        let track_bg = if theme.dark {
+            Color {
+                a: 1.0,
+                ..mix(Color::WHITE, bg, 0.10)
+            }
+        } else {
+            Color {
+                a: 1.0,
+                ..mix(Color::BLACK, bg, 0.06)
+            }
+        };
+        let draw_spec = GaugeDrawSpec {
+            bands: bands.clone(),
+            lo,
+            hi,
+            frac,
+            style: active_style,
+            pointer_style: active_ptr,
+            show_ticks: self.show_ticks,
+            bg,
+            track_bg,
+            tick_major: sec_fg.alpha(0.75),
+            tick_minor: sec_fg.alpha(0.38),
+            needle_ink: text_fg,
+            active_color,
+            hub_dot: text_fg,
+        };
+        let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(1.0);
+            let ch = sz[1].max(1.0);
+            let g = gauge_geometry(cw, ch);
+            let shape = Shape::with_capacity(64);
+            paint_gauge(shape, g, &draw_spec)
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+
+        let val_text = match finite_val {
+            Some(v) => format!("{}{}", format_chart_number(v, self.decimals), self.unit),
+            None => "—".into(),
+        };
+        let status_label = active_band.map_or_else(
+            || if is_zh { "无数据" } else { "No data" }.into(),
+            |b| b.label.clone(),
+        );
+        let badge_bg = Color {
+            a: 1.0,
+            ..mix(active_color, bg, if theme.dark { 0.26 } else { 0.13 })
+        };
+        let badge_fg = ensure_chart_aa_contrast(active_color, badge_bg, theme.dark);
+
+        let mut center_col = col()
+            .key(format!("{}/center", self.key))
+            .gap(3.0)
+            .items_center()
+            .inert()
+            .child(
+                text(val_text.clone())
+                    .font(theme.font_tabular((geom.outer_r * 0.25).clamp(16.0, 26.0)).lh(28.0))
+                    .color(text_fg)
+                    .truncate(),
+            )
+            .child(
+                row()
+                    .px(8.0)
+                    .h(18.0)
+                    .radius(9.0)
+                    .fill(badge_bg)
+                    .center()
+                    .child(
+                        text(status_label.clone())
+                            .font(TextStyle::new(10.5, 600.0).lh(13.0))
+                            .color(badge_fg)
+                            .truncate(),
+                    ),
+            );
+        if let Some(sub) = self.subtitle {
+            center_col = center_col.child(
+                text(sub)
+                    .font(TextStyle::new(10.5, 400.0).lh(13.0))
+                    .color(sec_fg)
+                    .truncate(),
+            );
+        }
+        let center_col = self.parts.apply_part(GaugePart::Center, center_col, theme);
+        let center_w = (geom.outer_r * 1.15).max(96.0);
+        let center_top = (geom.cy + geom.outer_r * 0.14).min((plot_h - 70.0).max(8.0));
+
+        let mut plot = el()
+            .key(format!("{}/plot", self.key))
+            .w_full()
+            .min_w(0.0)
+            .h(plot_h)
+            .clip_x()
+            .clip_y()
+            .role("img")
+            .label(format!(
+                "{} {val_text} ({status_label})",
+                self.title.as_deref().unwrap_or(&self.key)
+            ))
+            .on_layout_any(move |rect, _| {
+                let prev = st_lay
+                    .get::<GaugeUiState>(&sc_lay, &k_lay)
+                    .unwrap_or_default()
+                    .measured_w;
+                if rect[2] > 120.0 && (rect[2] - prev).abs() > 1.5 {
+                    st_lay.update(&sc_lay, &k_lay, GaugeUiState::default, |u| {
+                        u.measured_w = rect[2];
+                    });
+                }
+            })
+            .on_pointer_move_local_handler(PointerHandler::from_erased(
+                move |_, ev: PointerEvent, _| {
+                    let cur = st_mv
+                        .get::<GaugeUiState>(&sc_mv, &k_mv)
+                        .unwrap_or_default();
+                    let moved = (ev.x - cur.hover_pos[0]).abs() > 2.0
+                        || (ev.y - cur.hover_pos[1]).abs() > 2.0;
+                    if !cur.hovered || moved {
+                        st_mv.update(&sc_mv, &k_mv, GaugeUiState::default, |u| {
+                            u.hovered = true;
+                            u.hover_pos = [ev.x, ev.y];
+                        });
+                    }
+                },
+            ))
+            .on_hover_change_any(move |inside, _| {
+                if !inside {
+                    let cur = st_ex
+                        .get::<GaugeUiState>(&sc_ex, &k_ex)
+                        .unwrap_or_default();
+                    if cur.hovered {
+                        st_ex.update(&sc_ex, &k_ex, GaugeUiState::default, |u| {
+                            u.hovered = false;
+                        });
+                    }
+                }
+            })
+            .child(canvas_el)
+            .child(
+                row()
+                    .pin(Some(0.0), Some(center_top), Some(0.0), None)
+                    .center()
+                    .inert()
+                    .child(center_col.w(center_w)),
+            );
+
+        // Major tick numeric labels positioned on the exact same circle.
+        if self.show_ticks {
+            let lbl_r = (geom.outer_r + 14.0).max(20.0);
+            let tick_dec = if span <= 2.0 {
+                2
+            } else if span <= 10.0 {
+                1
+            } else {
+                0
+            };
+            for i in 0..=4usize {
+                let f = i as f32 / 4.0;
+                let a = START_RAD + SWEEP_RAD * f;
+                let v = lo + span * f64::from(f);
+                let lw = 36.0_f32;
+                let lx = (geom.cx + a.cos() * lbl_r - lw * 0.5).clamp(2.0, (plot_w - lw - 2.0).max(2.0));
+                let ly = (geom.cy + a.sin() * lbl_r - 7.0).clamp(2.0, (plot_h - 16.0).max(2.0));
+                plot = plot.child(
+                    el().key(format!("{}/tick-{i}", self.key))
+                        .w(lw)
+                        .h(14.0)
+                        .center()
+                        .pin(Some(lx), Some(ly), None, None)
+                        .inert()
+                        .child(
+                            text(format_chart_number(v, tick_dec))
+                                .font(theme.font_tabular(9.5).lh(12.0))
+                                .color(sec_fg)
+                                .truncate(),
+                        ),
+                );
+            }
+        }
+
+        if ui.hovered {
+            let rows = vec![
+                ChartTooltipRow::new(
+                    if is_zh { "当前值" } else { "Value" },
+                    val_text,
+                    Some(active_color),
+                ),
+                ChartTooltipRow::new(
+                    if is_zh { "区间" } else { "Range" },
+                    format!(
+                        "{} – {}{}",
+                        format_chart_number(lo, self.decimals),
+                        format_chart_number(hi, self.decimals),
+                        self.unit
+                    ),
+                    None,
+                ),
+                ChartTooltipRow::new(
+                    if is_zh { "状态" } else { "Band" },
+                    format!("{status_label} ({:.0}%)", frac * 100.0),
+                    Some(active_color),
+                ),
+            ];
+            let tip = build_tooltip_card(
+                format!("{}/tooltip", self.key),
+                self.title.clone().unwrap_or_else(|| {
+                    if is_zh { "仪表盘指标" } else { "Gauge Metric" }.into()
+                }),
+                rows,
+                theme,
+            );
+            let tip = self.parts.apply_part(GaugePart::Tooltip, tip, theme);
+            let tx_px = place_tooltip_x(ui.hover_pos[0], plot_w, 168.0);
+            let ty_px = (ui.hover_pos[1] - 78.0).clamp(4.0, (plot_h - 76.0).max(4.0));
+            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+        }
+
+        let plot = self.parts.apply_part(GaugePart::Plot, plot, theme);
+
+        let mut header = row()
+            .w_full()
+            .min_w(0.0)
+            .justify_between()
+            .center_y()
+            .flex_wrap()
+            .gap(8.0);
+        if let Some(t) = self.title {
+            header = header.child(
+                text(t)
+                    .font(theme.font_strong())
+                    .color(text_fg)
+                    .truncate(),
+            );
+        }
+        let mut chips = row().gap(4.0).flex_wrap().center_y();
+        if self.show_style_toggle {
+            for (st, lbl) in [
+                (GaugeStyle::Standard, if is_zh { "标准" } else { "Standard" }),
+                (GaugeStyle::Meter, if is_zh { "刻度" } else { "Meter" }),
+            ] {
+                let (st_m, sc_m, k_m) = (store.clone(), scope.clone(), self.key.clone());
+                chips = chips.child(build_chip_button(
+                    format!("{}/style-{st:?}", self.key),
+                    lbl,
+                    active_style == st,
+                    theme,
+                    TxHandler::from_erased(move |_, _| {
+                        if !ctrl_style {
+                            st_m.update(&sc_m, &k_m, GaugeUiState::default, |u| {
+                                u.style_override = Some(st);
+                            });
+                        }
+                    }),
+                ));
+            }
+        }
+        if self.show_pointer_toggle {
+            for (ps, lbl) in [
+                (GaugePointerStyle::ClassicNeedle, if is_zh { "经典针" } else { "Needle" }),
+                (GaugePointerStyle::ModernTriangle, if is_zh { "三角" } else { "Triangle" }),
+                (GaugePointerStyle::MinimalDot, if is_zh { "圆点" } else { "Dot" }),
+            ] {
+                let (st_p, sc_p, k_p) = (store.clone(), scope.clone(), self.key.clone());
+                chips = chips.child(build_chip_button(
+                    format!("{}/ptr-{ps:?}", self.key),
+                    lbl,
+                    active_ptr == ps,
+                    theme,
+                    TxHandler::from_erased(move |_, _| {
+                        if !ctrl_ptr {
+                            st_p.update(&sc_p, &k_p, GaugeUiState::default, |u| {
+                                u.pointer_override = Some(ps);
+                            });
+                        }
+                    }),
+                ));
+            }
+        }
+        if self.show_style_toggle || self.show_pointer_toggle {
+            header = header.child(chips);
+        }
+        let header = self.parts.apply_part(GaugePart::Header, header, theme);
+
+        let root = col()
+            .key(self.key.clone())
+            .w_full()
+            .min_w(0.0)
+            .padding(14.0)
+            .gap(8.0)
+            .radius(theme.border_radius_lg)
+            .fill(bg)
+            .border(1.0, theme.color_border_secondary)
+            .clip_x()
+            .child(header)
+            .child(plot);
+
+        self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_and_bands_handle_edge_cases() {
+        let (lo, hi) = sanitize_bounds(50.0, 10.0);
+        assert_eq!((lo, hi), (10.0, 50.0));
+        let (lo0, hi0) = sanitize_bounds(0.0, 0.0);
+        assert!(hi0 > lo0);
+        let (lon, hin) = sanitize_bounds(f64::NAN, f64::INFINITY);
+        assert_eq!((lon, hin), (0.0, 100.0));
+
+        let theme = AntTheme::light();
+        let def = resolve_bands(&[], 0.0, 100.0, &theme, false);
+        assert_eq!(def.len(), 3);
+        assert!((def[0].from - 0.0).abs() < 1e-6);
+        assert!((def[2].to - 100.0).abs() < 1e-6);
+
+        let custom = vec![
+            GaugeRange::new("Warn", 60.0),
+            GaugeRange::new("Crit", 30.0),
+        ];
+        let resolved = resolve_bands(&custom, 0.0, 100.0, &theme, false);
+        assert_eq!(resolved.len(), 3);
+        assert_eq!(resolved[0].label, "Crit");
+        assert!((resolved[2].to - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn geometry_is_circular_and_finite() {
+        for (cw, ch) in [(160.0, 140.0), (280.0, 200.0), (640.0, 260.0)] {
+            let g = gauge_geometry(cw, ch);
+            assert!(g.cx.is_finite() && g.cy.is_finite() && g.outer_r.is_finite());
+            assert!(g.outer_r >= 36.0 && g.inner_band_r < g.outer_r);
+        }
+        let poly = annular_sector_poly(140.0, 120.0, 70.0, 88.0, START_RAD, START_RAD + SWEEP_RAD);
+        assert!(poly.iter().all(|p| p[0].is_finite() && p[1].is_finite()));
+    }
+
+    #[test]
+    fn builds_all_pointer_styles_light_dark() {
+        for ptr in [
+            GaugePointerStyle::ClassicNeedle,
+            GaugePointerStyle::ModernTriangle,
+            GaugePointerStyle::MinimalDot,
+        ] {
+            for theme in [AntTheme::light(), AntTheme::dark()] {
+                let cx = UiCtx::standalone(&theme);
+                let _ = GaugeChart::new("g-ptr", 68.0)
+                    .default_pointer_style(ptr)
+                    .show_pointer_toggle(true)
+                    .show_style_toggle(true)
+                    .build(&cx);
+            }
+        }
+    }
+
+    #[test]
+    fn builds_light_dark_and_extreme_values() {
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = GaugeChart::new("g-normal", 76.5)
+                .title("SLA")
+                .unit("%")
+                .show_style_toggle(true)
+                .build(&cx);
+            let _ = GaugeChart::new("g-meter", 42.0)
+                .default_style(GaugeStyle::Meter)
+                .min(-20.0)
+                .max(80.0)
+                .build(&cx);
+            let _ = GaugeChart::new("g-nan", f64::NAN).build(&cx);
+            let _ = GaugeChart::new("g-zero", 0.0).min(0.0).max(0.0).build(&cx);
+            let _ = GaugeChart::new("g-huge", 1e9).min(0.0).max(100.0).build(&cx);
+        }
+    }
+}

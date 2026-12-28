@@ -1,6 +1,6 @@
-//! Statistical [`BoxPlot`] (Min / Q1 / Median / Q3 / Max five-number summary + outliers) and
-//! concentric [`RadialBarChart`] (Jade-disk / `circular_arc` 4× RGSS rings with automatic CPU
-//! fallback). Strict `0-FPS` idle.
+//! Statistical [`BoxPlot`] (Min / Q1 / Median / Q3 / Max five-number summary + IQR + outliers +
+//! crosshair + `on_select`) and concentric [`RadialBarChart`] (rounded `circular_arc` 4× RGSS
+//! rings, center summary readout, and `on_select`). Strict `0-FPS` idle.
 
 use std::collections::HashSet;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -9,11 +9,16 @@ use std::rc::Rc;
 use antd_primitives::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc_ctx};
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
-use rune::{Color, El, LineCap, PointerEvent, PointerHandler, Shape, TextStyle, col, el, row, text};
+use antd_tokens::locale::is_zh_cn_tag;
+use rune::{
+    Color, Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
+    StateAccess, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
+};
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_interactive_legend,
-    build_tooltip_card, paint_disc, paint_ring_stroke, place_tooltip_x, update_hover_series,
+    build_tooltip_card, paint_crosshair, paint_disc, paint_ring_stroke, place_tooltip_x,
+    update_hover_series,
 };
 use super::theme::{
     chart_palette_10, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
@@ -64,11 +69,29 @@ impl BoxDatum {
         self.color = Some(color);
         self
     }
+
+    /// Returns sanitized Interquartile Range `Q3 - Q1`.
+    pub fn iqr(&self) -> f64 {
+        (self.q3 - self.q1).max(0.0)
+    }
 }
+
+/// Payload emitted when a box is clicked inside [`BoxPlot`].
+#[derive(Clone, Debug)]
+pub struct BoxPlotSelectEvent {
+    pub index: usize,
+    pub label: String,
+    pub median: f64,
+    pub iqr: f64,
+}
+
+/// Type-erased selection handler for [`BoxPlot`].
+pub type BoxPlotSelectFn = Rc<dyn Fn(StateAccess<'_>, BoxPlotSelectEvent, &mut Tx)>;
 
 #[derive(Clone, Copy, Debug)]
 struct BoxUiState {
     hover_idx: Option<usize>,
+    selected_idx: Option<usize>,
     measured_w: f32,
 }
 
@@ -76,6 +99,7 @@ impl Default for BoxUiState {
     fn default() -> Self {
         Self {
             hover_idx: None,
+            selected_idx: None,
             measured_w: 500.0,
         }
     }
@@ -98,6 +122,7 @@ pub struct BoxPlot {
     height: f32,
     unit: String,
     decimals: usize,
+    on_select: Option<BoxPlotSelectFn>,
     parts: PartModifiers<BoxPlotPart>,
 }
 
@@ -110,6 +135,7 @@ impl BoxPlot {
             height: 230.0,
             unit: String::new(),
             decimals: 1,
+            on_select: None,
             parts: PartModifiers::new(),
         }
     }
@@ -134,6 +160,16 @@ impl BoxPlot {
         self
     }
 
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, BoxPlotSelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(move |sa, ev, tx| {
+            f(sa.downcast::<S>(), ev, tx);
+        }));
+        self
+    }
+
     pub fn parts(mut self, parts: PartModifiers<BoxPlotPart>) -> Self {
         self.parts = parts;
         self
@@ -141,6 +177,7 @@ impl BoxPlot {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
         let loc = &cx.locale_ext::<DesktopLocale>().charts;
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
@@ -157,11 +194,13 @@ impl BoxPlot {
             d_min = d_min.min(b.min);
             d_max = d_max.max(b.max);
             for &o in &b.outliers {
-                d_min = d_min.min(o);
-                d_max = d_max.max(o);
+                if o.is_finite() {
+                    d_min = d_min.min(o);
+                    d_max = d_max.max(o);
+                }
             }
         }
-        if !d_min.is_finite() {
+        if !d_min.is_finite() || !d_max.is_finite() {
             d_min = 0.0;
             d_max = 100.0;
         }
@@ -176,85 +215,108 @@ impl BoxPlot {
         let plot_h = self.height;
         let pad_t = 14.0_f32;
         let pad_b = 10.0_f32;
-        let inner_h = (plot_h - pad_t - pad_b).max(24.0);
-        let to_y = |v: f64| pad_t + inner_h * (1.0 - ((v - y_lo) / y_span).clamp(0.0, 1.0) as f32);
-
         let n = self.data.len().max(1);
-        let slot_w = plot_w / n as f32;
-        let box_w = (slot_w * 0.44).clamp(14.0, 44.0);
-        let cap_w = box_w * 0.56;
         let hover_idx = ui.hover_idx.filter(|&i| i < self.data.len());
+        let selected_idx = ui.selected_idx.filter(|&i| i < self.data.len());
+        let active_idx = hover_idx.or(selected_idx);
 
-        let mut sh = Shape::with_capacity(self.data.len() * 6 + 6).view_box(plot_w, plot_h);
-        let mut gv = y_lo;
-        let mut guard = 0usize;
-        while gv <= y_hi + y_step * 0.01 && guard < 12 {
-            let py = to_y(gv);
-            sh = sh.segment([0.0, py], [plot_w, py], 1.0, LineCap::Butt, theme.color_split);
-            gv += y_step;
-            guard += 1;
-        }
+        let draw_data = self.data.clone();
+        let split_c = theme.color_split;
+        let text_c = theme.color_text;
+        let cross_c = theme.color_text_tertiary.alpha(0.75);
+        let sel_bg_c = theme.primary.base.alpha(if theme.dark { 0.14 } else { 0.08 });
 
-        for (i, b) in self.data.iter().enumerate() {
-            let cx_b = (i as f32 + 0.5) * slot_w;
-            let c = b.color.unwrap_or(palette[i % palette.len()]);
-            let alpha = if hover_idx.is_some() && hover_idx != Some(i) {
-                0.38
-            } else {
-                1.0
-            };
-            let y_min = to_y(b.min);
-            let y_q1 = to_y(b.q1);
-            let y_med = to_y(b.median);
-            let y_q3 = to_y(b.q3);
-            let y_max = to_y(b.max);
+        let box_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(1.0);
+            let ch = sz[1].max(1.0);
+            let inner_h = (ch - pad_t - pad_b).max(24.0);
+            let to_y = |v: f64| pad_t + inner_h * (1.0 - ((v - y_lo) / y_span).clamp(0.0, 1.0) as f32);
+            let slot_w = cw / n as f32;
+            let box_w = (slot_w * 0.44).clamp(14.0, 44.0);
+            let cap_w = box_w * 0.56;
 
-            // Whisker stem & end caps
-            sh = sh.segment([cx_b, y_max], [cx_b, y_q3], 1.5, LineCap::Butt, c.alpha(alpha));
-            sh = sh.segment([cx_b, y_q1], [cx_b, y_min], 1.5, LineCap::Butt, c.alpha(alpha));
-            sh = sh.segment([cx_b - cap_w * 0.5, y_max], [cx_b + cap_w * 0.5, y_max], 1.6, LineCap::Round, c.alpha(alpha));
-            sh = sh.segment([cx_b - cap_w * 0.5, y_min], [cx_b + cap_w * 0.5, y_min], 1.6, LineCap::Round, c.alpha(alpha));
-            // IQR box
-            let box_top = y_q3.min(y_q1);
-            let box_h = (y_q1 - y_q3).abs().max(2.0);
-            sh = sh.rounded_rect([cx_b - box_w * 0.5, box_top, box_w, box_h], 3.0, c.alpha(0.32 * alpha));
-            sh = sh.stroke_with(
-                vec![
-                    [cx_b - box_w * 0.5, box_top],
-                    [cx_b + box_w * 0.5, box_top],
-                    [cx_b + box_w * 0.5, box_top + box_h],
-                    [cx_b - box_w * 0.5, box_top + box_h],
-                ],
-                true,
-                1.6,
-                LineCap::Butt,
-                c.alpha(alpha),
-            );
-            // Median bar
-            sh = sh.segment(
-                [cx_b - box_w * 0.5, y_med],
-                [cx_b + box_w * 0.5, y_med],
-                2.5,
-                LineCap::Butt,
-                theme.color_text.alpha(alpha),
-            );
-            // Outliers
-            for &ov in &b.outliers {
-                let oy = to_y(ov);
-                sh = paint_disc(sh, cx_b, oy, 3.5, bg);
-                sh = paint_ring_stroke(sh, cx_b, oy, 3.5, 1.4, c.alpha(alpha));
+            let mut sh = Shape::with_capacity(draw_data.len() * 6 + 10);
+            let mut gv = y_lo;
+            let mut guard = 0usize;
+            while gv <= y_hi + y_step * 0.01 && guard < 12 {
+                let py = to_y(gv);
+                sh = sh.segment([0.0, py], [cw, py], 1.0, LineCap::Butt, split_c);
+                gv += y_step;
+                guard += 1;
             }
-        }
 
-        let st_lay = store.clone();
-        let sc_lay = scope.clone();
-        let k_lay = self.key.clone();
-        let st_mv = store.clone();
-        let sc_mv = scope.clone();
-        let k_mv = self.key.clone();
-        let st_ex = store.clone();
-        let sc_ex = scope.clone();
-        let k_ex = self.key.clone();
+            if let Some(si) = selected_idx {
+                sh = sh.rounded_rect([si as f32 * slot_w + 4.0, pad_t, (slot_w - 8.0).max(4.0), inner_h], 4.0, sel_bg_c);
+            }
+
+            if let Some(ai) = active_idx
+                && let Some(b) = draw_data.get(ai)
+            {
+                let cx_b = (ai as f32 + 0.5) * slot_w;
+                let ym = to_y(b.median);
+                sh = paint_crosshair(sh, Some(cx_b), Some(ym), [0.0, pad_t, cw, inner_h], cross_c);
+            }
+
+            for (i, b) in draw_data.iter().enumerate() {
+                let cx_b = (i as f32 + 0.5) * slot_w;
+                let c = b.color.unwrap_or(palette[i % palette.len()]);
+                let alpha = if active_idx.is_some() && active_idx != Some(i) {
+                    0.36
+                } else {
+                    1.0
+                };
+                let y_min = to_y(b.min);
+                let y_q1 = to_y(b.q1);
+                let y_med = to_y(b.median);
+                let y_q3 = to_y(b.q3);
+                let y_max = to_y(b.max);
+
+                sh = sh.segment([cx_b, y_max], [cx_b, y_q3], 1.5, LineCap::Butt, c.alpha(alpha));
+                sh = sh.segment([cx_b, y_q1], [cx_b, y_min], 1.5, LineCap::Butt, c.alpha(alpha));
+                sh = sh.segment([cx_b - cap_w * 0.5, y_max], [cx_b + cap_w * 0.5, y_max], 1.6, LineCap::Round, c.alpha(alpha));
+                sh = sh.segment([cx_b - cap_w * 0.5, y_min], [cx_b + cap_w * 0.5, y_min], 1.6, LineCap::Round, c.alpha(alpha));
+                let box_top = y_q3.min(y_q1);
+                let box_h = (y_q1 - y_q3).abs().max(2.0);
+                sh = sh.rounded_rect([cx_b - box_w * 0.5, box_top, box_w, box_h], 3.0, c.alpha(0.34 * alpha));
+                sh = sh.stroke_with(
+                    vec![
+                        [cx_b - box_w * 0.5, box_top],
+                        [cx_b + box_w * 0.5, box_top],
+                        [cx_b + box_w * 0.5, box_top + box_h],
+                        [cx_b - box_w * 0.5, box_top + box_h],
+                    ],
+                    true,
+                    if selected_idx == Some(i) { 2.2 } else { 1.6 },
+                    LineCap::Butt,
+                    if selected_idx == Some(i) { text_c } else { c.alpha(alpha) },
+                );
+                sh = sh.segment(
+                    [cx_b - box_w * 0.5, y_med],
+                    [cx_b + box_w * 0.5, y_med],
+                    2.5,
+                    LineCap::Butt,
+                    text_c.alpha(alpha),
+                );
+                for &ov in &b.outliers {
+                    if ov.is_finite() {
+                        let oy = to_y(ov);
+                        sh = paint_disc(sh, cx_b, oy, 3.5, bg);
+                        sh = paint_ring_stroke(sh, cx_b, oy, 3.5, 1.4, c.alpha(alpha));
+                    }
+                }
+            }
+            sh
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
+        let data_dn = self.data.clone();
+        let on_sel_cb = self.on_select;
+        let data_len = self.data.len();
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
@@ -262,6 +324,8 @@ impl BoxPlot {
             .min_w(120.0)
             .h(plot_h)
             .clip_x()
+            .clip_y()
+            .cursor(Cursor::Pointer)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
                     .get::<BoxUiState>(&sc_lay, &k_lay)
@@ -273,12 +337,12 @@ impl BoxPlot {
             })
             .on_pointer_move_local_handler(PointerHandler::from_erased(
                 move |_, ev: PointerEvent, _| {
-                    if n == 0 {
+                    if data_len == 0 {
                         return;
                     }
-                    let idx = ((ev.x / ev.w.max(1.0)) * n as f32)
+                    let idx = ((ev.x / ev.w.max(1.0)) * data_len as f32)
                         .floor()
-                        .clamp(0.0, (n - 1) as f32) as usize;
+                        .clamp(0.0, (data_len - 1) as f32) as usize;
                     let cur = st_mv
                         .get::<BoxUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default()
@@ -299,25 +363,57 @@ impl BoxPlot {
                     }
                 }
             })
-            .child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert().shape(sh));
+            .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 && data_len > 0 {
+                    let idx = ((d.x / d.w.max(1.0)) * data_len as f32)
+                        .floor()
+                        .clamp(0.0, (data_len - 1) as f32) as usize;
+                    st_dn.update(&sc_dn, &k_dn, BoxUiState::default, |u| {
+                        u.selected_idx = if u.selected_idx == Some(idx) { None } else { Some(idx) };
+                    });
+                    if let (Some(cb), Some(b)) = (&on_sel_cb, data_dn.get(idx)) {
+                        cb(
+                            sa,
+                            BoxPlotSelectEvent {
+                                index: idx,
+                                label: b.label.clone(),
+                                median: b.median,
+                                iqr: b.iqr(),
+                            },
+                            tx,
+                        );
+                    }
+                }
+            }))
+            .child(box_canvas);
 
-        if let Some(hi) = hover_idx
+        if let Some(hi) = active_idx
             && let Some(b) = self.data.get(hi)
         {
             let c = b.color.unwrap_or(palette[hi % palette.len()]);
+            let mut rows = vec![
+                ChartTooltipRow::new("Max", format!("{}{}", format_chart_number(b.max, self.decimals), self.unit), Some(c)),
+                ChartTooltipRow::new("Q3", format!("{}{}", format_chart_number(b.q3, self.decimals), self.unit), None),
+                ChartTooltipRow::new(loc.median.clone(), format!("{}{}", format_chart_number(b.median, self.decimals), self.unit), None),
+                ChartTooltipRow::new("IQR", format!("{}{}", format_chart_number(b.iqr(), self.decimals), self.unit), None),
+                ChartTooltipRow::new("Q1", format!("{}{}", format_chart_number(b.q1, self.decimals), self.unit), None),
+                ChartTooltipRow::new("Min", format!("{}{}", format_chart_number(b.min, self.decimals), self.unit), None),
+            ];
+            if !b.outliers.is_empty() {
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "异常值" } else { "Outliers" },
+                    format!("{}", b.outliers.len()),
+                    None,
+                ));
+            }
             let tip = build_tooltip_card(
                 format!("{}/tooltip", self.key),
                 b.label.clone(),
-                vec![
-                    ChartTooltipRow::new("Max", format!("{}{}", format_chart_number(b.max, self.decimals), self.unit), Some(c)),
-                    ChartTooltipRow::new("Q3", format!("{}{}", format_chart_number(b.q3, self.decimals), self.unit), None),
-                    ChartTooltipRow::new(loc.median.clone(), format!("{}{}", format_chart_number(b.median, self.decimals), self.unit), None),
-                    ChartTooltipRow::new("Q1", format!("{}{}", format_chart_number(b.q1, self.decimals), self.unit), None),
-                    ChartTooltipRow::new("Min", format!("{}{}", format_chart_number(b.min, self.decimals), self.unit), None),
-                ],
+                rows,
                 theme,
             );
-            let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 140.0);
+            let slot_w = plot_w / n as f32;
+            let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 152.0);
             let tip = self.parts.apply_part(BoxPlotPart::Tooltip, tip, theme);
             plot = plot.child(tip.pin(Some(tx_px), Some(8.0), None, None));
         }
@@ -335,7 +431,7 @@ impl BoxPlot {
             .items_end();
         let mut ticks = Vec::new();
         let mut cur = y_lo;
-        guard = 0;
+        let mut guard = 0usize;
         while cur <= y_hi + y_step * 0.01 && guard < 12 {
             ticks.push(cur);
             cur += y_step;
@@ -358,6 +454,7 @@ impl BoxPlot {
             )
         }));
 
+        let (st_esc, sc_esc, k_esc) = (store, scope, self.key.clone());
         let mut root = col()
             .key(self.key.clone())
             .w_full()
@@ -366,7 +463,12 @@ impl BoxPlot {
             .gap(8.0)
             .radius(theme.border_radius_lg)
             .fill(bg)
-            .border(1.0, theme.color_border_secondary);
+            .border(1.0, theme.color_border_secondary)
+            .on_escape_handler(TxHandler::from_erased(move |_, _| {
+                st_esc.update(&sc_esc, &k_esc, BoxUiState::default, |u| {
+                    u.selected_idx = None;
+                });
+            }));
 
         if let Some(t) = self.title {
             let hdr = row().w_full().justify_between().center_y().child(
@@ -380,6 +482,15 @@ impl BoxPlot {
             .child(x_cats);
         self.parts.apply_root(root, theme)
     }
+}
+
+/// Summary aggregation displayed at the center of [`RadialBarChart`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RadialCenterMode {
+    #[default]
+    Average,
+    Max,
+    Total,
 }
 
 /// One concentric bar entry inside [`RadialBarChart`].
@@ -396,7 +507,7 @@ impl RadialBarItem {
         Self {
             id: id.into(),
             label: label.into(),
-            value: value.max(0.0),
+            value: if value.is_finite() { value.max(0.0) } else { 0.0 },
             color: None,
         }
     }
@@ -407,10 +518,22 @@ impl RadialBarItem {
     }
 }
 
+/// Payload emitted when a ring or legend entry is selected inside [`RadialBarChart`].
+#[derive(Clone, Debug)]
+pub struct RadialBarSelectEvent {
+    pub id: String,
+    pub label: String,
+    pub value: f64,
+}
+
+/// Type-erased selection handler for [`RadialBarChart`].
+pub type RadialBarSelectFn = Rc<dyn Fn(StateAccess<'_>, RadialBarSelectEvent, &mut Tx)>;
+
 #[derive(Clone, Debug, Default)]
 struct RadialBarUiState {
     hidden_ids: HashSet<String>,
     hovered_id: Option<String>,
+    selected_id: Option<String>,
 }
 
 /// Semantic sub-parts exposed by [`RadialBarChart`].
@@ -423,7 +546,7 @@ pub enum RadialBarPart {
 }
 
 /// Concentric radial bar ("Jade / 玉珏图") chart reusing `circular_arc::build_circular_arc_ctx`
-/// with automatic `Pending/Failed` CPU fallback. Strict `0-FPS` idle.
+/// with rounded arc caps, center summary readout, and automatic `Pending/Failed` CPU fallback.
 pub struct RadialBarChart {
     key: String,
     title: Option<String>,
@@ -432,6 +555,10 @@ pub struct RadialBarChart {
     size: f32,
     decimals: usize,
     show_legend: bool,
+    show_center_summary: bool,
+    center_mode: RadialCenterMode,
+    center_label: Option<String>,
+    on_select: Option<RadialBarSelectFn>,
     parts: PartModifiers<RadialBarPart>,
 }
 
@@ -445,6 +572,10 @@ impl RadialBarChart {
             size: 210.0,
             decimals: 0,
             show_legend: true,
+            show_center_summary: true,
+            center_mode: RadialCenterMode::Average,
+            center_label: None,
+            on_select: None,
             parts: PartModifiers::new(),
         }
     }
@@ -474,6 +605,31 @@ impl RadialBarChart {
         self
     }
 
+    pub fn show_center_summary(mut self, show: bool) -> Self {
+        self.show_center_summary = show;
+        self
+    }
+
+    pub fn center_mode(mut self, mode: RadialCenterMode) -> Self {
+        self.center_mode = mode;
+        self
+    }
+
+    pub fn center_label(mut self, label: impl Into<String>) -> Self {
+        self.center_label = Some(label.into());
+        self
+    }
+
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, RadialBarSelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(move |sa, ev, tx| {
+            f(sa.downcast::<S>(), ev, tx);
+        }));
+        self
+    }
+
     pub fn parts(mut self, parts: PartModifiers<RadialBarPart>) -> Self {
         self.parts = parts;
         self
@@ -481,6 +637,7 @@ impl RadialBarChart {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
@@ -489,7 +646,8 @@ impl RadialBarChart {
             .unwrap_or_default();
 
         let bg = chart_surface(theme);
-        let focused = ui.hovered_id.as_deref();
+        let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
+        let focused = ui.hovered_id.as_deref().or(ui.selected_id.as_deref());
         let vis_items: Vec<(usize, &RadialBarItem, Color)> = self
             .items
             .iter()
@@ -508,7 +666,7 @@ impl RadialBarChart {
 
         let sz = self.size;
         let count = vis_items.len().max(1);
-        let step_px = ((sz * 0.34) / count as f32).clamp(9.0, 18.0);
+        let step_px = ((sz * 0.30) / count as f32).clamp(9.0, 17.0);
         let stroke_w = (step_px * 0.66).max(5.0);
         let sweep_rad = TAU * 0.78;
         let start_rad = -FRAC_PI_2;
@@ -518,10 +676,11 @@ impl RadialBarChart {
             .size(sz, sz)
             .shrink_by(0.0)
             .role("img")
-            .label(self.title.clone().unwrap_or_else(|| self.key.clone()));
+            .label(self.title.clone().unwrap_or_else(|| self.key.clone()))
+            .cursor(Cursor::Pointer);
 
         for (rank, &(_, item, c)) in vis_items.iter().enumerate() {
-            let ring_sz = (sz - rank as f32 * step_px * 2.0).max(32.0);
+            let ring_sz = (sz - rank as f32 * step_px * 2.0).max(52.0);
             let offset = (sz - ring_sz) * 0.5;
             let frac = (item.value / max_v).clamp(0.0, 1.0) as f32;
             let alpha = if focused.is_some() && focused != Some(item.id.as_str()) {
@@ -533,7 +692,7 @@ impl RadialBarChart {
                 cx,
                 CircularArcSpec {
                     size: ring_sz,
-                    stroke_width: stroke_w.min(ring_sz * 0.25),
+                    stroke_width: stroke_w.min(ring_sz * 0.22),
                     start_rad,
                     sweep_rad,
                     frac,
@@ -554,8 +713,97 @@ impl RadialBarChart {
                     .child(arc),
             );
         }
+
+        // Click ring band hit-testing -> select matching item
+        let hit_items: Vec<(String, String, f64)> = vis_items
+            .iter()
+            .map(|(_, it, _)| (it.id.clone(), it.label.clone(), it.value))
+            .collect();
+        let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
+        let on_sel_ring = self.on_select.clone();
+        rings = rings.on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+            if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 {
+                let dx = d.x - d.w * 0.5;
+                let dy = d.y - d.h * 0.5;
+                let dist = dx.hypot(dy);
+                let outer_r = d.w.min(d.h) * 0.5;
+                let rank_f = (outer_r - dist) / step_px;
+                if rank_f >= 0.0 && (rank_f as usize) < hit_items.len() {
+                    let (id, label, value) = hit_items[rank_f as usize].clone();
+                    st_dn.update(&sc_dn, &k_dn, RadialBarUiState::default, |u| {
+                        u.selected_id = if u.selected_id.as_deref() == Some(id.as_str()) {
+                            None
+                        } else {
+                            Some(id.clone())
+                        };
+                    });
+                    if let Some(cb) = &on_sel_ring {
+                        cb(sa, RadialBarSelectEvent { id, label, value }, tx);
+                    }
+                } else {
+                    st_dn.update(&sc_dn, &k_dn, RadialBarUiState::default, |u| {
+                        u.selected_id = None;
+                    });
+                }
+            }
+        }));
+
+        if self.show_center_summary && !vis_items.is_empty() {
+            let (summary_lbl, summary_val) = if let Some(fid) = focused
+                && let Some((_, it, _)) = vis_items.iter().find(|(_, x, _)| x.id == fid)
+            {
+                (it.label.clone(), format_chart_number(it.value, self.decimals))
+            } else {
+                let vals: Vec<f64> = vis_items.iter().map(|(_, it, _)| it.value).collect();
+                let sum: f64 = vals.iter().sum();
+                let (def_lbl, num) = match self.center_mode {
+                    RadialCenterMode::Average => (
+                        if is_zh { "均值" } else { "Avg" },
+                        sum / vals.len().max(1) as f64,
+                    ),
+                    RadialCenterMode::Max => (
+                        if is_zh { "最高" } else { "Max" },
+                        vals.iter().copied().fold(0.0_f64, f64::max),
+                    ),
+                    RadialCenterMode::Total => (if is_zh { "合计" } else { "Total" }, sum),
+                };
+                (
+                    self.center_label.clone().unwrap_or_else(|| def_lbl.into()),
+                    format_chart_number(num, self.decimals),
+                )
+            };
+            let hole_d = (sz - count as f32 * step_px * 2.0 - 8.0).clamp(44.0, 96.0);
+            rings = rings.child(
+                col()
+                    .key(format!("{}/center", self.key))
+                    .pin(
+                        Some((sz - hole_d) * 0.5),
+                        Some((sz - hole_d) * 0.5),
+                        None,
+                        None,
+                    )
+                    .size(hole_d, hole_d)
+                    .center()
+                    .gap(1.0)
+                    .inert()
+                    .child(
+                        text(summary_val)
+                            .font(theme.font_tabular((hole_d * 0.28).clamp(12.0, 20.0)).lh(22.0))
+                            .color(theme.color_text)
+                            .truncate(),
+                    )
+                    .child(
+                        text(summary_lbl)
+                            .font(TextStyle::new(10.0, 500.0).lh(12.0))
+                            .color(sec_fg)
+                            .truncate(),
+                    ),
+            );
+        }
+
         let rings = self.parts.apply_part(RadialBarPart::Rings, rings, theme);
 
+        let (st_esc, sc_esc, k_esc) = (store.clone(), scope.clone(), self.key.clone());
         let mut root = col()
             .key(self.key.clone())
             .w_full()
@@ -564,7 +812,12 @@ impl RadialBarChart {
             .gap(10.0)
             .radius(theme.border_radius_lg)
             .fill(bg)
-            .border(1.0, theme.color_border_secondary);
+            .border(1.0, theme.color_border_secondary)
+            .on_escape_handler(TxHandler::from_erased(move |_, _| {
+                st_esc.update(&sc_esc, &k_esc, RadialBarUiState::default, |u| {
+                    u.selected_id = None;
+                });
+            }));
 
         if let Some(t) = self.title {
             let hdr = row().w_full().justify_between().center_y().child(
@@ -591,24 +844,33 @@ impl RadialBarChart {
                     marker: LegendMarkerKind::Circle,
                 })
                 .collect();
-            let st_t = store.clone();
-            let sc_t = scope.clone();
-            let k_t = self.key.clone();
-            let st_h = store.clone();
-            let sc_h = scope.clone();
-            let k_h = self.key.clone();
+            let (st_t, sc_t, k_t) = (store.clone(), scope.clone(), self.key.clone());
+            let (st_h, sc_h, k_h) = (store, scope, self.key.clone());
+            let items_leg = self.items.clone();
+            let on_sel_leg = self.on_select;
             let legend = build_interactive_legend(
                 &self.key,
                 entries,
                 theme,
-                Rc::new(move |_, id, next_vis, _| {
+                Rc::new(move |sa, id, next_vis, tx| {
                     st_t.update(&sc_t, &k_t, RadialBarUiState::default, |u| {
                         if next_vis {
                             u.hidden_ids.remove(&id);
                         } else {
-                            u.hidden_ids.insert(id);
+                            u.hidden_ids.insert(id.clone());
                         }
                     });
+                    if let (Some(cb), Some(it)) = (&on_sel_leg, items_leg.iter().find(|x| x.id == id)) {
+                        cb(
+                            sa,
+                            RadialBarSelectEvent {
+                                id: it.id.clone(),
+                                label: it.label.clone(),
+                                value: it.value,
+                            },
+                            tx,
+                        );
+                    }
                 }),
                 Rc::new(move |next_hov| {
                     update_hover_series::<RadialBarUiState>(
@@ -625,5 +887,32 @@ impl RadialBarChart {
         }
 
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use antd_tokens::locale::AntLocale;
+    use antd_tokens::theme::AntTheme;
+
+    #[test]
+    fn box_iqr_and_radial_modes_build_cleanly() {
+        let d = BoxDatum::new("A", 5.0, 10.0, 15.0, 22.0, 30.0).outliers(vec![40.0]);
+        assert!((d.iqr() - 12.0).abs() < 1e-6);
+        for (theme, loc) in [
+            (AntTheme::light(), AntLocale::en_us()),
+            (AntTheme::dark(), AntLocale::zh_cn()),
+        ] {
+            let cx = UiCtx::standalone_with(&theme, &loc);
+            let _ = BoxPlot::new("bx", vec![d.clone()]).title("Box").build(&cx);
+            let _ = BoxPlot::new("bx-empty", vec![]).build(&cx);
+            let _ = RadialBarChart::new(
+                "rb",
+                vec![RadialBarItem::new("a", "Rust", 90.0), RadialBarItem::new("b", "WGSL", 60.0)],
+            )
+            .center_mode(RadialCenterMode::Max)
+            .build(&cx);
+        }
     }
 }

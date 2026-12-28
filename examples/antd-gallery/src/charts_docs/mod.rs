@@ -1,11 +1,15 @@
 //! Dedicated **Data Charts** (`数据图表`) documentation group aligned with
-//! Native GPU Plot, Graph, and Map visualization suite housing 12 interactive routes.
+//! Native GPU Plot, Graph, and Map visualization suite housing 19 interactive routes.
 
 pub mod components_doc;
 pub mod dashboard_doc;
 pub mod graph_map_doc;
+pub mod graphs_ext_doc;
+pub mod hier_flow_doc;
 pub mod plots_part1_doc;
 pub mod plots_part2_doc;
+pub mod polar_text_doc;
+pub mod stat_plots_doc;
 pub mod state;
 
 use antd_rune::prelude::*;
@@ -52,9 +56,37 @@ const WHEN_GRAPH: &[&str] = &[
 const WHEN_MAP: &[&str] = &[
     "在离线纯 Rust 矢量地图上展示世界/中国区域填色分级或航线飞线散点分布时",
 ];
+const WHEN_VIOLIN_HIST: &[&str] = &[
+    "比较分组样本的核密度分布形态、双峰特征与内嵌 IQR 五数概括时",
+    "对原始连续样本执行 Sturges / Freedman-Diaconis 自动分箱并叠加密度曲线时",
+];
+const WHEN_BIDIR_MIX: &[&str] = &[
+    "使用背靠背对称条形图对比左右两类人群、阶段或指标差值时",
+    "在一个多视图容器中组合多个图表、切换布局或聚焦放大单个视图时",
+];
+const WHEN_GAUGE_VENN: &[&str] = &[
+    "用 240° 圆弧仪表盘（标准/刻度表模式）直观呈现 SLA 或 KPI 达成水位时",
+    "用 2 集 / 3 集韦恩图展示集合规模、交集重叠与 Jaccard 相似占比时",
+];
+const WHEN_WORD_PACK: &[&str] = &[
+    "使用确定性阿基米德螺旋防碰撞算法展示中英文热词权重分布时",
+    "在多层圆堆积图中以等比圆面积对比层级结构并逐级下钻时",
+];
+const WHEN_SUN_CHORD: &[&str] = &[
+    "用多层同心扇环旭日图展示层级占比并支持点击扇环下钻与路径高亮时",
+    "用圆形和弦图展示跨区域/跨服务之间的对称或有向流量矩阵时",
+];
+const WHEN_TREE_GRAPHS: &[&str] = &[
+    "用缩进树图展示目录/依赖层级并支持 LR/RL/H 方向切换与折叠统计时",
+    "用鱼骨因果图复盘根因，或用生态/聚类树图对齐终端叶子节点并切换径向布局时",
+];
+const WHEN_NETWORK: &[&str] = &[
+    "展示含环路、多社区分组、平行边与有向权重的复杂关系网络拓扑时",
+    "支持力导向/环形/径向布局切换、一跳邻域高亮、非桥节点折叠与详情侧卡时",
+];
 
-/// The 12 **Data Charts** documentation routes (Tier-2 native desktop extension suite).
-pub const CHART_SUITES: [ComponentMeta; 12] = [
+/// The 19 **Data Charts** documentation routes (Tier-2 native desktop extension suite).
+pub const CHART_SUITES: [ComponentMeta; 19] = [
     ComponentMeta {
         slug: "chart-dashboard",
         en: "Charts Dashboard",
@@ -175,6 +207,76 @@ pub const CHART_SUITES: [ComponentMeta; 12] = [
         when_to_use: WHEN_MAP,
         keywords: "map geo choropleth scatter flyline world china offline",
     },
+    ComponentMeta {
+        slug: "chart-violin-histogram",
+        en: "Violin & Histogram",
+        zh: "小提琴与直方图",
+        category: "charts",
+        version_tag: Some("New"),
+        summary: "对标 @ant-design/plots：高斯 KDE 小提琴分布图（含内嵌箱线与 Silverman 带宽）与多策略自动分箱直方图（频数/密度 + 拟合曲线）。",
+        when_to_use: WHEN_VIOLIN_HIST,
+        keywords: "violin kde histogram sturges freedman diaconis density distribution",
+    },
+    ComponentMeta {
+        slug: "chart-bidirectional-mix",
+        en: "Bidirectional, Mix & Tiny",
+        zh: "对称条形·组合·迷你进度",
+        category: "charts",
+        version_tag: Some("New"),
+        summary: "对标 @ant-design/plots：背靠背对称条形图、支持布局切换与单图聚焦的 MixChart 多视图容器，以及 TinyProgress / TinyRing 五件套。",
+        when_to_use: WHEN_BIDIR_MIX,
+        keywords: "bidirectional bar symmetric mix multi view tiny progress ring",
+    },
+    ComponentMeta {
+        slug: "chart-gauge-venn",
+        en: "Gauge & Venn",
+        zh: "仪表盘与韦恩图",
+        category: "charts",
+        version_tag: Some("New"),
+        summary: "对标 @ant-design/plots：1:1 圆弧 240° 指针仪表盘（Standard/Meter 模式）与解析布局 2/3 集韦恩图（交集高亮与 Jaccard 指标）。",
+        when_to_use: WHEN_GAUGE_VENN,
+        keywords: "gauge meter dial kpi venn set intersection jaccard",
+    },
+    ComponentMeta {
+        slug: "chart-wordcloud-packing",
+        en: "WordCloud & CirclePacking",
+        zh: "词云与圆堆积图",
+        category: "charts",
+        version_tag: Some("New"),
+        summary: "对标 @ant-design/plots：中英文宽度感知阿基米德螺旋防碰撞词云与可下钻递归前链圆堆积图（1:1 真圆，静止 0 FPS）。",
+        when_to_use: WHEN_WORD_PACK,
+        keywords: "word cloud spiral collision circle packing drilldown hierarchy",
+    },
+    ComponentMeta {
+        slug: "chart-sunburst-chord",
+        en: "Sunburst & Chord",
+        zh: "旭日图与和弦图",
+        category: "charts",
+        version_tag: Some("New"),
+        summary: "对标 @ant-design/plots：多层同心扇环旭日图（点击下钻/面包屑/祖先路径高亮）与支持有向/对称模式的圆形和弦流向图。",
+        when_to_use: WHEN_SUN_CHORD,
+        keywords: "sunburst chord ribbon flow hierarchy drilldown",
+    },
+    ComponentMeta {
+        slug: "chart-tree-graphs",
+        en: "Indented, Fishbone & Dendrogram",
+        zh: "缩进树·鱼骨·聚类树",
+        category: "charts",
+        version_tag: Some("New"),
+        summary: "对标 @ant-design/graphs：缩进树图（LR/RL/H + 折叠计数）、石川鱼骨因果图与叶节点严格对齐的聚类树图（水平/垂直/径向）。",
+        when_to_use: WHEN_TREE_GRAPHS,
+        keywords: "indented tree fishbone ishikawa dendrogram cluster radial graph",
+    },
+    ComponentMeta {
+        slug: "chart-network-graph",
+        en: "NetworkGraph",
+        zh: "关系网络图",
+        category: "charts",
+        version_tag: Some("New"),
+        summary: "对标 @ant-design/graphs：确定性力导向/环形/径向关系网络图，支持平行曲边、一跳邻域高亮、非桥节点折叠、平移缩放与详情侧卡。",
+        when_to_use: WHEN_NETWORK,
+        keywords: "network graph force directed circular radial bridge topology",
+    },
 ];
 
 pub fn is_charts_slug(slug: &str) -> bool {
@@ -199,7 +301,14 @@ pub fn render_charts_doc(slug: &str, s: &GalleryState, cx: &UiCtx) -> El {
         "chart-rose-funnel-liquid" => plots_part1_doc::render_rose_funnel_liquid(meta, s, cx),
         "chart-treemap-sankey" => plots_part2_doc::render_treemap_sankey(meta, s, cx),
         "chart-stock" => plots_part2_doc::render_stock(meta, s, cx),
-        "chart-relation-graph" => graph_map_doc::render_relation_graph(meta, s, cx),
-        _ => graph_map_doc::render_geo_map(meta, s, cx),
+        "chart-relation-graph" => graphs_ext_doc::render_relation_graph(meta, s, cx),
+        "chart-geo-map" => graph_map_doc::render_geo_map(meta, s, cx),
+        "chart-violin-histogram" => stat_plots_doc::render_violin_histogram(meta, s, cx),
+        "chart-bidirectional-mix" => stat_plots_doc::render_bidirectional_mix(meta, s, cx),
+        "chart-gauge-venn" => polar_text_doc::render_gauge_venn(meta, s, cx),
+        "chart-wordcloud-packing" => polar_text_doc::render_wordcloud_packing(meta, s, cx),
+        "chart-sunburst-chord" => hier_flow_doc::render_sunburst_chord(meta, s, cx),
+        "chart-tree-graphs" => graphs_ext_doc::render_tree_graphs(meta, s, cx),
+        _ => graphs_ext_doc::render_network_graph(meta, s, cx),
     }
 }

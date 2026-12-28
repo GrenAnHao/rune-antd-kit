@@ -1,21 +1,32 @@
-//! Vertical & horizontal grouped/stacked/100%-stacked [`BarChart`] (with [`ColumnChart`] alias),
-//! background track bars, ascending/descending category sort toggle, rounded caps, interactive
-//! legend toggle + hover focus, and opaque tooltip card.
+//! Vertical & horizontal grouped/stacked/100%-stacked/range [`BarChart`] (with [`ColumnChart`]
+//! alias), background track bars, ascending/descending category sort toggle, rounded caps,
+//! declarative [`ChartAnnotation`]s, collision-free data labels, `BrushX` X-range zoom, element
+//! selection callbacks, positioned legend with Shift/double-click solo isolation, and opaque
+//! tooltip card. Strict `0-FPS` idle.
 
 use std::collections::HashSet;
 use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
+use antd_tokens::locale::is_zh_cn_tag;
 use rune::{
     Color, El, LineCap, PointerEvent, PointerHandler, Shape, StateAccess, TextStyle, Tx, TxHandler,
     col, el, row, text,
 };
 
 use super::common::{
-    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button,
-    build_interactive_legend, build_tooltip_card, update_hover_series,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, build_tooltip_card,
 };
+use super::plot_kit::{
+    AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
+    ChartSelectFn, DataLabelPlacement, LabelCandidate, LegendFilterState, attach_brush_x,
+    build_brush_x_overlay, build_positioned_legend, chart_select_cb, estimate_label_size,
+    paint_annotations, paint_brush_band, place_non_overlapping_labels, read_brush_x,
+    render_annotation_badges, render_placed_labels, resolve_element_state, toggle_selection_key,
+    wrap_chart_with_legend, write_brush_x,
+};
+use super::slider::ChartSliderRange;
 use super::theme::{
     chart_palette_10, chart_recessed, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
     format_chart_number,
@@ -33,13 +44,15 @@ pub enum BarOrientation {
     Horizontal,
 }
 
-/// Series stacking mode for [`BarChart`].
+/// Series stacking / layout mode for [`BarChart`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum BarLayoutMode {
     #[default]
     Grouped,
     Stacked,
     StackedPercent,
+    /// Floating `[low, high]` interval bars (`RangeColumn` / `RangeBar`).
+    Range,
 }
 
 /// Category sorting mode for [`BarChart`].
@@ -57,6 +70,8 @@ pub struct BarSeries {
     pub id: String,
     pub label: String,
     pub values: Vec<f64>,
+    /// Optional lower bounds paired with `values` when plotting [`BarLayoutMode::Range`].
+    pub low_values: Option<Vec<f64>>,
     pub color: Option<Color>,
     pub visible: bool,
 }
@@ -67,6 +82,24 @@ impl BarSeries {
             id: id.into(),
             label: label.into(),
             values,
+            low_values: None,
+            color: None,
+            visible: true,
+        }
+    }
+
+    /// Creates a floating interval series for [`BarLayoutMode::Range`] (`RangeColumn`/`RangeBar`).
+    pub fn range(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        low_values: Vec<f64>,
+        high_values: Vec<f64>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            values: high_values,
+            low_values: Some(low_values),
             color: None,
             visible: true,
         }
@@ -81,12 +114,24 @@ impl BarSeries {
         self.visible = visible;
         self
     }
+
+    fn bounds_at(&self, ci: usize) -> (f64, f64) {
+        let hi = self.values.get(ci).copied().unwrap_or(0.0);
+        let lo = self
+            .low_values
+            .as_ref()
+            .and_then(|v| v.get(ci).copied())
+            .unwrap_or(0.0);
+        let a = if lo.is_finite() { lo } else { 0.0 };
+        let b = if hi.is_finite() { hi } else { 0.0 };
+        (a.min(b), a.max(b))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
 struct BarChartUiState {
-    hidden_ids: HashSet<String>,
-    hovered_series_id: Option<String>,
+    legend: LegendFilterState,
+    selected_keys: HashSet<String>,
     mode_override: Option<BarLayoutMode>,
     orient_override: Option<BarOrientation>,
     sort_override: Option<BarSortOrder>,
@@ -107,19 +152,23 @@ pub enum BarChartPart {
 pub type BarSeriesToggleFn = Rc<dyn Fn(StateAccess<'_>, &str, bool, &mut Tx)>;
 pub type BarModeChangeFn = Rc<dyn Fn(StateAccess<'_>, BarLayoutMode, &mut Tx)>;
 
-/// Categorical grouped/stacked/100%-stacked bar chart (vertical or horizontal) with strict
+/// Categorical grouped/stacked/100%-stacked/range bar chart (vertical or horizontal) with strict
 /// `0-FPS` idle.
 pub struct BarChart {
     key: String,
     title: Option<String>,
     categories: Vec<String>,
     series: Vec<BarSeries>,
+    annotations: Vec<ChartAnnotation>,
     orientation: Option<BarOrientation>,
     default_orientation: BarOrientation,
     mode: Option<BarLayoutMode>,
     default_mode: BarLayoutMode,
     sort_order: Option<BarSortOrder>,
     default_sort_order: BarSortOrder,
+    data_labels: DataLabelPlacement,
+    legend_position: ChartLegendPosition,
+    interaction: ChartInteraction,
     height: f32,
     unit: String,
     decimals: usize,
@@ -132,6 +181,7 @@ pub struct BarChart {
     show_sort_toggle: bool,
     on_toggle_series: Option<BarSeriesToggleFn>,
     on_mode_change: Option<BarModeChangeFn>,
+    on_select: Option<ChartSelectFn>,
     parts: PartModifiers<BarChartPart>,
 }
 
@@ -142,12 +192,16 @@ impl BarChart {
             title: None,
             categories,
             series,
+            annotations: Vec::new(),
             orientation: None,
             default_orientation: BarOrientation::Vertical,
             mode: None,
             default_mode: BarLayoutMode::Grouped,
             sort_order: None,
             default_sort_order: BarSortOrder::None,
+            data_labels: DataLabelPlacement::None,
+            legend_position: ChartLegendPosition::Bottom,
+            interaction: ChartInteraction::default(),
             height: 240.0,
             unit: String::new(),
             decimals: 0,
@@ -160,12 +214,61 @@ impl BarChart {
             show_sort_toggle: false,
             on_toggle_series: None,
             on_mode_change: None,
+            on_select: None,
             parts: PartModifiers::new(),
         }
     }
 
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn annotation(mut self, annotation: ChartAnnotation) -> Self {
+        self.annotations.push(annotation);
+        self
+    }
+
+    pub fn annotations(mut self, annotations: Vec<ChartAnnotation>) -> Self {
+        self.annotations.extend(annotations);
+        self
+    }
+
+    pub fn data_labels(mut self, placement: DataLabelPlacement) -> Self {
+        self.data_labels = placement;
+        self
+    }
+
+    pub fn legend_position(mut self, position: ChartLegendPosition) -> Self {
+        self.legend_position = position;
+        self
+    }
+
+    pub fn interaction(mut self, interaction: ChartInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn brush_x_filter(mut self, enabled: bool) -> Self {
+        self.interaction.brush_x_filter = enabled;
+        self
+    }
+
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, ChartSelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(chart_select_cb(f));
+        self
+    }
+
+    pub fn on_select_rc(mut self, cb: ChartSelectFn) -> Self {
+        self.on_select = Some(cb);
         self
     }
 
@@ -276,6 +379,7 @@ impl BarChart {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
         let loc = &cx.locale_ext::<DesktopLocale>().charts;
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
@@ -283,6 +387,7 @@ impl BarChart {
         let ui = store
             .get::<BarChartUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let brush_state = read_brush_x(&store, &scope, &self.key);
 
         let bg = chart_surface(theme);
         let track_bg = chart_recessed(theme);
@@ -301,6 +406,7 @@ impl BarChart {
         let active_sort = self
             .sort_order
             .unwrap_or_else(|| ui.sort_override.unwrap_or(self.default_sort_order));
+        let show_vals = self.show_values || self.data_labels != DataLabelPlacement::None;
 
         let visible_series: Vec<(usize, &BarSeries, Color)> = self
             .series
@@ -310,13 +416,13 @@ impl BarChart {
                 if ctrl_toggle {
                     s.visible
                 } else {
-                    s.visible && !ui.hidden_ids.contains(&s.id)
+                    ui.legend.is_visible(&s.id, s.visible)
                 }
             })
             .map(|(i, s)| (i, s, s.color.unwrap_or(palette[i % palette.len()])))
             .collect();
 
-        let cat_count = self.categories.len().max(
+        let full_cat_count = self.categories.len().max(
             self.series
                 .iter()
                 .map(|s| s.values.len())
@@ -324,27 +430,45 @@ impl BarChart {
                 .unwrap_or(0),
         );
 
-        let cat_total = |ci: usize| -> f64 {
-            visible_series
-                .iter()
-                .filter_map(|&(_, s, _)| s.values.get(ci).copied())
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .sum()
+        let cat_metric = |ci: usize| -> f64 {
+            match active_mode {
+                BarLayoutMode::Range => visible_series
+                    .iter()
+                    .map(|&(_, s, _)| {
+                        let (lo, hi) = s.bounds_at(ci);
+                        hi - lo
+                    })
+                    .sum(),
+                _ => visible_series
+                    .iter()
+                    .filter_map(|&(_, s, _)| s.values.get(ci).copied())
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .sum(),
+            }
         };
 
-        // Category index order honoring sort toggle
-        let mut order: Vec<usize> = (0..cat_count).collect();
+        // Category index order honoring sort toggle + BrushX slice
+        let mut full_order: Vec<usize> = (0..full_cat_count).collect();
         match active_sort {
             BarSortOrder::None => {}
-            BarSortOrder::Asc => order.sort_by(|&a, &b| cat_total(a).total_cmp(&cat_total(b))),
-            BarSortOrder::Desc => order.sort_by(|&a, &b| cat_total(b).total_cmp(&cat_total(a))),
+            BarSortOrder::Asc => full_order.sort_by(|&a, &b| cat_metric(a).total_cmp(&cat_metric(b))),
+            BarSortOrder::Desc => full_order.sort_by(|&a, &b| cat_metric(b).total_cmp(&cat_metric(a))),
         }
+        let (sl_lo, sl_hi) = if self.interaction.brush_x_filter && active_orient == BarOrientation::Vertical {
+            brush_state.slice_indices(full_order.len())
+        } else {
+            (0, full_order.len())
+        };
+        let order: Vec<usize> = full_order[sl_lo.min(full_order.len())..sl_hi.min(full_order.len())].to_vec();
+        let cat_count = order.len();
 
         let is_pct = active_mode == BarLayoutMode::StackedPercent;
-        let (v_max, v_step) = if is_pct {
-            (100.0, 25.0)
+        let is_range = active_mode == BarLayoutMode::Range;
+        let (v_min, v_max, v_step) = if is_pct {
+            (0.0, 100.0, 25.0)
         } else {
-            let mut d_max = 0.0_f64;
+            let mut d_min = if is_range { f64::INFINITY } else { 0.0 };
+            let mut d_max = if is_range { f64::NEG_INFINITY } else { 0.0 };
             for &ci in &order {
                 match active_mode {
                     BarLayoutMode::Grouped => {
@@ -357,13 +481,43 @@ impl BarChart {
                         }
                     }
                     BarLayoutMode::Stacked | BarLayoutMode::StackedPercent => {
-                        d_max = d_max.max(cat_total(ci));
+                        d_max = d_max.max(cat_metric(ci));
+                    }
+                    BarLayoutMode::Range => {
+                        for &(_, s, _) in &visible_series {
+                            let (lo, hi) = s.bounds_at(ci);
+                            d_min = d_min.min(lo);
+                            d_max = d_max.max(hi);
+                        }
                     }
                 }
             }
-            let (_, vm, vs) = compute_nice_bounds(0.0, d_max.max(1.0), true, 4);
-            (vm, vs)
+            for ann in &self.annotations {
+                match ann {
+                    ChartAnnotation::LineY { value, .. } if value.is_finite() => {
+                        d_max = d_max.max(*value);
+                        if is_range {
+                            d_min = d_min.min(*value);
+                        }
+                    }
+                    ChartAnnotation::Region { y_min, y_max, .. }
+                        if y_min.is_finite() && y_max.is_finite() =>
+                    {
+                        d_max = d_max.max(*y_max);
+                        if is_range {
+                            d_min = d_min.min(*y_min);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !d_min.is_finite() {
+                d_min = 0.0;
+                d_max = 100.0;
+            }
+            compute_nice_bounds(d_min, d_max.max(d_min + 1.0), !is_range || d_min >= 0.0, 4)
         };
+        let v_span = (v_max - v_min).max(1e-6);
 
         let plot_w = if ui.measured_w > 80.0 {
             ui.measured_w
@@ -372,28 +526,31 @@ impl BarChart {
         };
         let plot_h = self.height;
         let hover_slot = ui.hover_cat.filter(|&i| i < cat_count);
-        let focused_sid = ui.hovered_series_id.as_deref();
+        let focused_sid = ui.legend.hovered_id.as_deref();
+        let has_sel = !ui.selected_keys.is_empty();
 
-        let mut shape = Shape::with_capacity(16).view_box(plot_w, plot_h);
+        let mut shape = Shape::with_capacity(20).view_box(plot_w, plot_h);
         let pad_top = 18.0_f32;
         let pad_bot = 6.0_f32;
         let pad_right = 26.0_f32;
+        let mut label_cands: Vec<LabelCandidate> = Vec::new();
+        let mut ann_badges = Vec::new();
         let bars_layer: El;
 
         if cat_count > 0 {
             match active_orient {
                 BarOrientation::Vertical => {
                     let inner_h = (plot_h - pad_top - pad_bot).max(20.0);
-                    let mut gv = 0.0_f64;
+                    let mut gv = v_min;
                     let mut guard = 0usize;
                     while gv <= v_max + v_step * 0.01 && guard < 12 {
-                        let py = pad_top + inner_h * (1.0 - (gv / v_max).clamp(0.0, 1.0) as f32);
+                        let py = pad_top + inner_h * (1.0 - ((gv - v_min) / v_span).clamp(0.0, 1.0) as f32);
                         shape = shape.segment(
                             [0.0, py],
                             [plot_w, py],
                             1.0,
                             LineCap::Butt,
-                            if gv == 0.0 {
+                            if (gv - v_min).abs() < 1e-6 {
                                 theme.color_border
                             } else {
                                 theme.color_split
@@ -403,13 +560,26 @@ impl BarChart {
                         guard += 1;
                     }
 
+                    if !is_pct {
+                        let layout = AnnotationLayout::categorical(
+                            0.0,
+                            pad_top,
+                            plot_w,
+                            inner_h,
+                            cat_count,
+                            v_min,
+                            v_max,
+                            true,
+                        );
+                        let (s2, badges) = paint_annotations(shape, &self.annotations, layout, theme);
+                        shape = s2;
+                        ann_badges = badges;
+                    }
+
+                    let slot_w = plot_w / cat_count as f32;
                     let mut slots = Vec::with_capacity(cat_count);
                     for (slot_i, &ci) in order.iter().enumerate() {
-                        let slot_alpha = if hover_slot.is_some() && hover_slot != Some(slot_i) {
-                            0.55
-                        } else {
-                            1.0
-                        };
+                        let slot_is_hov = hover_slot == Some(slot_i);
                         let mut slot = el()
                             .key(format!("{}/vslot-{slot_i}", self.key))
                             .grow(1.0)
@@ -421,7 +591,7 @@ impl BarChart {
                             .items_end()
                             .justify_center()
                             .inert();
-                        if hover_slot == Some(slot_i) {
+                        if slot_is_hov {
                             slot = slot.fill(theme.color_fill_tertiary);
                         }
                         match active_mode {
@@ -436,12 +606,22 @@ impl BarChart {
                                     .justify_center();
                                 for &(_, s, c) in &visible_series {
                                     let val = s.values.get(ci).copied().unwrap_or(0.0).max(0.0);
-                                    let bh = (val / v_max).clamp(0.0, 1.0) as f32 * inner_h;
+                                    let frac = ((val - v_min) / v_span).clamp(0.0, 1.0) as f32;
+                                    let bh = frac * inner_h;
                                     let r = self.bar_radius.min(10.0).min(bh * 0.5);
+                                    let sel_key = format!("{}:{ci}", s.id);
+                                    let is_sel = ui.selected_keys.contains(&sel_key);
+                                    let vs = resolve_element_state(
+                                        is_sel,
+                                        has_sel,
+                                        slot_is_hov || focused_sid == Some(s.id.as_str()),
+                                        hover_slot.is_some() || focused_sid.is_some(),
+                                        self.interaction.element_highlight,
+                                    );
                                     let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
                                         0.22
                                     } else {
-                                        slot_alpha
+                                        vs.opacity_multiplier()
                                     };
                                     let mut bar_col = col()
                                         .grow(1.0)
@@ -454,7 +634,7 @@ impl BarChart {
                                     if self.show_background_track {
                                         bar_col = bar_col.radius(r).fill(track_bg);
                                     }
-                                    if self.show_values && bh > 0.5 {
+                                    if show_vals && bh > 0.5 && self.data_labels == DataLabelPlacement::None {
                                         bar_col = bar_col.child(
                                             text(format_chart_number(val, self.decimals))
                                                 .font(theme.font_tabular(9.5).lh(12.0))
@@ -463,19 +643,100 @@ impl BarChart {
                                         );
                                     }
                                     if bh > 0.5 {
-                                        bar_col = bar_col.child(
-                                            el().w_full()
-                                                .h(bh)
-                                                .corners([r, r, 0.0, 0.0])
-                                                .fill(c.alpha(s_alpha)),
-                                        );
+                                        let mut bar = el()
+                                            .w_full()
+                                            .h(bh)
+                                            .corners([r, r, 0.0, 0.0])
+                                            .fill(c.alpha(s_alpha));
+                                        if is_sel {
+                                            bar = bar.border(1.5, theme.color_text);
+                                        }
+                                        bar_col = bar_col.child(bar);
+                                        if self.data_labels != DataLabelPlacement::None {
+                                            let txt = format_chart_number(val, self.decimals);
+                                            let (lw, lh) = estimate_label_size(&txt, 9.5);
+                                            let cx_b = (slot_i as f32 + 0.5) * slot_w - lw * 0.5;
+                                            let py_b = if self.data_labels == DataLabelPlacement::Inside && bh > lh + 4.0 {
+                                                pad_top + inner_h - bh + 4.0
+                                            } else {
+                                                pad_top + inner_h - bh - lh - 2.0
+                                            };
+                                            label_cands.push(LabelCandidate {
+                                                x: cx_b,
+                                                y: py_b,
+                                                w: lw + 4.0,
+                                                h: lh,
+                                                text: txt,
+                                                color: if self.data_labels == DataLabelPlacement::Inside && bh > lh + 4.0 {
+                                                    c
+                                                } else {
+                                                    sec_fg
+                                                },
+                                                priority: (val.round() as i32).max(1),
+                                                filled: self.data_labels == DataLabelPlacement::Inside && bh > lh + 4.0,
+                                            });
+                                        }
                                     }
                                     grp = grp.child(bar_col);
                                 }
                                 slot = slot.child(grp);
                             }
+                            BarLayoutMode::Range => {
+                                let ns = visible_series.len().max(1);
+                                let grp_w = (slot_w * 0.58).clamp(10.0, ns as f32 * 40.0);
+                                let gap = if ns > 1 { 4.0 } else { 0.0 };
+                                let bw = ((grp_w - gap * (ns as f32 - 1.0)) / ns as f32).max(5.0);
+                                let sx = (slot_i as f32 + 0.5) * slot_w
+                                    - (bw * ns as f32 + gap * (ns as f32 - 1.0)) * 0.5;
+                                for (si, &(_, s, c)) in visible_series.iter().enumerate() {
+                                    let (lo, hi) = s.bounds_at(ci);
+                                    let y_hi = pad_top + inner_h * (1.0 - ((hi - v_min) / v_span).clamp(0.0, 1.0) as f32);
+                                    let y_lo = pad_top + inner_h * (1.0 - ((lo - v_min) / v_span).clamp(0.0, 1.0) as f32);
+                                    let bh = (y_lo - y_hi).abs().max(2.0);
+                                    let bx = sx + si as f32 * (bw + gap);
+                                    let by = y_hi.min(y_lo);
+                                    let sel_key = format!("{}:{ci}", s.id);
+                                    let is_sel = ui.selected_keys.contains(&sel_key);
+                                    let vs = resolve_element_state(
+                                        is_sel,
+                                        has_sel,
+                                        slot_is_hov || focused_sid == Some(s.id.as_str()),
+                                        hover_slot.is_some() || focused_sid.is_some(),
+                                        self.interaction.element_highlight,
+                                    );
+                                    let rad = self.bar_radius.min(bw * 0.5).min(bh * 0.5);
+                                    shape = shape.rounded_rect([bx, by, bw, bh], rad, c.alpha(vs.opacity_multiplier()));
+                                    if is_sel {
+                                        shape = shape.stroke_with(
+                                            vec![[bx, by], [bx + bw, by], [bx + bw, by + bh], [bx, by + bh]],
+                                            true,
+                                            1.6,
+                                            LineCap::Butt,
+                                            theme.color_text,
+                                        );
+                                    }
+                                    if show_vals {
+                                        let txt = format!(
+                                            "{}–{}",
+                                            format_chart_number(lo, self.decimals),
+                                            format_chart_number(hi, self.decimals)
+                                        );
+                                        let (lw, lh) = estimate_label_size(&txt, 9.0);
+                                        label_cands.push(LabelCandidate {
+                                            x: bx + bw * 0.5 - lw * 0.5,
+                                            y: (by - lh - 2.0).max(2.0),
+                                            w: lw + 4.0,
+                                            h: lh,
+                                            text: txt,
+                                            color: sec_fg,
+                                            priority: 5,
+                                            filled: false,
+                                        });
+                                    }
+                                }
+                            }
                             BarLayoutMode::Stacked | BarLayoutMode::StackedPercent => {
-                                let sum = cat_total(ci).max(1e-9);
+                                let sum = cat_metric(ci).max(1e-9);
                                 let mut stack = col()
                                     .w_full()
                                     .max_w(54.0)
@@ -493,30 +754,42 @@ impl BarChart {
                                     let frac = if is_pct {
                                         (val / sum).clamp(0.0, 1.0) as f32
                                     } else {
-                                        (val / v_max).clamp(0.0, 1.0) as f32
+                                        (val / v_max.max(1e-6)).clamp(0.0, 1.0) as f32
                                     };
                                     let bh = frac * inner_h;
                                     if bh <= 0.5 {
                                         continue;
                                     }
+                                    let sel_key = format!("{}:{ci}", s.id);
+                                    let is_sel = ui.selected_keys.contains(&sel_key);
+                                    let vs = resolve_element_state(
+                                        is_sel,
+                                        has_sel,
+                                        slot_is_hov || focused_sid == Some(s.id.as_str()),
+                                        hover_slot.is_some() || focused_sid.is_some(),
+                                        self.interaction.element_highlight,
+                                    );
                                     let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
                                         0.22
                                     } else {
-                                        slot_alpha
+                                        vs.opacity_multiplier()
                                     };
                                     let r = if si == 0 {
                                         self.bar_radius.min(10.0).min(bh * 0.5)
                                     } else {
                                         0.0
                                     };
-                                    segs.push(
-                                        el().w_full()
-                                            .h(bh)
-                                            .corners([r, r, 0.0, 0.0])
-                                            .fill(c.alpha(s_alpha)),
-                                    );
+                                    let mut seg = el()
+                                        .w_full()
+                                        .h(bh)
+                                        .corners([r, r, 0.0, 0.0])
+                                        .fill(c.alpha(s_alpha));
+                                    if is_sel {
+                                        seg = seg.border(1.5, theme.color_text);
+                                    }
+                                    segs.push(seg);
                                 }
-                                if self.show_values && total_val > 0.0 && !is_pct {
+                                if show_vals && total_val > 0.0 && !is_pct {
                                     stack = stack.child(
                                         text(format_chart_number(total_val, self.decimals))
                                             .pb(2.0)
@@ -540,16 +813,16 @@ impl BarChart {
                 }
                 BarOrientation::Horizontal => {
                     let inner_w = (plot_w - pad_right).max(24.0);
-                    let mut gv = 0.0_f64;
+                    let mut gv = v_min;
                     let mut guard = 0usize;
                     while gv <= v_max + v_step * 0.01 && guard < 12 {
-                        let px = (gv / v_max).clamp(0.0, 1.0) as f32 * inner_w;
+                        let px = ((gv - v_min) / v_span).clamp(0.0, 1.0) as f32 * inner_w;
                         shape = shape.segment(
                             [px, 0.0],
                             [px, plot_h],
                             1.0,
                             LineCap::Butt,
-                            if gv == 0.0 {
+                            if (gv - v_min).abs() < 1e-6 {
                                 theme.color_border
                             } else {
                                 theme.color_split
@@ -559,13 +832,10 @@ impl BarChart {
                         guard += 1;
                     }
 
+                    let slot_h = plot_h / cat_count as f32;
                     let mut slots = Vec::with_capacity(cat_count);
                     for (slot_i, &ci) in order.iter().enumerate() {
-                        let slot_alpha = if hover_slot.is_some() && hover_slot != Some(slot_i) {
-                            0.55
-                        } else {
-                            1.0
-                        };
+                        let slot_is_hov = hover_slot == Some(slot_i);
                         let mut slot = col()
                             .key(format!("{}/hslot-{slot_i}", self.key))
                             .grow(1.0)
@@ -575,7 +845,7 @@ impl BarChart {
                             .gap(2.0)
                             .justify_center()
                             .inert();
-                        if hover_slot == Some(slot_i) {
+                        if slot_is_hov {
                             slot = slot.fill(theme.color_fill_tertiary);
                         }
                         match active_mode {
@@ -584,26 +854,38 @@ impl BarChart {
                                 let bh = ((plot_h / cat_count as f32 * 0.68) / ns as f32).clamp(6.0, 22.0);
                                 for &(_, s, c) in &visible_series {
                                     let val = s.values.get(ci).copied().unwrap_or(0.0).max(0.0);
-                                    let frac = (val / v_max).clamp(0.0, 1.0) as f32;
+                                    let frac = ((val - v_min) / v_span).clamp(0.0, 1.0) as f32;
                                     let r = self.bar_radius.min(bh * 0.5);
+                                    let sel_key = format!("{}:{ci}", s.id);
+                                    let is_sel = ui.selected_keys.contains(&sel_key);
+                                    let vs = resolve_element_state(
+                                        is_sel,
+                                        has_sel,
+                                        slot_is_hov || focused_sid == Some(s.id.as_str()),
+                                        hover_slot.is_some() || focused_sid.is_some(),
+                                        self.interaction.element_highlight,
+                                    );
                                     let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
                                         0.22
                                     } else {
-                                        slot_alpha
+                                        vs.opacity_multiplier()
                                     };
                                     let mut bar_row = row().w_full().h(bh).center_y().gap(4.0);
                                     if self.show_background_track {
                                         bar_row = bar_row.radius(r).fill(track_bg);
                                     }
                                     if frac > 0.002 {
-                                        bar_row = bar_row.child(
-                                            el().grow(frac)
-                                                .h_full()
-                                                .corners([0.0, r, r, 0.0])
-                                                .fill(c.alpha(s_alpha)),
-                                        );
+                                        let mut bar = el()
+                                            .grow(frac)
+                                            .h_full()
+                                            .corners([0.0, r, r, 0.0])
+                                            .fill(c.alpha(s_alpha));
+                                        if is_sel {
+                                            bar = bar.border(1.5, theme.color_text);
+                                        }
+                                        bar_row = bar_row.child(bar);
                                     }
-                                    if self.show_values && frac > 0.002 {
+                                    if show_vals && frac > 0.002 {
                                         bar_row = bar_row.child(
                                             text(format_chart_number(val, self.decimals))
                                                 .font(theme.font_tabular(9.5).lh(12.0))
@@ -618,8 +900,61 @@ impl BarChart {
                                     slot = slot.child(bar_row);
                                 }
                             }
+                            BarLayoutMode::Range => {
+                                let ns = visible_series.len().max(1);
+                                let bh = ((slot_h * 0.60) / ns as f32).clamp(6.0, 22.0);
+                                let gap = if ns > 1 { 3.0 } else { 0.0 };
+                                let grp_h = bh * ns as f32 + gap * (ns as f32 - 1.0);
+                                let sy = (slot_i as f32 + 0.5) * slot_h - grp_h * 0.5;
+                                for (si, &(_, s, c)) in visible_series.iter().enumerate() {
+                                    let (lo, hi) = s.bounds_at(ci);
+                                    let x_lo = ((lo - v_min) / v_span).clamp(0.0, 1.0) as f32 * inner_w;
+                                    let x_hi = ((hi - v_min) / v_span).clamp(0.0, 1.0) as f32 * inner_w;
+                                    let bw = (x_hi - x_lo).abs().max(2.0);
+                                    let bx = x_lo.min(x_hi);
+                                    let by = sy + si as f32 * (bh + gap);
+                                    let sel_key = format!("{}:{ci}", s.id);
+                                    let is_sel = ui.selected_keys.contains(&sel_key);
+                                    let vs = resolve_element_state(
+                                        is_sel,
+                                        has_sel,
+                                        slot_is_hov || focused_sid == Some(s.id.as_str()),
+                                        hover_slot.is_some() || focused_sid.is_some(),
+                                        self.interaction.element_highlight,
+                                    );
+                                    let r = self.bar_radius.min(bh * 0.5).min(bw * 0.5);
+                                    shape = shape.rounded_rect([bx, by, bw, bh], r, c.alpha(vs.opacity_multiplier()));
+                                    if is_sel {
+                                        shape = shape.stroke_with(
+                                            vec![[bx, by], [bx + bw, by], [bx + bw, by + bh], [bx, by + bh]],
+                                            true,
+                                            1.6,
+                                            LineCap::Butt,
+                                            theme.color_text,
+                                        );
+                                    }
+                                    if show_vals {
+                                        let txt = format!(
+                                            "{}–{}",
+                                            format_chart_number(lo, self.decimals),
+                                            format_chart_number(hi, self.decimals)
+                                        );
+                                        let (lw, lh) = estimate_label_size(&txt, 9.0);
+                                        label_cands.push(LabelCandidate {
+                                            x: (bx + bw + 4.0).min((plot_w - lw - 2.0).max(2.0)),
+                                            y: by + bh * 0.5 - lh * 0.5,
+                                            w: lw + 4.0,
+                                            h: lh,
+                                            text: txt,
+                                            color: sec_fg,
+                                            priority: 5,
+                                            filled: false,
+                                        });
+                                    }
+                                }
+                            }
                             BarLayoutMode::Stacked | BarLayoutMode::StackedPercent => {
-                                let sum = cat_total(ci).max(1e-9);
+                                let sum = cat_metric(ci).max(1e-9);
                                 let bh = (plot_h / cat_count as f32 * 0.54).clamp(10.0, 28.0);
                                 let mut bar_row = row().w_full().h(bh).center_y();
                                 if self.show_background_track {
@@ -633,27 +968,39 @@ impl BarChart {
                                     let frac = if is_pct {
                                         (val / sum).clamp(0.0, 1.0) as f32
                                     } else {
-                                        (val / v_max).clamp(0.0, 1.0) as f32
+                                        (val / v_max.max(1e-6)).clamp(0.0, 1.0) as f32
                                     };
                                     sum_frac += frac;
                                     if frac <= 0.002 {
                                         continue;
                                     }
+                                    let sel_key = format!("{}:{ci}", s.id);
+                                    let is_sel = ui.selected_keys.contains(&sel_key);
+                                    let vs = resolve_element_state(
+                                        is_sel,
+                                        has_sel,
+                                        slot_is_hov || focused_sid == Some(s.id.as_str()),
+                                        hover_slot.is_some() || focused_sid.is_some(),
+                                        self.interaction.element_highlight,
+                                    );
                                     let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
                                         0.22
                                     } else {
-                                        slot_alpha
+                                        vs.opacity_multiplier()
                                     };
                                     let is_end = si + 1 == visible_series.len();
                                     let r = if is_end { self.bar_radius.min(bh * 0.5) } else { 0.0 };
-                                    bar_row = bar_row.child(
-                                        el().grow(frac)
-                                            .h_full()
-                                            .corners([0.0, r, r, 0.0])
-                                            .fill(c.alpha(s_alpha)),
-                                    );
+                                    let mut seg = el()
+                                        .grow(frac)
+                                        .h_full()
+                                        .corners([0.0, r, r, 0.0])
+                                        .fill(c.alpha(s_alpha));
+                                    if is_sel {
+                                        seg = seg.border(1.5, theme.color_text);
+                                    }
+                                    bar_row = bar_row.child(seg);
                                 }
-                                if self.show_values && total_val > 0.0 && !is_pct {
+                                if show_vals && total_val > 0.0 && !is_pct {
                                     bar_row = bar_row.child(
                                         text(format_chart_number(total_val, self.decimals))
                                             .pl(4.0)
@@ -681,15 +1028,13 @@ impl BarChart {
             bars_layer = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert();
         }
 
-        let st_lay = store.clone();
-        let sc_lay = scope.clone();
-        let k_lay = self.key.clone();
-        let st_mv = store.clone();
-        let sc_mv = scope.clone();
-        let k_mv = self.key.clone();
-        let st_ex = store.clone();
-        let sc_ex = scope.clone();
-        let k_ex = self.key.clone();
+        if self.interaction.brush_x_filter && active_orient == BarOrientation::Vertical {
+            shape = paint_brush_band(shape, brush_state, plot_w, plot_h, 0.0, theme);
+        }
+
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
 
         let mut plot_box = el()
             .key(format!("{}/plot", self.key))
@@ -697,6 +1042,7 @@ impl BarChart {
             .min_w(120.0)
             .h(plot_h)
             .clip_x()
+            .clip_y()
             .on_layout_any(move |rect, _tx| {
                 let prev = st_lay
                     .get::<BarChartUiState>(&sc_lay, &k_lay)
@@ -753,6 +1099,77 @@ impl BarChart {
             )
             .child(bars_layer);
 
+        let click_cb = if self.interaction.element_select && cat_count > 0 && !visible_series.is_empty() {
+            let pick_order = order.clone();
+            let pick_cats = self.categories.clone();
+            let pick_series: Vec<(String, Vec<f64>)> = visible_series
+                .iter()
+                .map(|&(_, s, _)| (s.id.clone(), s.values.clone()))
+                .collect();
+            let multi = self.interaction.multi_select;
+            let on_sel = self.on_select.clone();
+            let (st_s, sc_s, k_s) = (store.clone(), scope.clone(), self.key.clone());
+            Some(Rc::new(move |sa: StateAccess<'_>, x: f32, y: f32, w: f32, h: f32, additive: bool, tx: &mut Tx| {
+                let slot_i = match active_orient {
+                    BarOrientation::Vertical => ((x / w.max(1.0)) * cat_count as f32).floor() as isize,
+                    BarOrientation::Horizontal => ((y / h.max(1.0)) * cat_count as f32).floor() as isize,
+                }
+                .clamp(0, cat_count as isize - 1) as usize;
+                let ci = pick_order[slot_i];
+                let (sid, vals) = &pick_series[0];
+                let val = vals.get(ci).copied().unwrap_or(0.0);
+                let skey = format!("{sid}:{ci}");
+                st_s.update(&sc_s, &k_s, BarChartUiState::default, |u| {
+                    toggle_selection_key(&mut u.selected_keys, skey, multi, additive);
+                });
+                if let Some(ref cb) = on_sel {
+                    let cat = pick_cats.get(ci).cloned().unwrap_or_default();
+                    cb(sa, ChartSelectEvent::new(sid.clone(), cat, ci, val), tx);
+                }
+            }) as super::plot_kit::PlotClickFn)
+        } else {
+            None
+        };
+
+        let enable_brush = self.interaction.brush_x_filter && active_orient == BarOrientation::Vertical;
+        if enable_brush || click_cb.is_some() {
+            plot_box = attach_brush_x(
+                plot_box,
+                store.clone(),
+                scope.clone(),
+                self.key.clone(),
+                brush_state.range,
+                0.2,
+                0.0,
+                enable_brush,
+                click_cb,
+            );
+        }
+
+        for badge_el in render_annotation_badges(&self.key, ann_badges, plot_w, plot_h, theme) {
+            plot_box = plot_box.child(badge_el);
+        }
+        if !label_cands.is_empty() {
+            let placed = place_non_overlapping_labels(label_cands, [2.0, 2.0, plot_w - 4.0, plot_h - 4.0], 2.0);
+            for lbl_el in render_placed_labels(&self.key, placed, bg, theme) {
+                plot_box = plot_box.child(lbl_el);
+            }
+        }
+        if enable_brush {
+            let (st_r, sc_r, k_r) = (store.clone(), scope.clone(), self.key.clone());
+            for ov in build_brush_x_overlay(
+                &self.key,
+                brush_state,
+                is_zh,
+                theme,
+                TxHandler::from_erased(move |_, _| {
+                    write_brush_x(&st_r, &sc_r, &k_r, ChartSliderRange::default());
+                }),
+            ) {
+                plot_box = plot_box.child(ov);
+            }
+        }
+
         // Opaque tooltip card
         if let Some(slot_i) = hover_slot {
             let ci = order[slot_i];
@@ -761,10 +1178,20 @@ impl BarChart {
                 .get(ci)
                 .cloned()
                 .unwrap_or_else(|| format!("#{}", ci + 1));
-            let sum = cat_total(ci).max(1e-9);
+            let sum = cat_metric(ci).max(1e-9);
             let mut tip_rows = Vec::with_capacity(visible_series.len());
             for &(_, s, c) in &visible_series {
-                if let Some(&val) = s.values.get(ci) {
+                if is_range {
+                    let (lo, hi) = s.bounds_at(ci);
+                    let vs = format!(
+                        "{}–{} ({}{})",
+                        format_chart_number(lo, self.decimals),
+                        format_chart_number(hi, self.decimals),
+                        format_chart_number(hi - lo, self.decimals),
+                        self.unit
+                    );
+                    tip_rows.push(ChartTooltipRow::new(s.label.clone(), vs, Some(c)));
+                } else if let Some(&val) = s.values.get(ci) {
                     let vs = if is_pct {
                         format!(
                             "{:.1}% ({})",
@@ -815,7 +1242,7 @@ impl BarChart {
                     .justify_between()
                     .items_end();
                 let mut ticks = Vec::new();
-                let mut gv = 0.0_f64;
+                let mut gv = v_min;
                 let mut g = 0usize;
                 while gv <= v_max + v_step * 0.01 && g < 12 {
                     ticks.push(gv);
@@ -857,7 +1284,7 @@ impl BarChart {
                     );
                 }
                 let mut x_ticks = row().w_full().pl(72.0).pr(pad_right).justify_between();
-                let mut gv = 0.0_f64;
+                let mut gv = v_min;
                 let mut g = 0usize;
                 while gv <= v_max + v_step * 0.01 && g < 12 {
                     x_ticks = x_ticks.child(
@@ -879,12 +1306,19 @@ impl BarChart {
 
         // Header controls
         let mut hdr_ctrls = row().gap(4.0).flex_wrap().center_y();
+        let has_range_data = self.series.iter().any(|s| s.low_values.is_some())
+            || active_mode == BarLayoutMode::Range;
         if self.show_mode_toggle {
-            for (m, lbl) in [
+            let mut mode_items = vec![
                 (BarLayoutMode::Grouped, loc.mode_grouped.as_str()),
                 (BarLayoutMode::Stacked, loc.mode_stacked.as_str()),
                 (BarLayoutMode::StackedPercent, loc.mode_stacked_percent.as_str()),
-            ] {
+            ];
+            let range_lbl = if is_zh { "区间" } else { "Range" };
+            if has_range_data {
+                mode_items.push((BarLayoutMode::Range, range_lbl));
+            }
+            for (m, lbl) in mode_items {
                 let st_m = store.clone();
                 let sc_m = scope.clone();
                 let k_m = self.key.clone();
@@ -973,19 +1407,7 @@ impl BarChart {
         header = header.child(hdr_ctrls);
         let header = self.parts.apply_part(BarChartPart::Header, header, theme);
 
-        let mut root = col()
-            .key(self.key.clone())
-            .w_full()
-            .min_w(0.0)
-            .padding(14.0)
-            .gap(10.0)
-            .radius(theme.border_radius_lg)
-            .fill(bg)
-            .border(1.0, theme.color_border_secondary)
-            .child(header)
-            .child(body);
-
-        if self.show_legend && !self.series.is_empty() {
+        let legend_el = if self.show_legend && !self.series.is_empty() {
             let entries: Vec<ChartLegendEntry> = self
                 .series
                 .iter()
@@ -994,7 +1416,7 @@ impl BarChart {
                     let vis = if ctrl_toggle {
                         s.visible
                     } else {
-                        s.visible && !ui.hidden_ids.contains(&s.id)
+                        ui.legend.is_visible(&s.id, s.visible)
                     };
                     ChartLegendEntry {
                         id: s.id.clone(),
@@ -1008,45 +1430,103 @@ impl BarChart {
                     }
                 })
                 .collect();
-            let st_t = store.clone();
-            let sc_t = scope.clone();
-            let k_t = self.key.clone();
+            let (st_t, sc_t, k_t) = (store.clone(), scope.clone(), self.key.clone());
+            let (st_d, sc_d, k_d) = (store.clone(), scope.clone(), self.key.clone());
+            let (st_h, sc_h, k_h) = (store, scope, self.key.clone());
             let cb_t = self.on_toggle_series.clone();
-            let st_h = store.clone();
-            let sc_h = scope.clone();
-            let k_h = self.key.clone();
-            let legend = build_interactive_legend(
+            let legend = build_positioned_legend(
                 &self.key,
                 entries,
+                self.legend_position,
+                ui.legend.solo_id.as_deref(),
                 theme,
-                Rc::new(move |sa, sid, next_vis, tx| {
+                Rc::new(move |sa, sid, shift, tx| {
+                    let mut next_vis = true;
                     if !ctrl_toggle {
                         st_t.update(&sc_t, &k_t, BarChartUiState::default, |u| {
-                            if next_vis {
-                                u.hidden_ids.remove(&sid);
-                            } else {
-                                u.hidden_ids.insert(sid.clone());
-                            }
+                            next_vis = u.legend.toggle_click(&sid, shift, tx.t);
                         });
                     }
                     if let Some(f) = &cb_t {
                         f(sa, &sid, next_vis, tx);
                     }
                 }),
+                Rc::new(move |_, sid, tx| {
+                    if !ctrl_toggle {
+                        st_d.update(&sc_d, &k_d, BarChartUiState::default, |u| {
+                            u.legend.toggle_double_click(&sid, tx.t);
+                        });
+                    }
+                }),
                 Rc::new(move |next_hov| {
-                    update_hover_series::<BarChartUiState>(
-                        &st_h,
-                        &sc_h,
-                        &k_h,
-                        next_hov,
-                        |u| &u.hovered_series_id,
-                        |u, v| u.hovered_series_id = v,
-                    );
+                    let cur = st_h
+                        .get::<BarChartUiState>(&sc_h, &k_h)
+                        .unwrap_or_default();
+                    if cur.legend.hovered_id != next_hov {
+                        st_h.update(&sc_h, &k_h, BarChartUiState::default, |u| {
+                            u.legend.set_hover(next_hov);
+                        });
+                    }
                 }),
             );
-            root = root.child(self.parts.apply_part(BarChartPart::Legend, legend, theme));
-        }
+            Some(self.parts.apply_part(BarChartPart::Legend, legend, theme))
+        } else {
+            None
+        };
+
+        let root = col()
+            .key(self.key.clone())
+            .w_full()
+            .min_w(0.0)
+            .padding(14.0)
+            .radius(theme.border_radius_lg)
+            .fill(bg)
+            .border(1.0, theme.color_border_secondary)
+            .child(wrap_chart_with_legend(
+                Some(header),
+                body,
+                legend_el,
+                self.legend_position,
+            ));
 
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use antd_tokens::theme::AntTheme;
+
+    use super::*;
+
+    #[test]
+    fn range_series_normalizes_inverted_bounds() {
+        let s = BarSeries::range("r", "Temp", vec![22.0, -5.0, f64::NAN], vec![14.0, 12.0, 10.0]);
+        assert_eq!(s.bounds_at(0), (14.0, 22.0));
+        assert_eq!(s.bounds_at(1), (-5.0, 12.0));
+        assert_eq!(s.bounds_at(2), (0.0, 10.0));
+    }
+
+    #[test]
+    fn builds_range_column_and_range_bar_light_dark() {
+        let cats = vec!["Mon", "Tue", "Wed", "Thu"].into_iter().map(String::from).collect::<Vec<_>>();
+        let range_series = vec![BarSeries::range("span", "Range", vec![8.0, 12.0, 6.0, 10.0], vec![24.0, 28.0, 19.0, 31.0])];
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = BarChart::new("br-rv", cats.clone(), range_series.clone())
+                .mode(BarLayoutMode::Range)
+                .orientation(BarOrientation::Vertical)
+                .data_labels(DataLabelPlacement::Top)
+                .annotation(ChartAnnotation::line_y_labeled(20.0, "Avg"))
+                .brush_x_filter(true)
+                .element_select(true)
+                .legend_position(ChartLegendPosition::Top)
+                .build(&cx);
+            let _ = BarChart::new("br-rh", cats.clone(), range_series.clone())
+                .mode(BarLayoutMode::Range)
+                .orientation(BarOrientation::Horizontal)
+                .data_labels(DataLabelPlacement::Auto)
+                .build(&cx);
+        }
     }
 }

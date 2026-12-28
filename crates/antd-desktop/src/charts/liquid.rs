@@ -1,5 +1,6 @@
-//! Water-wave percentage gauge ([`LiquidChart`]) supporting Circle, Diamond, and RoundedRect
-//! silhouettes with dual-layer sine waves rendered by a 4× RGSS WGSL shader ([`shader_spec`]).
+//! Water-wave percentage gauge ([`LiquidChart`]) supporting `Circle`, `Diamond`, `RoundedRect`
+//! ([`LiquidShape::RECT`]), `Triangle`, and `Pin` silhouettes with dual-layer sine waves rendered
+//! by a 4× RGSS WGSL shader ([`shader_spec`]).
 //!
 //! Strictly **`0 FPS` idle by default** (`animated = false` omits `.clock(true)`). Turning the
 //! wave animation toggle ON enables continuous GPU oscillation; turning it OFF immediately drops
@@ -10,6 +11,7 @@ use std::sync::OnceLock;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
+use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::types::linear_to_srgb;
 use rune::{
     Color, El, ElementShader, LineCap, ShaderSpec, ShaderStatus, ShaderUniforms, Shape, TextStyle,
@@ -27,6 +29,13 @@ pub enum LiquidShape {
     Circle,
     Diamond,
     RoundedRect,
+    Triangle,
+    Pin,
+}
+
+impl LiquidShape {
+    /// Convenience alias for [`LiquidShape::RoundedRect`].
+    pub const RECT: LiquidShape = LiquidShape::RoundedRect;
 }
 
 const LIQUID_WAVE_WGSL: &str = r#"
@@ -35,14 +44,48 @@ fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
+fn sd_equilateral_triangle(p_in: vec2<f32>, r: f32) -> f32 {
+    let k = 1.7320508;
+    var p = vec2<f32>(abs(p_in.x) - r, -p_in.y + r / k);
+    if (p.x + k * p.y > 0.0) {
+        p = vec2<f32>(p.x - k * p.y, -k * p.x - p.y) * 0.5;
+    }
+    p.x = p.x - clamp(p.x, -2.0 * r, 0.0);
+    return -length(p) * sign(p.y);
+}
+
+fn sd_pin(p_in: vec2<f32>, half_sz: f32) -> f32 {
+    // Classic upward-rounded water-drop / pin pointing downward.
+    let head_c = vec2<f32>(0.0, -half_sz * 0.18);
+    let head_r = half_sz * 0.62;
+    let d_head = length(p_in - head_c) - head_r;
+    // Lower conical tail bridging cleanly to (0, +half_sz * 0.94).
+    let p = vec2<f32>(abs(p_in.x), p_in.y);
+    let a = vec2<f32>(head_r * 0.86, head_c.y + head_r * 0.50);
+    let b = vec2<f32>(0.0, half_sz * 0.94);
+    let ab = b - a;
+    let pa = p - a;
+    let h = clamp(dot(pa, ab) / max(dot(ab, ab), 1e-5), 0.0, 1.0);
+    let seg_d = length(pa - ab * h);
+    let inside_cone = (p.y >= a.y) && (p.y <= b.y) && (p.x <= mix(a.x, b.x, h));
+    let d_cone = select(seg_d, -seg_d, inside_cone);
+    return min(d_head, d_cone);
+}
+
 fn liquid_sdf(p: vec2<f32>, half_sz: f32, shape_kind: u32) -> f32 {
     if (shape_kind == 1u) {
-        // Rotated rounded diamond
         let rp = vec2<f32>(p.x * 0.70710678 + p.y * 0.70710678, -p.x * 0.70710678 + p.y * 0.70710678);
         return sd_rounded_box(rp, vec2<f32>(half_sz * 0.68), half_sz * 0.14);
     }
     if (shape_kind == 2u) {
         return sd_rounded_box(p, vec2<f32>(half_sz * 0.90), half_sz * 0.24);
+    }
+    if (shape_kind == 3u) {
+        let r = half_sz * 0.86;
+        return sd_equilateral_triangle(vec2<f32>(p.x, p.y - half_sz * 0.12), r) - half_sz * 0.05;
+    }
+    if (shape_kind == 4u) {
+        return sd_pin(p, half_sz);
     }
     return length(p) - half_sz;
 }
@@ -147,6 +190,113 @@ fn srgb4(c: Color, alpha: f32) -> [f32; 4] {
     ]
 }
 
+/// Generates the closed CPU fallback silhouette polyline for every [`LiquidShape`].
+pub fn liquid_outline_points(sz: f32, shape_kind: LiquidShape) -> Vec<[f32; 2]> {
+    let c = sz * 0.5;
+    let r = sz * 0.44;
+    match shape_kind {
+        LiquidShape::Circle => (0..32)
+            .map(|i| {
+                let a = std::f32::consts::TAU * (i as f32 / 32.0);
+                [c + a.cos() * r, c + a.sin() * r]
+            })
+            .collect(),
+        LiquidShape::Diamond => vec![[c, c - r], [c + r, c], [c, c + r], [c - r, c]],
+        LiquidShape::RoundedRect => {
+            let w = r * 1.8;
+            let hw = w * 0.5;
+            let cr = w * 0.18;
+            let mut pts = Vec::with_capacity(20);
+            for (cx_k, cy_k, a0) in [
+                (c + hw - cr, c - hw + cr, -std::f32::consts::FRAC_PI_2),
+                (c + hw - cr, c + hw - cr, 0.0),
+                (c - hw + cr, c + hw - cr, std::f32::consts::FRAC_PI_2),
+                (c - hw + cr, c - hw + cr, std::f32::consts::PI),
+            ] {
+                for s in 0..=4 {
+                    let a = a0 + std::f32::consts::FRAC_PI_2 * (s as f32 / 4.0);
+                    pts.push([cx_k + a.cos() * cr, cy_k + a.sin() * cr]);
+                }
+            }
+            pts
+        }
+        LiquidShape::Triangle => {
+            let top = [c, c - r * 0.92];
+            let br = [c + r * 0.96, c + r * 0.78];
+            let bl = [c - r * 0.96, c + r * 0.78];
+            vec![top, br, bl]
+        }
+        LiquidShape::Pin => {
+            let head_cy = c - r * 0.18;
+            let head_r = r * 0.62;
+            let mut pts = Vec::with_capacity(28);
+            // Upper circular arc spanning left tangent -> top -> right tangent.
+            let a_start = std::f32::consts::PI * 0.84;
+            let a_end = std::f32::consts::TAU + std::f32::consts::PI * 0.16;
+            for i in 0..=24 {
+                let a = a_start + (a_end - a_start) * (i as f32 / 24.0);
+                pts.push([c + a.cos() * head_r, head_cy + a.sin() * head_r]);
+            }
+            pts.push([c, c + r * 0.94]);
+            pts
+        }
+    }
+}
+
+/// Returns the clipped `(min_x, max_x)` horizontal span of the vessel interior at scanline `y`.
+fn scanline_half_span(y: f32, c: f32, r: f32, shape_kind: LiquidShape) -> Option<(f32, f32)> {
+    let dy = y - c;
+    let hw = match shape_kind {
+        LiquidShape::Circle => {
+            if dy.abs() >= r {
+                return None;
+            }
+            (r * r - dy * dy).sqrt()
+        }
+        LiquidShape::Diamond => {
+            let rem = r - dy.abs();
+            if rem <= 0.0 {
+                return None;
+            }
+            rem
+        }
+        LiquidShape::RoundedRect => {
+            let b = r * 0.9;
+            if dy.abs() >= b {
+                return None;
+            }
+            b
+        }
+        LiquidShape::Triangle => {
+            let y_top = c - r * 0.92;
+            let y_bot = c + r * 0.78;
+            if y < y_top || y > y_bot {
+                return None;
+            }
+            let t = ((y - y_top) / (y_bot - y_top).max(1.0)).clamp(0.0, 1.0);
+            r * 0.96 * t
+        }
+        LiquidShape::Pin => {
+            let head_cy = c - r * 0.18;
+            let head_r = r * 0.62;
+            let tip_y = c + r * 0.94;
+            let join_y = head_cy + head_r * 0.50;
+            if y < head_cy - head_r || y > tip_y {
+                return None;
+            }
+            if y <= join_y {
+                let ddy = y - head_cy;
+                (head_r * head_r - ddy * ddy).max(0.0).sqrt()
+            } else {
+                let t = ((y - join_y) / (tip_y - join_y).max(1.0)).clamp(0.0, 1.0);
+                head_r * 0.86 * (1.0 - t)
+            }
+        }
+    };
+    let clamped = (hw - 2.0).max(0.0);
+    (clamped > 0.5).then_some((c - clamped, c + clamped))
+}
+
 fn build_liquid_fallback(
     sz: f32,
     pct: f32,
@@ -156,55 +306,43 @@ fn build_liquid_fallback(
 ) -> Shape {
     let c = sz * 0.5;
     let r = sz * 0.44;
-    let mut sh = Shape::with_capacity(4).view_box(sz, sz);
-    let level_y = c + r * (1.0 - 2.0 * pct);
-    let mut wave = Vec::with_capacity(20);
-    let span = r * 0.9;
-    for i in 0..=16 {
-        let t = i as f32 / 16.0;
-        let x = (c - span) + span * 2.0 * t;
-        let y = level_y + ((t * std::f32::consts::TAU * 0.9 + 0.6).sin()) * (r * 0.06);
-        wave.push([x, y.clamp(c - span, c + span)]);
-    }
-    wave.push([c + span, (c + span).min(sz - 4.0)]);
-    wave.push([c - span, (c + span).min(sz - 4.0)]);
-    sh = sh.fill(wave, color.alpha(0.55));
-    match shape_kind {
-        LiquidShape::Circle => {
-            let mut ring = Vec::with_capacity(32);
-            for i in 0..32 {
-                let a = std::f32::consts::TAU * (i as f32 / 32.0);
-                ring.push([c + a.cos() * r, c + a.sin() * r]);
+    let outline = liquid_outline_points(sz, shape_kind);
+    let mut sh = Shape::with_capacity(18).view_box(sz, sz);
+    sh = sh.fill(outline.clone(), bg.alpha(0.95));
+
+    let pct_c = pct.clamp(0.0, 1.0);
+    let (y_top, y_bot) = match shape_kind {
+        LiquidShape::Triangle => (c - r * 0.92, c + r * 0.78),
+        LiquidShape::Pin => (c - r * 0.80, c + r * 0.94),
+        _ => (c - r * 0.92, c + r * 0.92),
+    };
+    let level_y = y_bot - (y_bot - y_top) * pct_c;
+
+    // Clipped horizontal scanline strips keep fallback wave fill strictly inside all 5 silhouettes.
+    let bands = 14usize;
+    let band_h = ((y_bot - level_y) / bands as f32).max(0.0);
+    if band_h > 0.25 {
+        for i in 0..bands {
+            let sy = level_y + (i as f32 + 0.5) * band_h;
+            if let Some((lx, rx)) = scanline_half_span(sy, c, r, shape_kind) {
+                let y0 = level_y + i as f32 * band_h;
+                let y1 = y0 + band_h + 0.6;
+                let crest = if i == 0 { (r * 0.045) * (1.0 - (pct_c - 0.5).abs() * 1.6).max(0.0) } else { 0.0 };
+                sh = sh.fill(
+                    vec![
+                        [lx, y0 - crest],
+                        [c, y0 + crest],
+                        [rx, y0 - crest * 0.6],
+                        [rx, y1],
+                        [lx, y1],
+                    ],
+                    color.alpha(if i < 2 { 0.78 } else { 0.66 }),
+                );
             }
-            sh = sh.stroke_with(ring, true, 3.0, LineCap::Round, color);
-        }
-        LiquidShape::Diamond => {
-            sh = sh.stroke_with(
-                vec![[c, c - r], [c + r, c], [c, c + r], [c - r, c]],
-                true,
-                3.0,
-                LineCap::Round,
-                color,
-            );
-        }
-        LiquidShape::RoundedRect => {
-            let w = r * 1.8;
-            sh = sh.rounded_rect([c - w * 0.5, c - w * 0.5, w, w], w * 0.18, bg.alpha(0.05));
-            sh = sh.stroke_with(
-                vec![
-                    [c - w * 0.5, c - w * 0.5],
-                    [c + w * 0.5, c - w * 0.5],
-                    [c + w * 0.5, c + w * 0.5],
-                    [c - w * 0.5, c + w * 0.5],
-                ],
-                true,
-                3.0,
-                LineCap::Round,
-                color,
-            );
         }
     }
-    sh
+
+    sh.stroke_with(outline, true, 3.0, LineCap::Round, color)
 }
 
 /// Percentage water-wave fill gauge (`@ant-design/plots` `Liquid`). Static `0 FPS` by default.
@@ -307,6 +445,7 @@ impl LiquidChart {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
         let loc = &cx.locale_ext::<DesktopLocale>().charts;
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
@@ -336,6 +475,8 @@ impl LiquidChart {
             LiquidShape::Circle => 0.0_f32,
             LiquidShape::Diamond => 1.0_f32,
             LiquidShape::RoundedRect => 2.0_f32,
+            LiquidShape::Triangle => 3.0_f32,
+            LiquidShape::Pin => 4.0_f32,
         };
         let interior_bg = antd_tokens::types::mix(color, bg, 0.08);
         let uniforms = ShaderUniforms::new()
@@ -415,16 +556,16 @@ impl LiquidChart {
                     .truncate(),
             );
         }
-        let mut ctrls = row().gap(4.0).flex_wrap().center_y();
+        let mut ctrls = row().w_full().min_w(0.0).gap(4.0).flex_wrap().center_y();
         if self.show_shape_toggle {
             for (sh, lbl) in [
                 (LiquidShape::Circle, loc.shape_circle.as_str()),
                 (LiquidShape::Diamond, loc.shape_diamond.as_str()),
                 (LiquidShape::RoundedRect, loc.shape_rect.as_str()),
+                (LiquidShape::Triangle, if is_zh { "三角形" } else { "Triangle" }),
+                (LiquidShape::Pin, if is_zh { "水滴" } else { "Pin" }),
             ] {
-                let st_s = store.clone();
-                let sc_s = scope.clone();
-                let k_s = self.key.clone();
+                let (st_s, sc_s, k_s) = (store.clone(), scope.clone(), self.key.clone());
                 ctrls = ctrls.child(build_chip_button(
                     format!("{}/shape-{sh:?}", self.key),
                     lbl,
@@ -441,9 +582,7 @@ impl LiquidChart {
             }
         }
         if self.show_wave_toggle {
-            let st_w = store.clone();
-            let sc_w = scope.clone();
-            let k_w = self.key.clone();
+            let (st_w, sc_w, k_w) = (store, scope, self.key.clone());
             let lbl = if is_anim {
                 loc.wave_on.as_str()
             } else {
@@ -479,5 +618,57 @@ impl LiquidChart {
             .child(row().w_full().center().child(vessel));
 
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use antd_tokens::locale::AntLocale;
+    use antd_tokens::theme::AntTheme;
+
+    #[test]
+    fn all_liquid_shapes_have_valid_outlines_and_rect_alias() {
+        assert_eq!(LiquidShape::RECT, LiquidShape::RoundedRect);
+        let all = [
+            LiquidShape::Circle,
+            LiquidShape::Diamond,
+            LiquidShape::RoundedRect,
+            LiquidShape::Triangle,
+            LiquidShape::Pin,
+        ];
+        for sh in all {
+            let pts = liquid_outline_points(160.0, sh);
+            assert!(pts.len() >= 3);
+            for p in &pts {
+                assert!(p[0].is_finite() && p[1].is_finite());
+                assert!(p[0] >= 0.0 && p[0] <= 160.0);
+                assert!(p[1] >= 0.0 && p[1] <= 160.0);
+            }
+            let _ = build_liquid_fallback(160.0, 0.62, sh, Color::WHITE, Color::BLACK);
+            let _ = build_liquid_fallback(160.0, 0.0, sh, Color::WHITE, Color::BLACK);
+            let _ = build_liquid_fallback(160.0, 1.0, sh, Color::WHITE, Color::BLACK);
+        }
+    }
+
+    #[test]
+    fn shader_spec_contains_triangle_and_pin_and_builds_all_modes() {
+        let _spec = shader_spec();
+        assert!(LIQUID_WAVE_WGSL.contains("sd_equilateral_triangle"));
+        assert!(LIQUID_WAVE_WGSL.contains("sd_pin"));
+        for (theme, loc) in [
+            (AntTheme::light(), AntLocale::en_us()),
+            (AntTheme::dark(), AntLocale::zh_cn()),
+        ] {
+            let cx = UiCtx::standalone_with(&theme, &loc);
+            let _ = LiquidChart::new("lq-tri", 0.55)
+                .default_shape(LiquidShape::Triangle)
+                .show_shape_toggle(true)
+                .show_wave_toggle(true)
+                .build(&cx);
+            let _ = LiquidChart::new("lq-pin", f64::NAN)
+                .default_shape(LiquidShape::Pin)
+                .build(&cx);
+        }
     }
 }

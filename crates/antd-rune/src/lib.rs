@@ -14,6 +14,8 @@ pub mod app_root {
 
 #[cfg(feature = "desktop")]
 pub use antd_desktop as desktop;
+#[cfg(feature = "desktop")]
+pub use antd_desktop::blockly;
 #[cfg(feature = "ai")]
 pub use antd_desktop::ai;
 #[cfg(feature = "charts")]

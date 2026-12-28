@@ -21,9 +21,10 @@ use antd_gallery::node_graph_docs::NODE_GRAPH_SUITES;
 use antd_gallery::signal_docs::SIGNAL_SUITES;
 use antd_gallery::state::GalleryState;
 use antd_rune::charts::{
-    BarSeries, CandlestickChart, ChartReferenceLine, ChoroplethMap, DualAxesChart, GeoRegionDatum,
-    GeoRegionScope, Heatmap, HeatmapScale, LineAreaChart, LineSeries, OhlcBar, SankeyChart,
-    SankeyLink, SankeyNode, TreemapChart, TreemapNode,
+    BarSeries, CandlestickChart, ChartReferenceLine, ChoroplethMap, DualAxesChart, GeoFlyLine,
+    GeoPointDatum, GeoRegionDatum, GeoRegionScope, GeoScatterMap, Heatmap, HeatmapScale,
+    LineAreaChart, LineSeries, OhlcBar, SankeyChart, SankeyLink, SankeyNode, TreemapChart,
+    TreemapNode,
 };
 use antd_rune::desktop::{
     AudioWaveform, AudioWaveformChannelLayout, AudioWaveformMode, ChatBubble, ChatLayout, ChatList,
@@ -75,7 +76,7 @@ const CONTINUOUS_DEMO_PAGES: &[&str] = &[
 ];
 
 fn all_137_routes() -> Vec<&'static str> {
-    let mut routes = Vec::with_capacity(137);
+    let mut routes = Vec::with_capacity(145);
     routes.push("overview");
     routes.push("changelog");
     routes.push("desktop");
@@ -105,8 +106,8 @@ fn all_137_routes() -> Vec<&'static str> {
     }
     assert_eq!(
         routes.len(),
-        137,
-        "expected 3 framework + (71 + 15 + 8 + 8 + 10 + 12 + 9 + 1) = 137 routes"
+        145,
+        "expected 3 framework + (71 + 16 + 8 + 8 + 10 + 19 + 9 + 1) = 145 routes"
     );
     routes
 }
@@ -1893,15 +1894,15 @@ fn bench_09_charts_antd_suite() {
                     .world_data(vec![
                         GeoRegionDatum::new("CN", 96.0),
                         GeoRegionDatum::new("US", 88.0),
-                        GeoRegionDatum::new("EU", 76.0),
+                        GeoRegionDatum::new("DE", 76.0),
                         GeoRegionDatum::new("JP", 68.0),
                         GeoRegionDatum::new("AU", 42.0),
                     ])
                     .china_data(vec![
-                        GeoRegionDatum::new("EC", 98.0),
-                        GeoRegionDatum::new("NC", 84.0),
-                        GeoRegionDatum::new("SC", 80.0),
-                        GeoRegionDatum::new("SW", 49.0),
+                        GeoRegionDatum::new("310000", 98.0),
+                        GeoRegionDatum::new("110000", 84.0),
+                        GeoRegionDatum::new("440000", 80.0),
+                        GeoRegionDatum::new("510000", 49.0),
                     ])
                     .height(280.0)
                     .build(cx),
@@ -1934,6 +1935,203 @@ fn bench_09_charts_antd_suite() {
     h_geo.pump_frames(2, 1.0 / 60.0);
     assert!(h_geo.next_wake().is_none(), "ChoroplethMap must idle at 0 FPS");
     print_stats("ChoroplethMap hover/scope (60f)", compute_stats(&geo_times));
+}
+
+#[test]
+#[ignore = "Sprint 25 geo benchmark (run with --ignored --nocapture --test-threads=1)"]
+fn bench_09b_geo_map_perf() {
+    println!("\n=== BENCH 09b: Offline Vector Geo Maps (5 scenarios, 60f/30f) ===");
+
+    let world_data = vec![
+        GeoRegionDatum::new("CN", 98.0),
+        GeoRegionDatum::new("US", 94.0),
+        GeoRegionDatum::new("DE", 82.0),
+        GeoRegionDatum::new("GB", 79.0),
+        GeoRegionDatum::new("FR", 74.0),
+        GeoRegionDatum::new("JP", 86.0),
+        GeoRegionDatum::new("KR", 77.0),
+        GeoRegionDatum::new("IN", 68.0),
+        GeoRegionDatum::new("AU", 62.0),
+        GeoRegionDatum::new("CA", 70.0),
+        GeoRegionDatum::new("BR", 55.0),
+        GeoRegionDatum::new("RU", 58.0),
+    ];
+    let china_data = vec![
+        GeoRegionDatum::new("110000", 92.0),
+        GeoRegionDatum::new("310000", 96.0),
+        GeoRegionDatum::new("320000", 88.0),
+        GeoRegionDatum::new("330000", 86.0),
+        GeoRegionDatum::new("440000", 98.0),
+        GeoRegionDatum::new("510000", 74.0),
+        GeoRegionDatum::new("610000", 57.0),
+        GeoRegionDatum::new("710000", 72.0),
+    ];
+
+    // 1. ChoroplethMap World (175 countries) hover (cross-region + intra-region)
+    let wd1 = world_data.clone();
+    let cd1 = china_data.clone();
+    let mut h_world = RuneTestHarness::with_config(
+        (),
+        move |_, cx| {
+            col().w_full().padding(12.0).child(
+                ChoroplethMap::new("pg-world")
+                    .default_scope(GeoRegionScope::World)
+                    .world_data(wd1.clone())
+                    .china_data(cd1.clone())
+                    .height(360.0)
+                    .build(cx),
+            )
+        },
+        (960.0, 520.0),
+        ThemeConfig::default(),
+        AntLocale::en_us(),
+    );
+    h_world.pump_frames(3, 1.0 / 60.0);
+    h_world.settle_all();
+    let wr = rect_of(&h_world, "pg-world/plot");
+    let mut w_hover = Vec::with_capacity(60);
+    for i in 0..60usize {
+        // First 30 frames sweep across countries; last 30 wiggle intra-region over central China/Eurasia.
+        let (px, py) = if i < 30 {
+            (
+                wr[0] + 20.0 + (wr[2] - 40.0) * (i as f32 / 29.0),
+                wr[1] + wr[3] * (0.28 + 0.42 * ((i % 4) as f32 / 3.0)),
+            )
+        } else {
+            let j = (i - 30) as f32;
+            (
+                wr[0] + wr[2] * 0.76 + (j * 0.5).sin() * 6.0,
+                wr[1] + wr[3] * 0.42 + (j * 0.4).cos() * 4.0,
+            )
+        };
+        let t0 = Instant::now();
+        h_world.runtime_mut().pointer_move(px, py);
+        h_world.step(1.0 / 60.0);
+        w_hover.push(ms(t0.elapsed()));
+    }
+    h_world.runtime_mut().pointer_move(2.0, 2.0);
+    h_world.pump_frames(2, 1.0 / 60.0);
+    assert!(h_world.next_wake().is_none(), "World ChoroplethMap must idle at 0 FPS");
+    print_stats("World (175) hover (60f)", compute_stats(&w_hover));
+
+    // 2. ChoroplethMap China (34 provinces + SCS) hover (60f)
+    h_world.click_key("pg-world/scope-China");
+    h_world.pump_frames(3, 1.0 / 60.0);
+    h_world.settle_all();
+    let cr = rect_of(&h_world, "pg-world/plot");
+    let mut c_hover = Vec::with_capacity(60);
+    for i in 0..60usize {
+        let px = cr[0] + cr[2] * (0.22 + 0.56 * ((i % 20) as f32 / 19.0));
+        let py = cr[1] + cr[3] * (0.22 + 0.52 * ((i / 20) as f32 / 2.0));
+        let t0 = Instant::now();
+        h_world.runtime_mut().pointer_move(px, py);
+        h_world.step(1.0 / 60.0);
+        c_hover.push(ms(t0.elapsed()));
+    }
+    h_world.runtime_mut().pointer_move(2.0, 2.0);
+    h_world.pump_frames(2, 1.0 / 60.0);
+    assert!(h_world.next_wake().is_none(), "China ChoroplethMap must idle at 0 FPS");
+    print_stats("China (34+SCS) hover (60f)", compute_stats(&c_hover));
+
+    // 3. ChoroplethMap World drag pan (60f)
+    h_world.click_key("pg-world/scope-World");
+    h_world.pump_frames(3, 1.0 / 60.0);
+    h_world.settle_all();
+    let pr = rect_of(&h_world, "pg-world/plot");
+    let (px0, py0) = (pr[0] + pr[2] * 0.5, pr[1] + pr[3] * 0.5);
+    h_world.runtime_mut().pointer_down(px0, py0);
+    h_world.step(1.0 / 60.0);
+    let mut pan_times = Vec::with_capacity(60);
+    for i in 0..60usize {
+        let dx = (i as f32 * 0.25).sin() * 90.0;
+        let dy = (i as f32 * 0.18).cos() * 45.0;
+        let t0 = Instant::now();
+        h_world.runtime_mut().pointer_move(px0 + dx, py0 + dy);
+        h_world.step(1.0 / 60.0);
+        pan_times.push(ms(t0.elapsed()));
+    }
+    h_world.runtime_mut().pointer_up(px0, py0);
+    h_world.pump_frames(2, 1.0 / 60.0);
+    assert!(h_world.next_wake().is_none(), "World drag pan must idle at 0 FPS");
+    print_stats("World (175) drag pan (60f)", compute_stats(&pan_times));
+
+    // 4. ChoroplethMap World wheel zoom (30f in/out)
+    let mut zoom_times = Vec::with_capacity(30);
+    for i in 0..30usize {
+        let ticks = if i < 15 { 1.0 } else { -1.0 };
+        let dy = if i < 15 { 120.0 } else { -120.0 };
+        let t0 = Instant::now();
+        h_world
+            .runtime_mut()
+            .wheel_event(WheelEvent::new(0.0, dy).ticks(Some(ticks)).at(px0 + 40.0, py0 - 20.0));
+        h_world.step(1.0 / 60.0);
+        zoom_times.push(ms(t0.elapsed()));
+    }
+    h_world.pump_frames(2, 1.0 / 60.0);
+    assert!(h_world.next_wake().is_none(), "World wheel zoom must idle at 0 FPS");
+    print_stats("World (175) wheel zoom (30f)", compute_stats(&zoom_times));
+
+    // 5. GeoScatterMap World hover (30f) + pulse animation (15f) + pulse OFF 0-FPS idle
+    let mut h_gs = RuneTestHarness::with_config(
+        (),
+        |_, cx| {
+            col().w_full().padding(12.0).child(
+                GeoScatterMap::new(
+                    "pg-scatter",
+                    vec![
+                        GeoPointDatum::new("bj", "Beijing", 116.41, 39.90, 92.0),
+                        GeoPointDatum::new("sh", "Shanghai", 121.47, 31.23, 98.0),
+                        GeoPointDatum::new("sz", "Shenzhen", 114.06, 22.54, 86.0),
+                        GeoPointDatum::new("tyo", "Tokyo", 139.69, 35.69, 88.0),
+                        GeoPointDatum::new("lon", "London", -0.13, 51.51, 80.0),
+                        GeoPointDatum::new("nyc", "New York", -74.01, 40.71, 90.0),
+                        GeoPointDatum::new("sfo", "San Francisco", -122.42, 37.77, 87.0),
+                        GeoPointDatum::new("syd", "Sydney", 151.21, -33.87, 62.0),
+                    ],
+                )
+                .default_scope(GeoRegionScope::World)
+                .show_animation_toggle(true)
+                .fly_lines(vec![
+                    GeoFlyLine::new(121.47, 31.23, -122.42, 37.77).label("SH->SFO").value(148.0),
+                    GeoFlyLine::new(121.47, 31.23, -0.13, 51.51).label("SH->LON").value(126.0),
+                    GeoFlyLine::new(116.41, 39.90, -74.01, 40.71).label("BJ->NYC").value(132.0),
+                    GeoFlyLine::new(114.06, 22.54, 151.21, -33.87).label("SZ->SYD").value(91.0),
+                ])
+                .height(360.0)
+                .build(cx),
+            )
+        },
+        (960.0, 520.0),
+        ThemeConfig::default(),
+        AntLocale::en_us(),
+    );
+    h_gs.pump_frames(3, 1.0 / 60.0);
+    h_gs.settle_all();
+    assert!(h_gs.next_wake().is_none(), "GeoScatterMap must idle at 0 FPS by default");
+    let sr = rect_of(&h_gs, "pg-scatter/plot");
+    let mut gs_hover = Vec::with_capacity(30);
+    for i in 0..30usize {
+        let px = sr[0] + 24.0 + (sr[2] - 48.0) * (i as f32 / 29.0);
+        let py = sr[1] + sr[3] * (0.28 + 0.36 * ((i % 3) as f32 / 2.0));
+        let t0 = Instant::now();
+        h_gs.runtime_mut().pointer_move(px, py);
+        h_gs.step(1.0 / 60.0);
+        gs_hover.push(ms(t0.elapsed()));
+    }
+    h_gs.click_key("pg-scatter/anim-toggle");
+    h_gs.pump_frames(2, 1.0 / 60.0);
+    let mut gs_pulse = Vec::with_capacity(15);
+    for _ in 0..15 {
+        let t0 = Instant::now();
+        h_gs.step(1.0 / 60.0);
+        gs_pulse.push(ms(t0.elapsed()));
+    }
+    h_gs.click_key("pg-scatter/anim-toggle");
+    h_gs.runtime_mut().pointer_move(2.0, 2.0);
+    h_gs.pump_frames(2, 1.0 / 60.0);
+    assert!(h_gs.next_wake().is_none(), "GeoScatterMap pulse OFF must return to strict 0 FPS");
+    print_stats("GeoScatter hover (30f)", compute_stats(&gs_hover));
+    print_stats("GeoScatter pulse (15f)", compute_stats(&gs_pulse));
 }
 
 #[test]

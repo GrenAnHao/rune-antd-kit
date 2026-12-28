@@ -15,27 +15,45 @@
 //! - [`LineAreaChart`], [`BarChart`] / [`ColumnChart`], [`PieDonutChart`], [`Sparkline`]
 //!   ([`TinyLine`], [`TinyArea`], [`TinyColumn`], [`RingProgress`]), [`Heatmap`] (Matrix + Calendar)
 //!
-//! ## `@ant-design/plots` Statistical Charts (11 modules)
+//! ## `@ant-design/plots` Statistical Charts (21 modules)
 //! - [`DualAxesChart`], [`RadarChart`], [`ScatterChart`] / [`BubbleChart`], [`RoseChart`],
 //!   [`FunnelChart`], [`LiquidChart`], [`BulletChart`], [`WaterfallChart`], [`TreemapChart`],
-//!   [`SankeyChart`], [`StockChart`] / [`CandlestickChart`], [`BoxPlot`], [`RadialBarChart`]
+//!   [`SankeyChart`], [`StockChart`] / [`CandlestickChart`], [`BoxPlot`], [`RadialBarChart`],
+//!   [`ViolinChart`], [`HistogramChart`], [`BidirectionalBarChart`], [`MixChart`],
+//!   [`TinyProgress`], [`TinyRing`], [`GaugeChart`], [`VennChart`], [`WordCloudChart`],
+//!   [`CirclePackingChart`], [`SunburstChart`], [`ChordChart`]
 //!
-//! ## `@ant-design/graphs` & `@ant-design/maps` (2 suites)
-//! - [`RelationGraph`] ([`OrganizationChart`], [`MindMap`], [`FlowAnalysisGraph`])
+//! ## `@ant-design/graphs` & `@ant-design/maps` (6 suites)
+//! - [`RelationGraph`] ([`OrganizationChart`] / [`OrganizationGraph`], [`MindMap`],
+//!   [`FlowAnalysisGraph`]), [`IndentedTree`], [`FishboneGraph`] ([`Fishbone`]),
+//!   [`DendrogramGraph`] ([`Dendrogram`]), [`NetworkGraph`]
 //! - [`ChoroplethMap`] & [`GeoScatterMap`] (offline pure-Rust World & China vector polygons)
 
 pub mod bar;
+pub mod bidirectional_bar;
 pub mod box_radial;
 pub mod bullet_waterfall;
+pub mod chord;
+pub mod circle_packing;
 pub mod common;
+pub mod dendrogram;
 pub mod dual_axes;
+pub mod fishbone;
 pub mod funnel;
+pub mod gauge;
 pub mod geo_data;
 pub mod geo_map;
+pub mod geo_projection;
+pub mod graph_chrome;
 pub mod heatmap;
+pub mod histogram;
+pub mod indented_tree;
 pub mod line_area;
 pub mod liquid;
+pub mod mix_tiny;
+pub mod network_graph;
 pub mod pie_donut;
+pub mod plot_kit;
 pub mod radar;
 pub mod relation_graph;
 pub mod rose;
@@ -44,53 +62,142 @@ pub mod scatter;
 pub mod slider;
 pub mod sparkline;
 pub mod stock;
+pub mod sunburst;
 pub mod theme;
 pub mod treemap;
+pub mod venn;
+pub mod violin;
+pub mod word_cloud;
 
 pub use bar::{
     BarChart, BarChartPart, BarLayoutMode, BarModeChangeFn, BarOrientation, BarSeries,
     BarSeriesToggleFn, BarSortOrder, ColumnChart,
 };
-pub use box_radial::{BoxDatum, BoxPlot, BoxPlotPart, RadialBarChart, RadialBarItem, RadialBarPart};
+pub use bidirectional_bar::{
+    BidirectionalBarChart, BidirectionalBarItem, BidirectionalBarPart, BidirectionalOrientation,
+};
+pub use box_radial::{
+    BoxDatum, BoxPlot, BoxPlotPart, BoxPlotSelectEvent, BoxPlotSelectFn, RadialBarChart,
+    RadialBarItem, RadialBarPart, RadialBarSelectEvent, RadialBarSelectFn, RadialCenterMode,
+};
 pub use bullet_waterfall::{
-    BulletChart, BulletItem, BulletPart, BulletRange, WaterfallChart, WaterfallItem,
-    WaterfallItemKind, WaterfallPart,
+    BulletChart, BulletItem, BulletPart, BulletRange, BulletSelectEvent, BulletSelectFn,
+    WaterfallChart, WaterfallItem, WaterfallItemKind, WaterfallPart, WaterfallSelectEvent,
+    WaterfallSelectFn,
+};
+pub use chord::{ChordChart, ChordLink, ChordNode, ChordPart, ChordSelectEvent, ChordSelectFn};
+pub use circle_packing::{
+    CirclePackingChart, CirclePackingNode, CirclePackingPart, CirclePackingSelectEvent,
+    CirclePackingSelectFn, PackedCircle, compute_circle_packing,
 };
 pub use common::ChartTooltipRow;
+pub use dendrogram::{
+    Dendrogram, DendrogramGraph, DendrogramLayout, DendrogramNode, DendrogramPart,
+};
 pub use dual_axes::{DualAxesChart, DualAxesPart};
-pub use funnel::{FunnelChart, FunnelOrientation, FunnelPart, FunnelStage};
-pub use geo_data::GeoRegionScope;
+pub use fishbone::{Fishbone, FishboneGraph, FishboneNode, FishbonePart};
+pub use funnel::{
+    FunnelChart, FunnelOrientation, FunnelPart, FunnelSelectEvent, FunnelSelectFn,
+    FunnelShapeMode, FunnelStage, compute_funnel_trapezoids,
+};
+pub use gauge::{GaugeChart, GaugePart, GaugePointerStyle, GaugeRange, GaugeStyle};
+pub use geo_data::{GeoFeature, GeoMapData, GeoRegionScope};
 pub use geo_map::{
-    ChoroplethMap, GeoFlyLine, GeoMapPart, GeoPointDatum, GeoRegionDatum, GeoScatterMap,
+    ChoroplethMap, GeoClassifyMode, GeoColorRamp, GeoFlyLine, GeoMapPart, GeoPointDatum,
+    GeoRegionDatum, GeoRegionSelectEvent, GeoRegionSelectFn, GeoScatterMap,
+};
+pub use geo_projection::MapProjection;
+pub use graph_chrome::{
+    DetailCardSpec, GRAPH_MAX_PAN, GRAPH_MAX_ZOOM, GRAPH_MIN_ZOOM, GraphMinimapSpec,
+    GraphToolbarCallbacks, GraphToolbarSpec, GraphViewportState, MINIMAP_DEFAULT_H,
+    MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, build_detail_card, build_graph_minimap,
+    build_graph_toolbar, center_on_node, clamp_pan, collect_match_ids, compute_visible_world_rect,
+    count_descendants, fit_view_transform, graph_icon_button, matches_query, minimap_transform,
+    sanitize_zoom, zoom_around_center,
 };
 pub use heatmap::{CalendarCell, Heatmap, HeatmapCellFn, HeatmapMode, HeatmapPart, HeatmapScale};
+pub use histogram::{
+    HistogramBin, HistogramBinning, HistogramChart, HistogramMode, HistogramPart,
+    compute_histogram_bins,
+};
+pub use indented_tree::{
+    IndentedDirection, IndentedTree, IndentedTreeNode, IndentedTreePart,
+};
 pub use line_area::{
     ChartReferenceLine, ChartRegionAnnotation, LineAreaChart, LineAreaChartPart, LineAreaMode,
     LineCurveChangeFn, LineCurveMode, LineSeries, LineSeriesToggleFn,
 };
-pub use liquid::{LiquidChart, LiquidPart, LiquidShape, shader_spec as liquid_shader_spec};
+pub use liquid::{
+    LiquidChart, LiquidPart, LiquidShape, liquid_outline_points,
+    shader_spec as liquid_shader_spec,
+};
+pub use mix_tiny::{
+    MixChart, MixLayout, MixPart, MixView, TinyProgress, TinyProgressPart,
+};
+pub use network_graph::{
+    NeighborhoodHops, NetworkEdge, NetworkGraph, NetworkGraphPart, NetworkLayout, NetworkNode,
+    apply_node_drag_offset,
+};
 pub use pie_donut::{PieDonutChart, PieDonutChartPart, PieLabelMode, PieSlice, PieSliceToggleFn};
+pub use plot_kit::{
+    AnnotationBadge, AnnotationLayout, BrushXState, ChartAnnotation, ChartElementVisualState,
+    ChartInteraction, ChartLegendPosition, ChartSelectEvent, ChartSelectFn, CrosshairMode,
+    CrosshairSpec, DataLabelPlacement, LabelCandidate, LegendFilterState, PlacedLabel,
+    PlotClickFn, attach_brush_x, build_brush_x_overlay, chart_select_cb, estimate_label_size,
+    paint_annotations, paint_axis_crosshair, place_non_overlapping_labels, read_brush_x,
+    render_annotation_badges, render_placed_labels, resolve_element_state, toggle_selection_key,
+    wrap_chart_with_legend, write_brush_x,
+};
 pub use radar::{RadarChart, RadarGridShape, RadarPart, RadarSeries};
 pub use relation_graph::{
-    FlowAnalysisGraph, MindMap, OrganizationChart, RelationEdge, RelationGraph, RelationGraphMode,
-    RelationGraphPart, RelationNode,
+    FlowAnalysisGraph, FlowDirectionGraph, GraphDirection, MindMap, MindMapDirection,
+    OrganizationChart, RelationEdge, RelationGraph, RelationGraphMode, RelationGraphPart,
+    RelationNode, compute_active_chain,
 };
-pub use rose::{RoseChart, RoseLayoutMode, RosePart, RoseSeries};
-pub use sankey::{SankeyChart, SankeyLink, SankeyNode, SankeyPart};
+pub use rose::{RoseChart, RoseLayoutMode, RosePart, RoseSelectEvent, RoseSelectFn, RoseSeries};
+pub use sankey::{
+    SankeyAlign, SankeyChart, SankeyLink, SankeyNode, SankeyPart, SankeySelectEvent,
+    SankeySelectFn, compute_sankey_layers,
+};
 pub use scatter::{
     BubbleChart, ScatterChart, ScatterPart, ScatterPoint, ScatterQuadrant, ScatterSeries,
+    compute_linear_regression,
 };
 pub use slider::{ChartSlider, ChartSliderChangeFn, ChartSliderPart, ChartSliderRange};
 pub use sparkline::{
     RingProgress, RingProgressPart, Sparkline, SparklineKind, SparklinePart, TinyArea, TinyColumn,
     TinyLine,
 };
-pub use stock::{CandlestickChart, OhlcBar, StockChart, StockColorScheme, StockPart};
+pub use stock::{
+    CandlestickChart, OhlcBar, StockChart, StockColorScheme, StockPart, StockSelectEvent,
+    StockSelectFn,
+};
+pub use sunburst::{
+    SunburstChart, SunburstNode, SunburstPart, SunburstSelectEvent, SunburstSelectFn,
+};
 pub use theme::{
     ChartColorScale, ChartTheme, chart_palette_10, chart_palette_20, best_contrast_ink,
     chart_palette, compute_nice_bounds, ensure_chart_aa_contrast, format_chart_number,
 };
-pub use treemap::{TreemapChart, TreemapNode, TreemapPart};
+pub use treemap::{
+    TreemapChart, TreemapNode, TreemapPart, TreemapSelectEvent, TreemapSelectFn,
+};
+pub use venn::{
+    VennChart, VennIntersection, VennPart, VennSelectEvent, VennSelectFn, VennSet,
+    compute_jaccard,
+};
+pub use violin::{ViolinChart, ViolinDisplayMode, ViolinGroup, ViolinPart, ViolinStats};
+pub use word_cloud::{
+    WordCloudChart, WordCloudItem, WordCloudPart, WordCloudPlacement, WordCloudRotation,
+    WordCloudSelectEvent, WordCloudSelectFn, compute_word_cloud_layout,
+    compute_word_cloud_layout_with_rotation, estimate_word_box,
+};
+
+/// Ant Design Charts `Tiny.Ring` alias for [`RingProgress`].
+pub type TinyRing = RingProgress;
+
+/// Ant Design Graphs `OrganizationGraph` alias for [`OrganizationChart`].
+pub type OrganizationGraph = OrganizationChart;
 
 #[cfg(test)]
 mod tests {
@@ -140,17 +247,24 @@ mod tests {
 
     #[test]
     fn geo_point_in_polygon_hits_china_and_world() {
-        let bounds = geo_data::scope_bounds(GeoRegionScope::China);
-        let ec = geo_data::features_for(GeoRegionScope::China)
-            .iter()
-            .find(|f| f.code == "EC")
-            .unwrap();
-        let poly: Vec<[f32; 2]> = ec
-            .polygon
-            .iter()
-            .map(|&(lon, lat)| geo_data::project_lon_lat(lon, lat, bounds, 580.0, 290.0, 1.0))
-            .collect();
-        let sh = geo_data::project_lon_lat(118.8, 32.0, bounds, 580.0, 290.0, 1.0);
-        assert!(geo_data::point_in_polygon(sh, &poly));
+        let world = geo_projection::ProjectedMapCache::builtin(
+            GeoRegionScope::World,
+            MapProjection::NaturalEarth,
+        );
+        let bj = MapProjection::NaturalEarth.project(116.41, 39.90);
+        assert_eq!(
+            world.hit_test_canonical(bj).map(|i| world.features[i].code.as_str()),
+            Some("CN")
+        );
+
+        let china = geo_projection::ProjectedMapCache::builtin(
+            GeoRegionScope::China,
+            MapProjection::AlbersChina,
+        );
+        let sh = MapProjection::AlbersChina.project(121.47, 31.23);
+        assert_eq!(
+            china.hit_test_canonical(sh).map(|i| china.features[i].code.as_str()),
+            Some("310000")
+        );
     }
 }

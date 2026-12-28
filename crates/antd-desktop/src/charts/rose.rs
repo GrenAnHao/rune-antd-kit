@@ -1,6 +1,7 @@
-//! Nightingale Rose chart ([`RoseChart`]): equal-angle unequal-radius polar wedges supporting
-//! grouped & stacked multi-series layouts, crisp 1px background separators, legend toggle & focus,
-//! and polar hover tooltip. Strict `0-FPS` idle.
+//! Nightingale Rose chart ([`RoseChart`]): equal-angle unequal-radius polar wedges rendered 1:1
+//! via `canvas_with` supporting grouped & stacked multi-series layouts, configurable
+//! `inner_ratio`, crisp 1px background separators, legend toggle & focus, click selection
+//! (`on_select`), and polar hover tooltip. Strict `0-FPS` idle.
 
 use std::collections::HashSet;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -8,7 +9,10 @@ use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
-use rune::{Color, El, PointerEvent, PointerHandler, Shape, TxHandler, col, el, row, text};
+use rune::{
+    Color, Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
+    StateAccess, Tx, TxHandler, canvas_with, col, el, row, text,
+};
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button,
@@ -54,12 +58,25 @@ impl RoseSeries {
     }
 }
 
+/// Payload emitted when a wedge is clicked inside [`RoseChart`].
+#[derive(Clone, Debug)]
+pub struct RoseSelectEvent {
+    pub series_id: Option<String>,
+    pub category: String,
+    pub category_index: usize,
+    pub value: f64,
+}
+
+/// Type-erased selection handler for [`RoseChart`].
+pub type RoseSelectFn = Rc<dyn Fn(StateAccess<'_>, RoseSelectEvent, &mut Tx)>;
+
 #[derive(Clone, Debug, Default)]
 struct RoseUiState {
     hidden_ids: HashSet<String>,
     hovered_series_id: Option<String>,
     mode_override: Option<RoseLayoutMode>,
     hover_cat: Option<usize>,
+    selected_cat: Option<usize>,
 }
 
 /// Semantic sub-parts exposed by [`RoseChart`].
@@ -72,14 +89,7 @@ pub enum RosePart {
     Legend,
 }
 
-fn sector_polygon(
-    cx: f32,
-    cy: f32,
-    r0: f32,
-    r1: f32,
-    a0: f32,
-    a1: f32,
-) -> Vec<[f32; 2]> {
+fn sector_polygon(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32) -> Vec<[f32; 2]> {
     let steps = (((a1 - a0).abs() / 0.12).ceil() as usize).clamp(4, 24);
     let mut pts = Vec::with_capacity(if r0 > 0.5 { steps * 2 + 2 } else { steps + 2 });
     if r0 <= 0.5 {
@@ -101,6 +111,27 @@ fn sector_polygon(
     pts
 }
 
+fn hit_rose_category(x: f32, y: f32, w: f32, h: f32, inner_ratio: f32, n_cats: usize) -> Option<usize> {
+    if n_cats == 0 {
+        return None;
+    }
+    let dx = x - w * 0.5;
+    let dy = y - h * 0.5;
+    let outer_r = (w.min(h) - 64.0).max(40.0) * 0.46;
+    let inner_r = outer_r * inner_ratio;
+    let r = dx.hypot(dy);
+    if r >= inner_r && r <= outer_r + 14.0 {
+        let mut a = dy.atan2(dx) + FRAC_PI_2;
+        if a < 0.0 {
+            a += TAU;
+        }
+        let cat_sweep = TAU / n_cats as f32;
+        Some(((a / cat_sweep).floor() as usize).min(n_cats - 1))
+    } else {
+        None
+    }
+}
+
 /// Nightingale Rose polar chart (`@ant-design/plots` `Rose`) with grouped/stacked support.
 pub struct RoseChart {
     key: String,
@@ -114,6 +145,7 @@ pub struct RoseChart {
     show_mode_toggle: bool,
     show_legend: bool,
     decimals: usize,
+    on_select: Option<RoseSelectFn>,
     parts: PartModifiers<RosePart>,
 }
 
@@ -131,6 +163,7 @@ impl RoseChart {
             show_mode_toggle: false,
             show_legend: true,
             decimals: 0,
+            on_select: None,
             parts: PartModifiers::new(),
         }
     }
@@ -146,7 +179,11 @@ impl RoseChart {
     }
 
     pub fn inner_ratio(mut self, ratio: f32) -> Self {
-        self.inner_ratio = ratio.clamp(0.0, 0.5);
+        self.inner_ratio = if ratio.is_finite() {
+            ratio.clamp(0.0, 0.55)
+        } else {
+            0.18
+        };
         self
     }
 
@@ -175,6 +212,16 @@ impl RoseChart {
         self
     }
 
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, RoseSelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(move |sa, ev, tx| {
+            f(sa.downcast::<S>(), ev, tx);
+        }));
+        self
+    }
+
     pub fn parts(mut self, parts: PartModifiers<RosePart>) -> Self {
         self.parts = parts;
         self
@@ -199,12 +246,12 @@ impl RoseChart {
         let focused = ui.hovered_series_id.as_deref();
 
         let n_cats = self.categories.len().max(1);
-        let vis_series: Vec<(usize, &RoseSeries, Color)> = self
+        let vis_series: Vec<(usize, RoseSeries, Color)> = self
             .series
             .iter()
             .enumerate()
             .filter(|(_, s)| s.visible && !ui.hidden_ids.contains(&s.id))
-            .map(|(i, s)| (i, s, s.color.unwrap_or(palette[i % palette.len()])))
+            .map(|(i, s)| (i, s.clone(), s.color.unwrap_or(palette[i % palette.len()])))
             .collect();
         let single_series = self.series.len() == 1;
 
@@ -231,63 +278,97 @@ impl RoseChart {
         let canvas_sz = self.size + pad * 2.0;
         let center = canvas_sz * 0.5;
         let outer_r = self.size * 0.46;
-        let inner_r = outer_r * self.inner_ratio;
+        let inner_r_ratio = self.inner_ratio;
         let cat_sweep = TAU / n_cats as f32;
         let hover_cat = ui.hover_cat.filter(|&i| i < n_cats);
+        let selected_cat = ui.selected_cat.filter(|&i| i < n_cats);
+        let active_cat = hover_cat.or(selected_cat);
 
-        let mut shape = Shape::with_capacity(28).view_box(canvas_sz, canvas_sz);
-        for k in 1..=3 {
-            let rr = inner_r + (outer_r - inner_r) * (k as f32 / 3.0);
-            shape = paint_ring_stroke(shape, center, center, rr, 1.0, theme.color_split);
-        }
+        let draw_series = vis_series.clone();
+        let split_c = theme.color_split;
+        let sel_outline_c = theme.color_text;
+        let focus_owned = ui.hovered_series_id.clone();
 
-        for ci in 0..n_cats {
-            let a0 = -FRAC_PI_2 + ci as f32 * cat_sweep;
-            let cat_dim = hover_cat.is_some() && hover_cat != Some(ci);
-            match active_mode {
-                RoseLayoutMode::Grouped => {
-                    let ns = vis_series.len().max(1);
-                    let sub_sweep = cat_sweep / ns as f32;
-                    for (si, &(_, s, sc)) in vis_series.iter().enumerate() {
-                        let v = s.values.get(ci).copied().unwrap_or(0.0).max(0.0);
-                        let r1 = inner_r + (outer_r - inner_r) * ((v / max_v).clamp(0.0, 1.0) as f32);
-                        let c = if single_series { palette[ci % palette.len()] } else { sc };
-                        let s_dim = focused.is_some() && focused != Some(s.id.as_str());
-                        let alpha = if cat_dim || s_dim { 0.30 } else { 0.92 };
-                        let sa0 = a0 + si as f32 * sub_sweep;
-                        let sa1 = sa0 + sub_sweep;
-                        let poly = sector_polygon(center, center, inner_r, r1, sa0, sa1);
-                        shape = shape.fill(poly.clone(), c.alpha(alpha));
-                        shape = shape.stroke_with(poly, true, 1.0, rune::LineCap::Butt, bg);
-                    }
-                }
-                RoseLayoutMode::Stacked => {
-                    let mut acc = 0.0_f64;
-                    for &(_, s, sc) in &vis_series {
-                        let v = s.values.get(ci).copied().unwrap_or(0.0).max(0.0);
-                        let r0 = inner_r + (outer_r - inner_r) * ((acc / max_v).clamp(0.0, 1.0) as f32);
-                        acc += v;
-                        let r1 = inner_r + (outer_r - inner_r) * ((acc / max_v).clamp(0.0, 1.0) as f32);
-                        if r1 - r0 < 0.5 {
-                            continue;
+        let rose_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(1.0);
+            let ch = sz[1].max(1.0);
+            let cx_p = cw * 0.5;
+            let cy_p = ch * 0.5;
+            let r_out = (cw.min(ch) - pad * 2.0).max(40.0) * 0.46;
+            let r_in = r_out * inner_r_ratio;
+
+            let mut shape = Shape::with_capacity(28 + draw_series.len() * n_cats * 2);
+            for k in 1..=3 {
+                let rr = r_in + (r_out - r_in) * (k as f32 / 3.0);
+                shape = paint_ring_stroke(shape, cx_p, cy_p, rr, 1.0, split_c);
+            }
+
+            for ci in 0..n_cats {
+                let a0 = -FRAC_PI_2 + ci as f32 * cat_sweep;
+                let cat_dim = active_cat.is_some() && active_cat != Some(ci);
+                let is_sel_cat = selected_cat == Some(ci);
+                match active_mode {
+                    RoseLayoutMode::Grouped => {
+                        let ns = draw_series.len().max(1);
+                        let sub_sweep = cat_sweep / ns as f32;
+                        for (si, (_, s, sc)) in draw_series.iter().enumerate() {
+                            let raw_v = s.values.get(ci).copied().unwrap_or(0.0);
+                            let v = if raw_v.is_finite() { raw_v.max(0.0) } else { 0.0 };
+                            let r1 = r_in + (r_out - r_in) * ((v / max_v).clamp(0.0, 1.0) as f32);
+                            let c = if single_series { palette[ci % palette.len()] } else { *sc };
+                            let s_dim = focus_owned.as_deref().is_some_and(|fid| fid != s.id);
+                            let alpha = if cat_dim || s_dim { 0.30 } else { 0.92 };
+                            let sa0 = a0 + si as f32 * sub_sweep;
+                            let sa1 = sa0 + sub_sweep;
+                            let poly = sector_polygon(cx_p, cy_p, r_in, r1, sa0, sa1);
+                            shape = shape.fill(poly.clone(), c.alpha(alpha));
+                            shape = shape.stroke_with(
+                                poly,
+                                true,
+                                if is_sel_cat { 1.6 } else { 1.0 },
+                                LineCap::Butt,
+                                if is_sel_cat { sel_outline_c } else { bg },
+                            );
                         }
-                        let c = if single_series { palette[ci % palette.len()] } else { sc };
-                        let s_dim = focused.is_some() && focused != Some(s.id.as_str());
-                        let alpha = if cat_dim || s_dim { 0.30 } else { 0.92 };
-                        let poly = sector_polygon(center, center, r0, r1, a0, a0 + cat_sweep);
-                        shape = shape.fill(poly.clone(), c.alpha(alpha));
-                        shape = shape.stroke_with(poly, true, 1.0, rune::LineCap::Butt, bg);
+                    }
+                    RoseLayoutMode::Stacked => {
+                        let mut acc = 0.0_f64;
+                        for (_, s, sc) in &draw_series {
+                            let raw_v = s.values.get(ci).copied().unwrap_or(0.0);
+                            let v = if raw_v.is_finite() { raw_v.max(0.0) } else { 0.0 };
+                            let r0 = r_in + (r_out - r_in) * ((acc / max_v).clamp(0.0, 1.0) as f32);
+                            acc += v;
+                            let r1 = r_in + (r_out - r_in) * ((acc / max_v).clamp(0.0, 1.0) as f32);
+                            if r1 - r0 < 0.5 {
+                                continue;
+                            }
+                            let c = if single_series { palette[ci % palette.len()] } else { *sc };
+                            let s_dim = focus_owned.as_deref().is_some_and(|fid| fid != s.id);
+                            let alpha = if cat_dim || s_dim { 0.30 } else { 0.92 };
+                            let poly = sector_polygon(cx_p, cy_p, r0, r1, a0, a0 + cat_sweep);
+                            shape = shape.fill(poly.clone(), c.alpha(alpha));
+                            shape = shape.stroke_with(
+                                poly,
+                                true,
+                                if is_sel_cat { 1.6 } else { 1.0 },
+                                LineCap::Butt,
+                                if is_sel_cat { sel_outline_c } else { bg },
+                            );
+                        }
                     }
                 }
             }
-        }
+            shape
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
 
-        let st_mv = store.clone();
-        let sc_mv = scope.clone();
-        let k_mv = self.key.clone();
-        let st_ex = store.clone();
-        let sc_ex = scope.clone();
-        let k_ex = self.key.clone();
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
+        let cats_dn = self.categories.clone();
+        let series_dn = vis_series.clone();
+        let on_sel_cb = self.on_select;
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
@@ -295,20 +376,10 @@ impl RoseChart {
             .shrink_by(0.0)
             .role("img")
             .label(self.title.clone().unwrap_or_else(|| self.key.clone()))
+            .cursor(Cursor::Pointer)
             .on_pointer_move_local_handler(PointerHandler::from_erased(
                 move |_, ev: PointerEvent, _tx| {
-                    let dx = ev.x - ev.w * 0.5;
-                    let dy = ev.y - ev.h * 0.5;
-                    let r = (dx * dx + dy * dy).sqrt();
-                    let next = if r >= inner_r && r <= outer_r + 14.0 {
-                        let mut a = dy.atan2(dx) + FRAC_PI_2;
-                        if a < 0.0 {
-                            a += TAU;
-                        }
-                        Some(((a / cat_sweep).floor() as usize).min(n_cats - 1))
-                    } else {
-                        None
-                    };
+                    let next = hit_rose_category(ev.x, ev.y, ev.w, ev.h, inner_r_ratio, n_cats);
                     let cur = st_mv
                         .get::<RoseUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default()
@@ -333,11 +404,34 @@ impl RoseChart {
                     }
                 }
             })
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .inert()
-                    .shape(shape),
-            );
+            .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 {
+                    let hit = hit_rose_category(d.x, d.y, d.w, d.h, inner_r_ratio, n_cats);
+                    st_dn.update(&sc_dn, &k_dn, RoseUiState::default, |u| {
+                        u.selected_cat = if u.selected_cat == hit { None } else { hit };
+                    });
+                    if let (Some(cb), Some(ci)) = (&on_sel_cb, hit) {
+                        let cat_lbl = cats_dn.get(ci).cloned().unwrap_or_default();
+                        let val: f64 = series_dn
+                            .iter()
+                            .filter_map(|(_, s, _)| s.values.get(ci).copied())
+                            .filter(|v| v.is_finite() && *v > 0.0)
+                            .sum();
+                        let sid = series_dn.first().map(|(_, s, _)| s.id.clone());
+                        cb(
+                            sa,
+                            RoseSelectEvent {
+                                series_id: sid,
+                                category: cat_lbl,
+                                category_index: ci,
+                                value: val,
+                            },
+                            tx,
+                        );
+                    }
+                }
+            }))
+            .child(rose_canvas);
 
         for (ci, lbl) in self.categories.iter().enumerate() {
             let mid = -FRAC_PI_2 + (ci as f32 + 0.5) * cat_sweep;
@@ -357,7 +451,7 @@ impl RoseChart {
                 .child(
                     text(lbl.clone())
                         .font(theme.font_tabular(9.5).lh(12.0))
-                        .color(if hover_cat == Some(ci) {
+                        .color(if active_cat == Some(ci) {
                             theme.color_text
                         } else {
                             sec_fg
@@ -367,7 +461,7 @@ impl RoseChart {
             );
         }
 
-        if let Some(hi) = hover_cat {
+        if let Some(hi) = active_cat {
             let title = self
                 .categories
                 .get(hi)
@@ -375,9 +469,9 @@ impl RoseChart {
                 .unwrap_or_else(|| format!("#{}", hi + 1));
             let rows: Vec<ChartTooltipRow> = vis_series
                 .iter()
-                .filter_map(|&(_, s, sc)| {
+                .filter_map(|(_, s, sc)| {
                     s.values.get(hi).map(|&v| {
-                        let c = if single_series { palette[hi % palette.len()] } else { sc };
+                        let c = if single_series { palette[hi % palette.len()] } else { *sc };
                         ChartTooltipRow::new(s.label.clone(), format_chart_number(v, self.decimals), Some(c))
                     })
                 })
@@ -410,9 +504,7 @@ impl RoseChart {
                 (RoseLayoutMode::Grouped, loc.mode_grouped.as_str()),
                 (RoseLayoutMode::Stacked, loc.mode_stacked.as_str()),
             ] {
-                let st_m = store.clone();
-                let sc_m = scope.clone();
-                let k_m = self.key.clone();
+                let (st_m, sc_m, k_m) = (store.clone(), scope.clone(), self.key.clone());
                 mr = mr.child(build_chip_button(
                     format!("{}/mode-{m:?}", self.key),
                     lbl,
@@ -431,6 +523,7 @@ impl RoseChart {
         }
         let header = self.parts.apply_part(RosePart::Header, header, theme);
 
+        let (st_esc, sc_esc, k_esc) = (store.clone(), scope.clone(), self.key.clone());
         let mut root = col()
             .key(self.key.clone())
             .w_full()
@@ -440,6 +533,11 @@ impl RoseChart {
             .radius(theme.border_radius_lg)
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
+            .on_escape_handler(TxHandler::from_erased(move |_, _| {
+                st_esc.update(&sc_esc, &k_esc, RoseUiState::default, |u| {
+                    u.selected_cat = None;
+                });
+            }))
             .child(header)
             .child(row().w_full().center().child(plot));
 
@@ -459,12 +557,8 @@ impl RoseChart {
                     marker: LegendMarkerKind::Square,
                 })
                 .collect();
-            let st_t = store.clone();
-            let sc_t = scope.clone();
-            let k_t = self.key.clone();
-            let st_h = store.clone();
-            let sc_h = scope.clone();
-            let k_h = self.key.clone();
+            let (st_t, sc_t, k_t) = (store.clone(), scope.clone(), self.key.clone());
+            let (st_h, sc_h, k_h) = (store, scope, self.key.clone());
             let legend = build_interactive_legend(
                 &self.key,
                 entries,
@@ -493,5 +587,36 @@ impl RoseChart {
         }
 
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use antd_tokens::locale::AntLocale;
+    use antd_tokens::theme::AntTheme;
+
+    #[test]
+    fn rose_hit_test_and_builds_light_dark() {
+        assert_eq!(hit_rose_category(140.0, 60.0, 280.0, 280.0, 0.2, 4), Some(0));
+        assert_eq!(hit_rose_category(140.0, 140.0, 280.0, 280.0, 0.2, 4), None);
+        for (theme, loc) in [
+            (AntTheme::light(), AntLocale::en_us()),
+            (AntTheme::dark(), AntLocale::zh_cn()),
+        ] {
+            let cx = UiCtx::standalone_with(&theme, &loc);
+            let _ = RoseChart::new(
+                "rs-t",
+                vec!["A".into(), "B".into(), "C".into()],
+                vec![
+                    RoseSeries::new("s1", "One", vec![10.0, 20.0, 30.0]),
+                    RoseSeries::new("s2", "Two", vec![5.0, 15.0, 25.0]),
+                ],
+            )
+            .inner_ratio(0.28)
+            .show_mode_toggle(true)
+            .build(&cx);
+            let _ = RoseChart::new("rs-empty", vec![], vec![]).build(&cx);
+        }
     }
 }

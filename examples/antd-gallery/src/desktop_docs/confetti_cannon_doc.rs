@@ -250,7 +250,7 @@ pub fn doc_confetti_cannon(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -
             "dcc-cannons",
             if is_zh { "基础与多层礼炮发射 (Basic / Random / Realistic / Stars)" } else { "Single & Multi-Wave Cannons" },
             if is_zh {
-                "Configures velocity decay, gravity, 3D wobble/tilt flutter, and Square/Circle/Star GPU triangle meshes."
+                "支持速度衰减、重力、3D 翻滚/倾斜飘动与方形/圆形/星形 GPU 三角形粒子网格。"
             } else {
                 "Configures velocity decay, gravity, 3D wobble/tilt flutter, and Square/Circle/Star GPU triangle meshes."
             },

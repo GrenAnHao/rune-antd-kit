@@ -196,8 +196,10 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
         .world_data(vec![
             GeoRegionDatum::new("CN", 96.0),
             GeoRegionDatum::new("US", 84.0),
-            GeoRegionDatum::new("EU", 72.0),
-            GeoRegionDatum::new("JP", 58.0),
+            GeoRegionDatum::new("DE", 76.0),
+            GeoRegionDatum::new("GB", 72.0),
+            GeoRegionDatum::new("FR", 68.0),
+            GeoRegionDatum::new("JP", 64.0),
             GeoRegionDatum::new("AU", 34.0),
             GeoRegionDatum::new("BR", 29.0),
             GeoRegionDatum::new("IN", 52.0),
@@ -205,13 +207,15 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
             GeoRegionDatum::new("RU", 38.0),
         ])
         .china_data(vec![
-            GeoRegionDatum::new("EC", 98.0),
-            GeoRegionDatum::new("NC", 82.0),
-            GeoRegionDatum::new("SC", 79.0),
-            GeoRegionDatum::new("SW", 48.0),
-            GeoRegionDatum::new("CC", 55.0),
-            GeoRegionDatum::new("NE", 36.0),
-            GeoRegionDatum::new("NW", 28.0),
+            GeoRegionDatum::new("310000", 98.0),
+            GeoRegionDatum::new("110000", 86.0),
+            GeoRegionDatum::new("440000", 92.0),
+            GeoRegionDatum::new("320000", 80.0),
+            GeoRegionDatum::new("330000", 78.0),
+            GeoRegionDatum::new("510000", 54.0),
+            GeoRegionDatum::new("420000", 58.0),
+            GeoRegionDatum::new("210000", 36.0),
+            GeoRegionDatum::new("650000", 28.0),
         ])
         .build(cx);
 

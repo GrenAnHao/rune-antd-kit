@@ -73,7 +73,7 @@ const CONTINUOUS_DEMO_PAGES: &[&str] = &[
 ];
 
 fn all_103_component_slugs() -> Vec<&'static str> {
-    let mut slugs = Vec::with_capacity(134);
+    let mut slugs = Vec::with_capacity(142);
     for c in &ALL_COMPONENTS {
         slugs.push(c.slug);
     }
@@ -100,14 +100,14 @@ fn all_103_component_slugs() -> Vec<&'static str> {
     }
     assert_eq!(
         slugs.len(),
-        134,
-        "expected 71 + 15 + 8 + 8 + 10 + 12 + 9 + 1 = 134 routes"
+        142,
+        "expected 71 + 16 + 8 + 8 + 10 + 19 + 9 + 1 = 142 routes"
     );
     slugs
 }
 
 fn all_106_routes() -> Vec<&'static str> {
-    let mut routes = Vec::with_capacity(137);
+    let mut routes = Vec::with_capacity(145);
     routes.push("overview");
     routes.push("changelog");
     routes.push("desktop");

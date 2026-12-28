@@ -1,14 +1,18 @@
-//! [`BulletChart`] (qualitative background bands + actual bar + target tick mark) and
-//! [`WaterfallChart`] (auto-accumulating start/delta/total bars with dashed connector lines).
-//! Strict `0-FPS` idle.
+//! [`BulletChart`] (qualitative background bands + actual bar + target tick mark + variance +
+//! `on_select`) and [`WaterfallChart`] (auto-accumulating start/delta/total bars with dashed
+//! connector lines + variance labels + `on_select`). Strict `0-FPS` idle.
+
+use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
-use rune::{Color, El, LineCap, PointerEvent, PointerHandler, Shape, TextStyle, col, el, row, text};
-
-use super::common::{
-    ChartTooltipRow, build_tooltip_card, paint_dashed_segment, place_tooltip_x,
+use antd_tokens::locale::is_zh_cn_tag;
+use rune::{
+    Color, Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
+    StateAccess, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
+
+use super::common::{ChartTooltipRow, build_tooltip_card, paint_dashed_segment, place_tooltip_x};
 use super::theme::{
     chart_palette_10, chart_recessed, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
     format_chart_number,
@@ -27,7 +31,7 @@ impl BulletRange {
     pub fn new(label: impl Into<String>, max: f64) -> Self {
         Self {
             label: label.into(),
-            max: max.max(0.0),
+            max: if max.is_finite() { max.max(0.0) } else { 0.0 },
             color: None,
         }
     }
@@ -57,8 +61,8 @@ impl BulletItem {
     ) -> Self {
         Self {
             label: label.into(),
-            actual: actual.max(0.0),
-            target: target.max(0.0),
+            actual: if actual.is_finite() { actual.max(0.0) } else { 0.0 },
+            target: if target.is_finite() { target.max(0.0) } else { 0.0 },
             ranges,
             color: None,
         }
@@ -68,11 +72,29 @@ impl BulletItem {
         self.color = Some(color);
         self
     }
+
+    pub fn variance(&self) -> f64 {
+        self.actual - self.target
+    }
 }
+
+/// Payload emitted when a row is clicked inside [`BulletChart`].
+#[derive(Clone, Debug)]
+pub struct BulletSelectEvent {
+    pub index: usize,
+    pub label: String,
+    pub actual: f64,
+    pub target: f64,
+    pub variance: f64,
+}
+
+/// Type-erased selection handler for [`BulletChart`].
+pub type BulletSelectFn = Rc<dyn Fn(StateAccess<'_>, BulletSelectEvent, &mut Tx)>;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct BulletUiState {
     hover_idx: Option<usize>,
+    selected_idx: Option<usize>,
 }
 
 /// Semantic sub-parts exposed by [`BulletChart`].
@@ -92,6 +114,7 @@ pub struct BulletChart {
     unit: String,
     decimals: usize,
     row_height: f32,
+    on_select: Option<BulletSelectFn>,
     parts: PartModifiers<BulletPart>,
 }
 
@@ -104,6 +127,7 @@ impl BulletChart {
             unit: String::new(),
             decimals: 0,
             row_height: 30.0,
+            on_select: None,
             parts: PartModifiers::new(),
         }
     }
@@ -128,6 +152,16 @@ impl BulletChart {
         self
     }
 
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, BulletSelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(move |sa, ev, tx| {
+            f(sa.downcast::<S>(), ev, tx);
+        }));
+        self
+    }
+
     pub fn parts(mut self, parts: PartModifiers<BulletPart>) -> Self {
         self.parts = parts;
         self
@@ -135,6 +169,7 @@ impl BulletChart {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
         let loc = &cx.locale_ext::<DesktopLocale>().charts;
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
@@ -145,6 +180,8 @@ impl BulletChart {
         let bg = chart_surface(theme);
         let rec = chart_recessed(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
+        let sel_idx = ui.selected_idx.filter(|&i| i < self.items.len());
+        let active_idx = ui.hover_idx.filter(|&i| i < self.items.len()).or(sel_idx);
 
         let default_band_colors = if theme.dark {
             [theme.error.base.alpha(0.32), theme.warning.base.alpha(0.30), theme.success.base.alpha(0.28)]
@@ -161,47 +198,76 @@ impl BulletChart {
                 .fold(item.actual.max(item.target), f64::max)
                 .max(1.0);
             let is_hov = ui.hover_idx == Some(idx);
-            let st_h = store.clone();
-            let sc_h = scope.clone();
-            let k_h = self.key.clone();
+            let is_sel = sel_idx == Some(idx);
+            let (st_h, sc_h, k_h) = (store.clone(), scope.clone(), self.key.clone());
+            let (st_p, sc_p, k_p) = (store.clone(), scope.clone(), self.key.clone());
+            let on_sel_row = self.on_select.clone();
+            let ev_item = item.clone();
 
-            let bar_w_max = 100.0_f32;
-            let mut sh = Shape::with_capacity(item.ranges.len() + 4).view_box(bar_w_max, self.row_height);
-            let mut prev = 0.0_f64;
-            for (bi, band) in item.ranges.iter().enumerate() {
-                let x0 = (prev / max_v).clamp(0.0, 1.0) as f32 * bar_w_max;
-                let x1 = (band.max / max_v).clamp(0.0, 1.0) as f32 * bar_w_max;
-                prev = band.max;
-                let bc = band
-                    .color
-                    .unwrap_or(default_band_colors[bi % default_band_colors.len()]);
-                sh = sh.fill(
-                    vec![[x0, 2.0], [x1, 2.0], [x1, self.row_height - 2.0], [x0, self.row_height - 2.0]],
-                    bc,
-                );
-            }
-            let act_w = (item.actual / max_v).clamp(0.0, 1.0) as f32 * bar_w_max;
+            let draw_ranges = item.ranges.clone();
             let act_c = item.color.unwrap_or(palette[0]);
-            sh = sh.rounded_rect([0.0, self.row_height * 0.28, act_w, self.row_height * 0.44], 2.0, act_c);
-            let tgt_x = (item.target / max_v).clamp(0.0, 1.0) as f32 * bar_w_max;
-            sh = sh.segment(
-                [tgt_x, 3.0],
-                [tgt_x, self.row_height - 3.0],
-                2.0,
-                LineCap::Butt,
-                theme.color_text,
-            );
+            let act_v = item.actual;
+            let tgt_v = item.target;
+            let tgt_c = theme.color_text;
+            let alpha = if active_idx.is_some() && active_idx != Some(idx) {
+                0.55
+            } else {
+                1.0
+            };
+
+            let bar_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+                let cw = sz[0].max(1.0);
+                let ch = sz[1].max(1.0);
+                let mut sh = Shape::with_capacity(draw_ranges.len() + 4);
+                let mut prev = 0.0_f64;
+                for (bi, band) in draw_ranges.iter().enumerate() {
+                    let x0 = (prev / max_v).clamp(0.0, 1.0) as f32 * cw;
+                    let x1 = (band.max / max_v).clamp(0.0, 1.0) as f32 * cw;
+                    prev = band.max;
+                    let bc = band
+                        .color
+                        .unwrap_or(default_band_colors[bi % default_band_colors.len()]);
+                    sh = sh.fill(
+                        vec![[x0, 2.0], [x1, 2.0], [x1, ch - 2.0], [x0, ch - 2.0]],
+                        bc.alpha(alpha),
+                    );
+                }
+                let act_w = (act_v / max_v).clamp(0.0, 1.0) as f32 * cw;
+                sh = sh.rounded_rect([0.0, ch * 0.28, act_w, ch * 0.44], 2.0, act_c.alpha(alpha));
+                let tgt_x = (tgt_v / max_v).clamp(0.0, 1.0) as f32 * cw;
+                sh.segment([tgt_x, 3.0], [tgt_x, ch - 3.0], 2.2, LineCap::Butt, tgt_c)
+            })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+
+            let variance = item.variance();
+            let var_c = if variance >= 0.0 {
+                ensure_chart_aa_contrast(theme.success.base, bg, theme.dark)
+            } else {
+                ensure_chart_aa_contrast(theme.error.base, bg, theme.dark)
+            };
+            let var_sign = if variance > 0.0 { "+" } else { "" };
 
             let r_el = row()
                 .key(format!("{}/row-{idx}", self.key))
+                .role("button")
+                .label(format!("{} {}", item.label, format_chart_number(item.actual, self.decimals)))
                 .w_full()
                 .min_w(0.0)
                 .gap(10.0)
                 .center_y()
-                .px(4.0)
-                .py(2.0)
+                .px(6.0)
+                .py(3.0)
                 .radius(4.0)
-                .fill(if is_hov { rec } else { Color::TRANSPARENT })
+                .fill(if is_hov || is_sel { rec } else { Color::TRANSPARENT })
+                .border(
+                    if is_sel { 1.0 } else { 0.0 },
+                    if is_sel { theme.primary.border } else { Color::TRANSPARENT },
+                )
+                .cursor(Cursor::Pointer)
+                .focusable(true)
+                .keyboard_focus_only()
+                .press_on_return()
                 .on_hover_change_any(move |inside, _| {
                     let cur = st_h
                         .get::<BulletUiState>(&sc_h, &k_h)
@@ -213,6 +279,24 @@ impl BulletChart {
                         st_h.update(&sc_h, &k_h, BulletUiState::default, |u| u.hover_idx = None);
                     }
                 })
+                .on_press(TxHandler::from_erased(move |sa, tx| {
+                    st_p.update(&sc_p, &k_p, BulletUiState::default, |u| {
+                        u.selected_idx = if u.selected_idx == Some(idx) { None } else { Some(idx) };
+                    });
+                    if let Some(cb) = &on_sel_row {
+                        cb(
+                            sa,
+                            BulletSelectEvent {
+                                index: idx,
+                                label: ev_item.label.clone(),
+                                actual: ev_item.actual,
+                                target: ev_item.target,
+                                variance,
+                            },
+                            tx,
+                        );
+                    }
+                }))
                 .child(
                     text(item.label.clone())
                         .w(88.0)
@@ -228,11 +312,8 @@ impl BulletChart {
                         .radius(3.0)
                         .fill(rec)
                         .clip_x()
-                        .child(
-                            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                                .inert()
-                                .shape(sh),
-                        ),
+                        .clip_y()
+                        .child(bar_canvas),
                 )
                 .child(
                     text(format!(
@@ -242,15 +323,28 @@ impl BulletChart {
                         format_chart_number(item.target, self.decimals),
                         self.unit
                     ))
-                    .w(92.0)
+                    .w(86.0)
                     .shrink_by(0.0)
                     .font(theme.font_tabular(10.5).lh(14.0))
                     .color(sec_fg)
+                    .truncate(),
+                )
+                .child(
+                    text(format!(
+                        "{var_sign}{}{}",
+                        format_chart_number(variance, self.decimals),
+                        self.unit
+                    ))
+                    .w(48.0)
+                    .shrink_by(0.0)
+                    .font(theme.font_tabular(10.5).lh(14.0))
+                    .color(var_c)
                     .truncate(),
                 );
             rows_col = rows_col.child(r_el);
         }
 
+        let (st_esc, sc_esc, k_esc) = (store, scope, self.key.clone());
         let mut root = col()
             .key(self.key.clone())
             .w_full()
@@ -259,7 +353,12 @@ impl BulletChart {
             .gap(10.0)
             .radius(theme.border_radius_lg)
             .fill(bg)
-            .border(1.0, theme.color_border_secondary);
+            .border(1.0, theme.color_border_secondary)
+            .on_escape_handler(TxHandler::from_erased(move |_, _| {
+                st_esc.update(&sc_esc, &k_esc, BulletUiState::default, |u| {
+                    u.selected_idx = None;
+                });
+            }));
 
         if let Some(t) = self.title {
             let hdr = row().w_full().justify_between().center_y().child(
@@ -274,9 +373,11 @@ impl BulletChart {
 
         root = root.child(self.parts.apply_part(BulletPart::Rows, rows_col, theme));
 
-        if let Some(hi) = ui.hover_idx
+        if let Some(hi) = active_idx
             && let Some(item) = self.items.get(hi)
         {
+            let var = item.variance();
+            let sign = if var > 0.0 { "+" } else { "" };
             let tip = build_tooltip_card(
                 format!("{}/tooltip", self.key),
                 item.label.clone(),
@@ -289,6 +390,11 @@ impl BulletChart {
                     ChartTooltipRow::new(
                         loc.target.clone(),
                         format!("{}{}", format_chart_number(item.target, self.decimals), self.unit),
+                        None,
+                    ),
+                    ChartTooltipRow::new(
+                        if is_zh { "偏差" } else { "Variance" },
+                        format!("{sign}{}{}", format_chart_number(var, self.decimals), self.unit),
                         None,
                     ),
                 ],
@@ -323,7 +429,7 @@ impl WaterfallItem {
     pub fn start(label: impl Into<String>, value: f64) -> Self {
         Self {
             label: label.into(),
-            value,
+            value: if value.is_finite() { value } else { 0.0 },
             kind: WaterfallItemKind::Start,
         }
     }
@@ -331,7 +437,7 @@ impl WaterfallItem {
     pub fn delta(label: impl Into<String>, value: f64) -> Self {
         Self {
             label: label.into(),
-            value,
+            value: if value.is_finite() { value } else { 0.0 },
             kind: WaterfallItemKind::Delta,
         }
     }
@@ -345,9 +451,23 @@ impl WaterfallItem {
     }
 }
 
+/// Payload emitted when a bar is clicked inside [`WaterfallChart`].
+#[derive(Clone, Debug)]
+pub struct WaterfallSelectEvent {
+    pub index: usize,
+    pub label: String,
+    pub value: f64,
+    pub running_total: f64,
+    pub kind: WaterfallItemKind,
+}
+
+/// Type-erased selection handler for [`WaterfallChart`].
+pub type WaterfallSelectFn = Rc<dyn Fn(StateAccess<'_>, WaterfallSelectEvent, &mut Tx)>;
+
 #[derive(Clone, Copy, Debug)]
 struct WaterfallUiState {
     hover_idx: Option<usize>,
+    selected_idx: Option<usize>,
     measured_w: f32,
 }
 
@@ -355,6 +475,7 @@ impl Default for WaterfallUiState {
     fn default() -> Self {
         Self {
             hover_idx: None,
+            selected_idx: None,
             measured_w: 520.0,
         }
     }
@@ -377,6 +498,7 @@ pub struct WaterfallChart {
     height: f32,
     unit: String,
     decimals: usize,
+    on_select: Option<WaterfallSelectFn>,
     parts: PartModifiers<WaterfallPart>,
 }
 
@@ -389,6 +511,7 @@ impl WaterfallChart {
             height: 230.0,
             unit: String::new(),
             decimals: 0,
+            on_select: None,
             parts: PartModifiers::new(),
         }
     }
@@ -410,6 +533,16 @@ impl WaterfallChart {
 
     pub fn decimals(mut self, decimals: usize) -> Self {
         self.decimals = decimals.min(2);
+        self
+    }
+
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, WaterfallSelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(move |sa, ev, tx| {
+            f(sa.downcast::<S>(), ev, tx);
+        }));
         self
     }
 
@@ -462,89 +595,140 @@ impl WaterfallChart {
             520.0
         };
         let plot_h = self.height;
-        let pad_top = 18.0_f32;
-        let pad_bot = 8.0_f32;
-        let inner_h = (plot_h - pad_top - pad_bot).max(24.0);
-        let to_y = |v: f64| pad_top + inner_h * (1.0 - ((v - y_lo) / y_span).clamp(0.0, 1.0) as f32);
-
+        let pad_top = 20.0_f32;
+        let pad_bot = 18.0_f32;
         let n = self.items.len().max(1);
-        let slot_w = plot_w / n as f32;
-        let bar_w = (slot_w * 0.54).clamp(12.0, 58.0);
         let hover_idx = ui.hover_idx.filter(|&i| i < self.items.len());
+        let selected_idx = ui.selected_idx.filter(|&i| i < self.items.len());
+        let active_idx = hover_idx.or(selected_idx);
 
-        let mut shape = Shape::with_capacity(n * 3 + 6).view_box(plot_w, plot_h);
-        let mut gv = y_lo;
-        let mut guard = 0usize;
-        while gv <= y_hi + y_step * 0.01 && guard < 12 {
-            let py = to_y(gv);
-            shape = shape.segment(
-                [0.0, py],
-                [plot_w, py],
-                1.0,
-                LineCap::Butt,
-                if gv == 0.0 { theme.color_border } else { theme.color_split },
-            );
-            gv += y_step;
-            guard += 1;
-        }
+        let draw_spans = spans.clone();
+        let split_c = theme.color_split;
+        let border_c = theme.color_border;
+        let conn_c = theme.color_text_tertiary.alpha(0.75);
+        let succ_c = theme.success.base;
+        let err_c = theme.error.base;
+        let text_c = theme.color_text;
+        let pri_c = palette[0];
 
-        let mut bar_labels: Vec<(f32, f32, String, Color)> = Vec::new();
-        for (i, &(v0, v1, val, kind)) in spans.iter().enumerate() {
-            let bx = i as f32 * slot_w + (slot_w - bar_w) * 0.5;
-            let py0 = to_y(v0);
-            let py1 = to_y(v1);
-            let top = py0.min(py1);
-            let bh = (py1 - py0).abs().max(2.0);
-            let color = match kind {
-                WaterfallItemKind::Start | WaterfallItemKind::Total => palette[0],
-                WaterfallItemKind::Delta => {
-                    if val >= 0.0 {
-                        theme.success.base
-                    } else {
-                        theme.error.base
-                    }
-                }
-            };
-            let alpha = if hover_idx.is_some() && hover_idx != Some(i) {
-                0.42
-            } else {
-                0.92
-            };
-            shape = shape.rounded_rect([bx, top, bar_w, bh], 3.0_f32.min(bh * 0.5), color.alpha(alpha));
-            if i + 1 < spans.len() {
-                let conn_y = to_y(v1);
-                let nx = (i + 1) as f32 * slot_w + (slot_w - bar_w) * 0.5;
-                shape = paint_dashed_segment(
-                    shape,
-                    [bx + bar_w, conn_y],
-                    [nx, conn_y],
+        let wf_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(1.0);
+            let ch = sz[1].max(1.0);
+            let inner_h = (ch - pad_top - pad_bot).max(24.0);
+            let to_y = |v: f64| pad_top + inner_h * (1.0 - ((v - y_lo) / y_span).clamp(0.0, 1.0) as f32);
+            let slot_w = cw / n as f32;
+            let bar_w = (slot_w * 0.54).clamp(12.0, 58.0);
+
+            let mut shape = Shape::with_capacity(draw_spans.len() * 3 + 8);
+            let mut gv = y_lo;
+            let mut guard = 0usize;
+            while gv <= y_hi + y_step * 0.01 && guard < 12 {
+                let py = to_y(gv);
+                shape = shape.segment(
+                    [0.0, py],
+                    [cw, py],
                     1.0,
-                    [4.0, 3.0],
-                    theme.color_text_tertiary.alpha(0.75),
+                    LineCap::Butt,
+                    if gv == 0.0 { border_c } else { split_c },
                 );
+                gv += y_step;
+                guard += 1;
             }
-            let prefix = if kind == WaterfallItemKind::Delta && val > 0.0 {
-                "+"
-            } else {
-                ""
-            };
-            bar_labels.push((
-                bx + bar_w * 0.5,
-                (top - 15.0).max(1.0),
-                format!("{prefix}{}", format_chart_number(val, self.decimals)),
-                color,
-            ));
-        }
 
-        let st_lay = store.clone();
-        let sc_lay = scope.clone();
-        let k_lay = self.key.clone();
-        let st_mv = store.clone();
-        let sc_mv = scope.clone();
-        let k_mv = self.key.clone();
-        let st_ex = store.clone();
-        let sc_ex = scope.clone();
-        let k_ex = self.key.clone();
+            for (i, &(v0, v1, val, kind)) in draw_spans.iter().enumerate() {
+                let bx = i as f32 * slot_w + (slot_w - bar_w) * 0.5;
+                let py0 = to_y(v0);
+                let py1 = to_y(v1);
+                let top = py0.min(py1);
+                let bh = (py1 - py0).abs().max(2.0);
+                let color = match kind {
+                    WaterfallItemKind::Start | WaterfallItemKind::Total => pri_c,
+                    WaterfallItemKind::Delta => {
+                        if val >= 0.0 { succ_c } else { err_c }
+                    }
+                };
+                let alpha = if active_idx.is_some() && active_idx != Some(i) {
+                    0.42
+                } else {
+                    0.92
+                };
+                shape = shape.rounded_rect([bx, top, bar_w, bh], 3.0_f32.min(bh * 0.5), color.alpha(alpha));
+                if selected_idx == Some(i) {
+                    shape = shape.stroke_with(
+                        vec![[bx, top], [bx + bar_w, top], [bx + bar_w, top + bh], [bx, top + bh]],
+                        true,
+                        1.8,
+                        LineCap::Butt,
+                        text_c,
+                    );
+                }
+                if i + 1 < draw_spans.len() {
+                    let conn_y = to_y(v1);
+                    let nx = (i + 1) as f32 * slot_w + (slot_w - bar_w) * 0.5;
+                    shape = paint_dashed_segment(
+                        shape,
+                        [bx + bar_w, conn_y],
+                        [nx, conn_y],
+                        1.0,
+                        [4.0, 3.0],
+                        conn_c,
+                    );
+                }
+            }
+            shape
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+
+        let inner_h = (plot_h - pad_top - pad_bot).max(24.0);
+        let to_y_lbl = |v: f64| pad_top + inner_h * (1.0 - ((v - y_lo) / y_span).clamp(0.0, 1.0) as f32);
+        let lbl_slots: Vec<El> = spans
+            .iter()
+            .enumerate()
+            .map(|(i, &(v0, v1, val, kind))| {
+                let py0 = to_y_lbl(v0);
+                let py1 = to_y_lbl(v1);
+                let top = py0.min(py1);
+                let bot = py0.max(py1);
+                let is_neg = kind == WaterfallItemKind::Delta && val < 0.0;
+                let ly = if is_neg {
+                    (bot + 3.0).min((plot_h - 14.0).max(1.0))
+                } else {
+                    (top - 15.0).max(1.0)
+                };
+                let color = match kind {
+                    WaterfallItemKind::Start | WaterfallItemKind::Total => pri_c,
+                    WaterfallItemKind::Delta => {
+                        if val >= 0.0 { succ_c } else { err_c }
+                    }
+                };
+                let prefix = if kind == WaterfallItemKind::Delta && val > 0.0 { "+" } else { "" };
+                col()
+                    .key(format!("{}/lbl-{i}", self.key))
+                    .grow(1.0)
+                    .w(0.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .pt(ly)
+                    .items_center()
+                    .justify_start()
+                    .inert()
+                    .child(
+                        text(format!("{prefix}{}", format_chart_number(val, self.decimals)))
+                            .font(theme.font_tabular(9.5).lh(12.0))
+                            .color(ensure_chart_aa_contrast(color, bg, theme.dark)),
+                    )
+            })
+            .collect();
+
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
+        let items_dn = self.items.clone();
+        let spans_dn = spans.clone();
+        let on_sel_wf = self.on_select;
+        let items_len = self.items.len();
 
         let mut plot_box = el()
             .key(format!("{}/plot", self.key))
@@ -552,6 +736,8 @@ impl WaterfallChart {
             .min_w(120.0)
             .h(plot_h)
             .clip_x()
+            .clip_y()
+            .cursor(Cursor::Pointer)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
                     .get::<WaterfallUiState>(&sc_lay, &k_lay)
@@ -565,12 +751,12 @@ impl WaterfallChart {
             })
             .on_pointer_move_local_handler(PointerHandler::from_erased(
                 move |_, ev: PointerEvent, _| {
-                    if n == 0 {
+                    if items_len == 0 {
                         return;
                     }
-                    let idx = ((ev.x / ev.w.max(1.0)) * n as f32)
+                    let idx = ((ev.x / ev.w.max(1.0)) * items_len as f32)
                         .floor()
-                        .clamp(0.0, (n - 1) as f32) as usize;
+                        .clamp(0.0, (items_len - 1) as f32) as usize;
                     let cur = st_mv
                         .get::<WaterfallUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default()
@@ -595,61 +781,57 @@ impl WaterfallChart {
                     }
                 }
             })
+            .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 && items_len > 0 {
+                    let idx = ((d.x / d.w.max(1.0)) * items_len as f32)
+                        .floor()
+                        .clamp(0.0, (items_len - 1) as f32) as usize;
+                    st_dn.update(&sc_dn, &k_dn, WaterfallUiState::default, |u| {
+                        u.selected_idx = if u.selected_idx == Some(idx) { None } else { Some(idx) };
+                    });
+                    if let (Some(cb), Some(it), Some(&(_, end_v, val, kind))) =
+                        (&on_sel_wf, items_dn.get(idx), spans_dn.get(idx))
+                    {
+                        cb(
+                            sa,
+                            WaterfallSelectEvent {
+                                index: idx,
+                                label: it.label.clone(),
+                                value: val,
+                                running_total: end_v,
+                                kind,
+                            },
+                            tx,
+                        );
+                    }
+                }
+            }))
+            .child(wf_canvas)
             .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                row()
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .inert()
-                    .shape(shape),
+                    .children(lbl_slots),
             );
 
-        let lbl_slots: Vec<El> = bar_labels
-            .into_iter()
-            .enumerate()
-            .map(|(i, (_cx_l, ly, txt, c))| {
-                col()
-                    .key(format!("{}/lbl-{i}", self.key))
-                    .grow(1.0)
-                    .w(0.0)
-                    .min_w(0.0)
-                    .h_full()
-                    .pt(ly)
-                    .items_center()
-                    .justify_start()
-                    .inert()
-                    .child(
-                        text(txt)
-                            .font(theme.font_tabular(9.5).lh(12.0))
-                            .color(ensure_chart_aa_contrast(c, bg, theme.dark)),
-                    )
-            })
-            .collect();
-        plot_box = plot_box.child(
-            row()
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .inert()
-                .children(lbl_slots),
-        );
-
-        if let Some(hi) = hover_idx
+        if let Some(hi) = active_idx
             && let Some(item) = self.items.get(hi)
             && let Some(&(_, end_v, val, kind)) = spans.get(hi)
         {
             let c = match kind {
-                WaterfallItemKind::Start | WaterfallItemKind::Total => palette[0],
+                WaterfallItemKind::Start | WaterfallItemKind::Total => pri_c,
                 WaterfallItemKind::Delta => {
-                    if val >= 0.0 {
-                        theme.success.base
-                    } else {
-                        theme.error.base
-                    }
+                    if val >= 0.0 { succ_c } else { err_c }
                 }
             };
+            let prefix = if kind == WaterfallItemKind::Delta && val > 0.0 { "+" } else { "" };
             let tip = build_tooltip_card(
                 format!("{}/tooltip", self.key),
                 item.label.clone(),
                 vec![
                     ChartTooltipRow::new(
                         loc.actual.clone(),
-                        format!("{}{}", format_chart_number(val, self.decimals), self.unit),
+                        format!("{prefix}{}{}", format_chart_number(val, self.decimals), self.unit),
                         Some(c),
                     ),
                     ChartTooltipRow::new(
@@ -660,6 +842,7 @@ impl WaterfallChart {
                 ],
                 theme,
             );
+            let slot_w = plot_w / n as f32;
             let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 148.0);
             let tip = self.parts.apply_part(WaterfallPart::Tooltip, tip, theme);
             plot_box = plot_box.child(tip.pin(Some(tx_px), Some(8.0), None, None));
@@ -678,7 +861,7 @@ impl WaterfallChart {
             .items_end();
         let mut ticks = Vec::new();
         let mut cur = y_lo;
-        guard = 0;
+        let mut guard = 0usize;
         while cur <= y_hi + y_step * 0.01 && guard < 12 {
             ticks.push(cur);
             cur += y_step;
@@ -701,6 +884,7 @@ impl WaterfallChart {
             )
         }));
 
+        let (st_esc, sc_esc, k_esc) = (store, scope, self.key.clone());
         let mut root = col()
             .key(self.key.clone())
             .w_full()
@@ -709,7 +893,12 @@ impl WaterfallChart {
             .gap(8.0)
             .radius(theme.border_radius_lg)
             .fill(bg)
-            .border(1.0, theme.color_border_secondary);
+            .border(1.0, theme.color_border_secondary)
+            .on_escape_handler(TxHandler::from_erased(move |_, _| {
+                st_esc.update(&sc_esc, &k_esc, WaterfallUiState::default, |u| {
+                    u.selected_idx = None;
+                });
+            }));
 
         if let Some(t) = self.title {
             let hdr = row().w_full().justify_between().center_y().child(
@@ -723,5 +912,33 @@ impl WaterfallChart {
             .child(x_cats);
 
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use antd_tokens::locale::AntLocale;
+    use antd_tokens::theme::AntTheme;
+
+    #[test]
+    fn bullet_variance_and_waterfall_build_light_dark() {
+        let bi = BulletItem::new("ARR", 92.0, 90.0, vec![BulletRange::new("Hi", 100.0)]);
+        assert!((bi.variance() - 2.0).abs() < 1e-6);
+        let wf = vec![
+            WaterfallItem::start("Open", 100.0),
+            WaterfallItem::delta("Up", 40.0),
+            WaterfallItem::delta("Down", -25.0),
+            WaterfallItem::total("End"),
+        ];
+        for (theme, loc) in [
+            (AntTheme::light(), AntLocale::en_us()),
+            (AntTheme::dark(), AntLocale::zh_cn()),
+        ] {
+            let cx = UiCtx::standalone_with(&theme, &loc);
+            let _ = BulletChart::new("bl", vec![bi.clone()]).title("KPI").unit("%").build(&cx);
+            let _ = WaterfallChart::new("wf", wf.clone()).title("WF").build(&cx);
+            let _ = WaterfallChart::new("wf-empty", vec![]).build(&cx);
+        }
     }
 }

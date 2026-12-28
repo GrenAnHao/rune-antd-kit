@@ -20,7 +20,8 @@ pub fn render_more(slug: &str, cx: &UiCtx) -> El {
         }
         s if s.starts_with("chart-")
             || s.starts_with("dev-")
-            || s.starts_with("node-graph-") =>
+            || s.starts_with("node-graph-")
+            || s.starts_with("blockly-") =>
         {
             crate::miniatures_sprint7::mini_sprint7(s, cx, theme)
         }

@@ -3,6 +3,7 @@
 //! Kept strictly separate from `ALL_COMPONENTS` (the 71 Tier-1 Ant Design v6 components) and
 //! governed under `[tier2-desktop.<suite>]` in `tools/parity/mapping.toml`.
 
+pub mod blockly_doc;
 pub mod command_palette_doc;
 pub mod compare_preview_sliders_doc;
 pub mod confetti_cannon_doc;
@@ -54,9 +55,12 @@ const WHEN_MAGNIFIER_SS: &[&str] = &["跟随指针像素放大镜与 8 控制柄
 const WHEN_RIBBON: &[&str] = &["多页签功能区命令栏、QAT 快速工具栏、折叠浮层与 KeyTips 导航"];
 const WHEN_MERMAID: &[&str] = &["AIGC 对话流程图、时序图、架构关系图与流式增量渲染"];
 const WHEN_MARKDOWN: &[&str] = &["AIGC 富文本对话、代码高亮、GFM 表格告警、LaTeX 公式与引用卡片"];
+const WHEN_BLOCKLY: &[&str] = &[
+    "可视化积木块编程、IoT/GPIO 规则编排、教学逻辑积木编辑器与多语言实时代码生成（Python/JS/Rust/Lua）",
+];
 
-/// The 15 extension component documentation routes (Tier-2 showcase, never part of Tier-1 71).
-pub const DESKTOP_SUITES: [ComponentMeta; 15] = [
+/// The 16 extension component documentation routes (Tier-2 showcase, never part of Tier-1 71).
+pub const DESKTOP_SUITES: [ComponentMeta; 16] = [
     ComponentMeta {
         slug: "desktop-window-chrome",
         en: "TitleBar & WindowFrame",
@@ -207,6 +211,16 @@ pub const DESKTOP_SUITES: [ComponentMeta; 15] = [
         when_to_use: WHEN_MARKDOWN,
         keywords: "desktop markdown streaming syntax latex mermaid gfm alerts citations lightbox",
     },
+    ComponentMeta {
+        slug: "blockly-workspace",
+        en: "BlocklyWorkspace",
+        zh: "可视化积木编程",
+        category: "desktop",
+        version_tag: Some("New"),
+        summary: "对齐 RaspberryPiFoundation/blockly 的纯 Rust 原生 GPU 可视化积木编程编辑器：支持 9 大分类 45 种积木、影子积木自动替换/恢复、Mutator 变形器、Zelos/Geras/Thrasos 三种渲染风格、Blockly v10+ JSON 往返、4 语言实时代码生成（Python/JS/Rust/Lua）与带虚拟 GPIO/PWM/Sensor 的安全单步解释器。",
+        when_to_use: WHEN_BLOCKLY,
+        keywords: "blockly visual blocks programming zelos geras thrasos shadow mutator codegen python javascript rust lua iot gpio interpreter",
+    },
 ];
 
 pub fn is_desktop_slug(slug: &str) -> bool {
@@ -241,6 +255,7 @@ pub fn render_desktop_doc(slug: &str, s: &GalleryState, cx: &UiCtx) -> El {
         "desktop-ribbon" => ribbon_doc::doc_ribbon(meta, s, cx),
         "desktop-mermaid" => mermaid_doc::doc_mermaid(meta, s, cx),
         "desktop-markdown" => markdown_doc::doc_markdown(meta, s, cx),
+        "blockly-workspace" => blockly_doc::doc_blockly(meta, s, cx),
         _ => dock_workspace_doc::doc_dock_workspace(meta, s, cx),
     }
 }
@@ -261,6 +276,7 @@ fn suite_icon(slug: &str) -> &'static rune::Icon {
         "desktop-ribbon" => &icons::EDIT,
         "desktop-mermaid" => &icons::BRANCHES,
         "desktop-markdown" => &icons::FILE_TEXT,
+        "blockly-workspace" => &icons::APPSTORE,
         _ => &icons::APPSTORE,
     }
 }

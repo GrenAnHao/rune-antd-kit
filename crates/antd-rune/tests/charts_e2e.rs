@@ -3,24 +3,36 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::Arc;
+
 use antd_rune::AntTheme;
 use antd_rune::charts::{
-    BarChart, BarLayoutMode, BarOrientation, BarSeries, BarSortOrder, BoxDatum, BoxPlot,
-    BubbleChart, BulletChart, BulletItem, BulletRange, CalendarCell, CandlestickChart,
-    ChartReferenceLine, ChartRegionAnnotation, ChartSlider, ChartSliderRange, ChoroplethMap,
-    ColumnChart, DualAxesChart, FunnelChart, FunnelStage, GeoFlyLine, GeoPointDatum,
-    GeoRegionDatum, GeoRegionScope, GeoScatterMap, Heatmap, HeatmapMode, HeatmapScale,
-    LineAreaChart, LineAreaMode, LineSeries, LiquidChart, LiquidShape, OhlcBar, PieDonutChart,
-    PieLabelMode, PieSlice, RadarChart, RadarSeries, RadialBarChart, RadialBarItem,
-    RelationEdge, RelationGraph, RelationNode, RingProgress, RoseChart, RoseSeries, SankeyChart,
-    SankeyLink, SankeyNode, ScatterPoint, ScatterQuadrant, ScatterSeries, Sparkline,
-    SparklineKind, StockColorScheme, TinyArea, TinyColumn, TinyLine, TreemapChart, TreemapNode,
-    WaterfallChart, WaterfallItem, chart_palette_10, chart_palette_20, best_contrast_ink,
-    liquid_shader_spec,
+    BarChart, BarLayoutMode, BarOrientation, BarSeries, BarSortOrder, BidirectionalBarChart,
+    BidirectionalBarItem, BoxDatum, BoxPlot, BubbleChart, BulletChart, BulletItem, BulletRange,
+    CalendarCell, CandlestickChart, ChartAnnotation, ChartLegendPosition, ChartReferenceLine,
+    ChartRegionAnnotation, ChartSlider, ChartSliderRange, ChordChart, ChordLink, ChordNode,
+    ChoroplethMap, CirclePackingChart, CirclePackingNode, ColumnChart, CrosshairMode,
+    DataLabelPlacement, Dendrogram, DendrogramGraph, DendrogramLayout, DendrogramNode,
+    DualAxesChart, Fishbone, FishboneGraph, FishboneNode, FlowDirectionGraph, FunnelChart,
+    FunnelShapeMode, FunnelStage, GaugeChart, GaugePointerStyle, GaugeRange, GaugeStyle,
+    GeoClassifyMode, GeoColorRamp, GeoFlyLine, GeoMapData, GeoPointDatum, GeoRegionDatum,
+    GeoRegionScope, GeoScatterMap, GraphDirection, Heatmap, HeatmapMode, HeatmapScale,
+    HistogramBinning, HistogramChart, HistogramMode, IndentedDirection, IndentedTree,
+    IndentedTreeNode, LineAreaChart, LineAreaMode, LineSeries, LiquidChart, LiquidShape,
+    MapProjection, MindMap, MindMapDirection, MixChart, MixLayout, MixView, NeighborhoodHops,
+    NetworkEdge, NetworkGraph, NetworkLayout, NetworkNode, OhlcBar, OrganizationChart,
+    OrganizationGraph, PieDonutChart, PieLabelMode, PieSlice, RadarChart, RadarSeries,
+    RadialBarChart, RadialBarItem, RelationEdge, RelationGraph, RelationNode, RingProgress,
+    RoseChart, RoseSeries, SankeyAlign, SankeyChart, SankeyLink, SankeyNode, ScatterPoint,
+    ScatterQuadrant, ScatterSeries, Sparkline, SparklineKind, StockColorScheme, SunburstChart,
+    SunburstNode, TinyArea, TinyColumn, TinyLine, TinyProgress, TinyRing, TreemapChart,
+    TreemapNode, VennChart, VennIntersection, VennSet, ViolinChart, ViolinGroup, WaterfallChart,
+    WaterfallItem, WordCloudChart, WordCloudItem, WordCloudRotation, best_contrast_ink,
+    chart_palette_10, chart_palette_20, liquid_shader_spec,
 };
 use antd_rune::testing::{MatrixConfig, MatrixLocale, RuneTestHarness, run_matrix_with};
 use antd_rune::types::contrast_ratio;
-use rune::{Key, KeyEvent, ShaderStatus, col, row};
+use rune::{Key, KeyEvent, ShaderStatus, WheelEvent, col, row};
 
 #[test]
 fn charts_8way_matrix_zero_dup_keys_and_zero_fps_idle() {
@@ -505,7 +517,7 @@ fn all_12_new_plots_relation_graph_and_geo_maps_interact_at_zero_fps() {
                     ChoroplethMap::new("gm")
                         .default_scope(GeoRegionScope::World)
                         .world_data(vec![GeoRegionDatum::new("CN", 90.0), GeoRegionDatum::new("US", 70.0)])
-                        .china_data(vec![GeoRegionDatum::new("EC", 95.0)])
+                        .china_data(vec![GeoRegionDatum::new("310000", 95.0)])
                         .height(200.0)
                         .build(cx),
                 )
@@ -585,4 +597,1047 @@ fn heatmap_all_scales_satisfy_wcag_aa_contrast() {
             }
         }
     }
+}
+
+#[test]
+fn geo_maps_zoom_pan_select_inset_and_zero_fps_idle() {
+    let custom_json = r#"{
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature",
+            "properties": { "code": "X1", "name": "TestLand", "name_zh": "测试区" },
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[0.0, 0.0], [20.0, 0.0], [20.0, 12.0], [0.0, 12.0], [0.0, 0.0]]]
+            }
+        }]
+    }"#;
+    let custom_map = Arc::new(GeoMapData::from_geojson(custom_json).expect("valid custom GeoJSON"));
+
+    let mut h = RuneTestHarness::new(
+        Option::<String>::None,
+        move |_, cx| {
+            col()
+                .w(720.0)
+                .padding(8.0)
+                .gap(10.0)
+                .child(
+                    ChoroplethMap::new("gm")
+                        .default_scope(GeoRegionScope::World)
+                        .world_data(vec![
+                            GeoRegionDatum::new("CN", 96.0),
+                            GeoRegionDatum::new("US", 84.0),
+                            GeoRegionDatum::new("JP", 72.0),
+                        ])
+                        .china_data(vec![
+                            GeoRegionDatum::new("110000", 90.0),
+                            GeoRegionDatum::new("310000", 95.0),
+                            GeoRegionDatum::new("440000", 98.0),
+                        ])
+                        .on_select::<Option<String>>(|st, ev, _| *st = Some(ev.code))
+                        .height(340.0)
+                        .build(cx),
+                )
+                .child(
+                    GeoScatterMap::new(
+                        "gs",
+                        vec![GeoPointDatum::new("bj", "Beijing", 116.41, 39.90, 90.0)],
+                    )
+                    .fly_lines(vec![GeoFlyLine::new(116.41, 39.90, 121.47, 31.23).label("BJ→SH")])
+                    .show_animation_toggle(true)
+                    .height(260.0)
+                    .build(cx),
+                )
+                .child(
+                    ChoroplethMap::new("custom-gm")
+                        .custom_map(Arc::clone(&custom_map))
+                        .custom_data(vec![GeoRegionDatum::new("X1", 42.0)])
+                        .height(180.0)
+                        .build(cx),
+                )
+        },
+        (760.0, 980.0),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.next_wake().is_none(), "geo maps must idle at strict 0 FPS by default");
+
+    // Compute approximate screen position of Beijing (116.41E, 39.90N) inside gm/plot under NaturalEarth.
+    let plot_rect = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("gm/plot"))
+        .unwrap()
+        .rect;
+    let proj = MapProjection::NaturalEarth;
+    let mut b = [f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY];
+    for lon in (-180..=180).step_by(4) {
+        for lat in [-60.0, 85.0] {
+            let p = proj.project(lon as f32, lat);
+            b = [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])];
+        }
+    }
+    for lat in -60..=85 {
+        for lon in [-180.0, 180.0] {
+            let p = proj.project(lon, lat as f32);
+            b = [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])];
+        }
+    }
+    let scale = ((plot_rect[2] - 24.0) / (b[1] - b[0])).min((plot_rect[3] - 24.0) / (b[3] - b[2]));
+    let bj = proj.project(116.41, 39.90);
+    let bj_sx = plot_rect[0] + plot_rect[2] * 0.5 + (bj[0] - (b[0] + b[1]) * 0.5) * scale;
+    let bj_sy = plot_rect[1] + plot_rect[3] * 0.5 + (bj[1] - (b[2] + b[3]) * 0.5) * scale;
+
+    // Hover CN -> tooltip appears; click -> on_select fires with "CN".
+    h.runtime_mut().pointer_move(bj_sx, bj_sy);
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.find("gm/tooltip").is_some(), "expected hover tooltip on CN");
+    h.runtime_mut().pointer_down(bj_sx, bj_sy);
+    h.pump_rendered_frames(1, 1.0 / 60.0);
+    h.runtime_mut().pointer_up(bj_sx, bj_sy);
+    h.pump_rendered_frames(1, 1.0 / 60.0);
+    assert_eq!(h.state().as_deref(), Some("CN"), "clicking CN must invoke on_select");
+
+    // Wheel zoom updates zoom badge from 100%; reset restores 100%.
+    let read_zoom = |harness: &RuneTestHarness<Option<String>>| {
+        harness
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("gm/zoom-badge"))
+            .and_then(|e| e.text)
+            .unwrap_or_default()
+    };
+    assert_eq!(read_zoom(&h), "100%");
+    h.runtime_mut()
+        .wheel_event(WheelEvent::new(0.0, 120.0).ticks(Some(1.0)).at(bj_sx, bj_sy));
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert_eq!(read_zoom(&h), "115%", "wheel zoom must update zoom badge to 115%");
+    h.click_key("gm/zoom-in");
+    h.click_key("gm/zoom-out");
+    h.click_key("gm/zoom-reset");
+    h.pump_rendered_frames(1, 1.0 / 60.0);
+    assert_eq!(read_zoom(&h), "100%", "zoom-reset must restore 100%");
+
+    // Confirm plot leaves horizontal margin inside the 760px viewport so X overflow would be visible.
+    assert!(
+        plot_rect[0] > 4.0 && plot_rect[0] + plot_rect[2] < 756.0,
+        "gm/plot must leave horizontal margin inside viewport: {plot_rect:?}"
+    );
+
+    // Zoom gm in 8x (~596%, matching real zoomed overflow reports) and assert both X & Y clips hold.
+    for _ in 0..8 {
+        h.click_key("gm/zoom-in");
+    }
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    let assert_vector_clip_within = |harness: &RuneTestHarness<Option<String>>,
+                                       label: &str,
+                                       bounds: [f32; 4],
+                                       min_count: usize| {
+        let spatials = harness.runtime().spatial_nodes();
+        let mut count = 0usize;
+        for inst in harness.runtime().instances() {
+            // `Kind::Triangle` (`6`) is used for filled map polygon meshes emitted by `Area`.
+            let is_tri = inst.kind().map(|k| k.as_u8()) == Some(6);
+            if !is_tri {
+                continue;
+            }
+            let sid = inst.spatial_id() as usize;
+            let (clip, off) = if sid > 0 && sid < spatials.len() {
+                let sp = &spatials[sid];
+                ([
+                    inst.clip[0] + sp.offset[0],
+                    inst.clip[1] + sp.offset[1],
+                    inst.clip[2] + sp.offset[0],
+                    inst.clip[3] + sp.offset[1],
+                ], sp.offset)
+            } else {
+                (inst.clip, [0.0, 0.0])
+            };
+            let _ = off;
+            let y_inside =
+                clip[1] >= bounds[1] - 1.5 && clip[3] <= bounds[1] + bounds[3] + 1.5;
+            if !y_inside {
+                continue;
+            }
+            count += 1;
+            assert!(
+                clip[0] >= bounds[0] - 0.5
+                    && clip[2] <= bounds[0] + bounds[2] + 0.5
+                    && clip[1] >= bounds[1] - 0.5
+                    && clip[3] <= bounds[1] + bounds[3] + 0.5,
+                "{label} triangle instance clip {clip:?} escaped bounds {bounds:?}"
+            );
+        }
+        assert!(
+            count >= min_count,
+            "{label}: expected at least {min_count} clipped triangle instances inside {bounds:?}, found {count}"
+        );
+    };
+    assert_vector_clip_within(&h, "gm/plot@8x", plot_rect, 50);
+
+    // Zoom GeoScatterMap in 6x and confirm its vector geometry stays clipped on both X and Y.
+    let gs_plot_rect = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("gs/plot"))
+        .unwrap()
+        .rect;
+    for _ in 0..6 {
+        h.click_key("gs/zoom-in");
+    }
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert_vector_clip_within(&h, "gs/plot@6x", gs_plot_rect, 50);
+
+    // Reset zoom on both maps.
+    h.click_key("gm/zoom-reset");
+    h.click_key("gs/zoom-reset");
+    h.pump_rendered_frames(1, 1.0 / 60.0);
+    assert_eq!(read_zoom(&h), "100%", "zoom-reset must restore 100%");
+
+    // Drag pan + Escape rollback stays clean at 0 FPS.
+    let mid_x = plot_rect[0] + plot_rect[2] * 0.5;
+    let mid_y = plot_rect[1] + plot_rect[3] * 0.5;
+    h.runtime_mut().pointer_down(mid_x, mid_y);
+    h.pump_rendered_frames(1, 1.0 / 60.0);
+    h.runtime_mut().pointer_move(mid_x + 60.0, mid_y + 30.0);
+    h.pump_rendered_frames(1, 1.0 / 60.0);
+    h.runtime_mut().key(KeyEvent::from(Key::Escape));
+    h.runtime_mut().pointer_up(mid_x + 60.0, mid_y + 30.0);
+    h.pump_rendered_frames(1, 1.0 / 60.0);
+
+    // Switch to China scope -> South China Sea inset renders and clips on both X & Y at 0 FPS.
+    h.click_key("gm/scope-China");
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    let china_plot_rect = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("gm/plot"))
+        .unwrap()
+        .rect;
+    let scs_rect = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("gm/scs-inset"))
+        .expect("expected South China Sea inset on China scope")
+        .rect;
+    assert_vector_clip_within(&h, "gm/plot@China", china_plot_rect, 50);
+    let spatials = h.runtime().spatial_nodes();
+    let scs_tri_count = h
+        .runtime()
+        .instances()
+        .iter()
+        .filter(|inst| inst.kind().map(|k| k.as_u8()) == Some(6))
+        .filter(|inst| {
+            let sid = inst.spatial_id() as usize;
+            let clip = if sid > 0 && sid < spatials.len() {
+                let sp = &spatials[sid];
+                [
+                    inst.clip[0] + sp.offset[0],
+                    inst.clip[1] + sp.offset[1],
+                    inst.clip[2] + sp.offset[0],
+                    inst.clip[3] + sp.offset[1],
+                ]
+            } else {
+                inst.clip
+            };
+            (clip[0] - scs_rect[0]).abs() <= 2.5
+                && (clip[2] - (scs_rect[0] + scs_rect[2])).abs() <= 2.5
+                && (clip[1] - scs_rect[1]).abs() <= 2.5
+                && (clip[3] - (scs_rect[1] + scs_rect[3])).abs() <= 2.5
+        })
+        .count();
+    assert!(
+        scs_tri_count >= 5,
+        "gm/scs-inset: expected at least 5 triangle instances tightly clipped to {scs_rect:?}, found {scs_tri_count}"
+    );
+    assert!(h.next_wake().is_none(), "China scope must idle at strict 0 FPS");
+
+    // GeoScatterMap pulse animation toggle ON -> animates; OFF -> returns to strict 0 FPS.
+    h.click_key("gs/anim-toggle");
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(
+        h.runtime_mut().animating() || h.next_wake().is_some(),
+        "GeoScatterMap pulse ON must animate"
+    );
+    h.click_key("gs/anim-toggle");
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.next_wake().is_none(), "GeoScatterMap pulse OFF must return to strict 0 FPS");
+
+    h.assert_no_duplicate_keys();
+    h.assert_no_sticky_mouse_focus();
+}
+
+#[test]
+fn sprint24_plots_and_graphs_8way_matrix_zero_fps_idle() {
+    let report = run_matrix_with(
+        MatrixConfig {
+            viewport: (1160.0, 1400.0),
+            ..MatrixConfig::default()
+        },
+        |_| (),
+        |_, cx| {
+            let zh = antd_rune::locale::is_zh_cn_tag(cx.locale().lang_tag());
+            let org_root = RelationNode::new("r", "Root")
+                .children(vec![RelationNode::new("c1", "A"), RelationNode::new("c2", "B")]);
+            col()
+                .w_full()
+                .padding(10.0)
+                .gap(8.0)
+                .child(
+                    ViolinChart::new(
+                        "s24-violin",
+                        vec![
+                            ViolinGroup::new("g1", "A", vec![10.0, 12.0, 14.0, 16.0, 22.0, 25.0]),
+                            ViolinGroup::new("g2", "B", vec![8.0, 9.0, 18.0, 19.0, 21.0, 30.0]),
+                        ],
+                    )
+                    .title(if zh { "小提琴" } else { "Violin" })
+                    .show_display_toggle(true)
+                    .height(140.0)
+                    .build(cx),
+                )
+                .child(
+                    HistogramChart::new(
+                        "s24-hist",
+                        vec![1.0, 2.0, 2.5, 3.0, 3.2, 4.0, 4.1, 4.8, 5.2, 6.0, 7.5],
+                    )
+                    .title(if zh { "直方图" } else { "Histogram" })
+                    .binning(HistogramBinning::AutoSturges)
+                    .default_mode(HistogramMode::Frequency)
+                    .show_mode_toggle(true)
+                    .show_curve_toggle(true)
+                    .height(140.0)
+                    .build(cx),
+                )
+                .child(
+                    BidirectionalBarChart::new(
+                        "s24-bidir",
+                        vec![
+                            BidirectionalBarItem::new("18-24", 42.0, 38.0),
+                            BidirectionalBarItem::new("25-34", 65.0, 72.0),
+                        ],
+                    )
+                    .title("BiDir")
+                    .show_orientation_toggle(true)
+                    .height(140.0)
+                    .build(cx),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(TinyProgress::new("s24-tp", 0.64).target(0.8).show_percent(true).build(cx))
+                        .child(TinyRing::new("s24-tr", 0.72).size(44.0).build(cx)),
+                )
+                .child(
+                    MixChart::new(
+                        "s24-mix",
+                        vec![
+                            MixView::new("v1", "Line", TinyLine::new("s24-ml", vec![1.0, 3.0, 2.0, 5.0]).build(cx)),
+                            MixView::new("v2", "Col", TinyColumn::new("s24-mc", vec![2.0, 4.0, 3.0]).build(cx)),
+                        ],
+                    )
+                    .default_layout(MixLayout::Grid(2))
+                    .show_layout_toggle(true)
+                    .show_focus_toggle(true)
+                    .build(cx),
+                )
+                .child(
+                    GaugeChart::new("s24-gauge", 76.5)
+                        .title("Gauge")
+                        .ranges(vec![GaugeRange::new("Low", 40.0), GaugeRange::new("OK", 80.0), GaugeRange::new("High", 100.0)])
+                        .default_style(GaugeStyle::Standard)
+                        .show_style_toggle(true)
+                        .size(160.0)
+                        .build(cx),
+                )
+                .child(
+                    VennChart::new(
+                        "s24-venn",
+                        vec![VennSet::new("a", "Web", 100.0), VennSet::new("b", "App", 80.0)],
+                        vec![VennIntersection::pair("a", "b", 30.0)],
+                    )
+                    .title("Venn")
+                    .height(160.0)
+                    .build(cx),
+                )
+                .child(
+                    WordCloudChart::new(
+                        "s24-wc",
+                        vec![
+                            WordCloudItem::new("Rust", 95.0),
+                            WordCloudItem::new("可视化", 82.0),
+                            WordCloudItem::new("WGSL", 68.0),
+                        ],
+                    )
+                    .title("WordCloud")
+                    .height(160.0)
+                    .build(cx),
+                )
+                .child(
+                    CirclePackingChart::new(
+                        "s24-cp",
+                        vec![
+                            CirclePackingNode::group(
+                                "g1",
+                                "Core",
+                                vec![
+                                    CirclePackingNode::leaf("l1", "A", 40.0),
+                                    CirclePackingNode::leaf("l2", "B", 24.0),
+                                ],
+                            ),
+                            CirclePackingNode::leaf("l3", "C", 30.0),
+                        ],
+                    )
+                    .title("Packing")
+                    .height(160.0)
+                    .build(cx),
+                )
+                .child(
+                    SunburstChart::new(
+                        "s24-sb",
+                        vec![
+                            SunburstNode::group(
+                                "sg",
+                                "Eng",
+                                vec![
+                                    SunburstNode::leaf("s1", "UI", 50.0),
+                                    SunburstNode::leaf("s2", "GPU", 35.0),
+                                ],
+                            ),
+                            SunburstNode::leaf("s3", "Ops", 25.0),
+                        ],
+                    )
+                    .title("Sunburst")
+                    .height(160.0)
+                    .build(cx),
+                )
+                .child(
+                    ChordChart::new(
+                        "s24-chord",
+                        vec![ChordNode::new("a", "BJ"), ChordNode::new("b", "SH"), ChordNode::new("c", "SZ")],
+                        vec![
+                            ChordLink::new("a", "b", 40.0),
+                            ChordLink::new("b", "c", 28.0),
+                            ChordLink::new("c", "a", 16.0),
+                        ],
+                    )
+                    .title("Chord")
+                    .directed(true)
+                    .height(180.0)
+                    .build(cx),
+                )
+                .child(OrganizationGraph::new("s24-org", org_root).height(180.0).build(cx))
+                .child(
+                    IndentedTree::new(
+                        "s24-it",
+                        IndentedTreeNode::new("root", "WS")
+                            .children(vec![IndentedTreeNode::new("c1", "Core"), IndentedTreeNode::new("c2", "Charts")]),
+                    )
+                    .default_direction(IndentedDirection::LR)
+                    .height(220.0)
+                    .build(cx),
+                )
+                .child(
+                    Fishbone::new(
+                        "s24-fb",
+                        FishboneNode::new("eff", "Latency")
+                            .children(vec![
+                                FishboneNode::new("m1", "CPU")
+                                    .children(vec![FishboneNode::new("s1", "Parse")]),
+                                FishboneNode::new("m2", "IO")
+                                    .children(vec![FishboneNode::new("s2", "Disk")]),
+                            ]),
+                    )
+                    .height(220.0)
+                    .build(cx),
+                )
+                .child(
+                    Dendrogram::new(
+                        "s24-dd",
+                        DendrogramNode::new("d0", "All")
+                            .children(vec![
+                                DendrogramNode::new("d1", "A"),
+                                DendrogramNode::new("d2", "B"),
+                            ]),
+                    )
+                    .default_layout(DendrogramLayout::Horizontal)
+                    .height(220.0)
+                    .build(cx),
+                )
+                .child(
+                    NetworkGraph::new(
+                        "s24-ng",
+                        vec![
+                            NetworkNode::new("n1", "Gateway").group("Edge"),
+                            NetworkNode::new("n2", "API").group("Core"),
+                            NetworkNode::new("n3", "DB").group("Data"),
+                        ],
+                        vec![
+                            NetworkEdge::new("n1", "n2").weight(2.0),
+                            NetworkEdge::new("n2", "n3").weight(3.0),
+                            NetworkEdge::new("n3", "n1").weight(1.0),
+                        ],
+                    )
+                    .default_layout(NetworkLayout::ForceDirected)
+                    .height(220.0)
+                    .build(cx),
+                )
+        },
+        |h, variant| {
+            let zh = variant.locale == MatrixLocale::ZhCn;
+            assert_eq!(antd_rune::locale::is_zh_cn_tag(h.locale().lang_tag()), zh);
+            h.assert_no_duplicate_keys();
+            h.assert_no_sticky_mouse_focus();
+            assert!(
+                h.next_wake().is_none(),
+                "sprint 24 charts must idle at strict 0 FPS in {}",
+                variant.id()
+            );
+        },
+    );
+    assert_eq!(report.variants.len(), 8);
+}
+
+#[test]
+fn sprint24_edge_cases_empty_nan_zero_negative() {
+    let mut h = RuneTestHarness::new(
+        (),
+        |_, cx| {
+            col()
+                .w(920.0)
+                .padding(8.0)
+                .gap(8.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(rune::el().grow(1.0).min_w(0.0).child(ViolinChart::new("e-v", vec![]).height(120.0).build(cx)))
+                        .child(rune::el().grow(1.0).min_w(0.0).child(HistogramChart::new("e-h", vec![f64::NAN, f64::INFINITY, -5.0, 0.0, 0.0]).show_mode_toggle(true).show_curve_toggle(true).height(120.0).build(cx)))
+                        .child(rune::el().grow(1.0).min_w(0.0).child(BidirectionalBarChart::new("e-b", vec![BidirectionalBarItem::new("X", 0.0, -3.0)]).show_orientation_toggle(true).height(120.0).build(cx))),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(rune::el().grow(1.0).min_w(0.0).child(GaugeChart::new("e-g", f64::NAN).show_style_toggle(true).size(140.0).build(cx)))
+                        .child(rune::el().grow(1.0).min_w(0.0).child(VennChart::new("e-vn", vec![], vec![]).height(120.0).build(cx)))
+                        .child(rune::el().grow(1.0).min_w(0.0).child(WordCloudChart::new("e-wc", vec![]).height(120.0).build(cx))),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(rune::el().grow(1.0).min_w(0.0).child(CirclePackingChart::new("e-cp", vec![]).height(120.0).build(cx)))
+                        .child(rune::el().grow(1.0).min_w(0.0).child(SunburstChart::new("e-sb", vec![]).height(120.0).build(cx)))
+                        .child(rune::el().grow(1.0).min_w(0.0).child(ChordChart::new("e-ch", vec![], vec![]).height(120.0).build(cx))),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(rune::el().grow(1.0).min_w(0.0).child(IndentedTree::new("e-it", IndentedTreeNode::new("r", "Only")).height(220.0).build(cx)))
+                        .child(rune::el().grow(1.0).min_w(0.0).child(FishboneGraph::new("e-fb", FishboneNode::new("r", "Only")).height(220.0).build(cx))),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(rune::el().grow(1.0).min_w(0.0).child(DendrogramGraph::new("e-dd", DendrogramNode::new("r", "Only")).height(220.0).build(cx)))
+                        .child(rune::el().grow(1.0).min_w(0.0).child(NetworkGraph::new("e-ng", vec![], vec![]).height(220.0).build(cx))),
+                )
+        },
+        (960.0, 1400.0),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.next_wake().is_none(), "empty/NaN sprint 24 charts must idle at strict 0 FPS");
+
+    h.click_key("e-h/mode-1");
+    h.click_key("e-h/curve-toggle");
+    h.click_key("e-b/orient-1");
+    h.click_key("e-g/style-Meter");
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.next_wake().is_none(), "post-toggle edge-case charts must stay at strict 0 FPS");
+    h.assert_no_duplicate_keys();
+    h.assert_no_sticky_mouse_focus();
+}
+
+#[test]
+fn sprint24_interactive_plots_and_graphs_flows() {
+    let mut h = RuneTestHarness::new(
+        (),
+        |_, cx| {
+            col()
+                .w(1120.0)
+                .padding(8.0)
+                .gap(8.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                IndentedTree::new(
+                                    "i-it",
+                                    IndentedTreeNode::new("r", "Root")
+                                        .children(vec![IndentedTreeNode::new("a", "ChildA")]),
+                                )
+                                .height(220.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                DendrogramGraph::new(
+                                    "i-dd",
+                                    DendrogramNode::new("r", "Root")
+                                        .children(vec![DendrogramNode::new("a", "A"), DendrogramNode::new("b", "B")]),
+                                )
+                                .height(220.0)
+                                .build(cx),
+                            ),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                NetworkGraph::new(
+                                    "i-ng",
+                                    vec![
+                                        NetworkNode::new("n1", "GW"),
+                                        NetworkNode::new("n2", "API"),
+                                    ],
+                                    vec![NetworkEdge::new("n1", "n2")],
+                                )
+                                .height(220.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                FishboneGraph::new(
+                                    "i-fb",
+                                    FishboneNode::new("eff", "Slow")
+                                        .children(vec![
+                                            FishboneNode::new("cpu", "CPU").children(vec![FishboneNode::new("p", "Parse")]),
+                                            FishboneNode::new("io", "IO").children(vec![FishboneNode::new("d", "Disk")]),
+                                        ]),
+                                )
+                                .height(220.0)
+                                .build(cx),
+                            ),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                CirclePackingChart::new(
+                                    "i-cp",
+                                    vec![CirclePackingNode::group(
+                                        "g1",
+                                        "Core",
+                                        vec![
+                                            CirclePackingNode::leaf("l1", "A", 40.0),
+                                            CirclePackingNode::leaf("l2", "B", 24.0),
+                                        ],
+                                    )],
+                                )
+                                .height(180.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                SunburstChart::new(
+                                    "i-sb",
+                                    vec![SunburstNode::group(
+                                        "sg",
+                                        "Eng",
+                                        vec![
+                                            SunburstNode::leaf("s1", "UI", 50.0),
+                                            SunburstNode::leaf("s2", "GPU", 35.0),
+                                        ],
+                                    )],
+                                )
+                                .height(180.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                ChordChart::new(
+                                    "i-ch",
+                                    vec![ChordNode::new("a", "BJ"), ChordNode::new("b", "SH")],
+                                    vec![ChordLink::new("a", "b", 40.0)],
+                                )
+                                .directed(true)
+                                .height(180.0)
+                                .build(cx),
+                            ),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                MixChart::new(
+                                    "i-mix",
+                                    vec![
+                                        MixView::new("m1", "One", TinyProgress::new("i-tp", 0.5).build(cx)),
+                                        MixView::new("m2", "Two", TinyRing::new("i-tr", 0.9).size(40.0).build(cx)),
+                                    ],
+                                )
+                                .show_layout_toggle(true)
+                                .show_focus_toggle(true)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                VennChart::new(
+                                    "i-vn",
+                                    vec![VennSet::new("a", "Web", 100.0), VennSet::new("b", "App", 80.0)],
+                                    vec![VennIntersection::pair("a", "b", 30.0)],
+                                )
+                                .height(150.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                WordCloudChart::new(
+                                    "i-wc",
+                                    vec![WordCloudItem::new("Rust", 95.0), WordCloudItem::new("WGSL", 68.0)],
+                                )
+                                .height(150.0)
+                                .build(cx),
+                            ),
+                        ),
+                )
+        },
+        (1160.0, 1400.0),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.next_wake().is_none(), "interactive sprint 24 charts must idle at strict 0 FPS");
+
+    // Verify interactive target coordinates stay inside viewport (no offscreen missed clicks).
+    let (nx, ny) = h.find("i-it/node-0").expect("i-it/node-0 must exist");
+    assert!((0.0..1160.0).contains(&nx) && (0.0..1400.0).contains(&ny), "node-0 out of viewport: ({nx}, {ny})");
+
+    // IndentedTree direction, collapse, node detail card & close.
+    h.click_key("i-it/dir-RL");
+    h.click_key("i-it/dir-H");
+    h.click_key("i-it/toggle-0");
+    h.click_key("i-it/toggle-0");
+    h.click_key("i-it/node-0");
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.find("i-it/detail-card").is_some(), "clicking IndentedTree node must open detail card");
+    h.click_key("i-it/detail-close");
+
+    // Dendrogram layout toggles & NetworkGraph layout + zoom controls.
+    h.click_key("i-dd/layout-Vertical");
+    h.click_key("i-dd/layout-Radial");
+    h.click_key("i-ng/layout-Circular");
+    h.click_key("i-ng/layout-Radial");
+    h.click_key("i-ng/zoom-in");
+    h.click_key("i-ng/zoom-out");
+    h.click_key("i-ng/zoom-reset");
+
+    // Fishbone zoom controls & MixChart focus/unfocus.
+    h.click_key("i-fb/zoom-in");
+    h.click_key("i-fb/zoom-reset");
+    h.click_key("i-mix/focus-m1");
+    h.click_key("i-mix/focus-m1");
+
+    // Escape clears selection / pops drilldown cleanly without wakeups.
+    h.click_key("i-wc/w-0");
+    h.runtime_mut().key(KeyEvent::from(Key::Escape));
+    h.click_key("i-cp/crumb-0");
+    h.click_key("i-sb/crumb-0");
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+
+    // Ensure Venn, Chord, CirclePacking, and Sunburst canvases stay valid & interactive.
+    assert!(h.find("i-vn/plot").is_some());
+    assert!(h.find("i-ch/plot").is_some());
+    assert!(h.find("i-cp/plot").is_some());
+    assert!(h.find("i-sb/plot").is_some());
+
+    assert!(h.next_wake().is_none(), "post-interaction state must stay at strict 0 FPS");
+    h.assert_no_duplicate_keys();
+    h.assert_no_sticky_mouse_focus();
+}
+
+#[test]
+fn sprint25_official_parity_maps_plots_graphs_zero_fps_idle() {
+    let org_root = RelationNode::new("root", "Platform")
+        .subtitle("Core")
+        .primary_value("144")
+        .trend_pct(12.5)
+        .progress(0.84)
+        .children(vec![
+            RelationNode::new("a", "Maps")
+                .primary_value("1.8ms")
+                .trend_pct(-96.0)
+                .progress(0.95)
+                .children(vec![RelationNode::new("a1", "World 175")]),
+            RelationNode::new("b", "Plots")
+                .primary_value("26")
+                .progress(0.92)
+                .children(vec![RelationNode::new("b1", "PlotKit")]),
+        ]);
+    let org_root_mm = org_root.clone();
+    let flow_root = org_root.clone();
+    let flow_edges = vec![
+        RelationEdge::new("root", "a").label("render"),
+        RelationEdge::new("root", "b").label("kit"),
+        RelationEdge::new("a", "a1"),
+        RelationEdge::new("b", "b1"),
+    ];
+
+    let mut h = RuneTestHarness::new(
+        (),
+        move |_, cx| {
+            col()
+                .w(1180.0)
+                .padding(8.0)
+                .gap(8.0)
+                .child(
+                    ChoroplethMap::new("s25-map")
+                        .world_data(vec![
+                            GeoRegionDatum::new("CN", 98.0),
+                            GeoRegionDatum::new("US", 90.0),
+                            GeoRegionDatum::new("DE", 76.0),
+                            GeoRegionDatum::new("JP", 84.0),
+                        ])
+                        .china_data(vec![
+                            GeoRegionDatum::new("110000", 92.0),
+                            GeoRegionDatum::new("310000", 96.0),
+                            GeoRegionDatum::new("440000", 98.0),
+                        ])
+                        .classify_mode(GeoClassifyMode::Quantile)
+                        .color_ramp(GeoColorRamp::Viridis)
+                        .show_projection_toggle(true)
+                        .show_classify_toggle(true)
+                        .show_palette_toggle(true)
+                        .show_labels(true)
+                        .show_labels_toggle(true)
+                        .height(220.0)
+                        .build(cx),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                LineAreaChart::new(
+                                    "s25-line",
+                                    vec!["A", "B", "C", "D"].into_iter().map(String::from).collect(),
+                                    vec![
+                                        LineSeries::new("s1", "S1", vec![10.0, 24.0, 18.0, 32.0]).area(true),
+                                        LineSeries::new("s2", "S2", vec![8.0, 16.0, 20.0, 26.0]).area(true),
+                                    ],
+                                )
+                                .default_area_mode(LineAreaMode::PercentStacked)
+                                .annotation(ChartAnnotation::line_y(50.0).with_label("50%"))
+                                .crosshair(CrosshairMode::XY)
+                                .data_labels(DataLabelPlacement::Top)
+                                .legend_position(ChartLegendPosition::Top)
+                                .brush_x_filter(true)
+                                .element_select(true)
+                                .height(180.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                ColumnChart::new(
+                                    "s25-range",
+                                    vec!["Q1", "Q2", "Q3"].into_iter().map(String::from).collect(),
+                                    vec![BarSeries::range(
+                                        "band",
+                                        "Latency",
+                                        vec![10.0, 14.0, 12.0],
+                                        vec![28.0, 36.0, 30.0],
+                                    )],
+                                )
+                                .default_mode(BarLayoutMode::Range)
+                                .data_labels(DataLabelPlacement::Top)
+                                .element_select(true)
+                                .height(180.0)
+                                .build(cx),
+                            ),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                FunnelChart::new(
+                                    "s25-fn",
+                                    vec![
+                                        FunnelStage::new("Visit", 1000.0),
+                                        FunnelStage::new("Trial", 420.0),
+                                        FunnelStage::new("Buy", 120.0),
+                                    ],
+                                )
+                                .shape_mode(FunnelShapeMode::Pyramid)
+                                .show_shape_toggle(true)
+                                .height(160.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            LiquidChart::new("s25-lq-tri", 0.62)
+                                .shape(LiquidShape::Triangle)
+                                .size(130.0)
+                                .build(cx),
+                        )
+                        .child(
+                            LiquidChart::new("s25-lq-pin", 0.74)
+                                .shape(LiquidShape::Pin)
+                                .size(130.0)
+                                .build(cx),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                SankeyChart::new(
+                                    "s25-sk",
+                                    vec![SankeyNode::new("a", "A"), SankeyNode::new("b", "B"), SankeyNode::new("c", "C")],
+                                    vec![SankeyLink::new("a", "b", 40.0), SankeyLink::new("b", "c", 30.0)],
+                                )
+                                .align(SankeyAlign::Justify)
+                                .show_align_toggle(true)
+                                .height(160.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            GaugeChart::new("s25-gg", 78.0)
+                                .pointer_style(GaugePointerStyle::ModernTriangle)
+                                .show_pointer_toggle(true)
+                                .size(150.0)
+                                .build(cx),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                WordCloudChart::new(
+                                    "s25-wc",
+                                    vec![
+                                        WordCloudItem::new("Rust", 96.0),
+                                        WordCloudItem::new("Charts", 80.0),
+                                        WordCloudItem::new("GPU", 72.0),
+                                    ],
+                                )
+                                .rotation(WordCloudRotation::Orthogonal)
+                                .show_rotation_toggle(true)
+                                .height(140.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                VennChart::new(
+                                    "s25-vn",
+                                    vec![VennSet::new("a", "Web", 100.0), VennSet::new("b", "App", 80.0)],
+                                    vec![VennIntersection::pair("a", "b", 35.0)],
+                                )
+                                .show_jaccard_breakdown(true)
+                                .height(140.0)
+                                .build(cx),
+                            ),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                OrganizationChart::new("s25-org", org_root.clone())
+                                    .default_direction(GraphDirection::TB)
+                                    .default_expand_level(1)
+                                    .show_direction_toggle(true)
+                                    .show_toolbar(true)
+                                    .show_minimap(true)
+                                    .show_search(true)
+                                    .height(220.0)
+                                    .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                MindMap::new("s25-mm", org_root_mm.clone())
+                                    .mind_map_direction(MindMapDirection::Alternate)
+                                    .assign_color_by_branch(true)
+                                    .show_toolbar(true)
+                                    .height(220.0)
+                                    .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                FlowDirectionGraph::new("s25-flow", flow_root.clone(), flow_edges.clone())
+                                    .hover_activate_chain(true)
+                                    .show_toolbar(true)
+                                    .height(220.0)
+                                    .build(cx),
+                            ),
+                        ),
+                )
+                .child(
+                    NetworkGraph::new(
+                        "s25-net",
+                        vec![
+                            NetworkNode::new("n1", "GW"),
+                            NetworkNode::new("n2", "Core"),
+                            NetworkNode::new("n3", "DB"),
+                        ],
+                        vec![
+                            NetworkEdge::new("n1", "n2"),
+                            NetworkEdge::new("n2", "n3"),
+                        ],
+                    )
+                    .default_hops(NeighborhoodHops::Two)
+                    .highlight_bridges(true)
+                    .show_toolbar(true)
+                    .show_minimap(true)
+                    .show_search(true)
+                    .height(200.0)
+                    .build(cx),
+                )
+        },
+        (1220.0, 1400.0),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.next_wake().is_none(), "Sprint 25 suite must idle at strict 0 FPS by default");
+
+    // Verify default_expand_level(1) hides depth-2 node initially, then expands cleanly.
+    assert!(h.find("s25-org/node-a").is_some(), "depth-1 node must be visible");
+    assert!(h.find("s25-org/node-a1").is_none(), "depth-2 node must start collapsed");
+    h.click_key("s25-org/toggle-a");
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.find("s25-org/node-a1").is_some(), "expanding node-a must reveal node-a1");
+
+    // Confirm Liquid Triangle & Pin and all graphs stay at 0 FPS with clean keys and focus.
+    assert!(h.find("s25-map/plot").is_some());
+    assert!(h.find("s25-net/minimap-toggle").is_some());
+    assert!(h.find("s25-flow/node-root").is_some());
+    assert!(h.next_wake().is_none(), "Sprint 25 suite must return to strict 0 FPS idle");
+    h.assert_no_duplicate_keys();
+    h.assert_no_sticky_mouse_focus();
 }

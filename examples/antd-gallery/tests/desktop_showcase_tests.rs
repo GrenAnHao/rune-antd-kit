@@ -49,7 +49,7 @@ fn rect_of(rt: &rune::Runtime<GalleryState>, key: &str) -> [f32; 4] {
 #[test]
 fn tier1_catalog_stays_at_71_and_desktop_demos_collect_cleanly() {
     assert_eq!(ALL_COMPONENTS.len(), 71, "Tier-1 catalog count must remain strictly 71");
-    assert_eq!(DESKTOP_SUITES.len(), 15, "Expected 15 extension component documentation routes");
+    assert_eq!(DESKTOP_SUITES.len(), 16, "Expected 16 extension component documentation routes");
     assert_eq!(SIGNAL_SUITES.len(), 8, "Expected 8 signal & DSP documentation routes");
     assert!(
         DESKTOP_SUITES.iter().all(|s| s.slug != "desktop-notification"),

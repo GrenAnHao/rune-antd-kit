@@ -1,0 +1,1148 @@
+//! Shared `@ant-design/graphs` viewport state, monochrome SVG vector toolbar, inline search
+//! with match counter & prev/next jump, interactive real-time minimap, and detail-card chrome.
+//!
+//! Zero `thread_local!`, strict `0-FPS` idle, `#![forbid(unsafe_code)]`, 1:1 `canvas_with`
+//! geometry, and 1:1 drag math with `Escape` rollback via `d.set_data_rect(...)`.
+
+use std::rc::Rc;
+
+use antd_primitives::context::UiCtx;
+use antd_primitives::core_icons::{
+    APPSTORE, COMPRESS, DOWN, EXPAND, FULLSCREEN, RELOAD, SEARCH, UP, ZOOM_IN, ZOOM_OUT,
+};
+use antd_primitives::icons::AntIcon;
+use antd_primitives::primitives::FieldClearButton;
+use antd_tokens::locale::is_zh_cn_tag;
+use antd_tokens::theme::AntTheme;
+use rune::{
+    Align, Color, Cursor, Drag, DragHandler, El, Icon, InputPressHandler, Key, KeyHandler,
+    LineCap, Phase, Shape, TextEdit, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
+    text_input,
+};
+
+use super::theme::{
+    best_contrast_ink, chart_recessed, chart_tooltip_surface, ensure_chart_aa_contrast,
+};
+
+/// Minimum allowed user zoom factor shared across `@ant-design/graphs` widgets.
+pub const GRAPH_MIN_ZOOM: f32 = 0.35;
+/// Maximum allowed user zoom factor shared across `@ant-design/graphs` widgets.
+pub const GRAPH_MAX_ZOOM: f32 = 2.6;
+/// Maximum allowed absolute pan offset in logical pixels.
+pub const GRAPH_MAX_PAN: f32 = 2400.0;
+/// Default minimap width in logical points.
+pub const MINIMAP_DEFAULT_W: f32 = 152.0;
+/// Default minimap height in logical points.
+pub const MINIMAP_DEFAULT_H: f32 = 104.0;
+
+/// Shared viewport, minimap, and search state stored inside `WidgetStore`.
+#[derive(Clone, Debug)]
+pub struct GraphViewportState {
+    pub zoom: f32,
+    pub pan: [f32; 2],
+    pub measured_w: f32,
+    pub minimap_open: bool,
+    pub search_query: String,
+    pub search_idx: usize,
+}
+
+impl Default for GraphViewportState {
+    fn default() -> Self {
+        Self {
+            zoom: 1.0,
+            pan: [0.0, 0.0],
+            measured_w: 680.0,
+            minimap_open: false,
+            search_query: String::new(),
+            search_idx: 0,
+        }
+    }
+}
+
+impl GraphViewportState {
+    /// Creates a new viewport state with an explicit initial width and minimap visibility.
+    pub fn with_defaults(measured_w: f32, minimap_open: bool) -> Self {
+        Self {
+            measured_w: sanitize_extent(measured_w, 680.0, 180.0),
+            minimap_open,
+            ..Self::default()
+        }
+    }
+
+    /// Sanitizes `zoom`, `pan`, and `measured_w` against `NaN`/`Infinity`.
+    pub fn sanitize(&mut self) {
+        self.zoom = sanitize_zoom(self.zoom);
+        self.pan = clamp_pan(self.pan, GRAPH_MAX_PAN);
+        self.measured_w = sanitize_extent(self.measured_w, 680.0, 180.0);
+    }
+
+    /// Resets zoom and pan back to the fitted resting view.
+    pub fn reset_view(&mut self) {
+        self.zoom = 1.0;
+        self.pan = [0.0, 0.0];
+    }
+
+    /// Replaces `search_query`, resetting `search_idx` to `0` when the query text changes.
+    pub fn sync_search_query(&mut self, query: String) {
+        if self.search_query != query {
+            self.search_query = query;
+            self.search_idx = 0;
+        }
+    }
+
+    /// Steps the active search match index with safe wrap-around.
+    pub fn step_search(&mut self, delta: isize, total_matches: usize) {
+        if total_matches == 0 {
+            self.search_idx = 0;
+            return;
+        }
+        let cur = (self.search_idx % total_matches) as isize;
+        let next = (cur + delta).rem_euclid(total_matches as isize);
+        self.search_idx = next as usize;
+    }
+
+    /// Returns the clamped active match index (`None` when `total_matches == 0`).
+    pub fn clamped_search_idx(&self, total_matches: usize) -> Option<usize> {
+        if total_matches == 0 {
+            None
+        } else {
+            Some(self.search_idx % total_matches)
+        }
+    }
+}
+
+/// Clamps zoom safely into `[GRAPH_MIN_ZOOM, GRAPH_MAX_ZOOM]` (falling back to `1.0` on NaN).
+#[inline]
+pub fn sanitize_zoom(z: f32) -> f32 {
+    if z.is_finite() {
+        z.clamp(GRAPH_MIN_ZOOM, GRAPH_MAX_ZOOM)
+    } else {
+        1.0
+    }
+}
+
+/// Clamps extent values to a finite minimum floor.
+#[inline]
+fn sanitize_extent(val: f32, fallback: f32, min_val: f32) -> f32 {
+    if val.is_finite() && val >= min_val {
+        val
+    } else {
+        fallback.max(min_val)
+    }
+}
+
+/// Clamps a 2D pan offset safely within `[-max_abs, max_abs]` (zeroing non-finite components).
+#[inline]
+pub fn clamp_pan(pan: [f32; 2], max_abs: f32) -> [f32; 2] {
+    let lim = if max_abs.is_finite() && max_abs > 0.0 {
+        max_abs
+    } else {
+        GRAPH_MAX_PAN
+    };
+    [
+        if pan[0].is_finite() {
+            pan[0].clamp(-lim, lim)
+        } else {
+            0.0
+        },
+        if pan[1].is_finite() {
+            pan[1].clamp(-lim, lim)
+        } else {
+            0.0
+        },
+    ]
+}
+
+/// Computes `(effective_zoom, content_center)` so `bounds = [min_x, min_y, max_x, max_y]`
+/// fits cleanly inside a `[cw, ch]` viewport with `pad` logical points of margin, scaled by
+/// `user_zoom`. Handles degenerate or non-finite bounds without panics or `NaN`.
+pub fn fit_view_transform(
+    bounds: [f32; 4],
+    cw: f32,
+    ch: f32,
+    pad: f32,
+    user_zoom: f32,
+) -> (f32, [f32; 2]) {
+    let finite_bounds = bounds.iter().all(|v| v.is_finite());
+    let (min_x, min_y, max_x, max_y) = if finite_bounds && bounds[2] > bounds[0] && bounds[3] > bounds[1]
+    {
+        (bounds[0], bounds[1], bounds[2], bounds[3])
+    } else if finite_bounds {
+        let cx = (bounds[0] + bounds[2]) * 0.5;
+        let cy = (bounds[1] + bounds[3]) * 0.5;
+        (cx - 80.0, cy - 50.0, cx + 80.0, cy + 50.0)
+    } else {
+        (0.0, 0.0, 160.0, 100.0)
+    };
+    let bw = (max_x - min_x).max(1.0);
+    let bh = (max_y - min_y).max(1.0);
+    let safe_cw = sanitize_extent(cw, 680.0, 60.0);
+    let safe_ch = sanitize_extent(ch, 360.0, 60.0);
+    let safe_pad = if pad.is_finite() && pad >= 0.0 {
+        pad
+    } else {
+        20.0
+    };
+    let zx = (safe_cw - safe_pad * 2.0).max(40.0) / bw;
+    let zy = (safe_ch - safe_pad * 2.0).max(40.0) / bh;
+    let base_z = zx.min(zy).clamp(0.28, 1.15);
+    let eff_z = (base_z * sanitize_zoom(user_zoom)).clamp(0.22, 3.0);
+    let center = [(min_x + max_x) * 0.5, (min_y + max_y) * 0.5];
+    (eff_z, center)
+}
+
+/// Computes the `pan` offset that places `node_center` directly at the canvas center under
+/// `(content_center, eff_zoom)`.
+pub fn center_on_node(node_center: [f32; 2], content_center: [f32; 2], eff_zoom: f32) -> [f32; 2] {
+    if !node_center[0].is_finite()
+        || !node_center[1].is_finite()
+        || !content_center[0].is_finite()
+        || !content_center[1].is_finite()
+        || !eff_zoom.is_finite()
+    {
+        return [0.0, 0.0];
+    }
+    let raw = [
+        -(node_center[0] - content_center[0]) * eff_zoom,
+        -(node_center[1] - content_center[1]) * eff_zoom,
+    ];
+    clamp_pan(raw, GRAPH_MAX_PAN)
+}
+
+/// Scales `cur_zoom` by `factor` while keeping the point currently at the viewport center
+/// stationary (proportional pan adjustment).
+pub fn zoom_around_center(cur_zoom: f32, cur_pan: [f32; 2], factor: f32) -> (f32, [f32; 2]) {
+    let z0 = sanitize_zoom(cur_zoom);
+    let f = if factor.is_finite() && factor > 0.0 {
+        factor
+    } else {
+        1.0
+    };
+    let z1 = sanitize_zoom(z0 * f);
+    let ratio = z1 / z0.max(1e-4);
+    let p0 = clamp_pan(cur_pan, GRAPH_MAX_PAN);
+    let p1 = clamp_pan([p0[0] * ratio, p0[1] * ratio], GRAPH_MAX_PAN);
+    (z1, p1)
+}
+
+/// Computes the visible `[x, y, w, h]` rectangle in world/graph coordinates for a canvas of
+/// size `(cw, ch)` rendered with `(content_center, eff_zoom, pan)`.
+pub fn compute_visible_world_rect(
+    cw: f32,
+    ch: f32,
+    content_center: [f32; 2],
+    eff_zoom: f32,
+    pan: [f32; 2],
+) -> [f32; 4] {
+    let z = if eff_zoom.is_finite() && eff_zoom > 1e-4 {
+        eff_zoom
+    } else {
+        1.0
+    };
+    let half_w = cw.max(1.0) * 0.5 / z;
+    let half_h = ch.max(1.0) * 0.5 / z;
+    let vis_cx = content_center[0] - pan[0] / z;
+    let vis_cy = content_center[1] - pan[1] / z;
+    [vis_cx - half_w, vis_cy - half_h, half_w * 2.0, half_h * 2.0]
+}
+
+/// Case-insensitive substring matcher returning `false` for empty/whitespace-only queries.
+pub fn matches_query(query: &str, haystack: &str) -> bool {
+    let q = query.trim();
+    if q.is_empty() {
+        return false;
+    }
+    haystack.to_lowercase().contains(&q.to_lowercase())
+}
+
+/// Returns matching node IDs in input order for a case-insensitive substring query.
+pub fn collect_match_ids<'a, I>(items: I, query: &str) -> Vec<String>
+where
+    I: IntoIterator<Item = (&'a str, &'a str)>,
+{
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    items
+        .into_iter()
+        .filter_map(|(id, text)| {
+            if text.to_lowercase().contains(&q) {
+                Some(id.to_owned())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Iterative descendant counter safe for arbitrarily deep hierarchies.
+pub fn count_descendants<T>(children: &[T], children_of: impl Fn(&T) -> &[T]) -> usize {
+    let mut count = 0usize;
+    let mut stack: Vec<&T> = children.iter().collect();
+    while let Some(node) = stack.pop() {
+        count += 1;
+        stack.extend(children_of(node));
+    }
+    count
+}
+
+/// Internal `WidgetStore` record keeping live `TextEdit` cursor/selection state for the
+/// shared inline toolbar search box (zero `thread_local!`).
+#[derive(Clone, Debug, Default)]
+struct ToolbarSearchEdit {
+    edit: TextEdit,
+}
+
+/// Builds a compact monochrome SVG icon button using official `antd_primitives::core_icons`.
+pub fn graph_icon_button(
+    key: String,
+    label: impl Into<String>,
+    icon: &'static Icon,
+    active: bool,
+    theme: &AntTheme,
+    cx: &UiCtx,
+    handler: TxHandler,
+) -> El {
+    let rec = chart_recessed(theme);
+    let fill = if active { theme.primary.bg } else { rec };
+    let fg = if active {
+        ensure_chart_aa_contrast(theme.primary.text, fill, theme.dark)
+    } else {
+        ensure_chart_aa_contrast(theme.color_text_secondary, fill, theme.dark)
+    };
+    let border_c = if active {
+        theme.primary.border
+    } else {
+        theme.color_border_secondary
+    };
+    el().key(key)
+        .role("button")
+        .label(label.into())
+        .size(24.0, 24.0)
+        .shrink_by(0.0)
+        .radius(theme.border_radius_sm)
+        .fill(fill)
+        .border(1.0, border_c)
+        .cursor(Cursor::Pointer)
+        .focusable(true)
+        .keyboard_focus_only()
+        .press_on_return()
+        .center()
+        .on_press(handler)
+        .child(AntIcon::new(icon).size(13.0).color(fg).build(cx))
+}
+
+/// Type-erased callback invoked when the toolbar search query changes.
+pub type GraphSearchChangeFn = Rc<dyn Fn(String, &mut Tx)>;
+/// Type-erased callback invoked when stepping to the previous/next search match.
+pub type GraphSearchStepFn = Rc<dyn Fn(isize, &mut Tx)>;
+/// Type-erased callback invoked when dragging or clicking the minimap updates pan offset.
+pub type GraphPanChangeFn = Rc<dyn Fn([f32; 2], &mut Tx)>;
+
+/// Callbacks wired into [`build_graph_toolbar`].
+#[derive(Clone)]
+pub struct GraphToolbarCallbacks {
+    pub on_zoom_in: TxHandler,
+    pub on_zoom_out: TxHandler,
+    pub on_fit_view: TxHandler,
+    pub on_reset: TxHandler,
+    pub on_expand_all: Option<TxHandler>,
+    pub on_collapse_all: Option<TxHandler>,
+    pub on_toggle_minimap: Option<TxHandler>,
+    pub on_search_change: Option<GraphSearchChangeFn>,
+    pub on_search_step: Option<GraphSearchStepFn>,
+}
+
+/// Configuration for [`build_graph_toolbar`].
+pub struct GraphToolbarSpec {
+    pub key: String,
+    pub title: Option<String>,
+    pub controls_slot: Vec<El>,
+    pub zoom: f32,
+    pub minimap_open: bool,
+    pub show_minimap_toggle: bool,
+    pub show_search: bool,
+    pub search_query: String,
+    pub search_match_count: usize,
+    pub search_active_idx: Option<usize>,
+    pub callbacks: GraphToolbarCallbacks,
+}
+
+/// Builds the unified monochrome SVG vector toolbar with optional layout chips, expand/collapse
+/// all buttons, minimap toggle, and inline search input with match counter & prev/next jump.
+pub fn build_graph_toolbar(spec: GraphToolbarSpec, cx: &UiCtx) -> El {
+    let theme = cx.theme();
+    let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
+    let store = cx.store().clone();
+    let scope = cx.scope().to_owned();
+    let rec = chart_recessed(theme);
+    let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, rec, theme.dark);
+
+    let mut header = row()
+        .key(format!("{}/toolbar", spec.key))
+        .w_full()
+        .min_w(0.0)
+        .justify_between()
+        .center_y()
+        .flex_wrap()
+        .gap(8.0);
+
+    if let Some(t) = spec.title {
+        header = header.child(
+            text(t)
+                .min_w(0.0)
+                .font(theme.font_strong())
+                .color(theme.color_text)
+                .truncate(),
+        );
+    }
+
+    let mut ctrls = row().w_full().min_w(0.0).gap(4.0).flex_wrap().center_y();
+
+    // Caller-provided direction / layout / mode chips.
+    for chip in spec.controls_slot {
+        ctrls = ctrls.child(chip);
+    }
+
+    // Inline search box with match counter and prev/next jump.
+    if spec.show_search
+        && let Some(on_change) = spec.callbacks.on_search_change.clone()
+    {
+        let search_store_key = format!("{}/search-edit", spec.key);
+        let stored = store
+            .get::<ToolbarSearchEdit>(&scope, &search_store_key)
+            .unwrap_or_default();
+        let active_edit = if stored.edit.text != spec.search_query {
+            let synced = TextEdit::new(&spec.search_query);
+            let sync_copy = synced.clone();
+            store.update(&scope, &search_store_key, ToolbarSearchEdit::default, |s| {
+                s.edit = sync_copy;
+            });
+            synced
+        } else {
+            stored.edit
+        };
+
+        let input_key = format!("{}/search", spec.key);
+        let fkey = input_key.clone();
+        let placeholder = if is_zh { "搜索节点…" } else { "Search…" };
+        let (st_k, sc_k, k_k) = (store.clone(), scope.clone(), search_store_key.clone());
+        let step_k = spec.callbacks.on_search_step.clone();
+        let change_k = on_change.clone();
+
+        let input = text_input(&active_edit, theme.font_sm())
+            .key(input_key)
+            .label(if is_zh { "搜索图节点" } else { "Search graph nodes" })
+            .single_line()
+            .focusable(true)
+            .grow(1.0)
+            .min_w(44.0)
+            .h(22.0)
+            .align_y(Align::Center)
+            .color(theme.color_text)
+            .caret(theme.color_text, theme.primary.base.alpha(0.22))
+            .placeholder(placeholder, theme.color_text_placeholder)
+            .on_input_press_handler(InputPressHandler::any(move |_, tx| {
+                tx.focus(&fkey, false);
+                true
+            }))
+            .on_input_key_handler(KeyHandler::from_erased(move |_, ev, tx| {
+                if matches!(ev.key, Key::Escape | Key::Tab) {
+                    return false;
+                }
+                if ev.key == Key::Enter {
+                    if let Some(ref step) = step_k {
+                        let delta = if ev.mods.shift { -1 } else { 1 };
+                        step(delta, tx);
+                        return true;
+                    }
+                    return false;
+                }
+                let mut next_query = None;
+                let mut handled = false;
+                st_k.update(&sc_k, &k_k, ToolbarSearchEdit::default, |st| {
+                    let prev = st.edit.text.clone();
+                    st.edit.set_return_inserts_newline(false);
+                    let outcome = st.edit.key(ev, None);
+                    if st.edit.text != prev {
+                        next_query = Some(st.edit.text.clone());
+                        handled = true;
+                    } else {
+                        handled = outcome.copy.is_some()
+                            || matches!(
+                                ev.key,
+                                Key::Backspace | Key::Delete | Key::Left | Key::Right | Key::Home | Key::End
+                            )
+                            || ev.edit_command().is_some();
+                    }
+                });
+                if let Some(q) = next_query {
+                    change_k(q, tx);
+                }
+                handled
+            }));
+
+        let mut search_bar = row()
+            .w(158.0)
+            .h(24.0)
+            .px(6.0)
+            .gap(4.0)
+            .shrink_by(0.0)
+            .radius(theme.border_radius_sm)
+            .fill(theme.color_bg_container)
+            .border(1.0, theme.color_border_secondary)
+            .focus_within_ring(2.0, 0.0, theme.primary.base.alpha(0.18))
+            .center_y()
+            .child(
+                AntIcon::new(&SEARCH)
+                    .size(11.5)
+                    .color(theme.color_text_quaternary)
+                    .build(cx),
+            )
+            .child(input);
+
+        if !spec.search_query.trim().is_empty() {
+            let counter = match (spec.search_active_idx, spec.search_match_count) {
+                (Some(i), n) if n > 0 => format!("{}/{n}", i + 1),
+                _ => "0/0".to_owned(),
+            };
+            search_bar = search_bar.child(
+                text(counter)
+                    .font(theme.font_tabular(9.5).lh(12.0))
+                    .color(if spec.search_match_count == 0 {
+                        theme.error.base
+                    } else {
+                        sec_fg
+                    })
+                    .shrink_by(0.0),
+            );
+            let (st_c, sc_c, k_c) = (store, scope, search_store_key);
+            let on_clr = on_change;
+            search_bar = search_bar.child(
+                FieldClearButton::new(
+                    format!("{}/search-clear", spec.key),
+                    if is_zh { "清除搜索" } else { "Clear search" },
+                )
+                .size(14.0)
+                .icon_size(10.0)
+                .focusable(false)
+                .preserve_focus_on_press(true)
+                .on_press(TxHandler::from_erased(move |_, tx| {
+                    st_c.update(&sc_c, &k_c, ToolbarSearchEdit::default, |st| {
+                        st.edit = TextEdit::default();
+                    });
+                    on_clr(String::new(), tx);
+                }))
+                .build(cx),
+            );
+        }
+
+        ctrls = ctrls.child(search_bar);
+
+        if let Some(step_cb) = spec.callbacks.on_search_step
+            && !spec.search_query.trim().is_empty()
+            && spec.search_match_count > 0
+        {
+            let prev_cb = step_cb.clone();
+            let next_cb = step_cb;
+            ctrls = ctrls
+                .child(graph_icon_button(
+                    format!("{}/search-prev", spec.key),
+                    if is_zh { "上一个匹配" } else { "Previous match" },
+                    &UP,
+                    false,
+                    theme,
+                    cx,
+                    TxHandler::from_erased(move |_, tx| prev_cb(-1, tx)),
+                ))
+                .child(graph_icon_button(
+                    format!("{}/search-next", spec.key),
+                    if is_zh { "下一个匹配" } else { "Next match" },
+                    &DOWN,
+                    false,
+                    theme,
+                    cx,
+                    TxHandler::from_erased(move |_, tx| next_cb(1, tx)),
+                ));
+        }
+    }
+
+    // Optional Expand All / Collapse All buttons.
+    if let Some(cb) = spec.callbacks.on_expand_all {
+        ctrls = ctrls.child(graph_icon_button(
+            format!("{}/expand-all", spec.key),
+            if is_zh { "全部展开" } else { "Expand all" },
+            &EXPAND,
+            false,
+            theme,
+            cx,
+            cb,
+        ));
+    }
+    if let Some(cb) = spec.callbacks.on_collapse_all {
+        ctrls = ctrls.child(graph_icon_button(
+            format!("{}/collapse-all", spec.key),
+            if is_zh { "全部折叠" } else { "Collapse all" },
+            &COMPRESS,
+            false,
+            theme,
+            cx,
+            cb,
+        ));
+    }
+
+    // Core Zoom / Fit / Reset monochrome vector controls.
+    let zoom_pct = (sanitize_zoom(spec.zoom) * 100.0).round() as i32;
+    ctrls = ctrls
+        .child(graph_icon_button(
+            format!("{}/zoom-in", spec.key),
+            if is_zh { "放大" } else { "Zoom in" },
+            &ZOOM_IN,
+            false,
+            theme,
+            cx,
+            spec.callbacks.on_zoom_in,
+        ))
+        .child(graph_icon_button(
+            format!("{}/zoom-out", spec.key),
+            if is_zh { "缩小" } else { "Zoom out" },
+            &ZOOM_OUT,
+            false,
+            theme,
+            cx,
+            spec.callbacks.on_zoom_out,
+        ))
+        .child(
+            el().px(4.0)
+                .h(24.0)
+                .shrink_by(0.0)
+                .center()
+                .child(
+                    text(format!("{zoom_pct}%"))
+                        .font(theme.font_tabular(10.0).lh(12.0))
+                        .color(sec_fg),
+                ),
+        )
+        .child(graph_icon_button(
+            format!("{}/fit-view", spec.key),
+            if is_zh { "适应画布" } else { "Fit view" },
+            &FULLSCREEN,
+            false,
+            theme,
+            cx,
+            spec.callbacks.on_fit_view,
+        ))
+        .child(graph_icon_button(
+            format!("{}/zoom-reset", spec.key),
+            if is_zh { "重置视图" } else { "Reset view" },
+            &RELOAD,
+            false,
+            theme,
+            cx,
+            spec.callbacks.on_reset,
+        ));
+
+    if spec.show_minimap_toggle
+        && let Some(cb) = spec.callbacks.on_toggle_minimap
+    {
+        ctrls = ctrls.child(graph_icon_button(
+            format!("{}/minimap-toggle", spec.key),
+            if is_zh { "缩略图" } else { "Minimap" },
+            &APPSTORE,
+            spec.minimap_open,
+            theme,
+            cx,
+            cb,
+        ));
+    }
+
+    header.child(ctrls)
+}
+
+/// Scaled node rectangle painted inside the interactive [`build_graph_minimap`].
+#[derive(Clone, Debug)]
+pub struct MinimapNodeBox {
+    pub id: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub color: Color,
+    pub active: bool,
+    pub matched: bool,
+}
+
+/// Scaled edge segment painted behind nodes inside [`build_graph_minimap`].
+#[derive(Clone, Copy, Debug)]
+pub struct MinimapEdgeSeg {
+    pub p0: [f32; 2],
+    pub p1: [f32; 2],
+    pub color: Color,
+}
+
+/// Computes the isotropic `(scale, world_origin, map_origin)` mapping `graph_bounds` into
+/// a `[mw, mh]` minimap canvas with `pad` logical points of margin.
+pub fn minimap_transform(
+    graph_bounds: [f32; 4],
+    mw: f32,
+    mh: f32,
+    pad: f32,
+) -> (f32, [f32; 2], [f32; 2]) {
+    let finite = graph_bounds.iter().all(|v| v.is_finite());
+    let (x0, y0, x1, y1) = if finite && graph_bounds[2] > graph_bounds[0] && graph_bounds[3] > graph_bounds[1]
+    {
+        (
+            graph_bounds[0],
+            graph_bounds[1],
+            graph_bounds[2],
+            graph_bounds[3],
+        )
+    } else {
+        (0.0, 0.0, 200.0, 120.0)
+    };
+    let bw = (x1 - x0).max(1.0);
+    let bh = (y1 - y0).max(1.0);
+    let safe_pad = pad.max(0.0);
+    let sx = (mw - safe_pad * 2.0).max(12.0) / bw;
+    let sy = (mh - safe_pad * 2.0).max(12.0) / bh;
+    let scale = sx.min(sy).max(1e-4);
+    let world_center = [(x0 + x1) * 0.5, (y0 + y1) * 0.5];
+    let map_center = [mw * 0.5, mh * 0.5];
+    (scale, world_center, map_center)
+}
+
+/// Parameters for [`build_graph_minimap`].
+pub struct GraphMinimapSpec {
+    pub key: String,
+    pub width: f32,
+    pub height: f32,
+    pub graph_bounds: [f32; 4],
+    pub visible_world_rect: [f32; 4],
+    pub content_center: [f32; 2],
+    pub eff_zoom: f32,
+    pub current_pan: [f32; 2],
+    pub nodes: Vec<MinimapNodeBox>,
+    pub edges: Vec<MinimapEdgeSeg>,
+    pub on_pan_change: GraphPanChangeFn,
+}
+
+/// Builds a real-time scaled minimap supporting click-to-jump AND drag-viewport-rect-to-pan
+/// with exact 1:1 drag math and `Escape` rollback.
+pub fn build_graph_minimap(spec: GraphMinimapSpec, cx: &UiCtx) -> El {
+    let theme = cx.theme();
+    let mw = sanitize_extent(spec.width, MINIMAP_DEFAULT_W, 88.0);
+    let mh = sanitize_extent(spec.height, MINIMAP_DEFAULT_H, 60.0);
+    let pad = 6.0_f32;
+    let (scale, world_center, map_center) = minimap_transform(spec.graph_bounds, mw, mh, pad);
+
+    let map_bg = chart_tooltip_surface(theme);
+    let edge_fallback = theme.color_border;
+    let vp_stroke = theme.primary.base;
+    let vp_fill = theme.primary.base.alpha(if theme.dark { 0.16 } else { 0.12 });
+    let match_ring = theme.warning.base;
+
+    let nodes = spec.nodes;
+    let edges = spec.edges;
+    let vis_rect = spec.visible_world_rect;
+    let to_mini = move |pt: [f32; 2]| -> [f32; 2] {
+        [
+            (pt[0] - world_center[0]) * scale + map_center[0],
+            (pt[1] - world_center[1]) * scale + map_center[1],
+        ]
+    };
+
+    let mini_vis_tl = to_mini([vis_rect[0], vis_rect[1]]);
+    let mini_vis_rect = [
+        mini_vis_tl[0],
+        mini_vis_tl[1],
+        (vis_rect[2] * scale).max(6.0),
+        (vis_rect[3] * scale).max(6.0),
+    ];
+
+    let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
+        let cw = sz[0].max(1.0);
+        let ch = sz[1].max(1.0);
+        let (sc, wc, mc) = minimap_transform(spec.graph_bounds, cw, ch, pad);
+        let mp = |pt: [f32; 2]| -> [f32; 2] {
+            [(pt[0] - wc[0]) * sc + mc[0], (pt[1] - wc[1]) * sc + mc[1]]
+        };
+        let mut sh = Shape::with_capacity(edges.len() + nodes.len() * 2 + 4);
+
+        for e in &edges {
+            let c = if e.color.a > 0.05 {
+                e.color.alpha(0.55)
+            } else {
+                edge_fallback.alpha(0.55)
+            };
+            sh = sh.segment(mp(e.p0), mp(e.p1), 1.0, LineCap::Butt, c);
+        }
+
+        for nd in &nodes {
+            let tl = mp([nd.x, nd.y]);
+            let w = (nd.w * sc).max(3.5);
+            let h = (nd.h * sc).max(2.5);
+            if nd.matched {
+                sh = sh.fill(
+                    vec![
+                        [tl[0] - 1.5, tl[1] - 1.5],
+                        [tl[0] + w + 1.5, tl[1] - 1.5],
+                        [tl[0] + w + 1.5, tl[1] + h + 1.5],
+                        [tl[0] - 1.5, tl[1] + h + 1.5],
+                    ],
+                    match_ring,
+                );
+            }
+            let fill_c = if nd.active || nd.matched {
+                nd.color
+            } else {
+                nd.color.alpha(0.85)
+            };
+            sh = sh.fill(
+                vec![tl, [tl[0] + w, tl[1]], [tl[0] + w, tl[1] + h], [tl[0], tl[1] + h]],
+                fill_c,
+            );
+        }
+
+        // Viewport indicator box clamped softly to canvas edges.
+        let vtl = mp([vis_rect[0], vis_rect[1]]);
+        let vx0 = vtl[0].clamp(1.0, cw - 3.0);
+        let vy0 = vtl[1].clamp(1.0, ch - 3.0);
+        let vx1 = (vtl[0] + (vis_rect[2] * sc).max(6.0)).clamp(vx0 + 4.0, cw - 1.0);
+        let vy1 = (vtl[1] + (vis_rect[3] * sc).max(6.0)).clamp(vy0 + 4.0, ch - 1.0);
+        let rect_pts = vec![[vx0, vy0], [vx1, vy0], [vx1, vy1], [vx0, vy1]];
+        sh = sh.fill(rect_pts.clone(), vp_fill);
+        sh = sh.stroke_with(rect_pts, true, 1.5, LineCap::Butt, vp_stroke);
+        sh
+    })
+    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+    .inert();
+
+    let on_pan = spec.on_pan_change;
+    let orig_pan = clamp_pan(spec.current_pan, GRAPH_MAX_PAN);
+    let content_center = spec.content_center;
+    let eff_zoom = if spec.eff_zoom.is_finite() && spec.eff_zoom > 1e-4 {
+        spec.eff_zoom
+    } else {
+        1.0
+    };
+
+    el().key(format!("{}/minimap", spec.key))
+        .role("region")
+        .label(if is_zh_cn_tag(cx.locale().lang_tag()) {
+            "图缩略图导航"
+        } else {
+            "Graph minimap"
+        })
+        .size(mw, mh)
+        .radius(theme.border_radius_sm)
+        .fill(map_bg)
+        .border(1.0, theme.color_border)
+        .clip_rounded(theme.border_radius_sm)
+        .cursor(Cursor::Pointer)
+        .on_drag_handler(DragHandler::from_erased(move |_, d: &mut Drag, tx| {
+            match d.phase {
+                Phase::Down => {
+                    let inside_vp = d.x >= mini_vis_rect[0]
+                        && d.x <= mini_vis_rect[0] + mini_vis_rect[2]
+                        && d.y >= mini_vis_rect[1]
+                        && d.y <= mini_vis_rect[1] + mini_vis_rect[3];
+                    let base_pan = if inside_vp {
+                        orig_pan
+                    } else {
+                        let world_pt = [
+                            (d.x - map_center[0]) / scale + world_center[0],
+                            (d.y - map_center[1]) / scale + world_center[1],
+                        ];
+                        center_on_node(world_pt, content_center, eff_zoom)
+                    };
+                    // Store [base_pan_x, base_pan_y, orig_pan_x, orig_pan_y] for 1:1 drag + Escape rollback.
+                    d.set_data_rect([base_pan[0], base_pan[1], orig_pan[0], orig_pan[1]]);
+                    if !inside_vp {
+                        on_pan(base_pan, tx);
+                        tx.instant();
+                    }
+                }
+                Phase::Move => {
+                    let [bx, by, _, _] = d.data_rect();
+                    let next_pan = clamp_pan(
+                        [
+                            bx - (d.dx / scale) * eff_zoom,
+                            by - (d.dy / scale) * eff_zoom,
+                        ],
+                        GRAPH_MAX_PAN,
+                    );
+                    on_pan(next_pan, tx);
+                    tx.instant();
+                }
+                Phase::Up => {
+                    let [bx, by, ox, oy] = d.data_rect();
+                    if d.cancelled() {
+                        on_pan([ox, oy], tx);
+                    } else {
+                        let next_pan = clamp_pan(
+                            [
+                                bx - (d.dx / scale) * eff_zoom,
+                                by - (d.dy / scale) * eff_zoom,
+                            ],
+                            GRAPH_MAX_PAN,
+                        );
+                        on_pan(next_pan, tx);
+                    }
+                    tx.instant();
+                }
+            }
+        }))
+        .child(canvas_el)
+}
+
+/// Content spec for [`build_detail_card`].
+pub struct DetailCardSpec<'a> {
+    pub key: &'a str,
+    pub title: &'a str,
+    pub subtitle: Option<&'a str>,
+    pub badge: Option<(&'a str, Color)>,
+    pub metrics: &'a [(String, String)],
+    pub footer_rows: Vec<(String, String)>,
+    pub on_close: TxHandler,
+}
+
+/// Builds a shared opaque docked Node Detail Side Card with AA-calibrated typography and
+/// `{key}/detail-card` + `{key}/detail-close` keys.
+pub fn build_detail_card(spec: DetailCardSpec<'_>, cx: &UiCtx) -> El {
+    let theme = cx.theme();
+    let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
+    let card_bg = chart_tooltip_surface(theme);
+    let rec = chart_recessed(theme);
+    let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, card_bg, theme.dark);
+
+    let mut card = col()
+        .key(format!("{}/detail-card", spec.key))
+        .w(216.0)
+        .min_w(0.0)
+        .shrink_by(0.0)
+        .padding(12.0)
+        .gap(8.0)
+        .radius(theme.border_radius)
+        .fill(card_bg)
+        .border(1.0, theme.color_border)
+        .clip_x()
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .justify_between()
+                .center_y()
+                .gap(6.0)
+                .child(
+                    text(spec.title.to_owned())
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .font(theme.font_strong())
+                        .color(theme.color_text)
+                        .truncate(),
+                )
+                .child(
+                    el().key(format!("{}/detail-close", spec.key))
+                        .role("button")
+                        .label(if is_zh { "关闭详情卡片" } else { "Close detail card" })
+                        .size(20.0, 20.0)
+                        .radius(4.0)
+                        .fill(rec)
+                        .cursor(Cursor::Pointer)
+                        .focusable(true)
+                        .keyboard_focus_only()
+                        .press_on_return()
+                        .center()
+                        .on_press(spec.on_close)
+                        .child(
+                            text("×")
+                                .font(TextStyle::new(13.0, 600.0).lh(14.0))
+                                .color(theme.color_text),
+                        ),
+                ),
+        );
+
+    if let Some(sub) = spec.subtitle {
+        card = card.child(text(sub.to_owned()).font(theme.font_sm()).color(sec_fg));
+    }
+    if let Some((b_lbl, c)) = spec.badge {
+        card = card.child(
+            row().child(
+                el().px(6.0).h(20.0).radius(4.0).fill(c).center_y().child(
+                    text(b_lbl.to_owned())
+                        .font(TextStyle::new(10.5, 600.0).lh(13.0))
+                        .color(best_contrast_ink(c)),
+                ),
+            ),
+        );
+    }
+    for (k, v) in spec.metrics {
+        card = card.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .justify_between()
+                .gap(6.0)
+                .child(text(k.clone()).font(theme.font_sm()).color(sec_fg).truncate())
+                .child(
+                    text(v.clone())
+                        .font(theme.font_tabular(11.5).lh(15.0))
+                        .color(theme.color_text),
+                ),
+        );
+    }
+    for (k, v) in spec.footer_rows {
+        card = card.child(
+            row()
+                .w_full()
+                .justify_between()
+                .child(text(k).font(theme.font_sm()).color(sec_fg))
+                .child(
+                    text(v)
+                        .font(theme.font_tabular(11.0).lh(14.0))
+                        .color(theme.color_text),
+                ),
+        );
+    }
+    card
+}
+
+#[cfg(test)]
+mod tests {
+    use antd_tokens::theme::AntTheme;
+
+    use super::*;
+
+    #[test]
+    fn fit_view_and_center_on_node_math_is_exact_and_finite() {
+        let (z, c) = fit_view_transform([0.0, 0.0, 400.0, 200.0], 800.0, 400.0, 20.0, 1.0);
+        assert!((c[0] - 200.0).abs() < 1e-3 && (c[1] - 100.0).abs() < 1e-3);
+        assert!(z > 0.2 && z <= 1.15);
+
+        let pan = center_on_node([350.0, 180.0], c, z);
+        // Screen position of [350, 180] must land exactly at canvas center [400, 200].
+        let sx = (350.0 - c[0]) * z + 400.0 + pan[0];
+        let sy = (180.0 - c[1]) * z + 200.0 + pan[1];
+        assert!((sx - 400.0).abs() < 1e-3);
+        assert!((sy - 200.0).abs() < 1e-3);
+
+        // NaN & degenerate guards.
+        let (z_nan, c_nan) = fit_view_transform([f32::NAN, 0.0, 10.0, 10.0], 0.0, f32::NAN, -5.0, f32::INFINITY);
+        assert!(z_nan.is_finite() && c_nan[0].is_finite() && c_nan[1].is_finite());
+        assert_eq!(center_on_node([f32::NAN, 0.0], c, z), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn zoom_around_center_and_clamp_pan_preserve_stability() {
+        let (z1, p1) = zoom_around_center(1.0, [40.0, -20.0], 1.5);
+        assert!((z1 - 1.5).abs() < 1e-4);
+        assert!((p1[0] - 60.0).abs() < 1e-3);
+        assert!((p1[1] + 30.0).abs() < 1e-3);
+
+        let clamped = clamp_pan([9999.0, f32::NAN], 500.0);
+        assert_eq!(clamped, [500.0, 0.0]);
+    }
+
+    #[test]
+    fn search_match_collection_and_step_wrap_around() {
+        let items = [("a", "Order Engine"), ("b", "Payment Hub"), ("c", "Order DB")];
+        assert!(collect_match_ids(items, "   ").is_empty());
+        let matches = collect_match_ids(items, "order");
+        assert_eq!(matches, vec!["a", "c"]);
+
+        let mut vp = GraphViewportState::default();
+        vp.sync_search_query("order".into());
+        vp.step_search(-1, matches.len());
+        assert_eq!(vp.clamped_search_idx(matches.len()), Some(1));
+        vp.step_search(1, matches.len());
+        assert_eq!(vp.clamped_search_idx(matches.len()), Some(0));
+        vp.sync_search_query("pay".into());
+        assert_eq!(vp.search_idx, 0);
+    }
+
+    #[test]
+    fn minimap_transform_and_visible_world_rect_invert_cleanly() {
+        let bounds = [-100.0, -50.0, 300.0, 150.0];
+        let (sc, wc, mc) = minimap_transform(bounds, 160.0, 100.0, 10.0);
+        assert!((wc[0] - 100.0).abs() < 1e-3 && (wc[1] - 50.0).abs() < 1e-3);
+        assert!((mc[0] - 80.0).abs() < 1e-3 && (mc[1] - 50.0).abs() < 1e-3);
+        assert!(sc > 0.0 && sc.is_finite());
+
+        let vis = compute_visible_world_rect(600.0, 400.0, wc, 2.0, [100.0, -40.0]);
+        assert!((vis[2] - 300.0).abs() < 1e-3);
+        assert!((vis[3] - 200.0).abs() < 1e-3);
+        assert!((vis[0] + vis[2] * 0.5 - 50.0).abs() < 1e-3);
+        assert!((vis[1] + vis[3] * 0.5 - 70.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn count_descendants_is_iterative_and_exact() {
+        #[derive(Debug)]
+        struct N(Vec<N>);
+        let root = N(vec![N(vec![N(vec![]), N(vec![])]), N(vec![])]);
+        assert_eq!(count_descendants(&root.0, |n| &n.0), 4);
+    }
+
+    #[test]
+    fn toolbar_and_minimap_render_in_light_and_dark() {
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _tb = build_graph_toolbar(
+                GraphToolbarSpec {
+                    key: "g".into(),
+                    title: Some("Demo".into()),
+                    controls_slot: vec![],
+                    zoom: 1.0,
+                    minimap_open: true,
+                    show_minimap_toggle: true,
+                    show_search: true,
+                    search_query: "core".into(),
+                    search_match_count: 2,
+                    search_active_idx: Some(0),
+                    callbacks: GraphToolbarCallbacks {
+                        on_zoom_in: TxHandler::any(|_| {}),
+                        on_zoom_out: TxHandler::any(|_| {}),
+                        on_fit_view: TxHandler::any(|_| {}),
+                        on_reset: TxHandler::any(|_| {}),
+                        on_expand_all: Some(TxHandler::any(|_| {})),
+                        on_collapse_all: Some(TxHandler::any(|_| {})),
+                        on_toggle_minimap: Some(TxHandler::any(|_| {})),
+                        on_search_change: Some(Rc::new(|_, _| {})),
+                        on_search_step: Some(Rc::new(|_, _| {})),
+                    },
+                },
+                &cx,
+            );
+            let _mm = build_graph_minimap(
+                GraphMinimapSpec {
+                    key: "g".into(),
+                    width: MINIMAP_DEFAULT_W,
+                    height: MINIMAP_DEFAULT_H,
+                    graph_bounds: [0.0, 0.0, 400.0, 200.0],
+                    visible_world_rect: [50.0, 20.0, 200.0, 120.0],
+                    content_center: [200.0, 100.0],
+                    eff_zoom: 1.0,
+                    current_pan: [0.0, 0.0],
+                    nodes: vec![MinimapNodeBox {
+                        id: "a".into(),
+                        x: 40.0,
+                        y: 40.0,
+                        w: 100.0,
+                        h: 40.0,
+                        color: theme.primary.base,
+                        active: true,
+                        matched: true,
+                    }],
+                    edges: vec![MinimapEdgeSeg {
+                        p0: [90.0, 60.0],
+                        p1: [200.0, 120.0],
+                        color: theme.color_border,
+                    }],
+                    on_pan_change: Rc::new(|_, _| {}),
+                },
+                &cx,
+            );
+        }
+    }
+}

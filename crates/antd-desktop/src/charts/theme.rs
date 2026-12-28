@@ -129,33 +129,140 @@ pub enum ChartColorScale {
 }
 
 impl ChartColorScale {
-    /// Maps normalized value `t` in `0.0..=1.0` to a calibrated Light/Dark sRGB color.
+    /// Maps normalized value `t` in `0.0..=1.0` to a smooth 5-stop calibrated Light/Dark sRGB ramp.
     pub fn sample(self, t_raw: f32, dark: bool) -> Color {
         let t = t_raw.clamp(0.0, 1.0);
         match (self, dark) {
-            (Self::SequentialBlue, false) => ramp3(t, hex(0xE6F4FF), hex(0x69B1FF), hex(0x003EB3)),
-            (Self::SequentialBlue, true) => ramp3(t, hex(0x162336), hex(0x1D5BA6), hex(0x6FA3FF)),
-            (Self::SequentialGreen, false) => ramp3(t, hex(0xF6FFED), hex(0x73D13D), hex(0x135200)),
-            (Self::SequentialGreen, true) => ramp3(t, hex(0x162312), hex(0x389E0D), hex(0x95DE64)),
-            (Self::SequentialHeat, false) => ramp3(t, hex(0xFFFBE6), hex(0xFAAD14), hex(0xA8071A)),
-            (Self::SequentialHeat, true) => ramp3(t, hex(0x2B2111), hex(0xD46B08), hex(0xFF7875)),
-            (Self::SequentialPurple, false) => ramp3(t, hex(0xF9F0FF), hex(0xB37FEB), hex(0x391085)),
-            (Self::SequentialPurple, true) => ramp3(t, hex(0x221633), hex(0x722ED1), hex(0xD3ADF7)),
-            (Self::DivergingBlueRed, false) => ramp3(t, hex(0x0958D9), hex(0xF5F5F5), hex(0xCF1322)),
-            (Self::DivergingBlueRed, true) => ramp3(t, hex(0x4096FF), hex(0x262626), hex(0xFF4D4F)),
-            (Self::DivergingGreenRed, false) => ramp3(t, hex(0x237804), hex(0xF5F5F5), hex(0xCF1322)),
-            (Self::DivergingGreenRed, true) => ramp3(t, hex(0x52C41A), hex(0x262626), hex(0xFF4D4F)),
+            (Self::SequentialBlue, false) => ramp5(
+                t,
+                [
+                    hex(0xEBF5FF),
+                    hex(0xBAE0FF),
+                    hex(0x69B1FF),
+                    hex(0x1677FF),
+                    hex(0x003EB3),
+                ],
+            ),
+            (Self::SequentialBlue, true) => ramp5(
+                t,
+                [
+                    hex(0x14263D),
+                    hex(0x16447D),
+                    hex(0x1D68C4),
+                    hex(0x4096FF),
+                    hex(0x91CAFF),
+                ],
+            ),
+            (Self::SequentialGreen, false) => ramp5(
+                t,
+                [
+                    hex(0xF6FFED),
+                    hex(0xB7EB8F),
+                    hex(0x73D13D),
+                    hex(0x389E0D),
+                    hex(0x135200),
+                ],
+            ),
+            (Self::SequentialGreen, true) => ramp5(
+                t,
+                [
+                    hex(0x162312),
+                    hex(0x204714),
+                    hex(0x389E0D),
+                    hex(0x73D13D),
+                    hex(0xB7EB8F),
+                ],
+            ),
+            (Self::SequentialHeat, false) => ramp5(
+                t,
+                [
+                    hex(0xFFFBE6),
+                    hex(0xFFE58F),
+                    hex(0xFAAD14),
+                    hex(0xFA541C),
+                    hex(0xA8071A),
+                ],
+            ),
+            (Self::SequentialHeat, true) => ramp5(
+                t,
+                [
+                    hex(0x2B2111),
+                    hex(0x613400),
+                    hex(0xD46B08),
+                    hex(0xFF7A45),
+                    hex(0xFFA39E),
+                ],
+            ),
+            (Self::SequentialPurple, false) => ramp5(
+                t,
+                [
+                    hex(0xF9F0FF),
+                    hex(0xEFDBFF),
+                    hex(0xB37FEB),
+                    hex(0x722ED1),
+                    hex(0x391085),
+                ],
+            ),
+            (Self::SequentialPurple, true) => ramp5(
+                t,
+                [
+                    hex(0x221633),
+                    hex(0x391085),
+                    hex(0x722ED1),
+                    hex(0xB37FEB),
+                    hex(0xEFDBFF),
+                ],
+            ),
+            (Self::DivergingBlueRed, false) => ramp5(
+                t,
+                [
+                    hex(0x0958D9),
+                    hex(0x69B1FF),
+                    hex(0xF5F5F5),
+                    hex(0xFF7875),
+                    hex(0xCF1322),
+                ],
+            ),
+            (Self::DivergingBlueRed, true) => ramp5(
+                t,
+                [
+                    hex(0x69B1FF),
+                    hex(0x1D5BA6),
+                    hex(0x262B36),
+                    hex(0xA61D24),
+                    hex(0xFF7875),
+                ],
+            ),
+            (Self::DivergingGreenRed, false) => ramp5(
+                t,
+                [
+                    hex(0x237804),
+                    hex(0x95DE64),
+                    hex(0xF5F5F5),
+                    hex(0xFF7875),
+                    hex(0xCF1322),
+                ],
+            ),
+            (Self::DivergingGreenRed, true) => ramp5(
+                t,
+                [
+                    hex(0x95DE64),
+                    hex(0x389E0D),
+                    hex(0x262B36),
+                    hex(0xA61D24),
+                    hex(0xFF7875),
+                ],
+            ),
         }
     }
 }
 
 #[inline]
-fn ramp3(t: f32, c0: Color, c1: Color, c2: Color) -> Color {
-    if t < 0.5 {
-        mix(c1, c0, t * 2.0)
-    } else {
-        mix(c2, c1, (t - 0.5) * 2.0)
-    }
+fn ramp5(t: f32, stops: [Color; 5]) -> Color {
+    let seg = (t.clamp(0.0, 1.0) * 4.0).min(3.9999);
+    let idx = seg.floor() as usize;
+    let local_t = seg - idx as f32;
+    mix(stops[idx + 1], stops[idx], local_t)
 }
 
 /// Consolidated chart visual token bundle resolved from the active [`AntTheme`].

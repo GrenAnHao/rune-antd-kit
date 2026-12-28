@@ -1,0 +1,1797 @@
+//! Shared `@ant-design/plots` v2 primitives: annotations (`LineX`/`LineY`/`Region`/`RegionX`/
+//! `Point`/`Text`), selection & interaction contracts, dual-axis crosshair with value capsule
+//! badges, greedy collision-free data label placement, positioned legend with Shift/double-click
+//! solo isolation, and zero-drift `BrushX` drag-to-filter X-range selection.
+//!
+//! Strict `#![forbid(unsafe_code)]`, zero `thread_local!`, strict `0-FPS` idle, WCAG AA contrast
+//! across Light/Dark [`AntTheme`], and full boundary safety against empty or non-finite inputs.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use antd_primitives::store::WidgetStore;
+use antd_tokens::theme::AntTheme;
+use rune::{
+    Color, Cursor, Drag, DragHandler, El, LineCap, Phase, Shape, StateAccess, TextStyle, Tx,
+    TxHandler, col, el, row, text,
+};
+
+use super::common::{
+    ChartLegendEntry, LegendMarkerKind, paint_dashed_segment, paint_disc, paint_ring_stroke,
+};
+use super::slider::ChartSliderRange;
+use super::theme::{
+    best_contrast_ink, chart_recessed, chart_surface, chart_tooltip_surface,
+    ensure_chart_aa_contrast,
+};
+
+// ---------------------------------------------------------------------------
+// 1. Annotations
+// ---------------------------------------------------------------------------
+
+/// Declarative chart annotation rendered over a cartesian plot area.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChartAnnotation {
+    /// Vertical reference line at `value` (category index when `is_category_x`, else X domain).
+    LineX {
+        value: f64,
+        label: Option<String>,
+        color: Option<Color>,
+        dashed: bool,
+    },
+    /// Horizontal reference line at Y-axis `value`.
+    LineY {
+        value: f64,
+        label: Option<String>,
+        color: Option<Color>,
+        dashed: bool,
+    },
+    /// Translucent horizontal band spanning `[y_min, y_max]`.
+    Region {
+        y_min: f64,
+        y_max: f64,
+        label: Option<String>,
+        color: Option<Color>,
+    },
+    /// Translucent vertical band spanning normalized X fractions `[x_start, x_end]` in `0.0..=1.0`.
+    RegionX {
+        x_start: f32,
+        x_end: f32,
+        label: Option<String>,
+        color: Option<Color>,
+    },
+    /// Peak / highlight callout marker anchored at category/point index `x_idx` and Y value `y`.
+    Point {
+        x_idx: usize,
+        y: f64,
+        label: String,
+        color: Option<Color>,
+    },
+    /// Free-placed text badge positioned at normalized `(x_frac, y_frac)` inside the plot box.
+    Text {
+        x_frac: f32,
+        y_frac: f32,
+        text: String,
+        color: Option<Color>,
+    },
+}
+
+impl ChartAnnotation {
+    pub fn line_x(value: f64) -> Self {
+        Self::LineX {
+            value,
+            label: None,
+            color: None,
+            dashed: true,
+        }
+    }
+
+    pub fn line_x_labeled(value: f64, label: impl Into<String>) -> Self {
+        Self::LineX {
+            value,
+            label: Some(label.into()),
+            color: None,
+            dashed: true,
+        }
+    }
+
+    pub fn line_y(value: f64) -> Self {
+        Self::LineY {
+            value,
+            label: None,
+            color: None,
+            dashed: true,
+        }
+    }
+
+    pub fn line_y_labeled(value: f64, label: impl Into<String>) -> Self {
+        Self::LineY {
+            value,
+            label: Some(label.into()),
+            color: None,
+            dashed: true,
+        }
+    }
+
+    pub fn region(y_min: f64, y_max: f64) -> Self {
+        Self::Region {
+            y_min: y_min.min(y_max),
+            y_max: y_min.max(y_max),
+            label: None,
+            color: None,
+        }
+    }
+
+    pub fn region_labeled(y_min: f64, y_max: f64, label: impl Into<String>) -> Self {
+        Self::Region {
+            y_min: y_min.min(y_max),
+            y_max: y_min.max(y_max),
+            label: Some(label.into()),
+            color: None,
+        }
+    }
+
+    pub fn region_x(x_start: f32, x_end: f32) -> Self {
+        Self::RegionX {
+            x_start: x_start.min(x_end),
+            x_end: x_start.max(x_end),
+            label: None,
+            color: None,
+        }
+    }
+
+    pub fn region_x_labeled(x_start: f32, x_end: f32, label: impl Into<String>) -> Self {
+        Self::RegionX {
+            x_start: x_start.min(x_end),
+            x_end: x_start.max(x_end),
+            label: Some(label.into()),
+            color: None,
+        }
+    }
+
+    pub fn point(x_idx: usize, y: f64, label: impl Into<String>) -> Self {
+        Self::Point {
+            x_idx,
+            y,
+            label: label.into(),
+            color: None,
+        }
+    }
+
+    pub fn text(x_frac: f32, y_frac: f32, text: impl Into<String>) -> Self {
+        Self::Text {
+            x_frac,
+            y_frac,
+            text: text.into(),
+            color: None,
+        }
+    }
+
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        let lbl = label.into();
+        match &mut self {
+            Self::LineX { label: l, .. }
+            | Self::LineY { label: l, .. }
+            | Self::Region { label: l, .. }
+            | Self::RegionX { label: l, .. } => *l = Some(lbl),
+            Self::Point { label: l, .. } => *l = lbl,
+            Self::Text { text: t, .. } => *t = lbl,
+        }
+        self
+    }
+
+    pub fn with_color(mut self, color: Color) -> Self {
+        match &mut self {
+            Self::LineX { color: c, .. }
+            | Self::LineY { color: c, .. }
+            | Self::Region { color: c, .. }
+            | Self::RegionX { color: c, .. }
+            | Self::Point { color: c, .. }
+            | Self::Text { color: c, .. } => *c = Some(color),
+        }
+        self
+    }
+
+    pub fn with_dashed(mut self, dashed: bool) -> Self {
+        match &mut self {
+            Self::LineX { dashed: d, .. } | Self::LineY { dashed: d, .. } => *d = dashed,
+            _ => {}
+        }
+        self
+    }
+}
+
+/// Coordinate mapping descriptor passed to [`paint_annotations`].
+#[derive(Clone, Copy, Debug)]
+pub struct AnnotationLayout {
+    pub plot_x: f32,
+    pub plot_y: f32,
+    pub plot_w: f32,
+    pub plot_h: f32,
+    pub x_min: f64,
+    pub x_max: f64,
+    pub y_min: f64,
+    pub y_max: f64,
+    pub cat_count: usize,
+    pub is_category_x: bool,
+    pub category_centered: bool,
+}
+
+impl AnnotationLayout {
+    /// Continuous cartesian layout (`x` mapped over `[x_min, x_max]`, `y` over `[y_min, y_max]`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn cartesian(
+        plot_x: f32,
+        plot_y: f32,
+        plot_w: f32,
+        plot_h: f32,
+        x_min: f64,
+        x_max: f64,
+        y_min: f64,
+        y_max: f64,
+    ) -> Self {
+        Self {
+            plot_x,
+            plot_y,
+            plot_w: plot_w.max(1.0),
+            plot_h: plot_h.max(1.0),
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+            cat_count: 0,
+            is_category_x: false,
+            category_centered: false,
+        }
+    }
+
+    /// Categorical X layout (`LineX` and `Point` treat X as category indices `0..cat_count`).
+    /// When `centered` is `true` (bars/columns/violins), categories sit at `(i + 0.5) / n`;
+    /// when `false` (line/area), categories span `i / (n - 1)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn categorical(
+        plot_x: f32,
+        plot_y: f32,
+        plot_w: f32,
+        plot_h: f32,
+        cat_count: usize,
+        y_min: f64,
+        y_max: f64,
+        centered: bool,
+    ) -> Self {
+        Self {
+            plot_x,
+            plot_y,
+            plot_w: plot_w.max(1.0),
+            plot_h: plot_h.max(1.0),
+            x_min: 0.0,
+            x_max: cat_count.saturating_sub(1).max(1) as f64,
+            y_min,
+            y_max,
+            cat_count,
+            is_category_x: true,
+            category_centered: centered,
+        }
+    }
+
+    pub fn to_px_x(&self, v: f64) -> Option<f32> {
+        if !v.is_finite() {
+            return None;
+        }
+        if self.is_category_x {
+            let n = self.cat_count;
+            if n == 0 {
+                return None;
+            }
+            let frac = if self.category_centered {
+                ((v + 0.5) / n as f64).clamp(0.0, 1.0)
+            } else if n == 1 {
+                0.5
+            } else {
+                (v / (n - 1) as f64).clamp(0.0, 1.0)
+            };
+            Some(self.plot_x + self.plot_w * frac as f32)
+        } else {
+            let span = self.x_max - self.x_min;
+            if !span.is_finite() || span.abs() < 1e-12 {
+                return None;
+            }
+            let frac = ((v - self.x_min) / span).clamp(0.0, 1.0);
+            Some(self.plot_x + self.plot_w * frac as f32)
+        }
+    }
+
+    pub fn to_px_y(&self, v: f64) -> Option<f32> {
+        if !v.is_finite() {
+            return None;
+        }
+        let span = self.y_max - self.y_min;
+        if !span.is_finite() || span.abs() < 1e-12 {
+            return None;
+        }
+        let frac = ((v - self.y_min) / span).clamp(0.0, 1.0);
+        Some(self.plot_y + self.plot_h * (1.0 - frac as f32))
+    }
+
+    pub fn cat_px_x(&self, idx: usize) -> Option<f32> {
+        self.to_px_x(idx as f64)
+    }
+
+    pub fn frac_px_x(&self, frac: f32) -> f32 {
+        let f = if frac.is_finite() {
+            frac.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.plot_x + self.plot_w * f
+    }
+
+    pub fn frac_px_y(&self, frac: f32) -> f32 {
+        let f = if frac.is_finite() {
+            frac.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.plot_y + self.plot_h * f
+    }
+}
+
+/// Overlay badge generated by [`paint_annotations`] and rendered as crisp Rune text by
+/// [`render_annotation_badges`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnnotationBadge {
+    pub x: f32,
+    pub y: f32,
+    pub text: String,
+    pub color: Color,
+    pub filled: bool,
+    pub align_right: bool,
+}
+
+/// Paints annotation geometry (translucent bands, dashed/solid reference lines, point callout
+/// markers) onto `shape` and returns positioned capsule badge descriptors with WCAG-safe colors.
+pub fn paint_annotations(
+    mut shape: Shape,
+    annotations: &[ChartAnnotation],
+    layout: AnnotationLayout,
+    theme: &AntTheme,
+) -> (Shape, Vec<AnnotationBadge>) {
+    let bg = chart_surface(theme);
+    let mut badges = Vec::new();
+    let x0 = layout.plot_x;
+    let y0 = layout.plot_y;
+    let x1 = x0 + layout.plot_w;
+    let y1 = y0 + layout.plot_h;
+
+    // Pass 1: translucent regions underneath lines and points.
+    for ann in annotations {
+        match ann {
+            ChartAnnotation::Region {
+                y_min,
+                y_max,
+                label,
+                color,
+            } => {
+                if let (Some(py_hi), Some(py_lo)) =
+                    (layout.to_px_y(*y_max), layout.to_px_y(*y_min))
+                {
+                    let top = py_hi.min(py_lo);
+                    let bot = py_hi.max(py_lo);
+                    let c = color.unwrap_or(theme.primary.base);
+                    shape = shape.fill(
+                        vec![[x0, top], [x1, top], [x1, bot], [x0, bot]],
+                        c.alpha(if theme.dark { 0.14 } else { 0.08 }),
+                    );
+                    if let Some(lbl) = label
+                        && !lbl.is_empty()
+                    {
+                        badges.push(AnnotationBadge {
+                            x: x0 + 6.0,
+                            y: top + 3.0,
+                            text: lbl.clone(),
+                            color: c,
+                            filled: false,
+                            align_right: false,
+                        });
+                    }
+                }
+            }
+            ChartAnnotation::RegionX {
+                x_start,
+                x_end,
+                label,
+                color,
+            } => {
+                let s = if x_start.is_finite() { *x_start } else { 0.0 };
+                let e = if x_end.is_finite() { *x_end } else { 0.0 };
+                let left = layout.frac_px_x(s.min(e));
+                let right = layout.frac_px_x(s.max(e));
+                if (right - left) >= 1.0 {
+                    let c = color.unwrap_or(theme.primary.base);
+                    shape = shape.fill(
+                        vec![[left, y0], [right, y0], [right, y1], [left, y1]],
+                        c.alpha(if theme.dark { 0.14 } else { 0.08 }),
+                    );
+                    if let Some(lbl) = label
+                        && !lbl.is_empty()
+                    {
+                        badges.push(AnnotationBadge {
+                            x: left + 4.0,
+                            y: y0 + 3.0,
+                            text: lbl.clone(),
+                            color: c,
+                            filled: false,
+                            align_right: false,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Pass 2: reference lines, point callouts, and free text.
+    for ann in annotations {
+        match ann {
+            ChartAnnotation::LineY {
+                value,
+                label,
+                color,
+                dashed,
+            } => {
+                if let Some(py) = layout.to_px_y(*value) {
+                    let c = color.unwrap_or(theme.warning.base);
+                    if *dashed {
+                        shape = paint_dashed_segment(
+                            shape,
+                            [x0, py],
+                            [x1, py],
+                            1.25,
+                            [6.0, 4.0],
+                            c.alpha(0.90),
+                        );
+                    } else {
+                        shape = shape.segment([x0, py], [x1, py], 1.25, LineCap::Butt, c.alpha(0.90));
+                    }
+                    if let Some(lbl) = label
+                        && !lbl.is_empty()
+                    {
+                        badges.push(AnnotationBadge {
+                            x: x1 - 4.0,
+                            y: (py - 18.0).max(y0 + 2.0),
+                            text: lbl.clone(),
+                            color: c,
+                            filled: false,
+                            align_right: true,
+                        });
+                    }
+                }
+            }
+            ChartAnnotation::LineX {
+                value,
+                label,
+                color,
+                dashed,
+            } => {
+                if let Some(px) = layout.to_px_x(*value) {
+                    let c = color.unwrap_or(theme.info.base);
+                    if *dashed {
+                        shape = paint_dashed_segment(
+                            shape,
+                            [px, y0],
+                            [px, y1],
+                            1.25,
+                            [5.0, 4.0],
+                            c.alpha(0.90),
+                        );
+                    } else {
+                        shape = shape.segment([px, y0], [px, y1], 1.25, LineCap::Butt, c.alpha(0.90));
+                    }
+                    if let Some(lbl) = label
+                        && !lbl.is_empty()
+                    {
+                        let near_right = px > x0 + layout.plot_w * 0.72;
+                        badges.push(AnnotationBadge {
+                            x: if near_right { px - 4.0 } else { px + 4.0 },
+                            y: y0 + 4.0,
+                            text: lbl.clone(),
+                            color: c,
+                            filled: false,
+                            align_right: near_right,
+                        });
+                    }
+                }
+            }
+            ChartAnnotation::Point {
+                x_idx,
+                y,
+                label,
+                color,
+            } => {
+                if let (Some(px), Some(py)) = (layout.cat_px_x(*x_idx), layout.to_px_y(*y)) {
+                    let c = color.unwrap_or(theme.primary.base);
+                    shape = paint_disc(shape, px, py, 5.2, c);
+                    shape = paint_disc(shape, px, py, 2.2, bg);
+                    shape = paint_ring_stroke(shape, px, py, 7.5, 1.0, c.alpha(0.45));
+                    if !label.is_empty() {
+                        let near_right = px > x0 + layout.plot_w * 0.68;
+                        badges.push(AnnotationBadge {
+                            x: if near_right { px - 8.0 } else { px + 8.0 },
+                            y: (py - 22.0).max(y0 + 2.0),
+                            text: label.clone(),
+                            color: c,
+                            filled: true,
+                            align_right: near_right,
+                        });
+                    }
+                }
+            }
+            ChartAnnotation::Text {
+                x_frac,
+                y_frac,
+                text: txt,
+                color,
+            } => {
+                if !txt.is_empty() {
+                    let px = layout.frac_px_x(*x_frac);
+                    let py = layout.frac_px_y(*y_frac);
+                    let c = color.unwrap_or(theme.color_text_secondary);
+                    badges.push(AnnotationBadge {
+                        x: px,
+                        y: py,
+                        text: txt.clone(),
+                        color: c,
+                        filled: false,
+                        align_right: *x_frac > 0.72,
+                    });
+                }
+            }
+            ChartAnnotation::Region { .. } | ChartAnnotation::RegionX { .. } => {}
+        }
+    }
+
+    (shape, badges)
+}
+
+/// Renders [`AnnotationBadge`] items returned by [`paint_annotations`] as crisp inert Rune
+/// capsule elements guaranteed to meet WCAG AA contrast against both Light and Dark surfaces.
+pub fn render_annotation_badges(
+    chart_key: &str,
+    badges: Vec<AnnotationBadge>,
+    container_w: f32,
+    container_h: f32,
+    theme: &AntTheme,
+) -> Vec<El> {
+    let bg = chart_surface(theme);
+    let mut out = Vec::with_capacity(badges.len());
+    for (i, b) in badges.into_iter().enumerate() {
+        let (bw, bh) = estimate_label_size(&b.text, 9.5);
+        let pill_w = bw + 10.0;
+        let pill_h = bh.max(16.0);
+        let top = b.y.clamp(2.0, (container_h - pill_h - 2.0).max(2.0));
+        let (fill_c, border_c, fg_c) = if b.filled {
+            (b.color, b.color, best_contrast_ink(b.color))
+        } else {
+            let fg = ensure_chart_aa_contrast(b.color, bg, theme.dark);
+            (bg, b.color.alpha(0.55), fg)
+        };
+        let badge = el()
+            .key(format!("{chart_key}/kit-ann-{i}"))
+            .px(5.0)
+            .h(pill_h)
+            .radius(3.0)
+            .fill(fill_c)
+            .border(1.0, border_c)
+            .inert()
+            .center()
+            .child(
+                text(b.text)
+                    .font(TextStyle::new(9.5, 600.0).lh(12.0))
+                    .color(fg_c)
+                    .truncate(),
+            );
+        let positioned = if b.align_right {
+            let right_off = (container_w - b.x).clamp(2.0, (container_w - pill_w - 2.0).max(2.0));
+            badge.pin(None, Some(top), Some(right_off), None)
+        } else {
+            let left_off = b.x.clamp(2.0, (container_w - pill_w - 2.0).max(2.0));
+            badge.pin(Some(left_off), Some(top), None, None)
+        };
+        out.push(positioned);
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// 2. Selection & Interaction Contracts
+// ---------------------------------------------------------------------------
+
+/// Payload emitted when a user selects a chart datum (`element_select`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartSelectEvent {
+    pub series_id: String,
+    pub category: String,
+    pub index: usize,
+    pub value: f64,
+}
+
+impl ChartSelectEvent {
+    pub fn new(
+        series_id: impl Into<String>,
+        category: impl Into<String>,
+        index: usize,
+        value: f64,
+    ) -> Self {
+        Self {
+            series_id: series_id.into(),
+            category: category.into(),
+            index,
+            value,
+        }
+    }
+}
+
+/// Type-erased callback invoked when a chart element is selected.
+pub type ChartSelectFn = Rc<dyn Fn(StateAccess<'_>, ChartSelectEvent, &mut Tx)>;
+
+/// Convenience wrapper turning a typed closure into a [`ChartSelectFn`].
+pub fn chart_select_cb<S: 'static>(
+    f: impl Fn(&mut S, ChartSelectEvent, &mut Tx) + 'static,
+) -> ChartSelectFn {
+    Rc::new(move |sa, ev, tx| {
+        f(sa.downcast::<S>(), ev, tx);
+    })
+}
+
+/// Declarative interaction capabilities enabled on a chart (`@ant-design/plots` v2 parity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChartInteraction {
+    pub element_highlight: bool,
+    pub element_select: bool,
+    pub multi_select: bool,
+    pub brush_x_filter: bool,
+}
+
+impl Default for ChartInteraction {
+    fn default() -> Self {
+        Self {
+            element_highlight: true,
+            element_select: false,
+            multi_select: false,
+            brush_x_filter: false,
+        }
+    }
+}
+
+impl ChartInteraction {
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.element_highlight = enabled;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.element_select = enabled;
+        self
+    }
+
+    pub fn multi_select(mut self, enabled: bool) -> Self {
+        self.multi_select = enabled;
+        self
+    }
+
+    pub fn brush_x_filter(mut self, enabled: bool) -> Self {
+        self.brush_x_filter = enabled;
+        self
+    }
+}
+
+/// Visual interaction state resolved for one datum or series element.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ChartElementVisualState {
+    #[default]
+    Normal,
+    Highlighted,
+    Selected,
+    Dimmed,
+}
+
+impl ChartElementVisualState {
+    pub fn opacity_multiplier(self) -> f32 {
+        match self {
+            Self::Normal => 1.0,
+            Self::Highlighted | Self::Selected => 1.0,
+            Self::Dimmed => 0.28,
+        }
+    }
+
+    pub fn stroke_boost(self) -> f32 {
+        match self {
+            Self::Selected => 1.6,
+            Self::Highlighted => 0.9,
+            Self::Normal | Self::Dimmed => 0.0,
+        }
+    }
+}
+
+/// Resolves the visual state of an element given selection and hover flags.
+pub fn resolve_element_state(
+    is_selected: bool,
+    has_selection: bool,
+    is_hovered: bool,
+    has_hover: bool,
+    highlight_enabled: bool,
+) -> ChartElementVisualState {
+    if is_selected {
+        ChartElementVisualState::Selected
+    } else if has_selection {
+        if highlight_enabled && is_hovered {
+            ChartElementVisualState::Highlighted
+        } else {
+            ChartElementVisualState::Dimmed
+        }
+    } else if highlight_enabled && is_hovered {
+        ChartElementVisualState::Highlighted
+    } else if highlight_enabled && has_hover {
+        ChartElementVisualState::Dimmed
+    } else {
+        ChartElementVisualState::Normal
+    }
+}
+
+/// Toggles `key` inside `selected`, respecting single vs multi/additive selection semantics.
+/// Returns `true` if `key` is selected after the update.
+pub fn toggle_selection_key(
+    selected: &mut HashSet<String>,
+    key: String,
+    multi: bool,
+    additive: bool,
+) -> bool {
+    if multi && additive {
+        if selected.contains(&key) {
+            selected.remove(&key);
+            false
+        } else {
+            selected.insert(key);
+            true
+        }
+    } else if selected.len() == 1 && selected.contains(&key) {
+        selected.clear();
+        false
+    } else {
+        selected.clear();
+        selected.insert(key);
+        true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Crosshair with Axis Value Capsule Badges
+// ---------------------------------------------------------------------------
+
+/// Axis crosshair guide mode for hovered cartesian plots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CrosshairMode {
+    None,
+    #[default]
+    X,
+    Y,
+    XY,
+}
+
+/// Geometry and label descriptor passed to [`paint_axis_crosshair`].
+#[derive(Clone, Copy, Debug)]
+pub struct CrosshairSpec<'a> {
+    pub mode: CrosshairMode,
+    pub x_px: Option<f32>,
+    pub y_px: Option<f32>,
+    /// Plot inner bounds `[x, y, w, h]`.
+    pub bounds: [f32; 4],
+    pub x_label: Option<&'a str>,
+    pub y_left_label: Option<&'a str>,
+    pub y_right_label: Option<&'a str>,
+}
+
+/// Draws dashed crosshair guide lines for `spec.mode` and returns opaque high-contrast axis value
+/// capsule badges anchored on X, left Y, and optional right Y edges.
+pub fn paint_axis_crosshair(
+    mut shape: Shape,
+    spec: &CrosshairSpec<'_>,
+    theme: &AntTheme,
+) -> (Shape, Vec<El>) {
+    if spec.mode == CrosshairMode::None {
+        return (shape, Vec::new());
+    }
+    let [bx, by, bw, bh] = spec.bounds;
+    let draw_x = matches!(spec.mode, CrosshairMode::X | CrosshairMode::XY);
+    let draw_y = matches!(spec.mode, CrosshairMode::Y | CrosshairMode::XY);
+    let line_c = theme.color_text_tertiary.alpha(0.72);
+    let cap_bg = chart_tooltip_surface(theme);
+    let cap_fg = ensure_chart_aa_contrast(theme.color_text, cap_bg, theme.dark);
+    let mut badges = Vec::new();
+
+    if draw_x
+        && let Some(cx) = spec.x_px
+        && cx.is_finite()
+    {
+        let clamped_x = cx.clamp(bx, bx + bw);
+        shape = paint_dashed_segment(
+            shape,
+            [clamped_x, by],
+            [clamped_x, by + bh],
+            1.0,
+            [4.0, 3.0],
+            line_c,
+        );
+        if let Some(lbl) = spec.x_label
+            && !lbl.is_empty()
+        {
+            let (lw, _) = estimate_label_size(lbl, 9.5);
+            let pill_w = lw + 10.0;
+            let px = (clamped_x - pill_w * 0.5).clamp(bx, (bx + bw - pill_w).max(bx));
+            let py = (by + bh - 16.0).max(by);
+            badges.push(
+                el().pin(Some(px), Some(py), None, None)
+                    .px(5.0)
+                    .h(16.0)
+                    .radius(3.0)
+                    .fill(cap_bg)
+                    .border(1.0, theme.color_border)
+                    .inert()
+                    .center()
+                    .child(
+                        text(lbl.to_owned())
+                            .font(theme.font_tabular(9.5).lh(12.0))
+                            .color(cap_fg)
+                            .truncate(),
+                    ),
+            );
+        }
+    }
+
+    if draw_y
+        && let Some(cy) = spec.y_px
+        && cy.is_finite()
+    {
+        let clamped_y = cy.clamp(by, by + bh);
+        shape = paint_dashed_segment(
+            shape,
+            [bx, clamped_y],
+            [bx + bw, clamped_y],
+            1.0,
+            [4.0, 3.0],
+            line_c,
+        );
+        let badge_y = (clamped_y - 8.0).clamp(by, (by + bh - 16.0).max(by));
+        if let Some(lbl) = spec.y_left_label
+            && !lbl.is_empty()
+        {
+            badges.push(
+                el().pin(Some(bx + 2.0), Some(badge_y), None, None)
+                    .px(5.0)
+                    .h(16.0)
+                    .radius(3.0)
+                    .fill(cap_bg)
+                    .border(1.0, theme.color_border)
+                    .inert()
+                    .center()
+                    .child(
+                        text(lbl.to_owned())
+                            .font(theme.font_tabular(9.5).lh(12.0))
+                            .color(cap_fg)
+                            .truncate(),
+                    ),
+            );
+        }
+        if let Some(lbl) = spec.y_right_label
+            && !lbl.is_empty()
+        {
+            let (lw, _) = estimate_label_size(lbl, 9.5);
+            let pill_w = lw + 10.0;
+            let px = (bx + bw - pill_w - 2.0).max(bx);
+            badges.push(
+                el().pin(Some(px), Some(badge_y), None, None)
+                    .px(5.0)
+                    .h(16.0)
+                    .radius(3.0)
+                    .fill(cap_bg)
+                    .border(1.0, theme.color_border)
+                    .inert()
+                    .center()
+                    .child(
+                        text(lbl.to_owned())
+                            .font(theme.font_tabular(9.5).lh(12.0))
+                            .color(cap_fg)
+                            .truncate(),
+                    ),
+            );
+        }
+    }
+
+    (shape, badges)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Data Label Placement & Greedy Anti-Collision Rejection
+// ---------------------------------------------------------------------------
+
+/// Placement strategy for chart value labels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DataLabelPlacement {
+    #[default]
+    None,
+    Top,
+    Inside,
+    Auto,
+}
+
+/// Candidate label bounding box submitted to [`place_non_overlapping_labels`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelCandidate {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub text: String,
+    pub color: Color,
+    pub priority: i32,
+    pub filled: bool,
+}
+
+/// Accepted non-overlapping label returned by [`place_non_overlapping_labels`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedLabel {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub text: String,
+    pub color: Color,
+    pub filled: bool,
+}
+
+/// Estimates pixel `(width, height)` for an ASCII/CJK label at `font_size`.
+pub fn estimate_label_size(text: &str, font_size: f32) -> (f32, f32) {
+    let fs = font_size.max(6.0);
+    let mut w = 0.0_f32;
+    for ch in text.chars() {
+        if ch.is_ascii() {
+            w += fs * 0.60;
+        } else {
+            w += fs * 1.05;
+        }
+    }
+    (w.max(fs * 0.8), (fs * 1.45).max(13.0))
+}
+
+#[inline]
+fn rects_overlap(a: [f32; 4], b: [f32; 4], pad: f32) -> bool {
+    !(a[0] + a[2] + pad <= b[0]
+        || b[0] + b[2] + pad <= a[0]
+        || a[1] + a[3] + pad <= b[1]
+        || b[1] + b[3] + pad <= a[1])
+}
+
+/// Greedily places high-priority labels while rejecting overlapping boxes inside `bounds`
+/// (`[bx, by, bw, bh]`). Attempts small vertical offsets before dropping a colliding label.
+pub fn place_non_overlapping_labels(
+    mut candidates: Vec<LabelCandidate>,
+    bounds: [f32; 4],
+    padding: f32,
+) -> Vec<PlacedLabel> {
+    let [bx, by, bw, bh] = bounds;
+    let pad = padding.max(0.0);
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.priority));
+    let mut placed_rects: Vec<[f32; 4]> = Vec::with_capacity(candidates.len());
+    let mut out = Vec::with_capacity(candidates.len());
+
+    for cand in candidates {
+        if cand.text.is_empty() || !cand.x.is_finite() || !cand.y.is_finite() {
+            continue;
+        }
+        let w = cand.w.max(1.0);
+        let h = cand.h.max(1.0);
+        let max_x = (bx + bw - w).max(bx);
+        let max_y = (by + bh - h).max(by);
+        let cx = cand.x.clamp(bx, max_x);
+        let offsets = [0.0_f32, -(h + pad + 1.0), h + pad + 1.0];
+        for dy in offsets {
+            let cy = (cand.y + dy).clamp(by, max_y);
+            let rect = [cx, cy, w, h];
+            if placed_rects.iter().all(|&r| !rects_overlap(rect, r, pad)) {
+                placed_rects.push(rect);
+                out.push(PlacedLabel {
+                    x: cx,
+                    y: cy,
+                    w,
+                    h,
+                    text: cand.text,
+                    color: cand.color,
+                    filled: cand.filled,
+                });
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Renders accepted [`PlacedLabel`] entries as inert Rune elements with WCAG AA contrast.
+pub fn render_placed_labels(
+    chart_key: &str,
+    labels: Vec<PlacedLabel>,
+    bg: Color,
+    theme: &AntTheme,
+) -> Vec<El> {
+    labels
+        .into_iter()
+        .enumerate()
+        .map(|(i, lbl)| {
+            let fg = if lbl.filled {
+                best_contrast_ink(lbl.color)
+            } else {
+                ensure_chart_aa_contrast(lbl.color, bg, theme.dark)
+            };
+            let mut node = el()
+                .key(format!("{chart_key}/dl-{i}"))
+                .pin(Some(lbl.x), Some(lbl.y), None, None)
+                .w(lbl.w)
+                .h(lbl.h)
+                .inert()
+                .center();
+            if lbl.filled {
+                node = node.radius(3.0).fill(lbl.color);
+            }
+            node.child(
+                text(lbl.text)
+                    .font(theme.font_tabular(9.5).lh(12.0))
+                    .color(fg)
+                    .truncate(),
+            )
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// 5. Positioned Legend with Click-Toggle + Shift/Double-Click Solo Isolation
+// ---------------------------------------------------------------------------
+
+/// Side where a chart's legend is docked relative to the plot body.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ChartLegendPosition {
+    Top,
+    #[default]
+    Bottom,
+    Left,
+    Right,
+}
+
+/// Reusable interactive legend filter state supporting hide/show toggling AND solo isolation
+/// via Shift-click or double-click.
+#[derive(Clone, Debug, Default)]
+pub struct LegendFilterState {
+    pub hidden_ids: HashSet<String>,
+    pub solo_id: Option<String>,
+    pub hovered_id: Option<String>,
+    last_solo_released: Option<(String, f64)>,
+}
+
+impl LegendFilterState {
+    /// Returns `true` if series `id` should currently be rendered.
+    pub fn is_visible(&self, id: &str, series_visible: bool) -> bool {
+        if !series_visible {
+            return false;
+        }
+        if let Some(ref solo) = self.solo_id {
+            solo == id
+        } else {
+            !self.hidden_ids.contains(id)
+        }
+    }
+
+    /// Handles a single click on legend item `id`. Returns `true` if `id` is visible afterward.
+    /// Holding `Shift` toggles solo isolation on `id`.
+    pub fn toggle_click(&mut self, id: &str, shift: bool, now_t: f64) -> bool {
+        if shift {
+            if self.solo_id.as_deref() == Some(id) {
+                self.solo_id = None;
+                self.last_solo_released = Some((id.to_owned(), now_t));
+                !self.hidden_ids.contains(id)
+            } else {
+                self.solo_id = Some(id.to_owned());
+                self.hidden_ids.remove(id);
+                self.last_solo_released = None;
+                true
+            }
+        } else if self.solo_id.as_deref() == Some(id) {
+            self.solo_id = None;
+            self.last_solo_released = Some((id.to_owned(), now_t));
+            true
+        } else if self.solo_id.is_some() {
+            self.solo_id = Some(id.to_owned());
+            self.hidden_ids.remove(id);
+            self.last_solo_released = None;
+            true
+        } else if self.hidden_ids.contains(id) {
+            self.hidden_ids.remove(id);
+            true
+        } else {
+            self.hidden_ids.insert(id.to_owned());
+            false
+        }
+    }
+
+    /// Handles double-click solo isolation on legend item `id`.
+    pub fn toggle_double_click(&mut self, id: &str, now_t: f64) {
+        let recently_released = self
+            .last_solo_released
+            .as_ref()
+            .is_some_and(|(lid, t)| lid == id && (now_t - t).abs() <= 0.65);
+        if recently_released {
+            self.last_solo_released = None;
+            self.solo_id = None;
+            return;
+        }
+        if self.solo_id.as_deref() == Some(id) {
+            self.solo_id = None;
+        } else {
+            self.solo_id = Some(id.to_owned());
+            self.hidden_ids.remove(id);
+        }
+    }
+
+    /// Updates hovered legend item; returns `true` when changed.
+    pub fn set_hover(&mut self, next: Option<String>) -> bool {
+        if self.hovered_id != next {
+            self.hovered_id = next;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+pub(crate) type LegendClickFn = Rc<dyn Fn(StateAccess<'_>, String, bool, &mut Tx)>;
+pub(crate) type LegendSoloFn = Rc<dyn Fn(StateAccess<'_>, String, &mut Tx)>;
+
+/// Builds an interactive legend docked for `position` (`Top`/`Bottom` wrapping row, `Left`/`Right`
+/// vertical stack) with click-to-toggle, Shift/double-click solo isolation, and hover focus.
+/// Preserves exact element keys `{chart_key}/legend-{id}`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_positioned_legend(
+    chart_key: &str,
+    entries: Vec<ChartLegendEntry>,
+    position: ChartLegendPosition,
+    solo_id: Option<&str>,
+    theme: &AntTheme,
+    on_click: LegendClickFn,
+    on_double_click: LegendSoloFn,
+    on_hover: Rc<dyn Fn(Option<String>)>,
+) -> El {
+    let rec = chart_recessed(theme);
+    let is_vertical = matches!(position, ChartLegendPosition::Left | ChartLegendPosition::Right);
+    let mut container = if is_vertical {
+        col().w(148.0).shrink_by(0.0).gap(6.0).items_stretch()
+    } else {
+        row().w_full().flex_wrap().gap(6.0).center_y()
+    };
+
+    for entry in entries {
+        let id_c = entry.id.clone();
+        let id_d = entry.id.clone();
+        let id_h = entry.id.clone();
+        let on_c = on_click.clone();
+        let on_d = on_double_click.clone();
+        let on_h = on_hover.clone();
+        let is_solo = solo_id == Some(entry.id.as_str());
+        let fg = ensure_chart_aa_contrast(theme.color_text, rec, theme.dark);
+        let swatch_c = if entry.visible {
+            entry.color
+        } else {
+            theme.color_text_quaternary
+        };
+        let swatch = match entry.marker {
+            LegendMarkerKind::Square => el().size(9.0, 9.0).radius(2.0).shrink_by(0.0).fill(swatch_c),
+            LegendMarkerKind::Circle => el().size(8.0, 8.0).radius(4.0).shrink_by(0.0).fill(swatch_c),
+            LegendMarkerKind::Line => el().w(12.0).h(3.0).radius(1.5).shrink_by(0.0).fill(swatch_c),
+            LegendMarkerKind::Dash => row()
+                .gap(2.0)
+                .center_y()
+                .shrink_by(0.0)
+                .child(el().w(5.0).h(2.5).radius(1.0).fill(swatch_c))
+                .child(el().w(5.0).h(2.5).radius(1.0).fill(swatch_c)),
+        };
+        let pill_op = if !entry.visible {
+            0.46
+        } else if entry.dimmed {
+            0.56
+        } else {
+            1.0
+        };
+        let border_c = if is_solo || entry.focused {
+            entry.color
+        } else if entry.visible {
+            entry.color.alpha(0.55)
+        } else {
+            theme.color_border_secondary
+        };
+        let a11y = match &entry.suffix {
+            Some(suf) => format!("{} {suf}", entry.label),
+            None => entry.label.clone(),
+        };
+        let mut pill = row()
+            .key(format!("{chart_key}/legend-{}", entry.id))
+            .role("button")
+            .label(a11y)
+            .checked(entry.visible)
+            .px(8.0)
+            .h(24.0)
+            .gap(6.0)
+            .radius(theme.border_radius_sm)
+            .fill(rec)
+            .border(if is_solo { 1.5 } else { 1.0 }, border_c)
+            .opacity(pill_op)
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .keyboard_focus_only()
+            .press_on_return()
+            .center_y()
+            .on_hover_change_any(move |inside, _tx| {
+                if inside {
+                    on_h(Some(id_h.clone()));
+                } else {
+                    on_h(None);
+                }
+            })
+            .on_press(TxHandler::from_erased(move |sa, tx| {
+                let shift = tx.mods.shift;
+                on_c(sa, id_c.clone(), shift, tx);
+            }))
+            .on_double_press(TxHandler::from_erased(move |sa, tx| {
+                on_d(sa, id_d.clone(), tx);
+            }))
+            .child(swatch)
+            .child(
+                text(entry.label)
+                    .font(TextStyle::new(11.5, if is_solo { 600.0 } else { 500.0 }).lh(15.0))
+                    .color(fg)
+                    .truncate(),
+            );
+        if let Some(suf) = entry.suffix {
+            let suf_fg = ensure_chart_aa_contrast(theme.color_text_secondary, rec, theme.dark);
+            pill = pill.child(
+                text(suf)
+                    .font(theme.font_tabular(10.5).lh(14.0))
+                    .color(suf_fg),
+            );
+        }
+        if is_solo {
+            pill = pill.child(
+                el().px(4.0)
+                    .h(14.0)
+                    .radius(2.0)
+                    .fill(entry.color)
+                    .center()
+                    .child(
+                        text("S")
+                            .font(TextStyle::new(9.0, 700.0).lh(11.0))
+                            .color(best_contrast_ink(entry.color)),
+                    ),
+            );
+        }
+        container = container.child(pill);
+    }
+
+    container
+}
+
+/// Composes optional header, plot body, and optional legend according to [`ChartLegendPosition`].
+pub fn wrap_chart_with_legend(
+    header: Option<El>,
+    plot: El,
+    legend: Option<El>,
+    pos: ChartLegendPosition,
+) -> El {
+    let mut outer = col().w_full().min_w(0.0).gap(10.0);
+    if let Some(h) = header {
+        outer = outer.child(h);
+    }
+    match (legend, pos) {
+        (None, _) => outer.child(plot),
+        (Some(leg), ChartLegendPosition::Top) => outer.child(leg).child(plot),
+        (Some(leg), ChartLegendPosition::Bottom) => outer.child(plot).child(leg),
+        (Some(leg), ChartLegendPosition::Left) => outer.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .flex_wrap()
+                .gap(12.0)
+                .items_start()
+                .child(leg)
+                .child(col().grow(1.0).min_w(0.0).child(plot)),
+        ),
+        (Some(leg), ChartLegendPosition::Right) => outer.child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .flex_wrap()
+                .gap(12.0)
+                .items_start()
+                .child(col().grow(1.0).min_w(0.0).child(plot))
+                .child(leg),
+        ),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Reusable BrushX Drag-to-Filter X-Range Selection
+// ---------------------------------------------------------------------------
+
+/// Persisted X-range brush zoom state stored inside `WidgetStore`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BrushXState {
+    pub range: ChartSliderRange,
+    pub drag_preview: Option<(f32, f32)>,
+}
+
+impl BrushXState {
+    pub fn is_zoomed(&self) -> bool {
+        self.range.start > 0.005 || self.range.end < 0.995
+    }
+
+    pub fn slice_indices(&self, total: usize) -> (usize, usize) {
+        self.range.slice_indices(total)
+    }
+
+    pub fn reset(&mut self) {
+        self.range = ChartSliderRange::default();
+        self.drag_preview = None;
+    }
+
+    /// Maps a local drag span `[a, b]` inside the current zoomed range onto a new global range.
+    pub fn zoom_subrange(&mut self, a: f32, b: f32, min_span: f32) {
+        let lo = a.min(b).clamp(0.0, 1.0);
+        let hi = a.max(b).clamp(0.0, 1.0);
+        if hi - lo < 0.03 {
+            self.drag_preview = None;
+            return;
+        }
+        let span = (self.range.end - self.range.start).max(0.01);
+        let ns = self.range.start + lo * span;
+        let ne = self.range.start + hi * span;
+        self.range = ChartSliderRange::clamped(ns, ne, min_span);
+        self.drag_preview = None;
+    }
+}
+
+/// Reads current [`BrushXState`] stored under `"{chart_key}/brush"`.
+pub fn read_brush_x(store: &WidgetStore, scope: &str, chart_key: &str) -> BrushXState {
+    store
+        .get::<BrushXState>(scope, &format!("{chart_key}/brush"))
+        .unwrap_or_default()
+}
+
+/// Writes an explicit range into `BrushXState` under `"{chart_key}/brush"`.
+pub fn write_brush_x(
+    store: &WidgetStore,
+    scope: &str,
+    chart_key: &str,
+    range: ChartSliderRange,
+) {
+    let key = format!("{chart_key}/brush");
+    store.update(scope, &key, BrushXState::default, |u| {
+        u.range = range;
+        u.drag_preview = None;
+    });
+}
+
+/// Callback invoked when a pointer gesture inside a brushable plot resolves to a click rather
+/// than a horizontal drag. Arguments: `(sa, x, y, w, h, additive, tx)`.
+pub type PlotClickFn = Rc<dyn Fn(StateAccess<'_>, f32, f32, f32, f32, bool, &mut Tx)>;
+
+/// Composes `BrushX` drag-to-zoom, Escape rollback/reset, double-click reset, AND optional
+/// point click selection onto ONE `on_drag_handler` slot (never stacking duplicate handlers).
+#[allow(clippy::too_many_arguments)]
+pub fn attach_brush_x(
+    mut target: El,
+    store: WidgetStore,
+    scope: String,
+    chart_key: String,
+    active_range: ChartSliderRange,
+    min_span: f32,
+    pad_x: f32,
+    brush_enabled: bool,
+    on_click_point: Option<PlotClickFn>,
+) -> El {
+    let b_key = format!("{chart_key}/brush");
+    if brush_enabled {
+        target = target.cursor(Cursor::Crosshair);
+    }
+
+    let (st_d, sc_d, bk_d) = (store.clone(), scope.clone(), b_key.clone());
+    if brush_enabled || on_click_point.is_some() {
+        target = target
+            .label(format!("{chart_key} plot"))
+            .on_drag_handler(DragHandler::from_erased(
+            move |sa, d: &mut Drag, tx: &mut Tx| {
+                let eff_w = (d.w - pad_x * 2.0).max(16.0);
+                let local_frac = |x: f32| ((x - pad_x) / eff_w).clamp(0.0, 1.0);
+                match d.phase {
+                    Phase::Down => {
+                        let f0 = local_frac(d.x);
+                        d.set_data_rect([active_range.start, active_range.end, eff_w, f0]);
+                        if brush_enabled {
+                            st_d.update(&sc_d, &bk_d, BrushXState::default, |u| {
+                                u.range = active_range;
+                                u.drag_preview = None;
+                            });
+                        }
+                    }
+                    Phase::Move => {
+                        if brush_enabled && d.dx.abs() >= 4.0 {
+                            let [_, _, _, f0] = d.data_rect();
+                            let f1 = local_frac(d.x);
+                            st_d.update(&sc_d, &bk_d, BrushXState::default, |u| {
+                                u.drag_preview = Some((f0.min(f1), f0.max(f1)));
+                            });
+                        }
+                    }
+                    Phase::Up => {
+                        let [s0, e0, _, f0] = d.data_rect();
+                        if d.cancelled() {
+                            if brush_enabled {
+                                st_d.update(&sc_d, &bk_d, BrushXState::default, |u| {
+                                    u.range = ChartSliderRange { start: s0, end: e0 };
+                                    u.drag_preview = None;
+                                });
+                            }
+                        } else if brush_enabled && d.dx.abs() >= 6.0 {
+                            let f1 = local_frac(d.x);
+                            st_d.update(&sc_d, &bk_d, BrushXState::default, |u| {
+                                u.range = ChartSliderRange { start: s0, end: e0 };
+                                u.zoom_subrange(f0, f1, min_span);
+                            });
+                        } else {
+                            if brush_enabled {
+                                st_d.update(&sc_d, &bk_d, BrushXState::default, |u| {
+                                    u.drag_preview = None;
+                                });
+                            }
+                            if let Some(ref cb) = on_click_point {
+                                let additive = d.press_mods.shift || d.press_mods.ctrl || d.press_mods.cmd;
+                                cb(sa, d.x, d.y, d.w, d.h, additive, tx);
+                            }
+                        }
+                    }
+                }
+            },
+        ));
+    }
+
+    if brush_enabled {
+        let (st_dbl, sc_dbl, bk_dbl) = (store.clone(), scope.clone(), b_key.clone());
+        let (st_esc, sc_esc, bk_esc) = (store, scope, b_key);
+        target = target
+            .focusable(true)
+            .keyboard_focus_only()
+            .on_double_press(TxHandler::from_erased(move |_, _| {
+                st_dbl.update(&sc_dbl, &bk_dbl, BrushXState::default, |u| {
+                    u.reset();
+                });
+            }))
+            .on_escape_handler(TxHandler::from_erased(move |_, _| {
+                st_esc.update(&sc_esc, &bk_esc, BrushXState::default, |u| {
+                    u.reset();
+                });
+            }));
+    }
+
+    target
+}
+
+/// Paints the live drag-selection brush band directly onto `shape`.
+pub(crate) fn paint_brush_band(
+    mut shape: Shape,
+    state: BrushXState,
+    plot_w: f32,
+    plot_h: f32,
+    pad_x: f32,
+    theme: &AntTheme,
+) -> Shape {
+    if let Some((a, b)) = state.drag_preview {
+        let eff_w = (plot_w - pad_x * 2.0).max(1.0);
+        let x0 = pad_x + a.min(b).clamp(0.0, 1.0) * eff_w;
+        let x1 = pad_x + a.max(b).clamp(0.0, 1.0) * eff_w;
+        if x1 - x0 >= 1.5 {
+            shape = shape
+                .fill(
+                    vec![[x0, 0.0], [x1, 0.0], [x1, plot_h], [x0, plot_h]],
+                    theme.primary.base.alpha(if theme.dark { 0.22 } else { 0.14 }),
+                )
+                .segment([x0, 0.0], [x0, plot_h], 1.2, LineCap::Butt, theme.primary.base)
+                .segment([x1, 0.0], [x1, plot_h], 1.2, LineCap::Butt, theme.primary.base);
+        }
+    }
+    shape
+}
+
+/// Builds the reset-zoom chip overlay shown when a [`BrushXState`] is zoomed in.
+pub fn build_brush_x_overlay(
+    chart_key: &str,
+    state: BrushXState,
+    is_zh: bool,
+    theme: &AntTheme,
+    on_reset: TxHandler,
+) -> Vec<El> {
+    if !state.is_zoomed() {
+        return Vec::new();
+    }
+    let bg = chart_tooltip_surface(theme);
+    let fg = ensure_chart_aa_contrast(theme.primary.text, bg, theme.dark);
+    let label = if is_zh { "重置缩放" } else { "Reset zoom" };
+    vec![
+        el().key(format!("{chart_key}/brush-reset"))
+            .pin(None, Some(6.0), Some(6.0), None)
+            .role("button")
+            .label(label)
+            .px(8.0)
+            .h(20.0)
+            .radius(theme.border_radius_sm)
+            .fill(bg)
+            .border(1.0, theme.primary.border)
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .keyboard_focus_only()
+            .press_on_return()
+            .center()
+            .on_press(on_reset)
+            .child(
+                text(label)
+                    .font(TextStyle::new(10.0, 500.0).lh(12.0))
+                    .color(fg),
+            ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use antd_primitives::context::UiCtx;
+
+    use super::*;
+
+    #[test]
+    fn annotations_handle_all_variants_and_nan() {
+        let theme = AntTheme::light();
+        let layout = AnnotationLayout::categorical(10.0, 10.0, 400.0, 200.0, 5, 0.0, 100.0, false);
+        let anns = vec![
+            ChartAnnotation::line_x_labeled(2.0, "Pivot"),
+            ChartAnnotation::line_y_labeled(75.0, "SLA").with_dashed(false),
+            ChartAnnotation::region_labeled(20.0, 60.0, "Healthy"),
+            ChartAnnotation::region_x_labeled(0.25, 0.5, "Promo"),
+            ChartAnnotation::point(3, 92.0, "Peak"),
+            ChartAnnotation::text(0.85, 0.12, "Note"),
+            ChartAnnotation::line_y(f64::NAN),
+            ChartAnnotation::line_x(f64::INFINITY),
+        ];
+        let (_, badges) = paint_annotations(Shape::new(), &anns, layout, &theme);
+        assert_eq!(badges.len(), 6);
+        assert!(badges.iter().any(|b| b.filled && b.text == "Peak"));
+        let cx = UiCtx::standalone(&theme);
+        let els = render_annotation_badges("t", badges, 420.0, 220.0, cx.theme());
+        assert_eq!(els.len(), 6);
+    }
+
+    #[test]
+    fn selection_and_visual_state_contracts() {
+        let mut set = HashSet::new();
+        assert!(toggle_selection_key(&mut set, "a".into(), false, false));
+        assert_eq!(set.len(), 1);
+        assert!(toggle_selection_key(&mut set, "b".into(), false, false));
+        assert!(set.contains("b") && !set.contains("a"));
+        assert!(!toggle_selection_key(&mut set, "b".into(), false, false));
+        assert!(set.is_empty());
+
+        assert!(toggle_selection_key(&mut set, "a".into(), true, true));
+        assert!(toggle_selection_key(&mut set, "b".into(), true, true));
+        assert_eq!(set.len(), 2);
+        assert!(!toggle_selection_key(&mut set, "a".into(), true, true));
+        assert_eq!(set.len(), 1);
+
+        assert_eq!(
+            resolve_element_state(true, true, false, false, true),
+            ChartElementVisualState::Selected
+        );
+        assert_eq!(
+            resolve_element_state(false, true, false, false, true),
+            ChartElementVisualState::Dimmed
+        );
+        assert_eq!(
+            resolve_element_state(false, false, true, true, true),
+            ChartElementVisualState::Highlighted
+        );
+        assert_eq!(
+            resolve_element_state(false, false, false, true, false),
+            ChartElementVisualState::Normal
+        );
+    }
+
+    #[test]
+    fn crosshair_modes_emit_expected_badges() {
+        let theme = AntTheme::dark();
+        let (_, b_none) = paint_axis_crosshair(
+            Shape::new(),
+            &CrosshairSpec {
+                mode: CrosshairMode::None,
+                x_px: Some(100.0),
+                y_px: Some(80.0),
+                bounds: [0.0, 0.0, 300.0, 200.0],
+                x_label: Some("Mar"),
+                y_left_label: Some("50"),
+                y_right_label: Some("20%"),
+            },
+            &theme,
+        );
+        assert!(b_none.is_empty());
+
+        let (_, b_xy) = paint_axis_crosshair(
+            Shape::new(),
+            &CrosshairSpec {
+                mode: CrosshairMode::XY,
+                x_px: Some(120.0),
+                y_px: Some(80.0),
+                bounds: [0.0, 0.0, 300.0, 200.0],
+                x_label: Some("Mar"),
+                y_left_label: Some("50"),
+                y_right_label: Some("20%"),
+            },
+            &theme,
+        );
+        assert_eq!(b_xy.len(), 3);
+    }
+
+    #[test]
+    fn greedy_label_placement_drops_or_nudges_collisions() {
+        let (w, h) = estimate_label_size("120ms", 9.5);
+        assert!(w > 20.0 && h >= 13.0);
+        let (cw, _) = estimate_label_size("峰值", 9.5);
+        assert!(cw > 18.0);
+
+        let cands = vec![
+            LabelCandidate {
+                x: 100.0,
+                y: 50.0,
+                w: 40.0,
+                h: 14.0,
+                text: "HI".into(),
+                color: Color::WHITE,
+                priority: 10,
+                filled: false,
+            },
+            LabelCandidate {
+                x: 100.0,
+                y: 50.0,
+                w: 40.0,
+                h: 14.0,
+                text: "NUDGE".into(),
+                color: Color::WHITE,
+                priority: 5,
+                filled: false,
+            },
+            LabelCandidate {
+                x: 100.0,
+                y: 50.0,
+                w: 40.0,
+                h: 14.0,
+                text: "DROP_OR_NUDGE".into(),
+                color: Color::WHITE,
+                priority: 1,
+                filled: false,
+            },
+            LabelCandidate {
+                x: f32::NAN,
+                y: 10.0,
+                w: 40.0,
+                h: 14.0,
+                text: "BAD".into(),
+                color: Color::WHITE,
+                priority: 100,
+                filled: false,
+            },
+        ];
+        let placed = place_non_overlapping_labels(cands, [0.0, 0.0, 200.0, 200.0], 2.0);
+        assert_eq!(placed[0].text, "HI");
+        for i in 0..placed.len() {
+            for j in (i + 1)..placed.len() {
+                let a = [placed[i].x, placed[i].y, placed[i].w, placed[i].h];
+                let b = [placed[j].x, placed[j].y, placed[j].w, placed[j].h];
+                assert!(!rects_overlap(a, b, 1.5), "labels overlapped: {a:?} vs {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn legend_filter_click_and_solo_isolation() {
+        let mut st = LegendFilterState::default();
+        assert!(st.is_visible("a", true));
+        assert!(!st.toggle_click("a", false, 1.0));
+        assert!(!st.is_visible("a", true));
+        assert!(st.is_visible("b", true));
+
+        // Shift-click isolates "a" even if previously hidden.
+        assert!(st.toggle_click("a", true, 2.0));
+        assert!(st.is_visible("a", true));
+        assert!(!st.is_visible("b", true));
+
+        // Shift-click again clears solo and restores all visible series.
+        assert!(st.toggle_click("a", true, 3.0));
+        assert!(st.is_visible("a", true) && st.is_visible("b", true));
+
+        // Double-click isolates "b"; clicking "b" once exits solo cleanly; immediate double-click
+        // second callback keeps solo cleared.
+        st.toggle_double_click("b", 5.0);
+        assert!(st.is_visible("b", true) && !st.is_visible("a", true));
+        st.toggle_click("b", false, 6.0);
+        st.toggle_double_click("b", 6.1);
+        assert!(st.is_visible("a", true) && st.is_visible("b", true));
+    }
+
+    #[test]
+    fn brush_x_subrange_zoom_and_reset() {
+        let mut br = BrushXState::default();
+        assert!(!br.is_zoomed());
+        br.zoom_subrange(0.2, 0.7, 0.1);
+        assert!(br.is_zoomed());
+        assert!((br.range.start - 0.2).abs() < 1e-4);
+        assert!((br.range.end - 0.7).abs() < 1e-4);
+
+        // Nested zoom compounds inside the current range.
+        br.zoom_subrange(0.0, 0.5, 0.1);
+        assert!((br.range.start - 0.2).abs() < 1e-4);
+        assert!((br.range.end - 0.45).abs() < 1e-4);
+
+        // Tiny drag does not zoom.
+        br.zoom_subrange(0.4, 0.41, 0.1);
+        assert!((br.range.end - 0.45).abs() < 1e-4);
+
+        br.reset();
+        assert!(!br.is_zoomed());
+    }
+
+    #[test]
+    fn wrap_chart_with_legend_all_positions_light_dark() {
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            for pos in [
+                ChartLegendPosition::Top,
+                ChartLegendPosition::Bottom,
+                ChartLegendPosition::Left,
+                ChartLegendPosition::Right,
+            ] {
+                let leg = build_positioned_legend(
+                    "wk",
+                    vec![ChartLegendEntry {
+                        id: "s1".into(),
+                        label: "Series".into(),
+                        color: theme.primary.base,
+                        visible: true,
+                        focused: false,
+                        dimmed: false,
+                        suffix: None,
+                        marker: LegendMarkerKind::Line,
+                    }],
+                    pos,
+                    Some("s1"),
+                    cx.theme(),
+                    Rc::new(|_, _, _, _| {}),
+                    Rc::new(|_, _, _| {}),
+                    Rc::new(|_| {}),
+                );
+                let _ = wrap_chart_with_legend(
+                    Some(text("Header").font(theme.font_strong())),
+                    el().size(300.0, 180.0),
+                    Some(leg),
+                    pos,
+                );
+            }
+        }
+    }
+}

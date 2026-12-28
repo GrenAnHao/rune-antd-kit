@@ -183,6 +183,10 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         && s.top_mode == TopNavMode::Components
         && s.active_doc == "node-graph-canvas"
         && s.node_graph.focus_mode;
+    let focus_blockly = s.isolate_demo.is_none()
+        && s.top_mode == TopNavMode::Components
+        && s.active_doc == "blockly-workspace"
+        && s.desktop.blockly_focus_mode;
 
     let body_layout = if focus_node_graph {
         let doc_cx = ui.with_scope("doc/node-graph-canvas");
@@ -190,6 +194,13 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
             .padding(0.0)
             .min_h(0.0)
             .child(node_graph_docs::canvas_doc::render_focus_workspace(s, &doc_cx))
+            .build(ui)
+    } else if focus_blockly {
+        let doc_cx = ui.with_scope("doc/blockly-workspace");
+        Content::new()
+            .padding(0.0)
+            .min_h(0.0)
+            .child(desktop_docs::blockly_doc::render_focus_workspace(s, &doc_cx))
             .build(ui)
     } else {
         let menu_indent: f32 = if scr.xl { 32.0 } else { 20.0 };
@@ -782,6 +793,23 @@ pub fn build_app() -> rune::App<GalleryState> {
                 );
                 if !ctrl.has_active_transient_overlay() {
                     st.node_graph.focus_mode = false;
+                    return true;
+                }
+            }
+            if plain
+                && ev.key == rune::Key::Escape
+                && st.isolate_demo.is_none()
+                && st.top_mode == TopNavMode::Components
+                && st.active_doc == "blockly-workspace"
+                && st.desktop.blockly_focus_mode
+            {
+                let ctrl = antd_rune::blockly::BlocklyController::new(
+                    st.store.clone(),
+                    "doc/blockly-workspace",
+                    "blk",
+                );
+                if !ctrl.has_transient_overlay() {
+                    st.desktop.blockly_focus_mode = false;
                     return true;
                 }
             }

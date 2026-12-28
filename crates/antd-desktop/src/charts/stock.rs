@@ -1,18 +1,28 @@
 //! Financial K-line / candlestick chart ([`StockChart`] / [`CandlestickChart`] alias) with
 //! OHLC bodies & wicks, toggleable CN (Red↑/Green↓) vs Intl (Green↑/Red↓) color scheme,
-//! `MA5` / `MA10` moving averages, synced bottom volume sub-chart, linked [`ChartSlider`] zoom,
-//! and crosshair OHLCV tooltip. Strict `0-FPS` idle.
+//! `MA5` / `MA10` / `MA20` moving averages with legend strip, synced bottom volume sub-panel,
+//! linked [`ChartSlider`] zoom with `Escape` rollback, click selection (`on_select`), and
+//! crosshair OHLCV + MA tooltip. Strict `0-FPS` idle.
+
+use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
+use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::types::hex;
-use rune::{El, LineCap, PointerEvent, PointerHandler, Shape, TxHandler, col, el, row, text};
+use rune::{
+    Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
+    StateAccess, Tx, TxHandler, canvas_with, col, el, row, text,
+};
 
 use super::common::{
     ChartTooltipRow, build_chip_button, build_tooltip_card, paint_crosshair, place_tooltip_x,
 };
 use super::slider::{ChartSlider, ChartSliderChangeFn, ChartSliderRange};
-use super::theme::{chart_surface, compute_nice_bounds, ensure_chart_aa_contrast, format_chart_number};
+use super::theme::{
+    chart_recessed, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
+    format_chart_number,
+};
 use crate::locale::DesktopLocale;
 
 /// Ant Design Charts alias for [`StockChart`].
@@ -46,22 +56,39 @@ impl OhlcBar {
         close: f64,
         volume: f64,
     ) -> Self {
+        let o = if open.is_finite() { open } else { 0.0 };
+        let c = if close.is_finite() { close } else { o };
+        let h = if high.is_finite() { high } else { o.max(c) };
+        let l = if low.is_finite() { low } else { o.min(c) };
+        let v = if volume.is_finite() { volume.max(0.0) } else { 0.0 };
         Self {
             date: date.into(),
-            open,
-            high: high.max(open).max(close),
-            low: low.min(open).min(close),
-            close,
-            volume: volume.max(0.0),
+            open: o,
+            high: h.max(o).max(c),
+            low: l.min(o).min(c),
+            close: c,
+            volume: v,
         }
     }
 }
+
+/// Payload emitted when a trading bar is clicked inside [`StockChart`].
+#[derive(Clone, Debug)]
+pub struct StockSelectEvent {
+    pub index: usize,
+    pub bar: OhlcBar,
+}
+
+/// Type-erased selection handler for [`StockChart`].
+pub type StockSelectFn = Rc<dyn Fn(StateAccess<'_>, StockSelectEvent, &mut Tx)>;
 
 #[derive(Clone, Copy, Debug)]
 struct StockUiState {
     scheme_override: Option<StockColorScheme>,
     show_ma_override: Option<bool>,
     hover_idx: Option<usize>,
+    selected_idx: Option<usize>,
+    slider_range: Option<ChartSliderRange>,
     measured_w: f32,
 }
 
@@ -71,6 +98,8 @@ impl Default for StockUiState {
             scheme_override: None,
             show_ma_override: None,
             hover_idx: None,
+            selected_idx: None,
+            slider_range: None,
             measured_w: 580.0,
         }
     }
@@ -88,19 +117,23 @@ pub enum StockPart {
 }
 
 fn moving_average(bars: &[OhlcBar], window: usize) -> Vec<Option<f64>> {
+    if window == 0 {
+        return vec![None; bars.len()];
+    }
     let mut out = Vec::with_capacity(bars.len());
     for i in 0..bars.len() {
         if i + 1 < window {
             out.push(None);
         } else {
             let sum: f64 = bars[(i + 1 - window)..=i].iter().map(|b| b.close).sum();
-            out.push(Some(sum / window as f64));
+            let avg = sum / window as f64;
+            out.push(avg.is_finite().then_some(avg));
         }
     }
     out
 }
 
-/// Financial K-line chart with MA5/MA10 overlay, volume sub-chart, and linked [`ChartSlider`].
+/// Financial K-line chart with MA5/MA10/MA20 overlay, volume sub-chart, and linked [`ChartSlider`].
 pub struct StockChart {
     key: String,
     title: Option<String>,
@@ -115,6 +148,7 @@ pub struct StockChart {
     volume_height: f32,
     decimals: usize,
     on_slider_change: Option<ChartSliderChangeFn>,
+    on_select: Option<StockSelectFn>,
     parts: PartModifiers<StockPart>,
 }
 
@@ -131,9 +165,10 @@ impl StockChart {
             show_slider: true,
             default_slider_range: ChartSliderRange::default(),
             price_height: 196.0,
-            volume_height: 58.0,
+            volume_height: 62.0,
             decimals: 2,
             on_slider_change: None,
+            on_select: None,
             parts: PartModifiers::new(),
         }
     }
@@ -185,10 +220,20 @@ impl StockChart {
 
     pub fn on_slider_change<S: 'static>(
         mut self,
-        f: impl Fn(&mut S, ChartSliderRange, &mut rune::Tx) + 'static,
+        f: impl Fn(&mut S, ChartSliderRange, &mut Tx) + 'static,
     ) -> Self {
-        self.on_slider_change = Some(std::rc::Rc::new(move |sa, r, tx| {
+        self.on_slider_change = Some(Rc::new(move |sa, r, tx| {
             f(sa.downcast::<S>(), r, tx);
+        }));
+        self
+    }
+
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, StockSelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(move |sa, ev, tx| {
+            f(sa.downcast::<S>(), ev, tx);
         }));
         self
     }
@@ -200,6 +245,7 @@ impl StockChart {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
         let loc = &cx.locale_ext::<DesktopLocale>().charts;
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
@@ -214,6 +260,7 @@ impl StockChart {
         let ma_on = ui.show_ma_override.unwrap_or(self.show_ma);
 
         let bg = chart_surface(theme);
+        let rec = chart_recessed(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
 
         let (up_c, down_c) = match (active_scheme, theme.dark) {
@@ -224,13 +271,15 @@ impl StockChart {
         };
         let ma5_c = if theme.dark { hex(0xFFD04A) } else { hex(0xFAAD14) };
         let ma10_c = if theme.dark { hex(0x6FA3FF) } else { hex(0x1677FF) };
+        let ma20_c = if theme.dark { hex(0xB37FEB) } else { hex(0x722ED1) };
 
         let ma5_all = moving_average(&self.bars, 5);
         let ma10_all = moving_average(&self.bars, 10);
+        let ma20_all = moving_average(&self.bars, 20);
 
         let slider_key = format!("{}/slider", self.key);
         let active_range = if self.show_slider {
-            ChartSlider::read_range(cx, &slider_key, self.default_slider_range)
+            ui.slider_range.unwrap_or(self.default_slider_range)
         } else {
             ChartSliderRange::default()
         };
@@ -239,17 +288,27 @@ impl StockChart {
         } else {
             (0, self.bars.len())
         };
-        let vis_bars = &self.bars[lo_i..hi_i];
+        let vis_bars: Vec<OhlcBar> = self.bars[lo_i..hi_i].to_vec();
         let n_vis = vis_bars.len();
 
         let (mut p_min, mut p_max) = (f64::INFINITY, f64::NEG_INFINITY);
         let mut v_max = 1.0_f64;
-        for b in vis_bars {
+        for b in &vis_bars {
             p_min = p_min.min(b.low);
             p_max = p_max.max(b.high);
             v_max = v_max.max(b.volume);
         }
-        if !p_min.is_finite() {
+        if ma_on {
+            for arr in [&ma5_all[lo_i..hi_i], &ma10_all[lo_i..hi_i], &ma20_all[lo_i..hi_i]] {
+                for v in arr.iter().flatten() {
+                    if v.is_finite() {
+                        p_min = p_min.min(*v);
+                        p_max = p_max.max(*v);
+                    }
+                }
+            }
+        }
+        if !p_min.is_finite() || !p_max.is_finite() {
             p_min = 0.0;
             p_max = 100.0;
         }
@@ -262,91 +321,139 @@ impl StockChart {
             580.0
         };
         let ph = self.price_height;
+        let vh = self.volume_height;
         let pad_t = 10.0_f32;
         let pad_b = 8.0_f32;
-        let inner_h = (ph - pad_t - pad_b).max(24.0);
-        let to_y = |p: f64| pad_t + inner_h * (1.0 - ((p - y_lo) / y_span).clamp(0.0, 1.0) as f32);
-        let slot_w = if n_vis > 0 {
-            plot_w / n_vis as f32
-        } else {
-            plot_w
-        };
-        let body_w = (slot_w * 0.56).clamp(3.0, 18.0);
+
         let hover_idx = ui.hover_idx.filter(|&i| i < n_vis);
+        let selected_idx = ui
+            .selected_idx
+            .filter(|&gi| gi >= lo_i && gi < hi_i)
+            .map(|gi| gi - lo_i);
+        let active_vis_idx = hover_idx.or(selected_idx);
 
-        let mut price_sh = Shape::with_capacity(n_vis * 2 + 10).view_box(plot_w, ph);
-        let mut gv = y_lo;
-        let mut guard = 0usize;
-        while gv <= y_hi + y_step * 0.01 && guard < 12 {
-            let py = to_y(gv);
-            price_sh = price_sh.segment([0.0, py], [plot_w, py], 1.0, LineCap::Butt, theme.color_split);
-            gv += y_step;
-            guard += 1;
-        }
+        let draw_bars = vis_bars.clone();
+        let draw_ma5 = ma5_all[lo_i..hi_i].to_vec();
+        let draw_ma10 = ma10_all[lo_i..hi_i].to_vec();
+        let draw_ma20 = ma20_all[lo_i..hi_i].to_vec();
+        let split_c = theme.color_split;
+        let cross_c = theme.color_text_tertiary.alpha(0.75);
+        let sel_bg_c = theme.primary.base.alpha(if theme.dark { 0.16 } else { 0.09 });
+        let sel_line_c = theme.primary.base.alpha(0.65);
 
-        if let Some(hi) = hover_idx {
-            let hx = (hi as f32 + 0.5) * slot_w;
-            price_sh = paint_crosshair(
-                price_sh,
-                Some(hx),
-                None,
-                [0.0, pad_t, plot_w, inner_h],
-                theme.color_text_tertiary.alpha(0.70),
-            );
-        }
+        let price_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(1.0);
+            let ch = sz[1].max(1.0);
+            let inner_h = (ch - pad_t - pad_b).max(24.0);
+            let to_y = |p: f64| pad_t + inner_h * (1.0 - ((p - y_lo) / y_span).clamp(0.0, 1.0) as f32);
+            let slot_w = if n_vis > 0 { cw / n_vis as f32 } else { cw };
+            let body_w = (slot_w * 0.58).clamp(3.0, 18.0);
 
-        for (i, b) in vis_bars.iter().enumerate() {
-            let cx_b = (i as f32 + 0.5) * slot_w;
-            let is_up = b.close >= b.open;
-            let c = if is_up { up_c } else { down_c };
-            price_sh = price_sh.segment([cx_b, to_y(b.high)], [cx_b, to_y(b.low)], 1.25, LineCap::Butt, c);
-            let yo = to_y(b.open);
-            let yc = to_y(b.close);
-            let top = yo.min(yc);
-            let bh = (yo - yc).abs().max(1.5);
-            price_sh = price_sh.rounded_rect([cx_b - body_w * 0.5, top, body_w, bh], 1.0, c);
-        }
+            let mut sh = Shape::with_capacity(n_vis * 2 + 16);
+            let mut gv = y_lo;
+            let mut guard = 0usize;
+            while gv <= y_hi + y_step * 0.01 && guard < 12 {
+                let py = to_y(gv);
+                sh = sh.segment([0.0, py], [cw, py], 1.0, LineCap::Butt, split_c);
+                gv += y_step;
+                guard += 1;
+            }
 
-        if ma_on {
-            for (arr, mc) in [(&ma5_all[lo_i..hi_i], ma5_c), (&ma10_all[lo_i..hi_i], ma10_c)] {
-                let mut seg = Vec::new();
-                for (i, opt) in arr.iter().enumerate() {
-                    if let Some(v) = opt {
-                        seg.push([(i as f32 + 0.5) * slot_w, to_y(*v)]);
+            if let Some(si) = selected_idx {
+                let sx0 = si as f32 * slot_w;
+                sh = sh.rounded_rect([sx0, pad_t, slot_w, inner_h], 2.0, sel_bg_c);
+                sh = sh.segment([sx0 + slot_w * 0.5, pad_t], [sx0 + slot_w * 0.5, pad_t + inner_h], 1.0, LineCap::Butt, sel_line_c);
+            }
+
+            if let Some(hi) = hover_idx
+                && let Some(hb) = draw_bars.get(hi)
+            {
+                let hx = (hi as f32 + 0.5) * slot_w;
+                let hy = to_y(hb.close);
+                sh = paint_crosshair(sh, Some(hx), Some(hy), [0.0, pad_t, cw, inner_h], cross_c);
+            }
+
+            for (i, b) in draw_bars.iter().enumerate() {
+                let cx_b = (i as f32 + 0.5) * slot_w;
+                let is_up = b.close >= b.open;
+                let c = if is_up { up_c } else { down_c };
+                let alpha = if hover_idx.is_some() && hover_idx != Some(i) {
+                    0.78
+                } else {
+                    1.0
+                };
+                sh = sh.segment([cx_b, to_y(b.high)], [cx_b, to_y(b.low)], 1.25, LineCap::Butt, c.alpha(alpha));
+                let yo = to_y(b.open);
+                let yc = to_y(b.close);
+                let top = yo.min(yc);
+                let bh = (yo - yc).abs().max(1.5);
+                sh = sh.rounded_rect([cx_b - body_w * 0.5, top, body_w, bh], 1.0, c.alpha(alpha));
+            }
+
+            if ma_on {
+                for (arr, mc) in [(&draw_ma5, ma5_c), (&draw_ma10, ma10_c), (&draw_ma20, ma20_c)] {
+                    let mut seg = Vec::new();
+                    for (i, opt) in arr.iter().enumerate() {
+                        if let Some(v) = opt {
+                            seg.push([(i as f32 + 0.5) * slot_w, to_y(*v)]);
+                        } else if seg.len() >= 2 {
+                            sh = sh.stroke(std::mem::take(&mut seg), 1.45, mc);
+                        } else {
+                            seg.clear();
+                        }
+                    }
+                    if seg.len() >= 2 {
+                        sh = sh.stroke(seg, 1.45, mc);
                     }
                 }
-                if seg.len() >= 2 {
-                    price_sh = price_sh.stroke(seg, 1.4, mc);
+            }
+            sh
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+
+        let vol_bars = vis_bars.clone();
+        let vol_border = theme.color_border_secondary;
+        let show_vol = self.show_volume;
+        let vol_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(1.0);
+            let ch = sz[1].max(1.0);
+            let slot_w = if n_vis > 0 { cw / n_vis as f32 } else { cw };
+            let body_w = (slot_w * 0.58).clamp(3.0, 18.0);
+            let mut sh = Shape::with_capacity(n_vis + 4);
+            sh = sh.segment([0.0, 0.0], [cw, 0.0], 1.0, LineCap::Butt, vol_border);
+            if let Some(hi) = hover_idx {
+                let hx = (hi as f32 + 0.5) * slot_w;
+                sh = paint_crosshair(sh, Some(hx), None, [0.0, 0.0, cw, ch], cross_c);
+            }
+            if show_vol {
+                for (i, b) in vol_bars.iter().enumerate() {
+                    let cx_b = (i as f32 + 0.5) * slot_w;
+                    let c = if b.close >= b.open { up_c } else { down_c };
+                    let alpha = if hover_idx == Some(i) || selected_idx == Some(i) {
+                        0.92
+                    } else {
+                        0.60
+                    };
+                    let bh = ((b.volume / v_max).clamp(0.0, 1.0) as f32 * (ch - 8.0)).max(1.5);
+                    sh = sh.rounded_rect(
+                        [cx_b - body_w * 0.5, ch - bh, body_w, bh],
+                        1.0,
+                        c.alpha(alpha),
+                    );
                 }
             }
-        }
+            sh
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
 
-        // Volume sub-chart shape
-        let vh = self.volume_height;
-        let mut vol_sh = Shape::with_capacity(n_vis + 2).view_box(plot_w, vh);
-        vol_sh = vol_sh.segment([0.0, 0.0], [plot_w, 0.0], 1.0, LineCap::Butt, theme.color_border_secondary);
-        if self.show_volume {
-            for (i, b) in vis_bars.iter().enumerate() {
-                let cx_b = (i as f32 + 0.5) * slot_w;
-                let c = if b.close >= b.open { up_c } else { down_c };
-                let bh = ((b.volume / v_max).clamp(0.0, 1.0) as f32 * (vh - 8.0)).max(1.5);
-                vol_sh = vol_sh.rounded_rect(
-                    [cx_b - body_w * 0.5, vh - bh, body_w, bh],
-                    1.0,
-                    c.alpha(0.65),
-                );
-            }
-        }
-
-        let st_lay = store.clone();
-        let sc_lay = scope.clone();
-        let k_lay = self.key.clone();
-        let st_mv = store.clone();
-        let sc_mv = scope.clone();
-        let k_mv = self.key.clone();
-        let st_ex = store.clone();
-        let sc_ex = scope.clone();
-        let k_ex = self.key.clone();
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
+        let bars_dn = vis_bars.clone();
+        let on_sel_cb = self.on_select.clone();
 
         let mut price_box = el()
             .key(format!("{}/plot", self.key))
@@ -354,6 +461,8 @@ impl StockChart {
             .min_w(120.0)
             .h(ph)
             .clip_x()
+            .clip_y()
+            .cursor(Cursor::Pointer)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
                     .get::<StockUiState>(&sc_lay, &k_lay)
@@ -397,21 +506,51 @@ impl StockChart {
                     }
                 }
             })
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .inert()
-                    .shape(price_sh),
-            );
+            .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 && n_vis > 0 {
+                    let idx = ((d.x / d.w.max(1.0)) * n_vis as f32)
+                        .floor()
+                        .clamp(0.0, (n_vis - 1) as f32) as usize;
+                    let global_idx = lo_i + idx;
+                    st_dn.update(&sc_dn, &k_dn, StockUiState::default, |u| {
+                        u.selected_idx = if u.selected_idx == Some(global_idx) {
+                            None
+                        } else {
+                            Some(global_idx)
+                        };
+                    });
+                    if let (Some(cb), Some(bar)) = (&on_sel_cb, bars_dn.get(idx)) {
+                        cb(
+                            sa,
+                            StockSelectEvent {
+                                index: global_idx,
+                                bar: bar.clone(),
+                            },
+                            tx,
+                        );
+                    }
+                }
+            }))
+            .child(price_canvas);
 
         if let Some(hi) = hover_idx
             && let Some(b) = vis_bars.get(hi)
         {
             let c = if b.close >= b.open { up_c } else { down_c };
+            let pct_chg = if b.open.abs() > 1e-9 {
+                ((b.close - b.open) / b.open) * 100.0
+            } else {
+                0.0
+            };
             let mut rows = vec![
                 ChartTooltipRow::new(loc.open.clone(), format_chart_number(b.open, self.decimals), Some(c)),
                 ChartTooltipRow::new(loc.high_short.clone(), format_chart_number(b.high, self.decimals), None),
                 ChartTooltipRow::new(loc.low_short.clone(), format_chart_number(b.low, self.decimals), None),
-                ChartTooltipRow::new(loc.close.clone(), format_chart_number(b.close, self.decimals), None),
+                ChartTooltipRow::new(
+                    loc.close.clone(),
+                    format!("{} ({pct_chg:+.2}%)", format_chart_number(b.close, self.decimals)),
+                    Some(c),
+                ),
                 ChartTooltipRow::new(loc.volume.clone(), format_chart_number(b.volume, 0), None),
             ];
             if ma_on {
@@ -421,9 +560,13 @@ impl StockChart {
                 if let Some(Some(m10)) = ma10_all.get(lo_i + hi) {
                     rows.push(ChartTooltipRow::new("MA10", format_chart_number(*m10, self.decimals), Some(ma10_c)));
                 }
+                if let Some(Some(m20)) = ma20_all.get(lo_i + hi) {
+                    rows.push(ChartTooltipRow::new("MA20", format_chart_number(*m20, self.decimals), Some(ma20_c)));
+                }
             }
             let tip = build_tooltip_card(format!("{}/tooltip", self.key), b.date.clone(), rows, theme);
-            let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 152.0);
+            let slot_w = if n_vis > 0 { plot_w / n_vis as f32 } else { plot_w };
+            let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 168.0);
             let tip = self.parts.apply_part(StockPart::Tooltip, tip, theme);
             price_box = price_box.child(tip.pin(Some(tx_px), Some(8.0), None, None));
         }
@@ -439,7 +582,7 @@ impl StockChart {
             .items_end();
         let mut ticks = Vec::new();
         let mut cur = y_lo;
-        guard = 0;
+        let mut guard = 0usize;
         while cur <= y_hi + y_step * 0.01 && guard < 12 {
             ticks.push(cur);
             cur += y_step;
@@ -463,16 +606,18 @@ impl StockChart {
             .gap(8.0);
         if let Some(t) = self.title {
             header = header.child(
-                text(t).font(theme.font_strong()).color(theme.color_text).truncate(),
+                text(t)
+                    .font(theme.font_strong())
+                    .color(theme.color_text)
+                    .truncate(),
             );
         }
         let mut ctrls = row().gap(4.0).flex_wrap().center_y();
-        let st_ma = store.clone();
-        let sc_ma = scope.clone();
-        let k_ma = self.key.clone();
+        let ma_btn_lbl = "MA5/10/20";
+        let (st_ma, sc_ma, k_ma) = (store.clone(), scope.clone(), self.key.clone());
         ctrls = ctrls.child(build_chip_button(
             format!("{}/ma-toggle", self.key),
-            &loc.ma_toggle,
+            ma_btn_lbl,
             ma_on,
             theme,
             TxHandler::from_erased(move |_, _| {
@@ -481,9 +626,7 @@ impl StockChart {
                 });
             }),
         ));
-        let st_sc = store.clone();
-        let sc_sc = scope.clone();
-        let k_sc = self.key.clone();
+        let (st_sc, sc_sc, k_sc) = (store.clone(), scope.clone(), self.key.clone());
         let next_scheme = match active_scheme {
             StockColorScheme::RedUpGreenDown => StockColorScheme::GreenUpRedDown,
             StockColorScheme::GreenUpRedDown => StockColorScheme::RedUpGreenDown,
@@ -508,6 +651,56 @@ impl StockChart {
         header = header.child(ctrls);
         let header = self.parts.apply_part(StockPart::Header, header, theme);
 
+        // MA legend strip (displays live hovered/selected or latest visible MA5/MA10/MA20 values)
+        let ref_global_idx = active_vis_idx
+            .map(|vi| lo_i + vi)
+            .or_else(|| hi_i.checked_sub(1));
+        let mut ma_legend = row().w_full().min_w(0.0).gap(10.0).flex_wrap().center_y();
+        if ma_on {
+            for (lbl, arr, color) in [
+                ("MA5", &ma5_all, ma5_c),
+                ("MA10", &ma10_all, ma10_c),
+                ("MA20", &ma20_all, ma20_c),
+            ] {
+                let val_txt = ref_global_idx
+                    .and_then(|gi| arr.get(gi).copied().flatten())
+                    .map_or_else(|| "—".into(), |v| format_chart_number(v, self.decimals));
+                let fg = ensure_chart_aa_contrast(color, rec, theme.dark);
+                ma_legend = ma_legend.child(
+                    row()
+                        .key(format!("{}/legend-{lbl}", self.key))
+                        .px(6.0)
+                        .h(18.0)
+                        .gap(5.0)
+                        .radius(4.0)
+                        .fill(rec)
+                        .center_y()
+                        .child(el().w(10.0).h(2.5).radius(1.0).fill(color))
+                        .child(
+                            text(format!("{lbl}: {val_txt}"))
+                                .font(theme.font_tabular(10.0).lh(13.0))
+                                .color(fg),
+                        ),
+                );
+            }
+        }
+        if let Some(si) = selected_idx
+            && let Some(b) = vis_bars.get(si)
+        {
+            ma_legend = ma_legend.child(
+                text(format!(
+                    "{}: {} {}",
+                    if is_zh { "已选" } else { "Selected" },
+                    b.date,
+                    format_chart_number(b.close, self.decimals)
+                ))
+                .font(theme.font_tabular(10.0).lh(13.0))
+                .color(sec_fg),
+            );
+        }
+
+        let (st_esc, sc_esc, k_esc) = (store.clone(), scope.clone(), self.key.clone());
+        let def_range = self.default_slider_range;
         let mut root = col()
             .key(self.key.clone())
             .w_full()
@@ -517,8 +710,21 @@ impl StockChart {
             .radius(theme.border_radius_lg)
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
-            .child(header)
-            .child(row().w_full().min_w(0.0).child(y_col).child(price_box));
+            .on_escape_handler(TxHandler::from_erased(move |_, _| {
+                st_esc.update(&sc_esc, &k_esc, StockUiState::default, |u| {
+                    if u.selected_idx.is_some() {
+                        u.selected_idx = None;
+                    } else {
+                        u.slider_range = Some(def_range);
+                    }
+                });
+            }))
+            .child(header);
+
+        if ma_on || selected_idx.is_some() {
+            root = root.child(ma_legend);
+        }
+        root = root.child(row().w_full().min_w(0.0).child(y_col).child(price_box));
 
         if self.show_volume {
             let vol_el = row()
@@ -541,11 +747,9 @@ impl StockChart {
                     el().grow(1.0)
                         .min_w(120.0)
                         .h(vh)
-                        .child(
-                            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                                .inert()
-                                .shape(vol_sh),
-                        ),
+                        .clip_x()
+                        .clip_y()
+                        .child(vol_canvas),
                 );
             root = root.child(self.parts.apply_part(StockPart::Volume, vol_el, theme));
         }
@@ -553,13 +757,21 @@ impl StockChart {
         if self.show_slider && self.bars.len() >= 2 {
             let dates: Vec<String> = self.bars.iter().map(|b| b.date.clone()).collect();
             let closes: Vec<f64> = self.bars.iter().map(|b| b.close).collect();
-            let mut slider = ChartSlider::new(slider_key)
+            let (st_sl, sc_sl, k_sl) = (store, scope, self.key.clone());
+            let ext_cb = self.on_slider_change;
+            let slider = ChartSlider::new(slider_key)
+                .range(active_range.start, active_range.end)
                 .default_range(self.default_slider_range.start, self.default_slider_range.end)
                 .labels(dates)
-                .preview_values(closes);
-            if let Some(cb) = self.on_slider_change {
-                slider = slider.on_change_rc(cb);
-            }
+                .preview_values(closes)
+                .on_change_rc(Rc::new(move |sa, r, tx| {
+                    st_sl.update(&sc_sl, &k_sl, StockUiState::default, |u| {
+                        u.slider_range = Some(r);
+                    });
+                    if let Some(cb) = &ext_cb {
+                        cb(sa, r, tx);
+                    }
+                }));
             let slider_row = row()
                 .w_full()
                 .min_w(0.0)
@@ -569,5 +781,53 @@ impl StockChart {
         }
 
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use antd_tokens::locale::AntLocale;
+    use antd_tokens::theme::AntTheme;
+
+    fn sample_bars(n: usize) -> Vec<OhlcBar> {
+        (0..n)
+            .map(|i| {
+                let c = 100.0 + i as f64;
+                OhlcBar::new(format!("D{}", i + 1), c - 1.0, c + 2.0, c - 2.0, c, 1000.0 + i as f64 * 50.0)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn moving_averages_5_10_20_are_exact_and_nan_safe() {
+        let bars = sample_bars(24);
+        let ma5 = moving_average(&bars, 5);
+        let ma10 = moving_average(&bars, 10);
+        let ma20 = moving_average(&bars, 20);
+        assert!(ma5[3].is_none());
+        assert!((ma5[4].unwrap() - 102.0).abs() < 1e-9);
+        assert!(ma10[8].is_none());
+        assert!((ma10[9].unwrap() - 104.5).abs() < 1e-9);
+        assert!(ma20[18].is_none());
+        assert!((ma20[19].unwrap() - 109.5).abs() < 1e-9);
+        assert!((ma20[23].unwrap() - 113.5).abs() < 1e-9);
+        assert!(moving_average(&bars, 0).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn builds_light_dark_zh_and_edge_cases() {
+        let bad = vec![OhlcBar::new("D1", f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 10.0, -5.0)];
+        for (theme, loc) in [
+            (AntTheme::light(), AntLocale::en_us()),
+            (AntTheme::dark(), AntLocale::zh_cn()),
+        ] {
+            let cx = UiCtx::standalone_with(&theme, &loc);
+            let _ = StockChart::new("stk-test", sample_bars(25))
+                .title("Stock")
+                .build(&cx);
+            let _ = StockChart::new("stk-empty", vec![]).build(&cx);
+            let _ = StockChart::new("stk-bad", bad.clone()).build(&cx);
+        }
     }
 }

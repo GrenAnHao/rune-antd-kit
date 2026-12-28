@@ -354,6 +354,9 @@ impl GalleryState {
             if canon != "node-graph-canvas" {
                 self.node_graph.focus_mode = false;
             }
+            if canon != "blockly-workspace" {
+                self.desktop.blockly_focus_mode = false;
+            }
             antd_rune::desktop::ConfettiCannon::stop_emitters(&self.store);
             self.desktop.finance.pause();
             self.desktop.pause_mermaid_stream();
@@ -388,6 +391,7 @@ impl GalleryState {
 
     pub fn open_spec(&mut self, slug: &str) {
         self.node_graph.focus_mode = false;
+        self.desktop.blockly_focus_mode = false;
         antd_rune::desktop::ConfettiCannon::stop_emitters(&self.store);
         self.desktop.finance.pause();
         self.desktop.pause_mermaid_stream();
@@ -881,6 +885,20 @@ pub static SCENES: &[GalleryScene] = &[
     ("chart-relation-graph-dark", |s| { s.dark = true; s.open_doc("chart-relation-graph"); }),
     ("chart-geo-map", |s| s.open_doc("chart-geo-map")),
     ("chart-geo-map-dark", |s| { s.dark = true; s.open_doc("chart-geo-map"); }),
+    ("chart-violin-histogram", |s| s.open_doc("chart-violin-histogram")),
+    ("chart-violin-histogram-dark", |s| { s.dark = true; s.open_doc("chart-violin-histogram"); }),
+    ("chart-bidirectional-mix", |s| s.open_doc("chart-bidirectional-mix")),
+    ("chart-bidirectional-mix-dark", |s| { s.dark = true; s.open_doc("chart-bidirectional-mix"); }),
+    ("chart-gauge-venn", |s| s.open_doc("chart-gauge-venn")),
+    ("chart-gauge-venn-dark", |s| { s.dark = true; s.open_doc("chart-gauge-venn"); }),
+    ("chart-wordcloud-packing", |s| s.open_doc("chart-wordcloud-packing")),
+    ("chart-wordcloud-packing-dark", |s| { s.dark = true; s.open_doc("chart-wordcloud-packing"); }),
+    ("chart-sunburst-chord", |s| s.open_doc("chart-sunburst-chord")),
+    ("chart-sunburst-chord-dark", |s| { s.dark = true; s.open_doc("chart-sunburst-chord"); }),
+    ("chart-tree-graphs", |s| s.open_doc("chart-tree-graphs")),
+    ("chart-tree-graphs-dark", |s| { s.dark = true; s.open_doc("chart-tree-graphs"); }),
+    ("chart-network-graph", |s| s.open_doc("chart-network-graph")),
+    ("chart-network-graph-dark", |s| { s.dark = true; s.open_doc("chart-network-graph"); }),
     ("dev-workbench", |s| s.open_doc("dev-workbench")),
     ("dev-workbench-dark", |s| { s.dark = true; s.open_doc("dev-workbench"); }),
     ("dev-diff-viewer", |s| s.open_doc("dev-diff-viewer")),
@@ -942,5 +960,7 @@ pub static SCENES: &[GalleryScene] = &[
     }),
     ("notification-desktop", |s| s.open_doc("notification")),
     ("notification-desktop-open", |s| crate::docs::notification_desktop_demos::seed_notification_desktop_open_scene(s)),
+    ("blockly-workspace", |s| s.open_doc("blockly-workspace")),
+    ("blockly-workspace-dark", |s| { s.dark = true; s.open_doc("blockly-workspace"); }),
     ("isolate", |_| {}),
 ];

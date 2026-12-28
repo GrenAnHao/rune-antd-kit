@@ -1,5 +1,6 @@
 //! Documentation pages for `TreemapChart`, `SankeyChart`, and `StockChart` / `CandlestickChart`.
 
+use antd_rune::charts::sankey::SankeyAlign;
 use antd_rune::charts::{
     CandlestickChart, OhlcBar, SankeyChart, SankeyLink, SankeyNode, StockColorScheme, TreemapChart,
     TreemapNode,
@@ -78,17 +79,20 @@ pub fn render_treemap_sankey(meta: &'static ComponentMeta, s: &GalleryState, cx:
             SankeyLink::new("dash", "exit", 8.0),
         ],
     )
-    .title(if is_zh { "桑基流向图（悬停节点高亮路径）" } else { "Sankey Flow Diagram (Hover Path Highlight)" })
+    .title(if is_zh { "桑基流向图（对齐切换 / 点击锁定 / 流入流出净额）" } else { "Sankey Flow Diagram (Align / Lock / In-Out-Net)" })
+    .default_align(SankeyAlign::Justify)
+    .show_align_toggle(true)
     .unit("k")
     .height(270.0)
     .build(cx);
 
     let demos = vec![
-        CodeBoxSpec::new("chart-treemap-demo", if is_zh { "TreemapChart 下钻矩形树图" } else { "TreemapChart Drilldown" }, if is_zh { "纯 Rust Squarified 算法，点击父级区块下钻子层级，通过顶部面包屑返回。" } else { "Pure-Rust Squarified layout; click group tiles to drill down and use breadcrumbs to navigate back." }, "TreemapChart::new(\"tm\", nodes).unit(\" KB\").build(cx)", treemap),
-        CodeBoxSpec::new("chart-sankey-demo", if is_zh { "SankeyChart 桑基图" } else { "SankeyChart" }, if is_zh { "按流量等宽的三次贝塞尔流带，悬停节点高亮上下游并淡化其余路径。" } else { "Proportional cubic Bezier ribbons; hover any node to highlight connected flows." }, "SankeyChart::new(\"sk\", nodes, links).build(cx)", sankey),
+        CodeBoxSpec::new("chart-treemap-demo", if is_zh { "TreemapChart 下钻矩形树图" } else { "TreemapChart Drilldown" }, if is_zh { "纯 Rust Squarified 算法，点击父级区块下钻、点击叶子选中，通过面包屑或 Esc 返回。" } else { "Pure-Rust Squarified layout; click group tiles to drill down, leaves to select, breadcrumbs or Esc to return." }, "TreemapChart::new(\"tm\", nodes).unit(\" KB\").build(cx)", treemap),
+        CodeBoxSpec::new("chart-sankey-demo", if is_zh { "SankeyChart 桑基图" } else { "SankeyChart" }, if is_zh { "支持 Left/Justify/Right 对齐切换、点击节点或流带锁定（Esc 解锁），Tooltip 汇总流入/流出/净额。" } else { "Left/Justify/Right alignment toggle, click-to-lock node/link (Esc unlock), and In/Out/Net tooltip breakdown." }, "SankeyChart::new(\"sk\", nodes, links).show_align_toggle(true).build(cx)", sankey),
     ];
     let api = vec![
         ApiRow::new("TreemapNode", "Recursive leaf/group hierarchy node", "struct", "—"),
+        ApiRow::new("SankeyAlign", "Left / Justify / Right column alignment", "enum", "Left"),
         ApiRow::new("SankeyLink", "{ source, target, value }", "struct", "—"),
     ];
     let tokens = vec![TokenRow::new("best_contrast_ink", "Auto WCAG AA tile text ink", "fn", ">= 4.5:1")];
@@ -127,7 +131,7 @@ pub fn render_stock(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) 
         .collect();
 
     let stock = CandlestickChart::new("doc-stock", bars)
-        .title(if is_zh { "RUNE / USD 日 K 线（OHLC + MA5/MA10 + 成交量）" } else { "RUNE / USD Daily Candlestick" })
+        .title(if is_zh { "RUNE / USD 日 K 线（OHLC + MA5/MA10/MA20 + 成交量）" } else { "RUNE / USD Daily Candlestick (MA5/10/20)" })
         .default_scheme(StockColorScheme::RedUpGreenDown)
         .show_ma(true)
         .show_volume(true)
@@ -140,9 +144,9 @@ pub fn render_stock(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) 
             "chart-stock-demo",
             "StockChart / CandlestickChart",
             if is_zh {
-                "支持红涨绿跌 / 绿涨红跌一键切换、MA5/MA10 均线叠加、底部成交量副图与联动 ChartSlider 区间缩放。"
+                "支持红涨绿跌 / 绿涨红跌切换、MA5/MA10/MA20 均线与实时图例条、同步成交量十字准星、点击选柱及 ChartSlider 缩放（Esc 复位）。"
             } else {
-                "Toggle CN Red↑ / Intl Green↑ scheme, MA5/MA10 overlays, synced volume bars, and linked ChartSlider zoom."
+                "CN Red↑ / Intl Green↑ toggle, MA5/MA10/MA20 overlays & legend strip, synced volume crosshair, bar selection, and ChartSlider zoom (Esc reset)."
             },
             "CandlestickChart::new(\"stk\", bars).show_ma(true).show_volume(true).show_slider(true).build(cx)",
             stock,

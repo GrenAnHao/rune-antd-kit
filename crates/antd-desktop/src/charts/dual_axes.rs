@@ -1,21 +1,31 @@
 //! Dual-axis combination chart ([`DualAxesChart`]): grouped bars mapped to the left Y axis
-//! overlaid with smooth/linear trend lines mapped to the right Y axis, featuring dual interactive
-//! legend toggle + hover-focus and unified crosshair tooltip.
+//! overlaid with smooth/linear trend lines mapped to the right Y axis, featuring declarative
+//! [`ChartAnnotation`]s, synced `XY` crosshair with BOTH left and right Y-axis value capsule
+//! badges, element selection callbacks, positioned legend with Shift/double-click solo isolation,
+//! and unified tooltip. Rendered via `canvas_with` with strict `0-FPS` idle.
 
 use std::collections::HashSet;
 use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
-use rune::{Color, El, LineCap, PointerEvent, PointerHandler, Shape, col, el, row, text};
+use rune::{
+    Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape, Tx,
+    canvas_with, col, el, row, text,
+};
 
 use super::bar::BarSeries;
 use super::common::{
-    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_interactive_legend,
-    build_tooltip_card, paint_crosshair, paint_dashed_segment, paint_disc, place_tooltip_x,
-    smooth_monotone_points, update_hover_series,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_tooltip_card, paint_dashed_segment,
+    paint_disc, place_tooltip_x, smooth_monotone_points,
 };
 use super::line_area::LineSeries;
+use super::plot_kit::{
+    AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
+    ChartSelectFn, CrosshairMode, CrosshairSpec, LegendFilterState, build_positioned_legend,
+    chart_select_cb, paint_annotations, paint_axis_crosshair, render_annotation_badges,
+    resolve_element_state, toggle_selection_key, wrap_chart_with_legend,
+};
 use super::theme::{
     chart_palette_10, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
     format_chart_number,
@@ -23,9 +33,10 @@ use super::theme::{
 
 #[derive(Clone, Debug, Default)]
 struct DualAxesUiState {
-    hidden_ids: HashSet<String>,
-    hovered_series_id: Option<String>,
+    legend: LegendFilterState,
+    selected_keys: HashSet<String>,
     hover_idx: Option<usize>,
+    hover_y: Option<f32>,
     measured_w: f32,
 }
 
@@ -47,13 +58,18 @@ pub struct DualAxesChart {
     categories: Vec<String>,
     bar_series: Vec<BarSeries>,
     line_series: Vec<LineSeries>,
+    annotations: Vec<ChartAnnotation>,
     left_title: Option<String>,
     right_title: Option<String>,
     left_unit: String,
     right_unit: String,
+    crosshair: CrosshairMode,
+    legend_position: ChartLegendPosition,
+    interaction: ChartInteraction,
     decimals: usize,
     height: f32,
     show_legend: bool,
+    on_select: Option<ChartSelectFn>,
     parts: PartModifiers<DualAxesPart>,
 }
 
@@ -70,19 +86,67 @@ impl DualAxesChart {
             categories,
             bar_series,
             line_series,
+            annotations: Vec::new(),
             left_title: None,
             right_title: None,
             left_unit: String::new(),
             right_unit: String::new(),
+            crosshair: CrosshairMode::XY,
+            legend_position: ChartLegendPosition::Bottom,
+            interaction: ChartInteraction::default(),
             decimals: 1,
             height: 240.0,
             show_legend: true,
+            on_select: None,
             parts: PartModifiers::new(),
         }
     }
 
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn annotation(mut self, annotation: ChartAnnotation) -> Self {
+        self.annotations.push(annotation);
+        self
+    }
+
+    pub fn annotations(mut self, annotations: Vec<ChartAnnotation>) -> Self {
+        self.annotations.extend(annotations);
+        self
+    }
+
+    pub fn crosshair(mut self, mode: CrosshairMode) -> Self {
+        self.crosshair = mode;
+        self
+    }
+
+    pub fn legend_position(mut self, position: ChartLegendPosition) -> Self {
+        self.legend_position = position;
+        self
+    }
+
+    pub fn interaction(mut self, interaction: ChartInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, ChartSelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(chart_select_cb(f));
+        self
+    }
+
+    pub fn on_select_rc(mut self, cb: ChartSelectFn) -> Self {
+        self.on_select = Some(cb);
         self
     }
 
@@ -147,7 +211,7 @@ impl DualAxesChart {
             .bar_series
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.visible && !ui.hidden_ids.contains(&format!("b:{}", s.id)))
+            .filter(|(_, s)| ui.legend.is_visible(&format!("b:{}", s.id), s.visible))
             .map(|(i, s)| (i, s, s.color.unwrap_or(palette[i % palette.len()])))
             .collect();
         let line_color_offset = self.bar_series.len();
@@ -155,7 +219,7 @@ impl DualAxesChart {
             .line_series
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.visible && !ui.hidden_ids.contains(&format!("l:{}", s.id)))
+            .filter(|(_, s)| ui.legend.is_visible(&format!("l:{}", s.id), s.visible))
             .map(|(i, s)| {
                 (
                     i,
@@ -173,6 +237,13 @@ impl DualAxesChart {
                 if v.is_finite() {
                     l_max = l_max.max(v.max(0.0));
                 }
+            }
+        }
+        for ann in &self.annotations {
+            if let ChartAnnotation::LineY { value, .. } = ann
+                && value.is_finite()
+            {
+                l_max = l_max.max(*value);
             }
         }
         let (_, l_hi, l_step) = compute_nice_bounds(0.0, l_max.max(1.0), true, 4);
@@ -210,118 +281,194 @@ impl DualAxesChart {
             plot_w
         };
         let hover_idx = ui.hover_idx.filter(|&i| i < cat_count);
-        let focused = ui.hovered_series_id.as_deref();
+        let focused = ui.legend.hovered_id.as_deref();
+        let has_sel = !ui.selected_keys.is_empty();
 
-        let mut shape = Shape::with_capacity(28).view_box(plot_w, plot_h);
-        // Gridlines keyed to left axis
-        let mut gv = 0.0_f64;
-        let mut guard = 0usize;
-        while gv <= l_hi + l_step * 0.01 && guard < 12 {
-            let py = pad_top + inner_h * (1.0 - (gv / l_hi).clamp(0.0, 1.0) as f32);
-            shape = shape.segment(
-                [0.0, py],
-                [plot_w, py],
-                1.0,
-                LineCap::Butt,
-                if gv == 0.0 {
-                    theme.color_border
-                } else {
-                    theme.color_split
+        // Precompute overlay annotation badges
+        let ann_layout_ov = AnnotationLayout::categorical(0.0, pad_top, plot_w, inner_h, cat_count, 0.0, l_hi, true);
+        let (_, ann_badges) = paint_annotations(Shape::new(), &self.annotations, ann_layout_ov, theme);
+
+        // Precompute dual-axis synced crosshair capsule badges (X + left Y + right Y!)
+        let x_badge_lbl = hover_idx.and_then(|hi| self.categories.get(hi).cloned());
+        let y_frac_opt = ui
+            .hover_y
+            .map(|hy| (1.0 - (hy - pad_top) / inner_h).clamp(0.0, 1.0) as f64);
+        let left_badge_lbl = y_frac_opt.map(|f| {
+            format!("{}{}", format_chart_number(f * l_hi, self.decimals), self.left_unit)
+        });
+        let right_badge_lbl = y_frac_opt.map(|f| {
+            format!("{}{}", format_chart_number(r_lo + f * r_span, self.decimals), self.right_unit)
+        });
+        let (_, ch_badges) = if let Some(hi) = hover_idx {
+            paint_axis_crosshair(
+                Shape::new(),
+                &CrosshairSpec {
+                    mode: self.crosshair,
+                    x_px: Some((hi as f32 + 0.5) * slot_w),
+                    y_px: ui.hover_y,
+                    bounds: [0.0, pad_top, plot_w, inner_h],
+                    x_label: x_badge_lbl.as_deref(),
+                    y_left_label: left_badge_lbl.as_deref(),
+                    y_right_label: right_badge_lbl.as_deref(),
                 },
-            );
-            gv += l_step;
-            guard += 1;
-        }
+                theme,
+            )
+        } else {
+            (Shape::new(), Vec::new())
+        };
 
-        // Hover slot highlight band
-        if let Some(hi) = hover_idx {
-            let hx = hi as f32 * slot_w;
-            shape = shape.fill(
-                vec![
-                    [hx, pad_top],
-                    [hx + slot_w, pad_top],
-                    [hx + slot_w, pad_top + inner_h],
-                    [hx, pad_top + inner_h],
-                ],
-                theme.color_fill_tertiary,
-            );
-            shape = paint_crosshair(
-                shape,
-                Some(hx + slot_w * 0.5),
-                None,
-                [0.0, pad_top, plot_w, inner_h],
-                theme.color_text_tertiary.alpha(0.65),
-            );
-        }
+        let draw_bars: Vec<(String, Color, Vec<f64>)> = bar_vis
+            .iter()
+            .map(|&(_, s, c)| (s.id.clone(), c, s.values.clone()))
+            .collect();
+        let draw_lines: Vec<(String, Color, f32, bool, Vec<f64>)> = line_vis
+            .iter()
+            .map(|&(_, s, c)| (s.id.clone(), c, s.stroke_width, s.dashed, s.values.clone()))
+            .collect();
+        let draw_anns = self.annotations.clone();
+        let draw_theme = theme.clone();
+        let draw_selected = ui.selected_keys.clone();
+        let draw_focused = ui.legend.hovered_id.clone();
+        let draw_hover_y = ui.hover_y;
+        let draw_crosshair = self.crosshair;
+        let draw_highlight = self.interaction.element_highlight;
 
-        // Grouped bars (left axis)
-        let nb = bar_vis.len().max(1);
-        for ci in 0..cat_count {
-            let cx_slot = (ci as f32 + 0.5) * slot_w;
-            let group_w = (slot_w * 0.58).clamp(8.0, (nb as f32) * 32.0);
-            let gap = if nb > 1 { 3.0_f32 } else { 0.0 };
-            let bw = ((group_w - gap * (nb as f32 - 1.0)) / nb as f32).max(4.0);
-            let start_x = cx_slot - (bw * nb as f32 + gap * (nb as f32 - 1.0)) * 0.5;
-            for (bi, &(_, s, c)) in bar_vis.iter().enumerate() {
-                let val = s.values.get(ci).copied().unwrap_or(0.0).max(0.0);
-                let bh = (val / l_hi).clamp(0.0, 1.0) as f32 * inner_h;
-                if bh < 0.5 {
-                    continue;
-                }
-                let lid = format!("b:{}", s.id);
-                let alpha = if focused.is_some() && focused != Some(lid.as_str()) {
-                    0.22
-                } else {
-                    0.88
-                };
-                let bx = start_x + bi as f32 * (bw + gap);
-                let by = pad_top + inner_h - bh;
-                let rad = 3.0_f32.min(bw * 0.5).min(bh * 0.5);
-                shape = shape.rounded_rect([bx, by, bw, bh], rad, c.alpha(alpha));
+        let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(16.0);
+            let ch = sz[1].max(16.0);
+            let ih = (ch - pad_top - pad_bot).max(16.0);
+            let sw_slot = if cat_count > 0 { cw / cat_count as f32 } else { cw };
+            let mut shape = Shape::with_capacity(32);
+
+            let mut gv = 0.0_f64;
+            let mut guard = 0usize;
+            while gv <= l_hi + l_step * 0.01 && guard < 12 {
+                let py = pad_top + ih * (1.0 - (gv / l_hi).clamp(0.0, 1.0) as f32);
+                shape = shape.segment(
+                    [0.0, py],
+                    [cw, py],
+                    1.0,
+                    LineCap::Butt,
+                    if gv == 0.0 { draw_theme.color_border } else { draw_theme.color_split },
+                );
+                gv += l_step;
+                guard += 1;
             }
-        }
 
-        // Overlay lines (right axis)
-        for &(_, s, c) in &line_vis {
-            let lid = format!("l:{}", s.id);
-            let is_foc = focused == Some(lid.as_str());
-            let dimmed = focused.is_some() && !is_foc;
-            let lc = c.alpha(if dimmed { 0.24 } else { 1.0 });
-            let sw = if is_foc { s.stroke_width + 0.9 } else { s.stroke_width };
-            let pts: Vec<[f32; 2]> = s
-                .values
-                .iter()
-                .enumerate()
-                .take(cat_count)
-                .filter(|(_, v)| v.is_finite())
-                .map(|(i, &v)| {
-                    let px = (i as f32 + 0.5) * slot_w;
-                    let py = pad_top + inner_h * (1.0 - ((v - r_lo) / r_span).clamp(0.0, 1.0) as f32);
-                    [px, py]
-                })
-                .collect();
-            let draw_pts = if pts.len() >= 3 {
-                smooth_monotone_points(&pts, 6)
-            } else {
-                pts.clone()
-            };
-            if draw_pts.len() >= 2 {
-                if s.dashed {
-                    for win in draw_pts.windows(2) {
-                        shape = paint_dashed_segment(shape, win[0], win[1], sw, [5.0, 4.0], lc);
+            let layout = AnnotationLayout::categorical(0.0, pad_top, cw, ih, cat_count, 0.0, l_hi, true);
+            let (s_ann, _) = paint_annotations(shape, &draw_anns, layout, &draw_theme);
+            shape = s_ann;
+
+            if let Some(hi) = hover_idx {
+                let hx = hi as f32 * sw_slot;
+                shape = shape.fill(
+                    vec![[hx, pad_top], [hx + sw_slot, pad_top], [hx + sw_slot, pad_top + ih], [hx, pad_top + ih]],
+                    draw_theme.color_fill_tertiary,
+                );
+                let (s_ch, _) = paint_axis_crosshair(
+                    shape,
+                    &CrosshairSpec {
+                        mode: draw_crosshair,
+                        x_px: Some(hx + sw_slot * 0.5),
+                        y_px: draw_hover_y,
+                        bounds: [0.0, pad_top, cw, ih],
+                        x_label: None,
+                        y_left_label: None,
+                        y_right_label: None,
+                    },
+                    &draw_theme,
+                );
+                shape = s_ch;
+            }
+
+            let nb = draw_bars.len().max(1);
+            for ci in 0..cat_count {
+                let cx_slot = (ci as f32 + 0.5) * sw_slot;
+                let group_w = (sw_slot * 0.58).clamp(8.0, (nb as f32) * 32.0);
+                let gap = if nb > 1 { 3.0_f32 } else { 0.0 };
+                let bw = ((group_w - gap * (nb as f32 - 1.0)) / nb as f32).max(4.0);
+                let start_x = cx_slot - (bw * nb as f32 + gap * (nb as f32 - 1.0)) * 0.5;
+                for (bi, (sid, c, vals)) in draw_bars.iter().enumerate() {
+                    let val = vals.get(ci).copied().unwrap_or(0.0).max(0.0);
+                    let bh = (val / l_hi).clamp(0.0, 1.0) as f32 * ih;
+                    if bh < 0.5 {
+                        continue;
                     }
-                } else {
-                    shape = shape.stroke(draw_pts, sw, lc);
+                    let lid = format!("b:{sid}");
+                    let skey = format!("{lid}:{ci}");
+                    let is_sel = draw_selected.contains(&skey);
+                    let is_foc = draw_focused.as_deref() == Some(lid.as_str());
+                    let vs = resolve_element_state(
+                        is_sel,
+                        has_sel,
+                        is_foc || hover_idx == Some(ci),
+                        draw_focused.is_some(),
+                        draw_highlight,
+                    );
+                    let alpha = if draw_focused.is_some() && !is_foc {
+                        0.22
+                    } else {
+                        0.88 * vs.opacity_multiplier()
+                    };
+                    let bx = start_x + bi as f32 * (bw + gap);
+                    let by = pad_top + ih - bh;
+                    let rad = 3.0_f32.min(bw * 0.5).min(bh * 0.5);
+                    shape = shape.rounded_rect([bx, by, bw, bh], rad, c.alpha(alpha));
+                    if is_sel {
+                        shape = shape.stroke_with(
+                            vec![[bx, by], [bx + bw, by], [bx + bw, by + bh], [bx, by + bh]],
+                            true,
+                            1.6,
+                            LineCap::Butt,
+                            draw_theme.color_text,
+                        );
+                    }
                 }
             }
-            for (i, &[px, py]) in pts.iter().enumerate() {
-                let rad = if hover_idx == Some(i) { 5.0 } else { 3.0 };
-                shape = paint_disc(shape, px, py, rad, lc);
-                shape = paint_disc(shape, px, py, (rad - 1.8).max(1.2), bg);
-            }
-        }
 
-        // Left & right Y-axis columns
+            for (sid, c, sw_base, dashed, vals) in &draw_lines {
+                let lid = format!("l:{sid}");
+                let is_foc = draw_focused.as_deref() == Some(lid.as_str());
+                let dimmed = draw_focused.is_some() && !is_foc;
+                let lc = c.alpha(if dimmed { 0.24 } else { 1.0 });
+                let sw = if is_foc { sw_base + 0.9 } else { *sw_base };
+                let pts: Vec<[f32; 2]> = vals
+                    .iter()
+                    .enumerate()
+                    .take(cat_count)
+                    .filter(|(_, v)| v.is_finite())
+                    .map(|(i, &v)| {
+                        let px = (i as f32 + 0.5) * sw_slot;
+                        let py = pad_top + ih * (1.0 - ((v - r_lo) / r_span).clamp(0.0, 1.0) as f32);
+                        [px, py]
+                    })
+                    .collect();
+                let draw_pts = if pts.len() >= 3 {
+                    smooth_monotone_points(&pts, 6)
+                } else {
+                    pts.clone()
+                };
+                if draw_pts.len() >= 2 {
+                    if *dashed {
+                        for win in draw_pts.windows(2) {
+                            shape = paint_dashed_segment(shape, win[0], win[1], sw, [5.0, 4.0], lc);
+                        }
+                    } else {
+                        shape = shape.stroke(draw_pts, sw, lc);
+                    }
+                }
+                for (i, &[px, py]) in pts.iter().enumerate() {
+                    let rad = if hover_idx == Some(i) { 5.0 } else { 3.0 };
+                    shape = paint_disc(shape, px, py, rad, lc);
+                    shape = paint_disc(shape, px, py, (rad - 1.8).max(1.2), bg);
+                }
+            }
+
+            shape
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+
         let build_y_col = |lo: f64, hi: f64, step: f64, unit: &str, align_right: bool| -> El {
             let mut vals = Vec::new();
             let mut cur = lo;
@@ -357,15 +504,18 @@ impl DualAxesChart {
         let left_axis = build_y_col(0.0, l_hi, l_step, &self.left_unit, true);
         let right_axis = build_y_col(r_lo, r_hi, r_step, &self.right_unit, false);
 
-        let st_lay = store.clone();
-        let sc_lay = scope.clone();
-        let k_lay = self.key.clone();
-        let st_mv = store.clone();
-        let sc_mv = scope.clone();
-        let k_mv = self.key.clone();
-        let st_ex = store.clone();
-        let sc_ex = scope.clone();
-        let k_ex = self.key.clone();
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
+        let enable_select = self.interaction.element_select;
+        let multi = self.interaction.multi_select;
+        let on_sel = self.on_select.clone();
+        let pick_cats = self.categories.clone();
+        let pick_bars: Vec<(String, Vec<f64>)> = bar_vis
+            .iter()
+            .map(|&(_, s, _)| (s.id.clone(), s.values.clone()))
+            .collect();
 
         let mut plot_box = el()
             .key(format!("{}/plot", self.key))
@@ -373,6 +523,7 @@ impl DualAxesChart {
             .min_w(120.0)
             .h(plot_h)
             .clip_x()
+            .clip_y()
             .on_layout_any(move |rect, _tx| {
                 let prev = st_lay
                     .get::<DualAxesUiState>(&sc_lay, &k_lay)
@@ -392,14 +543,37 @@ impl DualAxesChart {
                     let idx = ((ev.x / ev.w.max(1.0)) * cat_count as f32)
                         .floor()
                         .clamp(0.0, (cat_count - 1) as f32) as usize;
+                    let want_y = matches!(self.crosshair, CrosshairMode::Y | CrosshairMode::XY);
                     let cur = st_mv
                         .get::<DualAxesUiState>(&sc_mv, &k_mv)
-                        .unwrap_or_default()
-                        .hover_idx;
-                    if cur != Some(idx) {
+                        .unwrap_or_default();
+                    let next_y = if want_y { Some(ev.y) } else { None };
+                    if cur.hover_idx != Some(idx) || (want_y && cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 2.5)) {
                         st_mv.update(&sc_mv, &k_mv, DualAxesUiState::default, |u| {
                             u.hover_idx = Some(idx);
+                            u.hover_y = next_y;
                         });
+                    }
+                },
+            ))
+            .on_drag_handler(DragHandler::from_erased(
+                move |sa, d: &mut Drag, tx: &mut Tx| {
+                    if !enable_select || d.phase != Phase::Down || cat_count == 0 || pick_bars.is_empty() {
+                        return;
+                    }
+                    let ci = ((d.x / d.w.max(1.0)) * cat_count as f32)
+                        .floor()
+                        .clamp(0.0, (cat_count - 1) as f32) as usize;
+                    let (ref sid, ref vals) = pick_bars[0];
+                    let v = vals.get(ci).copied().unwrap_or(0.0);
+                    let additive = d.press_mods.shift || d.press_mods.ctrl || d.press_mods.cmd;
+                    let skey = format!("b:{sid}:{ci}");
+                    st_dn.update(&sc_dn, &k_dn, DualAxesUiState::default, |u| {
+                        toggle_selection_key(&mut u.selected_keys, skey, multi, additive);
+                    });
+                    if let Some(ref cb) = on_sel {
+                        let cat = pick_cats.get(ci).cloned().unwrap_or_default();
+                        cb(sa, ChartSelectEvent::new(sid.clone(), cat, ci, v), tx);
                     }
                 },
             ))
@@ -407,20 +581,23 @@ impl DualAxesChart {
                 if !inside {
                     let cur = st_ex
                         .get::<DualAxesUiState>(&sc_ex, &k_ex)
-                        .unwrap_or_default()
-                        .hover_idx;
-                    if cur.is_some() {
+                        .unwrap_or_default();
+                    if cur.hover_idx.is_some() || cur.hover_y.is_some() {
                         st_ex.update(&sc_ex, &k_ex, DualAxesUiState::default, |u| {
                             u.hover_idx = None;
+                            u.hover_y = None;
                         });
                     }
                 }
             })
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .inert()
-                    .shape(shape),
-            );
+            .child(canvas_el);
+
+        for badge_el in render_annotation_badges(&self.key, ann_badges, plot_w, plot_h, theme) {
+            plot_box = plot_box.child(badge_el);
+        }
+        for ch_el in ch_badges {
+            plot_box = plot_box.child(ch_el);
+        }
 
         if let Some(hi) = hover_idx {
             let cat_lbl = self
@@ -499,16 +676,10 @@ impl DualAxesChart {
         header = header.child(axis_tags);
         let header = self.parts.apply_part(DualAxesPart::Header, header, theme);
 
-        let mut root = col()
-            .key(self.key.clone())
+        let body = col()
             .w_full()
             .min_w(0.0)
-            .padding(14.0)
-            .gap(8.0)
-            .radius(theme.border_radius_lg)
-            .fill(bg)
-            .border(1.0, theme.color_border_secondary)
-            .child(header)
+            .gap(6.0)
             .child(
                 row()
                     .w_full()
@@ -519,34 +690,32 @@ impl DualAxesChart {
             )
             .child(x_cats);
 
-        if self.show_legend && (!self.bar_series.is_empty() || !self.line_series.is_empty()) {
+        let legend_el = if self.show_legend && (!self.bar_series.is_empty() || !self.line_series.is_empty()) {
             let mut entries = Vec::with_capacity(self.bar_series.len() + self.line_series.len());
             for (i, s) in self.bar_series.iter().enumerate() {
                 let id = format!("b:{}", s.id);
-                let vis = s.visible && !ui.hidden_ids.contains(&id);
                 entries.push(ChartLegendEntry {
                     focused: focused == Some(id.as_str()),
                     dimmed: focused.is_some() && focused != Some(id.as_str()),
+                    visible: ui.legend.is_visible(&id, s.visible),
                     id,
                     label: s.label.clone(),
                     color: s.color.unwrap_or(palette[i % palette.len()]),
-                    visible: vis,
                     suffix: None,
                     marker: LegendMarkerKind::Square,
                 });
             }
             for (i, s) in self.line_series.iter().enumerate() {
                 let id = format!("l:{}", s.id);
-                let vis = s.visible && !ui.hidden_ids.contains(&id);
                 entries.push(ChartLegendEntry {
                     focused: focused == Some(id.as_str()),
                     dimmed: focused.is_some() && focused != Some(id.as_str()),
+                    visible: ui.legend.is_visible(&id, s.visible),
                     id,
                     label: s.label.clone(),
                     color: s
                         .color
                         .unwrap_or(palette[(line_color_offset + i) % palette.len()]),
-                    visible: vis,
                     suffix: None,
                     marker: if s.dashed {
                         LegendMarkerKind::Dash
@@ -555,39 +724,79 @@ impl DualAxesChart {
                     },
                 });
             }
-            let st_t = store.clone();
-            let sc_t = scope.clone();
-            let k_t = self.key.clone();
-            let st_h = store.clone();
-            let sc_h = scope.clone();
-            let k_h = self.key.clone();
-            let legend = build_interactive_legend(
+            let (st_t, sc_t, k_t) = (store.clone(), scope.clone(), self.key.clone());
+            let (st_d, sc_d, k_d) = (store.clone(), scope.clone(), self.key.clone());
+            let (st_h, sc_h, k_h) = (store, scope, self.key.clone());
+            let legend = build_positioned_legend(
                 &self.key,
                 entries,
+                self.legend_position,
+                ui.legend.solo_id.as_deref(),
                 theme,
-                Rc::new(move |_, id, next_vis, _| {
+                Rc::new(move |_, id, shift, tx| {
                     st_t.update(&sc_t, &k_t, DualAxesUiState::default, |u| {
-                        if next_vis {
-                            u.hidden_ids.remove(&id);
-                        } else {
-                            u.hidden_ids.insert(id);
-                        }
+                        u.legend.toggle_click(&id, shift, tx.t);
+                    });
+                }),
+                Rc::new(move |_, id, tx| {
+                    st_d.update(&sc_d, &k_d, DualAxesUiState::default, |u| {
+                        u.legend.toggle_double_click(&id, tx.t);
                     });
                 }),
                 Rc::new(move |next_hov| {
-                    update_hover_series::<DualAxesUiState>(
-                        &st_h,
-                        &sc_h,
-                        &k_h,
-                        next_hov,
-                        |u| &u.hovered_series_id,
-                        |u, v| u.hovered_series_id = v,
-                    );
+                    let cur = st_h
+                        .get::<DualAxesUiState>(&sc_h, &k_h)
+                        .unwrap_or_default();
+                    if cur.legend.hovered_id != next_hov {
+                        st_h.update(&sc_h, &k_h, DualAxesUiState::default, |u| {
+                            u.legend.set_hover(next_hov);
+                        });
+                    }
                 }),
             );
-            root = root.child(self.parts.apply_part(DualAxesPart::Legend, legend, theme));
-        }
+            Some(self.parts.apply_part(DualAxesPart::Legend, legend, theme))
+        } else {
+            None
+        };
+
+        let root = col()
+            .key(self.key.clone())
+            .w_full()
+            .min_w(0.0)
+            .padding(14.0)
+            .radius(theme.border_radius_lg)
+            .fill(bg)
+            .border(1.0, theme.color_border_secondary)
+            .child(wrap_chart_with_legend(
+                Some(header),
+                body,
+                legend_el,
+                self.legend_position,
+            ));
 
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use antd_tokens::theme::AntTheme;
+
+    use super::*;
+
+    #[test]
+    fn builds_dual_axes_with_synced_crosshair_and_annotations() {
+        let cats = vec!["Q1", "Q2", "Q3", "Q4"].into_iter().map(String::from).collect::<Vec<_>>();
+        let bars = vec![BarSeries::new("rev", "Rev", vec![120.0, 150.0, 138.0, 190.0])];
+        let lines = vec![LineSeries::new("m", "Margin", vec![28.0, 32.0, 30.0, 36.0])];
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = DualAxesChart::new("da-t", cats.clone(), bars.clone(), lines.clone())
+                .annotation(ChartAnnotation::line_y_labeled(160.0, "Target"))
+                .crosshair(CrosshairMode::XY)
+                .element_select(true)
+                .legend_position(ChartLegendPosition::Top)
+                .build(&cx);
+        }
     }
 }

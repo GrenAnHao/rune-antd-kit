@@ -1,11 +1,14 @@
 //! Documentation pages for `DualAxes`/`Waterfall`/`Bullet`, `Radar`/`Scatter`/`BoxPlot`, and
 //! `Rose`/`Funnel`/`Liquid`/`RadialBar`.
 
+use antd_rune::charts::box_radial::RadialCenterMode;
+use antd_rune::charts::funnel::FunnelShapeMode;
 use antd_rune::charts::{
-    BarSeries, BoxDatum, BoxPlot, BubbleChart, BulletChart, BulletItem, BulletRange, DualAxesChart,
-    FunnelChart, FunnelOrientation, FunnelStage, LineSeries, LiquidChart, LiquidShape, RadarChart,
-    RadarGridShape, RadarSeries, RadialBarChart, RadialBarItem, RoseChart, RoseSeries,
-    ScatterPoint, ScatterQuadrant, ScatterSeries, WaterfallChart, WaterfallItem,
+    BarSeries, BoxDatum, BoxPlot, BubbleChart, BulletChart, BulletItem, BulletRange,
+    ChartAnnotation, CrosshairMode, DualAxesChart, FunnelChart, FunnelOrientation, FunnelStage,
+    LineSeries, LiquidChart, LiquidShape, RadarChart, RadarGridShape, RadarSeries, RadialBarChart,
+    RadialBarItem, RoseChart, RoseSeries, ScatterPoint, ScatterQuadrant, ScatterSeries,
+    WaterfallChart, WaterfallItem,
 };
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::prelude::*;
@@ -30,10 +33,13 @@ pub fn render_dual_bullet_waterfall(meta: &'static ComponentMeta, s: &GallerySta
             LineSeries::new("margin", if is_zh { "毛利率" } else { "Margin %" }, vec![30.0, 35.1, 33.3, 37.1, 35.2, 38.5]),
         ],
     )
-    .title(if is_zh { "双 Y 轴：营收成本 vs 毛利率" } else { "DualAxes: Revenue vs Margin %" })
+    .title(if is_zh { "双 Y 轴：营收成本 vs 毛利率（双轴十字准星 + 标注）" } else { "DualAxes: Revenue vs Margin % (Synced Crosshair)" })
     .left_title(if is_zh { "金额 (M)" } else { "Amount (M)" })
     .right_title(if is_zh { "毛利率 (%)" } else { "Margin (%)" })
     .right_unit("%")
+    .crosshair(CrosshairMode::XY)
+    .element_select(true)
+    .annotation(ChartAnnotation::line_y(180.0).with_label(if is_zh { "营收目标 180M" } else { "Rev Target 180M" }))
     .height(230.0)
     .build(cx);
 
@@ -82,8 +88,8 @@ pub fn render_dual_bullet_waterfall(meta: &'static ComponentMeta, s: &GallerySta
 
     let demos = vec![
         CodeBoxSpec::new("chart-dual-axes-demo", if is_zh { "DualAxesChart 双轴组合图" } else { "DualAxesChart" }, if is_zh { "柱状绑定左 Y 轴，折线绑定右 Y 轴，双图例支持点击显隐与悬停聚焦。" } else { "Bars mapped to left Y axis and lines to right Y axis with dual interactive legend." }, "DualAxesChart::new(\"da\", cats, bars, lines).right_unit(\"%\").build(cx)", dual),
-        CodeBoxSpec::new("chart-waterfall-demo", if is_zh { "WaterfallChart 瀑布图" } else { "WaterfallChart" }, if is_zh { "自动累加期初/增减/合计，附虚线连接线与涨跌语义色。" } else { "Auto-accumulating start/delta/total bars with dashed connectors." }, "WaterfallChart::new(\"wf\", items).unit(\"M\").build(cx)", wf),
-        CodeBoxSpec::new("chart-bullet-demo", if is_zh { "BulletChart 子弹图" } else { "BulletChart" }, if is_zh { "定性背景区间 + 实际柱 + 垂直目标刻度线。" } else { "Qualitative background ranges, actual bar, and vertical target tick." }, "BulletChart::new(\"bl\", items).unit(\"%\").build(cx)", bullet),
+        CodeBoxSpec::new("chart-waterfall-demo", if is_zh { "WaterfallChart 瀑布图" } else { "WaterfallChart" }, if is_zh { "自动累加期初/增减/合计，附虚线连接线、涨跌偏差标签与点击选中（Esc 清除）。" } else { "Auto-accumulating start/delta/total bars with dashed connectors, variance labels, and click selection." }, "WaterfallChart::new(\"wf\", items).unit(\"M\").build(cx)", wf),
+        CodeBoxSpec::new("chart-bullet-demo", if is_zh { "BulletChart 子弹图" } else { "BulletChart" }, if is_zh { "定性背景区间 + 实际柱 + 垂直目标刻度线 + 偏差数值与点击选中。" } else { "Qualitative background ranges, actual bar, target tick, variance delta, and click selection." }, "BulletChart::new(\"bl\", items).unit(\"%\").build(cx)", bullet),
     ];
     let api = vec![
         ApiRow::new("DualAxesChart", "BarSeries (left) + LineSeries (right)", "struct", "0-FPS idle"),
@@ -119,6 +125,8 @@ pub fn render_radar_scatter_box(meta: &'static ComponentMeta, s: &GalleryState, 
     .title(if is_zh { "多维能力评估雷达图" } else { "Capability RadarChart" })
     .default_grid_shape(RadarGridShape::Polygon)
     .show_grid_toggle(true)
+    .annotation(ChartAnnotation::line_y(80.0).with_label(if is_zh { "基准 80" } else { "Bench 80" }))
+    .element_select(true)
     .size(230.0)
     .build(cx);
 
@@ -153,6 +161,10 @@ pub fn render_radar_scatter_box(meta: &'static ComponentMeta, s: &GalleryState, 
         55.0,
         if is_zh { ["潜力区", "明星区", "观察区", "现金牛"] } else { ["Potential", "Leaders", "Watch", "Steady"] },
     ))
+    .show_trendline(true)
+    .brush_x_filter(true)
+    .crosshair(CrosshairMode::XY)
+    .element_select(true)
     .height(230.0)
     .build(cx);
 
@@ -173,7 +185,7 @@ pub fn render_radar_scatter_box(meta: &'static ComponentMeta, s: &GalleryState, 
     let demos = vec![
         CodeBoxSpec::new("chart-radar-demo", if is_zh { "RadarChart 多维雷达图" } else { "RadarChart" }, if is_zh { "支持多边形/圆形网格切换、图例显隐聚焦与极坐标顶点 Tooltip。" } else { "Polygon/circle grid toggle, legend focus/toggle, and polar vertex tooltip." }, "RadarChart::new(\"r\", indicators, series).show_grid_toggle(true).build(cx)", radar),
         CodeBoxSpec::new("chart-scatter-demo", "ScatterChart / BubbleChart", if is_zh { "四象限参考线 + 第三维气泡半径映射 + 最近点悬停高亮。" } else { "4-quadrant reference lines, bubble radius mapping, and nearest-point hover tooltip." }, "BubbleChart::new(\"sc\", series).quadrant(q).build(cx)", scatter),
-        CodeBoxSpec::new("chart-boxplot-demo", if is_zh { "BoxPlot 箱线图" } else { "BoxPlot" }, if is_zh { "展示 Min / Q1 / Median / Q3 / Max 五数概括与离群异常点。" } else { "Five-number summary whiskers, median line, and outlier markers." }, "BoxPlot::new(\"bx\", data).unit(\"ms\").build(cx)", boxplot),
+        CodeBoxSpec::new("chart-boxplot-demo", if is_zh { "BoxPlot 箱线图" } else { "BoxPlot" }, if is_zh { "展示 Min / Q1 / Median / Q3 / Max 五数概括、IQR 四分位距、悬停十字准星与离群点。" } else { "Five-number summary whiskers, IQR tooltip readout, hover crosshair, and outlier markers." }, "BoxPlot::new(\"bx\", data).unit(\"ms\").build(cx)", boxplot),
     ];
     let api = vec![
         ApiRow::new("RadarGridShape", "Polygon / Circle", "enum", "Polygon"),
@@ -211,8 +223,10 @@ pub fn render_rose_funnel_liquid(meta: &'static ComponentMeta, s: &GalleryState,
             FunnelStage::new(if is_zh { "付费" } else { "Paid" }, 1480.0),
         ],
     )
-    .title(if is_zh { "转化漏斗图（含相邻转化率箭头）" } else { "Conversion FunnelChart" })
+    .title(if is_zh { "转化漏斗图（标准 / 金字塔 / 动态高度）" } else { "Conversion FunnelChart" })
     .default_orientation(FunnelOrientation::Vertical)
+    .default_shape_mode(FunnelShapeMode::Standard)
+    .show_shape_toggle(true)
     .show_orientation_toggle(true)
     .height(230.0)
     .build(cx);
@@ -224,7 +238,7 @@ pub fn render_rose_funnel_liquid(meta: &'static ComponentMeta, s: &GalleryState,
         .child(
             el().grow(1.0).min_w(210.0).child(
                 LiquidChart::new("doc-liquid-circle", 0.68)
-                    .title(if is_zh { "水波球（默认静止 0 FPS）" } else { "LiquidChart (Static 0 FPS)" })
+                    .title(if is_zh { "水波球（五种容器 + 默认静止 0 FPS）" } else { "LiquidChart (5 Shapes, Static 0 FPS)" })
                     .subtitle(if is_zh { "磁盘水位" } else { "Disk Usage" })
                     .default_shape(LiquidShape::Circle)
                     .show_wave_toggle(true)
@@ -235,10 +249,10 @@ pub fn render_rose_funnel_liquid(meta: &'static ComponentMeta, s: &GalleryState,
         )
         .child(
             el().grow(1.0).min_w(210.0).child(
-                LiquidChart::new("doc-liquid-diamond", 0.54)
-                    .title(if is_zh { "菱形容器" } else { "Diamond Liquid" })
-                    .subtitle(if is_zh { "内存配额" } else { "Memory Quota" })
-                    .default_shape(LiquidShape::Diamond)
+                LiquidChart::new("doc-liquid-pin", 0.58)
+                    .title(if is_zh { "水滴容器（Pin）" } else { "Pin Liquid" })
+                    .subtitle(if is_zh { "冷却水位" } else { "Coolant" })
+                    .default_shape(LiquidShape::Pin)
                     .color(theme.success.base)
                     .size(164.0)
                     .build(cx),
@@ -254,7 +268,8 @@ pub fn render_rose_funnel_liquid(meta: &'static ComponentMeta, s: &GalleryState,
             RadialBarItem::new("py", "Python", 52.0),
         ],
     )
-    .title(if is_zh { "玉珏图（同心 circular_arc）" } else { "Concentric RadialBarChart" })
+    .title(if is_zh { "玉珏图（圆角弧帽 + 中心汇总）" } else { "Concentric RadialBarChart" })
+    .center_mode(RadialCenterMode::Average)
     .size(210.0)
     .build(cx);
 
@@ -266,7 +281,9 @@ pub fn render_rose_funnel_liquid(meta: &'static ComponentMeta, s: &GalleryState,
         CodeBoxSpec::new("chart-radial-demo", if is_zh { "RadialBarChart 玉珏图" } else { "RadialBarChart" }, if is_zh { "复用 4× RGSS circular_arc 圆弧着色器与自动 CPU 回退。" } else { "Reuses 4× RGSS circular_arc shader with automatic CPU fallback." }, "RadialBarChart::new(\"rb\", items).build(cx)", radial),
     ];
     let api = vec![
-        ApiRow::new("LiquidShape", "Circle / Diamond / RoundedRect", "enum", "Circle"),
+        ApiRow::new("LiquidShape", "Circle / Diamond / RoundedRect / Triangle / Pin", "enum", "Circle"),
+        ApiRow::new("FunnelShapeMode", "Standard / Pyramid / DynamicHeight", "enum", "Standard"),
+        ApiRow::new("RadialCenterMode", "Average / Max / Total", "enum", "Average"),
         ApiRow::new("animated", "Opt-in GPU wave clock (default false = 0 FPS)", "bool", "false"),
         ApiRow::new("FunnelOrientation", "Vertical / Horizontal", "enum", "Vertical"),
     ];
