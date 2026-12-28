@@ -292,15 +292,15 @@
 - **WHEN** 分别开启 `whole_word` 搜索 `"err"`（排除 `"error"`）与开启 `regex` 搜索 `"(a+)+$"` / `"srv-\\d{2}"`
 - **THEN** 整词模式仅命中独立词 `"err"`，正则模式准确高亮目标且对易回溯模式在线性时间内返回无卡死
 
-### Requirement: Pure-Rust embedded CJK PDF font subsetter and enhanced Excel/PDF export
-PDF 导出 MUST 在零新增外部依赖与 `#![forbid(unsafe_code)]` 约束下，通过纯 Rust SFNT/TTC 解析与字形闭包子集化输出 `Type0 / CIDFontType2 (Identity-H)` 与完整 `/ToUnicode` CMap（支持调用方传入 `GridPdfFont::Bytes` 或非 ASCII 时按需发现系统静态 CJK 字体 `GridPdfFont::SystemFallback`），pure ASCII 保持 Type1 Helvetica 快速路径；Excel `.xlsx` 导出 SHALL 支持多工作表（`GridExcelSheet`）、公式 `<f>`、批注（`xl/comments1.xml`）、主从明细展开与列样式配置。
+### Requirement: Pure-Rust embedded CJK PDF font subsetter and enhanced XLSX/PDF export
+PDF 导出 MUST 在零新增外部依赖与 `#![forbid(unsafe_code)]` 约束下，通过纯 Rust SFNT/TTC 解析与字形闭包子集化输出 `Type0 / CIDFontType2 (Identity-H)` 与完整 `/ToUnicode` CMap（支持调用方传入 `GridPdfFont::Bytes` 或非 ASCII 时按需发现系统静态 CJK 字体 `GridPdfFont::SystemFallback`），pure ASCII 保持 Type1 Helvetica 快速路径；XLSX `.xlsx` 导出 SHALL 支持多工作表（`GridXlsxSheet`）、公式 `<f>`、批注（`xl/comments1.xml`）、主从明细展开与列样式配置。
 
 #### Scenario: Exporting CJK grid to PDF embeds subsetted CIDFontType2 with ToUnicode CMap
 - **WHEN** 导出包含中英文混合内容的表格为 PDF（使用 `SystemFallback` 或传入 TTF/TTC 字节）
 - **THEN** 输出合法的 PDF 1.4 字节流，包含 `/Subtype /Type0`、`/Subtype /CIDFontType2`、`/Encoding /Identity-H`、`/FontFile2` 与 `/ToUnicode` CMap，中文字符不再被替换为 `?` 且可复制检索
 
-#### Scenario: Multi-sheet Excel export includes formulas and cell notes
-- **WHEN** 调用增强 Excel 导出配置多个工作表、公式列与批注数据
+#### Scenario: Multi-sheet XLSX export includes formulas and cell notes
+- **WHEN** 调用增强 XLSX 导出配置多个工作表、公式列与批注数据
 - **THEN** 生成的 `.xlsx` 包包含对应多份 worksheet XML、`<f>` 公式节点与 `xl/comments1.xml` 批注定义
 
 ### Requirement: Unified full-grid GridState JSON persistence and semantic subdirectory architecture

@@ -84,7 +84,7 @@
   - **构建期惰性解析取代构造期硬编码**：将 `Select::placeholder`、`Popconfirm::ok_text`、`Modal::ok_text`、`DatePicker::placeholder` 等字段从 `String` 改为 `Option<String>`（`::new()` 默认为 `None`），在 `.build(cx: &UiCtx)` 内部通过 `self.placeholder.as_deref().unwrap_or(&cx.locale().select.placeholder)` 解析，确保顶层或局部 `with_locale` 切换时无需修改任何组件调用代码即可生效，且显式传参始终优先。
   - **开放式 `CustomLocale` 扩展协议**：镜像 `ThemeExtensions` 设计，在 `AntLocale` 内置 `LocaleExtensions`（`HashMap<TypeId, Rc<dyn Any>>`）与 `CustomLocale` trait（`fn for_locale(lang_tag: &str) -> Self`）。后续 `antd-desktop` 的 `DesktopLocale` 及外部业务组件通过 `cx.locale_ext::<MyWidgetLocale>()` 按活跃 `lang_tag` 自动获得对应语种包或用户显式注册的自定义翻译，无需膨胀核心 `AntLocale`。
 - **备选方案对比**：
-  - *备选 A：使用全局单例 `set_locale()` + `fluent/gettext` 字符串键查找* —— **放弃**。全局单例无法支持同一页面内局部子树的双语并排预览（如 Gallery 文档页与局部英文/中文组件对照），且动态字符串键缺乏编译期字段完整性检查。
+  - *备选 A：使用全局单例 `set_locale()` + `gettext` 字符串键查找* —— **放弃**。全局单例无法支持同一页面内局部子树的双语并排预览（如 Gallery 文档页与局部英文/中文组件对照），且动态字符串键缺乏编译期字段完整性检查。
 
 ### Decision 7: 标准化 `RuneTestHarness` 与 DX12 `--script` / `--strip` 自动化测试管线
 

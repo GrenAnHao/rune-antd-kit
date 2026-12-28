@@ -1,6 +1,6 @@
 # Migrating from React `antd` to `antd-rune`
 
-This guide maps **Ant Design (v5 / v6)** React/JSX patterns to **`antd-rune`** on **`anomalyco/rune`**, applying a desktop-first, state-owned native architecture.
+This guide maps **Ant Design (v5 / v6)** React/JSX patterns to **`antd-rune`** on **Rune**, applying a desktop-first, state-owned native architecture.
 
 Instead of React hooks (`useState`, `useEffect`, `useContext`), virtual DOM diffing, and DOM portals, `antd-rune` gives you **one owned `State` struct**, **one `view(&S, &mut Cx<S>) -> El` function**, **a unified `UiCtx` carrying theme/locale/store/host**, **window-scoped `WidgetStore` state**, and **`AntApp::new(body).build(&cx)`** wrapping overlays and feedback layers.
 

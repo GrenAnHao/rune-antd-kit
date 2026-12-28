@@ -15,7 +15,7 @@
 - [x] **2A.2** Cluster 8: Unify formula engines (`formula/mod.rs` + `formula/dag.rs` + `expr_lexer.rs` + `autocomplete.rs`)
 - [x] **2A.3** Cluster 11: AST-driven `FilterBuilder`, shared ASCII-CI helpers, compact condition dispatch
 - [x] **2A.4** Cluster 10: `GridFindOptions` in state/cache, single match iterator, merged `Atom`/`AtomKind`, lazy quantifiers, persistent floating-filter `TextEdit`
-- [x] **2A.5** Cluster 9: Unified streaming Excel & PDF writers, coverage-checked font subsetting, effective text export
+- [x] **2A.5** Cluster 9: Unified streaming XLSX & PDF writers, coverage-checked font subsetting, effective text export
 - [x] **2A.6** Cluster 5: Unified `resolve_projection`, bounded LRU `InfiniteCache`, flat pivot, cached `O(N)` `tree_model.rs`, unified `search_cache`, `AggAcc` finiteness guard
 - [x] **2B.1** Clusters 2 & 13: Unified `build_row_bands`, row/pane-level pointer delegation, clean header/group/drag geometry, fix `row_span` cap & `layout_sync` pinning & `column_dnd` hidden preservation & multi-row drag index
 - [x] **2B.2** Cluster 4: Unified `EditSession` & `push_anchored_editor_popup`, fix `commit_edit_move` snapshot ordering & `FullWidth` group-edit guard & `stop_editing_when_cells_lose_focus` & `LargeText` caret & `set_note`

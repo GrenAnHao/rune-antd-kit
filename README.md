@@ -3,23 +3,63 @@
 <h1 align="center">Ant Design Rune (<code>antd-rune</code>)</h1>
 
 <p align="center">
-  <strong>Native WGPU-rendered Ant Design v6 component suite built on <a href="https://github.com/anomalyco/rune">Rune</a> (71 Ant Design + 13 Desktop Suites · Zero DOM / 100% Safe Rust)</strong><br />
+  <strong>Native WGPU-rendered Ant Design v6 component suite built on Rune — <code>v1.0.0</code> Stable Release (134 Component Pages + 3 Framework Pages = 137 Gallery Routes across 8 Groups · Zero DOM / 100% Safe Rust)</strong><br />
   <sub>Full 3-Tier Design Tokens, Official Vector Icons, High-Refresh GPU Motion &amp; Interactive Parity</sub>
 </p>
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-<p align="center"><a href="#-key-features"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-live-app-previews"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-all-71-components-showcase"><img src="https://img.shields.io/badge/Components-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-desktop-native-suites-13"><img src="https://img.shields.io/badge/Desktop%20Suites-13-08979C?style=flat-square" alt="13 Desktop Suites" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
+<p align="center"><a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.0%20Stable-52C41A?style=flat-square" alt="v1.0.0 Stable" /></a> <a href="#-key-features"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-live-app-previews"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-all-71-components-showcase"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-component-matrix-v100"><img src="https://img.shields.io/badge/Routes-134%20Comp%20%2B%203%20Shell%20%3D%20137-08979C?style=flat-square" alt="137 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
 
 <p align="center">
   <a href="#-key-features">Key Features</a> ·
+  <a href="#-component-matrix-v100">Component Matrix</a> ·
+  <a href="#-performance--memory-highlights-v100">Performance</a> ·
   <a href="#-live-app-previews">Live Previews</a> ·
+  <a href="#-native-desktop-pillars-showcase">Desktop Pillars</a> ·
   <a href="#-all-71-components-showcase">71 Components</a> ·
-  <a href="#-desktop-native-suites-13">Desktop Suites (13)</a> ·
-  <a href="#-design-tokens-and-linear-srgb-pipeline">Design Tokens</a> ·
+  <a href="#-desktop-native-suites-15">Desktop Suites (15)</a> ·
   <a href="#-workspace-architecture">Architecture</a> ·
-  <a href="#-quick-start-and-snapshots">Quick Start</a>
+  <a href="#-quick-start-and-snapshots">Quick Start</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
 </p>
+
+---
+
+## 📦 Component Matrix (`v1.0.0`)
+
+`antd-rune` `v1.0.0` ships **134 component pages** across **8 groups** plus **3 framework pages** (`overview`, `changelog`, `desktop`) = **137 interactive `antd-gallery` routes**, alongside the `antd-pro-kit` enterprise composite layer (`antd-pro`), highlighting **5 upgraded native desktop pillars** (`FlowCanvas`, Ant Design Charts, 5-Zone IDE `Dev Workbench`, Industrial SCADA &amp; continuous physical-travel switches, and Signal &amp; GPU DSP suite):
+
+| Group / Layer | Feature Flag | Pages | Modules &amp; Components |
+| --- | --- | :---: | --- |
+| **1. Ant Design v6.7.3 Tier-1** | `widgets-full` *(default)* | **71** | **General (4)**: `Button`, `FloatButton`, `Icon`, `Typography` · **Layout (7)**: `Divider`, `Flex`, `Grid`, `Layout`, `Masonry`, `Space`, `Splitter` · **Navigation (7)**: `Anchor`, `Breadcrumb`, `Dropdown`, `Menu`, `Pagination`, `Steps`, `Tabs` · **Data Entry (18)**: `AutoComplete`, `Cascader`, `Checkbox`, `ColorPicker`, `DatePicker`, `Form`, `Input`, `InputNumber`, `Mentions`, `Radio`, `Rate`, `Select`, `Slider`, `Switch`, `TimePicker`, `Transfer`, `TreeSelect`, `Upload` · **Data Display (20)**: `Avatar`, `Badge`, `Calendar`, `Card`, `Carousel`, `Collapse`, `Descriptions`, `Empty`, `Image`, `Listy`, `Popover`, `QRCode`, `Segmented`, `Statistic`, `Table`, `Tag`, `Timeline`, `Tooltip`, `Tour`, `Tree` · **Feedback (11)**: `Alert`, `Drawer`, `Message`, `Modal`, `Notification`, `Popconfirm`, `Progress`, `Result`, `Skeleton`, `Spin`, `Watermark` · **Other (4)**: `Affix`, `App`, `BorderBeam`, `ConfigProvider` |
+| **2. Native Desktop Extensions** | `desktop` *(default)* | **15** | `TitleBar`/`WindowFrame`, `ContextMenu`, `CommandPalette`/`Shortcuts`, `FilePicker`/`DropZone`, `VirtualDataGrid` (100k rows), `SplitWorkspace`/`DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider`/`PreviewSlider`, `TimeBar` (multi-track APM/NVR/NLE swimlanes), `Magnifier`/`ScreenshotOverlay`, `Ribbon`, `Mermaid` (17 diagrams / 16 themes), `Markdown` (`BlockChrome` / GFM / LaTeX), plus unified `AntIcon` extended catalog (`382` brand/AI + `37` extended stroke) |
+| **3. Signal &amp; GPU DSP Suite** | `signal` *(default)* | **8** | `Signal &amp; DSP Lab` flagship, `PlotCanvas` (dual-Y, Log10, box-zoom, slope cursors), `AudioWaveform` (1M samples, Loop `[A,B]`, Cue, Minimap, dB ruler), `Oscilloscope` (Math/Trigger/Auto-Meas/`XY` Lissajous), `SpectrumAnalyzer` (Radix-2 FFT, dBFS, Peak-Hold, THD/SNR), `Spectrogram` (STFT, 5 colormaps), `LogicAnalyzer` (8/16-ch `SPI`/`I2C`/`UART` bubbles &amp; Hex bus), `BodePlot` (`GM`/`PM`) / `EyeDiagram` / `ConstellationPlot` |
+| **4. AI &amp; Chat Workbench** | `ai` *(default)* | **8** | `AI Workbench` flagship + 11+ primitives across 7 pages: `ChatBubble`/`ChatList`, `ChatComposer`, `ThoughtChain`/`ThinkingPanel`, `WelcomeBanner`/`PromptSuggestions`, `CodeBlock`/`Snippet`, `ActionIcon`/`EditableText`/`SearchBar`/`ModelBadge`/`TokenTag`, `SideNav`/`DraggablePanel` |
+| **5. Industrial &amp; SCADA** | `industrial` *(default)* | **10** | `SCADA Dashboard` flagship, `RealtimeTrend`, `DialGauge`/`RadialGauge`/`LevelMeter`/`TankGauge`/`BargraphMeter`/`ThermometerGauge`, `StatusLamp`/`AlarmBanner`, `DigitalReadout`/`SevenSegment`/`RotaryKnob`, `PIDFaceplate`, `ValveActuator`/`PumpMotor`/`PipeFlow`, `CompassHeading`/`AttitudeIndicator`/`Synchroscope`/`AnalogMultimeter`, `BitRegister`, plus continuous physical-travel `SafetySwitch`, `EStopButton`, `CircuitBreaker`, `KnifeSwitch`, `ToggleSwitch`, `SelectorSwitch`, `LinearFader`/`ThrottleLever`, `KeySwitch` |
+| **6. Ant Design Charts (GPU)** | `charts` *(default)* | **12** | `Charts Dashboard`, `LineAreaChart`/`Sparkline`, `BarChart`, `PieDonutChart`, `Heatmap` (matrix/calendar), `DualAxesChart`/`WaterfallChart`/`BulletChart`, `RadarChart`/`Scatter`/`Bubble`/`BoxPlot`, `RoseChart`/`FunnelChart`/`LiquidChart` (`0 FPS` static)/`RadialBarChart`, `TreemapChart`/`SankeyChart`, `StockChart`/`CandlestickChart`, `RelationGraph` (Org/MindMap/Flow), offline `ChoroplethMap`/`GeoScatterMap` (World &amp; China) |
+| **7. Developer Workbench (IDE)** | `devtools` *(default)* | **9** | 5-Zone `SplitWorkspace` `Dev Workbench` flagship (Activity Bar, multi-tab Breadcrumb, Status Bar), `DiffViewer` (syntax, hatched spacers, Stage/Revert), `LogViewer` (100k virtual, regex/case, JSON drawer), `JsonTree`/`ObjectInspector`, `KeyValueEditor` (Table↔Bulk `.env`, presets, cURL), `KanbanBoard` (pointer DnD, drawer, filters), `FileTree` (vector icons, CRUD), `TerminalPanel` (ANSI, `0 FPS`), `DiagnosticsPanel` |
+| **8. `FlowCanvas`** | `node-graph` *(default)* | **1** | `NodeGraph` / `FlowCanvas` : **8 flagship creative presets** (`AI Agent`, `AI Video Pipeline`, `3D PBR Shader`, `Infinite Whiteboard`, `Game Blueprint`, `120+ Scale Virtualized Graph`, `SCADA Process Flow`, `Nested SubFlow`), **19 pure-vector `Shape` custom `NodeRenderer`s** (`default_custom_node_renderers`, `nodrag`/`nowheel` isolation, `0.25×–2.5×` scaling), **5 edge types** (`Bezier`/`SmoothStep`/`Step`/`Straight`/`Floating` + parallel offsets, waypoints, `EdgeLabelRenderer` pills), **11 deterministic compound-safe auto-layout algorithms** (`GraphLayoutKind`: Layered `LR`/`TB`/`RL`/`BT`, Tidy Tree `LR`/`TB`, `Radial`, `Force-Directed`, `Circular`, `Grid`, `Swimlane`), `FlowController`, `Quick-Add`, `Ctrl+F` search &amp; jump, DAG Trace Runner (`compute_dag_waves`), Space/middle-mouse pan, Focus Canvas mode, `120+` virtualization (`only_render_visible_elements`), Undo/Redo, JSON snapshots, strict `0 FPS` idle |
+| **Framework Shell Pages** | *`antd-gallery`* | **3** | `overview`, `changelog`, `desktop` workbench *(71+15+8+8+10+12+9+1 + 3 = **137 routes**)* |
+| **Enterprise Patterns** | `pro` | *kit* | `SchemaForm`, `ProToolbar`, `CrudToolbar`, `ProLocale` (`antd-pro-kit`, showcased in `examples/antd-pro`) |
+
+---
+
+## ⚡ Performance & Memory Highlights (`v1.0.0`)
+
+Measured headlessly during the **Sprint 14** sign-off in `--profile test-quick` (`[optimized]`) on Windows 11 (i9-12900H, `examples/antd-gallery/tests/perf_bench.rs`). Full methodology, Sprint 8/Sprint 5 baseline deltas, and memory checkpoints are in **[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)** (which also tracks the `LargeBlueprint120` 124-node / 185-edge virtualization comparison benchmark `bench_08_node_graph_large_blueprint_120_virtualization`):
+
+| Workload | P50 (ms) | P95 (ms) | Notes |
+| --- | ---: | ---: | --- |
+| **All 137 Routes — Cold / Hot Switch** | 12.578 / 12.722 | 39.873 / 24.645 | Cold P99 **95.711 ms (-1.2%)** vs Sprint 8 (119 routes) |
+| **`VirtualDataGrid` 100k / `Listy` 50k scroll** | 3.341 / 0.962 | **6.008 / 1.454** | Strictly `O(visible)` DOM |
+| **`LogViewer` 100k scroll / level filter (20×)** | 2.317 / 1.909 | **3.049 / 2.338** | Cached 1-byte/row `LogLevelIndex`, 25 DOM rows; post-regex scroll **0.173 ms P95** |
+| **`Dev Workbench` `SplitWorkspace` sash drag (40f)** | 6.750 | **8.062** | `< 49%` of 16.6 ms budget, `0 FPS` idle |
+| **Ant Design Charts (`DualAxes`/`Treemap`/`Sankey`/`Stock`/`GeoMap`)** | 0.003–1.077 | **0.003–1.961** | `LineArea` `2.244`, `Heatmap` `3.041`, all `0 FPS` idle |
+| **`FlowCanvas` / `NodeGraph` combined (11 nodes, 162f)** | 3.647 | **5.849** | Pan/drag `4.647`, `SubFlow` preset `6.769`, `Shift` multi+`MiniMap` `5.446` |
+| **Industrial (`SafetySwitch` / `PIDFaceplate` / `SCADA Dashboard`)** | 0.773–4.799 | **0.928–6.806** | Continuous physical travel + full dashboard `< 41%` of 16.6 ms |
+| **Signal &amp; DSP (`FFT 2048` / `STFT` / `Logic` / `BodePlot`)** | 0.002–0.871 | **0.002–1.423** | **2048-pt Radix-2 FFT `67.9 µs` P50**, `SPI/I2C/UART` decode `2 µs` |
+| **3-Round Memory &amp; `WidgetStore` GC (137×3 + 20 toggles)** | — | — | `Non-idle static pages == 0`; store peak flat `542 -> 6`; R1→R3 **`+20.25 MiB`** |
 
 ---
 
@@ -27,9 +67,9 @@
 
 | Dimension | Implementation Details |
 | --- | --- |
-| **1:1 Official Spec & Icons** | Complete Ant Design v6 3-tier Design Token system (`SeedToken` → `MapToken` → `AliasToken` + `ResolvedComponentTokens`), verified against `@ant-design/colors` and official `1024×1024` SVG paths with zero approximated hand-drawn vectors. |
-| **Zero-DOM Native GPU Rendering** | Built directly on the [`anomalyco/rune`](https://github.com/anomalyco/rune) WGPU pipeline (DX12 / Metal / Vulkan) with workspace-wide `#![forbid(unsafe_code)]`, `unused_must_use = "deny"`, 0 FPS on idle demand-redraw, and GPU-driven transforms/dirty rects. |
-| **Genuine Interaction & Responsive Layout** | Keyboard-only focus rings (`.keyboard_focus_only()`), 1:1 zero-drift pointer drag (`Splitter` / `Slider` / `ColorPicker`), diffused `Button` / `Switch` wave ripples, two-way smooth `Anchor` scroll, and automatic `Drawer` navigation below `768px`. |
+| **1:1 Official Spec & 618 Unified Icons** | Complete Ant Design v6 3-tier Design Token system (`SeedToken` → `MapToken` → `AliasToken` + `ResolvedComponentTokens`) verified against `@ant-design/colors`, plus **618 unified `AntIcon` vector icons**: **199** official synced `1024×1024` Ant Design icons (`163` Outlined + `36` Filled/TwoTone), **382** vendored brand/AI/LLM/auth/messaging icons (`find_model_icon` / `find_provider_icon`), and **37** extended stroke icons (`STROKE_*`). |
+| **Zero-DOM Native GPU Rendering & WGSL Fallbacks** | Built directly on Rune WGPU (DX12 / Metal / Vulkan) with workspace-wide `#![forbid(unsafe_code)]`, `unused_must_use = "deny"`, zero production `thread_local!`, strict `0 FPS` idle, and all custom WGSL shaders prewarmed via `antd_rune::builtin_shaders()` with `UiCtx::shader_status` CPU/Shape fallback. |
+| **Genuine Interaction, Desktop UX & Responsive Layout** | Frameless Rune-native `TitleBar`/`WindowFrame` chrome, 4 `DensityProfile`s (`Standard`/`Compact`/`DesktopCompact`/`IdeDense`), lazy bilingual `AntLocale` (`en-US`/`zh-CN`) + `CustomLocale`, OS-level topmost `Notification` desktop overlays, keyboard-only focus rings (`.keyboard_focus_only()`), 1:1 zero-drift pointer drag (`Splitter` / `Slider` / `ColorPicker`), diffused `Button` / `Switch` wave ripples, two-way smooth `Anchor` scroll, and automatic `Drawer` navigation below `768px`. |
 | **Automated Web vs Rune Parity** | Includes [`tools/parity`](tools/parity/pyproject.toml) for Playwright vs Rune visual/structural checks, [`tools/dev_watch.ps1`](tools/dev_watch.ps1) for side-by-side hot reload, and [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) for headless DX12 snapshot generation. |
 
 ---
@@ -45,7 +85,7 @@ All previews below are rendered directly on Windows DX12 via headless `--snap` (
         <img src="docs/assets/showcase/overview-light.png" alt="Component Overview - Light Mode" width="100%" />
       </a><br />
       <strong>Component Overview · Light Theme</strong><br />
-      <sub>71 standard + 13 desktop suite cards (84 total), 1:1 top navigation bar, and instant search filtering (<code>antd-gallery --scene overview</code>)</sub>
+      <sub>134 component pages across 8 groups, 1:1 top navigation bar, and instant search filtering (<code>antd-gallery --scene overview</code>)</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/showcase/overview-dark.png">
@@ -93,14 +133,354 @@ All previews below are rendered directly on Windows DX12 via headless `--snap` (
         <img src="docs/assets/showcase/desktop-workbench.png" alt="Native Desktop Workbench" width="100%" />
       </a><br />
       <strong>Native Desktop Workbench</strong><br />
-      <sub>Integrated <code>WindowFrame</code> + <code>SplitWorkspace</code> + 10k <code>VirtualDataGrid</code> + <code>ContextMenu</code> + <code>CommandPalette</code> and 13 suite cards (<code>antd-gallery --scene desktop</code>)</sub>
+      <sub>Integrated <code>WindowFrame</code> + <code>SplitWorkspace</code> + 10k <code>VirtualDataGrid</code> + <code>ContextMenu</code> + <code>CommandPalette</code> and 15 suite cards (<code>antd-gallery --scene desktop</code>)</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/showcase/data-grid-finance.png">
         <img src="docs/assets/showcase/data-grid-finance.png" alt="VirtualDataGrid Live Finance Dashboard" width="100%" />
       </a><br />
       <strong>VirtualDataGrid · Live Finance Dashboard</strong><br />
-      <sub>Dark AG-Grid-style dashboard with 24-bar sparklines, directional delta flash pills, editable quantities, grouping, and 0 FPS idle when paused (<code>antd-gallery --scene desktop-data-grid-finance</code>)</sub>
+      <sub>Dark high-density dashboard with 24-bar sparklines, directional delta flash pills, editable quantities, grouping, and 0 FPS idle when paused (<code>antd-gallery --scene desktop-data-grid-finance</code>)</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🚀 Native Desktop Pillars Showcase
+
+All 38 curated captures below showcase the 6 flagship native desktop pillars rendered directly on Windows DX12 via headless `--snap` (strict `0 FPS` idle by default):
+
+### NodeGraph / FlowCanvas (6)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-video.png">
+        <img src="docs/assets/pillars/node-graph-video.png" alt="FlowCanvas AI Video Pipeline Preset" width="100%" />
+      </a><br />
+      <strong>AI Video Pipeline · Custom Vector Nodes</strong><br />
+      <sub>Rule-of-thirds storyboard, interactive steppers, camera path, audio waveform, and filmstrip nodes with <code>nodrag</code>/<code>nowheel</code> isolation (<code>--scene node-graph-video-dark</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-3d.png">
+        <img src="docs/assets/pillars/node-graph-3d.png" alt="FlowCanvas 3D PBR Shader Preset" width="100%" />
+      </a><br />
+      <strong>3D Procedural Modeling &amp; PBR Shader</strong><br />
+      <sub>Isometric wireframes, procedural noise heightfield, CSG Venn boolean, and live-shaded BSDF sphere &amp; swatches (<code>--scene node-graph-3d-dark</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-whiteboard.png">
+        <img src="docs/assets/pillars/node-graph-whiteboard.png" alt="FlowCanvas Infinite Whiteboard Preset" width="100%" />
+      </a><br />
+      <strong>Infinite Whiteboard · Floating Edges</strong><br />
+      <sub>Dynamic border-to-border <code>Floating</code> edges, color-swatched sticky notes, checkable task list, and Markdown doc card (<code>--scene node-graph-whiteboard</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-subflow.png">
+        <img src="docs/assets/pillars/node-graph-subflow.png" alt="FlowCanvas Nested SubFlow Preset" width="100%" />
+      </a><br />
+      <strong>Nested SubFlow Containers</strong><br />
+      <sub>Multi-level collapsible group containers with <code>NodeExtent::Parent</code> constraints, MiniMap, Inspector, and JSON snapshot (<code>--scene node-graph-subflow-dark</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-blueprint.png">
+        <img src="docs/assets/pillars/node-graph-blueprint.png" alt="FlowCanvas Game Logic Blueprint Preset" width="100%" />
+      </a><br />
+      <strong>Game Logic Blueprint · Macro Group</strong><br />
+      <sub>Typed Exec/data wires, collapsible Combat Logic macro container, interactive threshold slider, and parallel feedback edges (<code>--scene node-graph-blueprint-dark</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-120.png">
+        <img src="docs/assets/pillars/node-graph-120.png" alt="FlowCanvas 120+ Scale Virtualized Blueprint" width="100%" />
+      </a><br />
+      <strong>120+ Scale Virtualized Blueprint</strong><br />
+      <sub>124 nodes / 185 edges / 4 nested groups with automatic viewport culling (<code>34 / 124</code> visible), live stats chip, and <code>Ctrl+F</code> node jump (<code>--scene node-graph-120-dark</code>)</sub>
+    </td>
+  </tr>
+</table>
+
+### Ant Design Charts — GPU Plots, Graphs & Maps (8)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-dashboard.png">
+        <img src="docs/assets/pillars/charts-dashboard.png" alt="Charts Dashboard" width="100%" />
+      </a><br />
+      <strong>Charts Dashboard · Flagship BI Suite</strong><br />
+      <sub>Sparklines, <code>RingProgress</code>, stacked <code>LineAreaChart</code> with <code>ChartSlider</code>, <code>PieDonutChart</code> spider labels, <code>BarChart</code>, and <code>Heatmap</code> (<code>--scene chart-dashboard-dark</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-stock.png">
+        <img src="docs/assets/pillars/charts-stock.png" alt="Stock Candlestick Chart" width="100%" />
+      </a><br />
+      <strong>Stock / Candlestick Chart</strong><br />
+      <sub>OHLC bodies, MA5/MA10 moving averages, volume sub-chart, and linked <code>ChartSlider</code> zoom (<code>--scene chart-stock-dark</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-relation.png">
+        <img src="docs/assets/pillars/charts-relation.png" alt="RelationGraph Org Chart" width="100%" />
+      </a><br />
+      <strong>RelationGraph · Org / MindMap / Flow</strong><br />
+      <sub>3-mode graph viewer supporting collapsible subtrees, pan/zoom, and node detail cards (<code>--scene chart-relation-graph-dark</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-geo-map.png">
+        <img src="docs/assets/pillars/charts-geo-map.png" alt="Offline World Choropleth Map" width="100%" />
+      </a><br />
+      <strong>Offline Vector Geo Map</strong><br />
+      <sub>Pure-Rust World &amp; China <code>ChoroplethMap</code> / <code>GeoScatterMap</code> polygons with zero network dependency (<code>--scene chart-geo-map-dark</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-treemap.png">
+        <img src="docs/assets/pillars/charts-treemap.png" alt="TreemapChart Drilldown" width="100%" />
+      </a><br />
+      <strong>TreemapChart · Squarified Drilldown</strong><br />
+      <sub>Pure-Rust squarified hierarchy layout with click-to-drilldown groups and breadcrumb return (<code>--demo chart-treemap-sankey/chart-treemap-demo</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-sankey.png">
+        <img src="docs/assets/pillars/charts-sankey.png" alt="SankeyChart Flow Ribbons" width="100%" />
+      </a><br />
+      <strong>SankeyChart · Flow Ribbons</strong><br />
+      <sub>Cubic Bezier flow ribbons with hover path highlighting and conservation dimming (<code>--demo chart-treemap-sankey/chart-sankey-demo</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-liquid.png">
+        <img src="docs/assets/pillars/charts-liquid.png" alt="LiquidChart Static 0-FPS Gauge" width="100%" />
+      </a><br />
+      <strong>LiquidChart · WGSL Wave Gauge</strong><br />
+      <sub>Dual sine-wave progress gauge supporting circle/diamond/rounded-rect masks and strict static <code>0 FPS</code> default (<code>--demo chart-rose-funnel-liquid/chart-liquid-demo</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-radar.png">
+        <img src="docs/assets/pillars/charts-radar.png" alt="RadarChart Multi-Axis" width="100%" />
+      </a><br />
+      <strong>RadarChart · Polygon &amp; Circle Grid</strong><br />
+      <sub>Multi-series spider chart with Polygon/Circle grid toggle, interactive legend focus, and polar vertex tooltips (<code>--demo chart-radar-scatter-box/chart-radar-demo</code>)</sub>
+    </td>
+  </tr>
+</table>
+
+### Developer Workbench — 5-Zone Native IDE (6)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-workbench.png">
+        <img src="docs/assets/pillars/devtools-workbench.png" alt="5-Zone Native IDE Dev Workbench" width="100%" />
+      </a><br />
+      <strong>Dev Workbench · 5-Zone <code>SplitWorkspace</code> IDE</strong><br />
+      <sub>Activity Bar, vector-icon <code>FileTree</code>, multi-tab Breadcrumb <code>DiffViewer</code>, ANSI <code>TerminalPanel</code>, 100k <code>LogViewer</code>, and Status Bar (<code>--scene dev-workbench-dark</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-diff-viewer.png">
+        <img src="docs/assets/pillars/devtools-diff-viewer.png" alt="Split DiffViewer" width="100%" />
+      </a><br />
+      <strong>DiffViewer · Syntax &amp; Hunk Staging</strong><br />
+      <sub>Split/Unified code diff with syntax highlighting, hatched filler spacers, inline token highlights, and Stage/Revert controls (<code>--scene dev-diff-viewer-dark</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-kanban.png">
+        <img src="docs/assets/pillars/devtools-kanban.png" alt="KanbanBoard with Card Drawer" width="100%" />
+      </a><br />
+      <strong>KanbanBoard · DnD &amp; Detail Drawer</strong><br />
+      <sub>Cross-column pointer drag-and-drop, WIP limit warnings, filter bar, collapsible lanes, and card edit drawer (<code>--scene dev-kanban-drawer-dark</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-log-viewer.png">
+        <img src="docs/assets/pillars/devtools-log-viewer.png" alt="100k Virtual LogViewer" width="100%" />
+      </a><br />
+      <strong>LogViewer · 100k Virtual Rows</strong><br />
+      <sub><code>O(visible)</code> 100,000-row virtual scroll (22 DOM rows), 1-byte/row level index pills, regex/case search, and JSON detail drawer (<code>--scene dev-log-viewer-dark</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-json-tree.png">
+        <img src="docs/assets/pillars/devtools-json-tree.png" alt="JsonTree Object Inspector" width="100%" />
+      </a><br />
+      <strong>JsonTree · Inline Edit &amp; Raw Toggle</strong><br />
+      <sub>Vertical indent guides, depth presets (<code>D1</code>/<code>D2</code>/<code>D3</code>/All), search highlights, inline primitive editing, and Tree &harr; Raw JSON toggle (<code>--scene dev-json-tree-dark</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-kv-editor.png">
+        <img src="docs/assets/pillars/devtools-kv-editor.png" alt="KeyValueEditor .env Sync" width="100%" />
+      </a><br />
+      <strong>KeyValueEditor · Table &harr; Bulk <code>.env</code></strong><br />
+      <sub>Duplicate-key detection, secret mask toggle, row reorder, presets (Rust/LLM/SCADA), and <code>.env</code>/JSON/cURL export preview (<code>--scene dev-kv-editor-dark</code>)</sub>
+    </td>
+  </tr>
+</table>
+
+### Industrial & SCADA — Physical-Travel Switches & Telemetry (6)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-scada.png">
+        <img src="docs/assets/pillars/industrial-scada.png" alt="SCADA Dashboard" width="100%" />
+      </a><br />
+      <strong>SCADA Dashboard · Process Console</strong><br />
+      <sub><code>AlarmBanner</code>, <code>SevenSegment</code> readouts, <code>RealtimeTrend</code>, ISA-101 <code>PIDFaceplate</code>, P&amp;ID mimics, <code>TankGauge</code>, and 4× RGSS gauges (<code>--scene ind-scada-dashboard-dark</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-switches.png">
+        <img src="docs/assets/pillars/industrial-switches.png" alt="Mechanical Switches and Physical Travel" width="100%" />
+      </a><br />
+      <strong>Mechanical Switches &amp; Physical Travel</strong><br />
+      <sub>Continuous-travel <code>SafetySwitch</code> (&ge;65% guard latch), twist-reset <code>EStopButton</code> (&ge;55&deg;), <code>CircuitBreaker</code>, <code>ToggleSwitch</code>, <code>LinearFader</code>, and <code>KeySwitch</code> (<code>--scene ind-mechanical-switches-dark</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-pid-faceplate.png">
+        <img src="docs/assets/pillars/industrial-pid-faceplate.png" alt="ISA-101 PIDFaceplate" width="100%" />
+      </a><br />
+      <strong>PIDFaceplate · ISA-101 Control Loops</strong><br />
+      <sub>PV/SP/MV bars, AUTO/MAN/CAS mode switching, Kp/Ki/Kd gain tuning, and opt-in step simulation at <code>0 FPS</code> paused (<code>--demo ind-pid-mimics/ind-pid-faceplate-demo</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-compass-adi.png">
+        <img src="docs/assets/pillars/industrial-compass-adi.png" alt="CompassHeading and AttitudeIndicator" width="100%" />
+      </a><br />
+      <strong>CompassHeading &amp; AttitudeIndicator</strong><br />
+      <sub>360&deg; rotating heading dial with draggable bug marker paired with clipped pitch/roll ADI horizons (<code>--demo ind-compass-power/ind-compass-adi-demo</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-sync-multimeter.png">
+        <img src="docs/assets/pillars/industrial-sync-multimeter.png" alt="Synchroscope and AnalogMultimeter" width="100%" />
+      </a><br />
+      <strong>Synchroscope &amp; AnalogMultimeter</strong><br />
+      <sub>Generator phase sync indicator (SLOW &larr; 12 o'clock &rarr; FAST) and anti-parallax mirror-scale multimeter with rotary range knob (<code>--demo ind-compass-power/ind-sync-multimeter-demo</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-bit-register.png">
+        <img src="docs/assets/pillars/industrial-bit-register.png" alt="PLC BitRegister Matrix" width="100%" />
+      </a><br />
+      <strong>BitRegister · 8 / 16 / 32-bit PLC IO</strong><br />
+      <sub>Read-only DI and interactive DO coil bit matrices with live synchronized HEX / DEC / BIN readouts (<code>--demo ind-safety-io/ind-reg-demo</code>)</sub>
+    </td>
+  </tr>
+</table>
+
+### Signal & GPU DSP Suite (8)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-dsp-lab.png">
+        <img src="docs/assets/pillars/signal-dsp-lab.png" alt="Signal and DSP Lab" width="100%" />
+      </a><br />
+      <strong>Signal &amp; DSP Lab · 4-in-1 Workbench</strong><br />
+      <sub>Unified <code>Oscilloscope</code>, Radix-2 FFT <code>SpectrumAnalyzer</code>, 5-colormap STFT <code>Spectrogram</code>, and <code>LogicAnalyzer</code> at 0-FPS idle (<code>--demo signal-dsp-lab/dsp-lab-flagship</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-logic-analyzer.png">
+        <img src="docs/assets/pillars/signal-logic-analyzer.png" alt="Logic Analyzer Protocol Decoder" width="100%" />
+      </a><br />
+      <strong>LogicAnalyzer · Protocol Decoding</strong><br />
+      <sub>8/16-channel stacked digital traces with pure-Rust <code>SPI</code>/<code>I2C</code>/<code>UART</code> bubbles, parallel <code>BUS Hex</code> track, and edge-snapping T1/T2 cursors (<code>--demo signal-logic-analyzer/la-protocol-decoder</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-oscilloscope.png">
+        <img src="docs/assets/pillars/signal-oscilloscope.png" alt="Oscilloscope Dual Channel with Math" width="100%" />
+      </a><br />
+      <strong>Oscilloscope · Math, Trigger &amp; Auto-Meas</strong><br />
+      <sub>Dual-channel traces with <code>CH1+CH2</code> math waveform, C1/C2 slope cursors, edge trigger handle, and Vpp/Vrms/Freq/Duty bar (<code>--demo signal-oscilloscope/osc-dual-channel</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-spectrum-fft.png">
+        <img src="docs/assets/pillars/signal-spectrum-fft.png" alt="SpectrumAnalyzer Radix-2 FFT" width="100%" />
+      </a><br />
+      <strong>SpectrumAnalyzer · Radix-2 FFT</strong><br />
+      <sub>Pure-Rust 256..2048-pt FFT with 5 window functions, dBFS/Log10 scaling, peak-hold, H1..H5 harmonics, and THD/SNR/RBW chips (<code>--demo signal-spectrum-fft/fft-analyzer-main</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-spectrogram.png">
+        <img src="docs/assets/pillars/signal-spectrogram.png" alt="STFT Spectrogram Waterfall" width="100%" />
+      </a><br />
+      <strong>Spectrogram · 2D STFT Waterfall</strong><br />
+      <sub>GPU <code>Pixels</code> time-frequency heatmap across 5 scientific colormaps (Viridis/Magma/Inferno/Plasma/Turbo) with dB colorbar (<code>--demo signal-spectrogram/sg-main-demo</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-audio-waveform.png">
+        <img src="docs/assets/pillars/signal-audio-waveform.png" alt="AudioWaveform Stereo Editor" width="100%" />
+      </a><br />
+      <strong>AudioWaveform · 1M-Sample Stereo</strong><br />
+      <sub>Peak+RMS stereo envelopes, draggable Loop <code>[A, B]</code> handles, named Cue markers, overview minimap scrub bar, and right dB ruler (<code>--demo signal-audio-waveform/daw-audio-editor</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-bode-plot.png">
+        <img src="docs/assets/pillars/signal-bode-plot.png" alt="BodePlot GM and PM Margins" width="100%" />
+      </a><br />
+      <strong>BodePlot · Linked Magnitude &amp; Phase</strong><br />
+      <sub>Log10 frequency response with automatic gain/phase crossover detection and live GM/PM stability pills (<code>--demo signal-bode-rf/bode-gm-pm-demo</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-rf-eye-constellation.png">
+        <img src="docs/assets/pillars/signal-rf-eye-constellation.png" alt="EyeDiagram and ConstellationPlot" width="100%" />
+      </a><br />
+      <strong>EyeDiagram &amp; ConstellationPlot</strong><br />
+      <sub>2-UI SerDes eye diagram with mask/height/width/jitter telemetry paired with QPSK/16-QAM/64-QAM EVM &amp; SNR plot (<code>--demo signal-bode-rf/rf-eye-constellation-demo</code>)</sub>
+    </td>
+  </tr>
+</table>
+
+### AI & Chat Workbench (4)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/ai-workbench.png">
+        <img src="docs/assets/pillars/ai-workbench.png" alt="AI Chat Workbench" width="100%" />
+      </a><br />
+      <strong>AI Workbench · Integrated Assistant</strong><br />
+      <sub><code>SideNav</code>, <code>SearchBar</code>, <code>ModelBadge</code>, <code>TokenTag</code>, <code>ThoughtChain</code>, <code>CodeBlock</code>, embedded <code>Mermaid</code>, <code>ChatComposer</code>, and <code>DraggablePanel</code> (<code>--scene ai-workbench-dark</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/ai-chat.png">
+        <img src="docs/assets/pillars/ai-chat.png" alt="ChatBubble and ChatList" width="100%" />
+      </a><br />
+      <strong>ChatBubble &amp; ChatList</strong><br />
+      <sub>Multi-role Bubble/Docs layouts with attachment chips, vendored vendor logos, syntax-highlighted <code>CodeBlock</code>, and embedded diagrams (<code>--scene ai-chat</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/ai-thought-chain.png">
+        <img src="docs/assets/pillars/ai-thought-chain.png" alt="ThoughtChain and ThinkingPanel" width="100%" />
+      </a><br />
+      <strong>ThoughtChain &amp; ThinkingPanel</strong><br />
+      <sub>Collapsible reasoning timeline with Pending/Running/Success/Error states, tabular durations, expandable I/O boxes, and <code>0 FPS</code> idle settle (<code>--demo ai-thought-chain/ai-thought-demo</code>)</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/ai-welcome.png">
+        <img src="docs/assets/pillars/ai-welcome.png" alt="WelcomeBanner and PromptSuggestions" width="100%" />
+      </a><br />
+      <strong>WelcomeBanner &amp; PromptSuggestions</strong><br />
+      <sub>Empty-state brand header, quick-action buttons, responsive prompt guide cards, and clickable follow-up chips (<code>--demo ai-welcome/ai-welcome-demo</code>)</sub>
     </td>
   </tr>
 </table>
@@ -120,7 +500,7 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
 | [**Data Display**](#data-display-20) | 20 | `Avatar`, `Badge`, `Calendar`, `Card`, `Carousel`, `Collapse`, `Descriptions`, `Empty`, `Image`, `Listy`, `Popover`, `QRCode`, `Segmented`, `Statistic`, `Table`, `Tag`, `Timeline`, `Tooltip`, `Tour`, `Tree` |
 | [**Feedback**](#feedback-11) | 11 | `Alert`, `Drawer`, `Message`, `Modal`, `Notification`, `Popconfirm`, `Progress`, `Result`, `Skeleton`, `Spin`, `Watermark` |
 | [**Other**](#other-4) | 4 | `Affix`, `App`, `BorderBeam`, `ConfigProvider` |
-| [**Desktop Native**](#-desktop-native-suites-13) *(Tier-2)* | 13 | `TitleBar` / `WindowFrame`, `ContextMenu`, `CommandPalette` / `Shortcuts`, `FilePicker` / `DropZone`, `VirtualDataGrid`, `SplitWorkspace` / `DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider` / `PreviewSlider`, `TimeBar`, `Magnifier` / `ScreenshotOverlay`, `Ribbon` |
+| [**Desktop Native**](#-desktop-native-suites-15) *(Tier-2)* | 15 | `TitleBar` / `WindowFrame`, `ContextMenu`, `CommandPalette` / `Shortcuts`, `FilePicker` / `DropZone`, `VirtualDataGrid`, `SplitWorkspace` / `DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider` / `PreviewSlider`, `TimeBar`, `Magnifier` / `ScreenshotOverlay`, `Ribbon`, `Mermaid`, `Markdown` |
 
 ### General (4)
 
@@ -733,9 +1113,9 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
 
 ---
 
-## 💻 Desktop Native Suites (13)
+## 💻 Desktop Native Suites (15)
 
-Tier-2 desktop-first productivity and GPU effect suites in [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) (independent of `antd-widgets` and governed under `[tier2-desktop.*]` in `tools/parity/mapping.toml`):
+Tier-2 desktop-first productivity, rich-text, diagram, and GPU effect suites in [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) (independent of `antd-widgets` and governed under `[tier2-desktop.*]` in `tools/parity/mapping.toml`):
 
 | Suite | Module | Gallery Scene | Core Capabilities |
 | --- | --- | --- | --- |
@@ -743,15 +1123,17 @@ Tier-2 desktop-first productivity and GPU effect suites in [`crates/antd-desktop
 | **ContextMenu** | `context_menu` | `desktop-context-menu` | Pointer-anchored right-click menus, standard edit actions, check/radio groups, cascading submenus, and edge flip |
 | **CommandPalette & Shortcuts** | `command_palette`, `shortcuts` | `desktop-command-palette` | Global `Mod+K` launcher with subsequence fuzzy matching, LRU recents, and scoped `ShortcutRegistry` conflict detection |
 | **FilePicker & DropZone** | `file_picker` | `desktop-file-picker` | Pure-Rust `DesktopHost` file/directory pickers, `PathInput`, and typed `FileDropZone` with extension/max-count checks |
-| **VirtualDataGrid** | `data_grid` | `desktop-data-grid` | O(viewport) 100k-row grid with pinned columns, row grouping/pivot, formulas, undo/redo, sparklines, charts, find, pagination, and CSV/Excel/PDF/TSV export |
+| **VirtualDataGrid** | `data_grid` | `desktop-data-grid` | O(viewport) 100k-row grid with pinned columns, row grouping/pivot, formulas, undo/redo, sparklines, charts, find, pagination, and CSV/XLSX/PDF/TSV export |
 | **SplitWorkspace & DockPanel** | `dock` | `desktop-dock-workspace` | Nested split panes, tabbed dock panels, drag-and-drop tabs, zero-drift sash drags, maximize/restore, and JSON snapshots |
 | **FloatingBlock** | `floating_block` | `desktop-floating-block` | Pointer-origin floating feedback badges, `FloatingBlockArea` / `FloatingBlockExt`, diagonal offsets, and `PowerInOut` easing |
 | **ConfettiCannon** | `confetti_cannon` | `desktop-confetti-cannon` | 2D ballistic drag, 3D flutter, Square/Circle/Star meshes, fireworks/snow/school-pride emitters, clipped container, and 0-FPS idle settle |
 | **PropertyGrid** | `property_grid` | `desktop-property-grid` | Two-column inspector with live search filter, collapsible categories, Escape-rollback column resize, typed/Slot editors, and description pane |
 | **Compare & Preview Sliders** | `compare_slider`, `preview_slider` | `desktop-compare-preview-sliders` | Zero-reflow horizontal/vertical `CompareSlider` curtain and hover-isolated `PreviewSlider` with anchored preview popup |
-| **TimeBar** | `time_bar` | `desktop-time-bar` | Zoomable/pannable timeline ruler with pointer-anchored wheel zoom, clipped semantic hotspots, tabular numerals, and 0-FPS idle |
+| **TimeBar** | `time_bar` | `desktop-time-bar` | Zoomable/pannable timeline ruler with multi-track APM/NVR/NLE swimlanes, pointer-anchored wheel zoom, clipped semantic hotspots, tabular numerals, and 0-FPS idle |
 | **Magnifier & Screenshot** | `magnifier`, `screenshot` | `desktop-magnifier-screenshot` | Pointer-following GPU `Magnifier` loupe with coordinate/HEX HUD and 8-handle modal `ScreenshotOverlay` with clipboard copy |
 | **Ribbon Command Bar** | `ribbon` | `desktop-ribbon` | Multi-tab command bar with QAT, large/compact/split/Slot commands, zero-overshoot ink bar, popup collapse, and Alt/F10 KeyTips |
+| **Mermaid Diagrams** | `mermaid` | `desktop-mermaid` | 17 pure-Rust `rune-mermaid` diagram types, 16 built-in themes, hover edge highlighting, streaming fence safety, SVG export, and lightbox zoom/pan |
+| **Markdown Renderer** | `markdown` | `desktop-markdown` | Rich GFM Markdown with `BlockChrome`, syntax highlighting, tables, alert callouts, LaTeX math, citations, and streaming reveal |
 
 <table>
   <tr>
@@ -792,7 +1174,7 @@ Tier-2 desktop-first productivity and GPU effect suites in [`crates/antd-desktop
         <img src="docs/assets/desktop/data-grid.png" alt="VirtualDataGrid" width="100%" />
       </a><br />
       <strong>VirtualDataGrid</strong><br />
-      <sub>AG-Grid-grade 100k-row virtual grid with column pinning, grouping, pivot, formulas, find bar, floating filters, charts, undo/redo, and export.</sub>
+      <sub>100k-row virtual grid with column pinning, grouping, pivot, formulas, find bar, floating filters, charts, undo/redo, and export.</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/desktop/dock-workspace.png">
@@ -840,7 +1222,7 @@ Tier-2 desktop-first productivity and GPU effect suites in [`crates/antd-desktop
         <img src="docs/assets/desktop/time-bar.png" alt="TimeBar" width="100%" />
       </a><br />
       <strong>TimeBar</strong><br />
-      <sub>Zoomable timeline ruler with pointer-anchored wheel zoom, clipped semantic hotspots, tabular timestamps, and pan/scrub controls.</sub>
+      <sub>Zoomable timeline ruler with multi-track APM/NVR/NLE swimlanes, pointer-anchored wheel zoom, clipped semantic hotspots, tabular timestamps, and pan/scrub controls.</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/desktop/magnifier-screenshot.png">
@@ -857,6 +1239,22 @@ Tier-2 desktop-first productivity and GPU effect suites in [`crates/antd-desktop
       </a><br />
       <strong>Ribbon Command Bar</strong><br />
       <sub>Multi-tab command bar with QAT, large/compact/split/<code>Slot</code> controls, sliding ink indicator, popup collapse, and Alt/F10 KeyTips.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/mermaid.png">
+        <img src="docs/assets/desktop/mermaid.png" alt="Mermaid Diagrams" width="100%" />
+      </a><br />
+      <strong>Mermaid Diagrams</strong><br />
+      <sub>17 pure-Rust <code>rune-mermaid</code> diagram types, 16 built-in themes, hover edge highlighting, streaming fence safety, SVG export, and lightbox preview.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/markdown.png">
+        <img src="docs/assets/desktop/markdown.png" alt="Markdown Renderer" width="100%" />
+      </a><br />
+      <strong>Markdown Renderer</strong><br />
+      <sub>GFM Markdown built on <code>BlockChrome</code> with syntax highlighting, tables, alert callouts, sandboxed LaTeX math, citations, and streaming reveal.</sub>
     </td>
     <td width="50%"></td>
   </tr>
@@ -905,7 +1303,7 @@ antd-primitives   (UiCtx, OverlayCollector, WidgetStore, DesktopHost, AntApp, co
      │
      ├───────────────────┐
      ▼                   ▼
-antd-widgets       antd-desktop         (71 standard components + full-icons; 13 desktop-native suites + DesktopLocale)
+antd-widgets       antd-desktop         (71 standard components + full-icons; 15 desktop + 8 signal/DSP + 8 AI + 10 SCADA + 12 charts + 9 devtools + 1 node-graph)
      │                   │
      └─────────┬─────────┘
                ▼
@@ -920,30 +1318,55 @@ antd-widgets       antd-desktop         (71 standard components + full-icons; 13
 | [`crates/antd-tokens`](crates/antd-tokens/src/lib.rs) | Pure-Rust linear-sRGB color pipeline, 3-tier Design Tokens, `DensityProfile`, `CustomToken`, `AntLocale`, and `CustomLocale` |
 | [`crates/antd-primitives`](crates/antd-primitives/src/lib.rs) | `UiCtx`, 4-tier `OverlayCollector`, frame-GC `WidgetStore`, pure-Rust `DesktopHost`, `AntApp`, core UI icons, `dnd/*`, `primitives/*` (incl. popup surface/arrow/dismiss & overlay scrollbar), and optional `testing` (`RuneTestHarness`) |
 | [`crates/antd-widgets`](crates/antd-widgets/src/lib.rs) | All 71 standard Ant Design v6 components across 7 feature-gated categories + official `1024×1024` SVG icon catalog |
-| [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) | 13 desktop-first productivity & effect suites (`TitleBar`/`WindowFrame`, `ContextMenu`, `ShortcutRegistry`, `CommandPalette`, `FilePicker`, `VirtualDataGrid`, `SplitWorkspace`/`DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider`/`PreviewSlider`, `TimeBar`, `Magnifier`/`ScreenshotOverlay`, `Ribbon`) and `DesktopLocale` |
+| [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) | 15 desktop-first productivity suites + Signal/Plot, AI Workbench, Industrial SCADA, GPU Charts, Dev Workbench (incl. 100k `LogViewer`), `NodeGraph`/`FlowCanvas`, and `DesktopLocale` |
 | [`crates/antd-pro-kit`](crates/antd-pro-kit/src/lib.rs) | Enterprise composite builders (`SchemaForm`, `ProToolbar`, `CrudToolbar`) and `ProLocale` |
 | [`crates/antd-rune`](crates/antd-rune/src/lib.rs) | Umbrella facade re-exporting enabled workspace layers at crate root and via `antd_rune::prelude::*` |
-| [`examples/antd-gallery`](examples/antd-gallery/src/lib.rs) | Interactive gallery & docs site — `Design` (5 spec pages + Token Playground), `Overview` (71 standard + 13 desktop cards + search), Desktop Suite docs, and live `CodeBox` + `API` + `Design Token` pages |
+| [`examples/antd-gallery`](examples/antd-gallery/src/lib.rs) | Interactive gallery &amp; docs site — `Design` (5 spec pages + Token Playground), 134 component pages across 8 groups + 3 framework pages = **137 routes**, and live `CodeBox` + `API` + `Design Token` pages |
 | [`examples/antd-pro`](examples/antd-pro/src/lib.rs) | Enterprise console demo — `#001529` dark sider, KPI dashboard, `CrudToolbar` + `SchemaForm` work-orders CRUD, 20k `VirtualDataGrid` + `ProToolbar` + `ContextMenu`, `CommandPalette`, and 3-step release wizard |
+| [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) | Reproducible quantitative performance, memory RSS, `WidgetStore` GC, and `0-FPS` idle report (`examples/antd-gallery/tests/perf_bench.rs`) |
 | [`docs/CUSTOM_WIDGET_GUIDE.md`](docs/CUSTOM_WIDGET_GUIDE.md) | Extension authoring guide for building custom widgets on `antd-tokens` + `antd-primitives` with `CustomToken`, `CustomLocale`, and `RuneTestHarness` |
 | [`docs/REACT_TO_ANTD_RUNE.md`](docs/REACT_TO_ANTD_RUNE.md) | Migration guide from React `antd` JSX to `antd-rune` Rust builders |
-| [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) | Python script to batch-render and optimize the 8 showcase previews, 71 component snapshots, and 13 desktop suite DX12 snapshots |
+| [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) | Python script to batch-render and optimize the showcase, 71 component, and desktop suite DX12 snapshots |
 | [`tools/dev_watch.ps1`](tools/dev_watch.ps1) | Hot-reload watcher across `crates/*/src` and `examples/antd-gallery/src` for side-by-side comparison against official React demos |
 | [`tools/parity`](tools/parity/pyproject.toml) | Automated React Web (`Playwright`) vs `antd-rune` pixel and geometry parity gate (see [coverage.md](tools/parity/coverage.md)) |
 
 ### Feature Matrix (`antd-rune`)
 
-By default `antd-rune` enables `default = ["widgets-full", "desktop", "full-icons"]`. Lightweight desktop clients can set `default-features = false` and opt into only the layers they use (with zero unused-import warnings):
+By default `antd-rune` enables `default = ["widgets-full", "desktop", "ai", "industrial", "charts", "devtools", "node-graph", "signal", "full-icons"]`. `antd-desktop` is linked with `default-features = false`, so lightweight desktop clients can set `default-features = false` on `antd-rune` and compile **only** the suites they opt into (verified with **0 warnings** across every subset):
 
 | Feature | Enables | Notes |
 | --- | --- | --- |
 | `widgets-full` | `general`, `layout`, `navigation`, `data-entry`, `data-display`, `feedback`, `other` | All 71 standard components from `antd-widgets` |
 | `general`, `layout`, `navigation`, `data-entry`, `data-display`, `feedback`, `other`, `tree-transfer` | Granular `antd-widgets` category subsets | Automatically pulls required internal category deps (e.g. `data-entry` enables `general`, `feedback`) |
-| `desktop` | `antd-desktop` | Desktop-native suites without requiring `antd-widgets` or `antd-pro-kit` |
+| `desktop` | `antd-desktop` + `brand-icons` | 15 desktop-native suites + `brand-icons` (`382` brand/AI + `37` extended stroke vector icons) + `PlotCanvas`/`AudioWaveform` integration |
+| `ai` | `desktop` + `antd-desktop/ai` | Exports `antd_rune::ai::*` (8 gallery pages / 11+ ChatAI &amp; AI Workbench primitives) |
+| `industrial` | `desktop` + `antd-desktop/industrial` | Exports `antd_rune::industrial::*` (**10** gallery pages / 20+ SCADA, P&amp;ID mimics, navigation/power meters &amp; continuous physical-travel switch primitives: `RealtimeTrend`, `DialGauge`/`RadialGauge`, `LevelMeter`/`TankGauge`, `BargraphMeter`, `ThermometerGauge`, `PIDFaceplate`, `ValveActuator`/`PumpMotor`/`PipeFlow`, `CompassHeading`/`AttitudeIndicator`/`Synchroscope`/`AnalogMultimeter`, `SafetySwitch`, `EStopButton`, `CircuitBreaker`/`KnifeSwitch`, `ToggleSwitch`, `SelectorSwitch`, `LinearFader`/`ThrottleLever`, `KeySwitch`, `BitRegister`) |
+| `charts` | `desktop` + `antd-desktop/charts` | Exports `antd_rune::charts::*` (**12** gallery pages: `LineAreaChart`/`Sparkline`, `BarChart`/`ColumnChart`, `PieDonutChart`, `Heatmap`, `DualAxesChart`, `WaterfallChart`, `BulletChart`, `RadarChart`, `ScatterChart`/`BubbleChart`, `BoxPlot`, `RoseChart`, `FunnelChart`, `LiquidChart`, `RadialBarChart`, `TreemapChart`, `SankeyChart`, `StockChart`/`CandlestickChart`, `RelationGraph`, `ChoroplethMap`/`GeoScatterMap`) |
+| `devtools` | `desktop` + `antd-desktop/devtools` | Exports `antd_rune::devtools::*` (**9** gallery pages: 5-zone IDE `Dev Workbench`, `DiffViewer`, 100k `LogViewer`, `JsonTree`/`ObjectInspector`, `KeyValueEditor`, `KanbanBoard`, `FileTree`, `TerminalPanel`/`CommandConsole`, `DiagnosticsPanel`/`ProblemsList`) |
+| `node-graph` | `desktop` + `antd-desktop/node-graph` | Exports `antd_rune::node_graph::*` (`NodeGraph`, `FlowCanvas`, `FlowController`, 8 presets, 19 custom `NodeRenderer`s, 11 `GraphLayoutKind` layouts, 5 edge types incl. `Floating`, 120+ virtualization) |
+| `signal` | `desktop` + `antd-desktop/signal` | Exports `antd_rune::signal::*` (**8** gallery pages: `Signal &amp; DSP Lab`, `PlotCanvas`, `AudioWaveform`, `Oscilloscope`, `SpectrumAnalyzer`/`FftPlot`, `Spectrogram`/`WaterfallPlot`, `LogicAnalyzer`, `BodePlot`, `EyeDiagram`, `ConstellationPlot`) |
 | `pro` | `antd-pro-kit` + `desktop` + core widget domains | `SchemaForm`, `ProToolbar`, `CrudToolbar`, `ProLocale` |
-| `full-icons` | Full 700+ Ant Design icon catalog (`antd-widgets/full-icons`) | Omit to keep only the lightweight built-in core icon statics |
+| `full-icons` | Full synced official Ant Design SVG icon catalog (`antd-widgets/full-icons`) | **199** icons (`163` Outlined + `36` Filled/TwoTone); omit to keep only the lightweight built-in core icon statics (`94` in `antd-primitives`) |
 | `native-host` | `antd-primitives/native-host` (+ `antd-widgets/native-host` when active) | Opt-in native OS dialog/clipboard adapter flag |
 | `testing` | `antd-primitives/testing` (and enabled upper-crate test hooks) | Exposes `RuneTestHarness`, `HeadlessHost`, `run_matrix`, and `ScriptBuilder` |
+
+```toml
+# Cargo.toml — pick everything (v1.0.0 default)
+antd-rune = "1.0.0"
+
+# Or opt into a lightweight subset (e.g. Charts + DevTools + NodeGraph)
+antd-rune = { version = "1.0.0", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
+```
+
+```rust
+use antd_rune::prelude::*;          // Unified access to all enabled suites
+use antd_rune::ai::{ChatBubble, ChatComposer, ChatRole, ModelBadge};
+use antd_rune::charts::{CandlestickChart, ChoroplethMap, LineAreaChart, PieDonutChart, RelationGraph};
+use antd_rune::devtools::{DiagnosticsPanel, DiffViewer, KanbanBoard, LogViewer, TerminalPanel};
+use antd_rune::industrial::{DialGauge, EStopButton, PIDFaceplate, SafetySwitch, TankGauge};
+use antd_rune::node_graph::{FlowCanvas, FlowController, GraphLayoutKind, NodeGraphPreset};
+use antd_rune::signal::{BodePlot, LogicAnalyzer, Oscilloscope, Spectrogram, SpectrumAnalyzer};
+```
 
 ### Custom Widgets & Headless Testing (`antd-primitives/testing`)
 
@@ -958,21 +1381,27 @@ External crates can build fully themed, bilingual (`en-US` / `zh-CN`), keyboard-
 ## 🚀 Quick Start and Snapshots
 
 ```powershell
-# 1. Launch the interactive 71-component gallery & documentation app
+# 1. Launch the interactive 134-component (137-route) gallery & documentation app
 cargo run -p antd-gallery
 
 # 2. Launch the Ant Design Pro enterprise dashboard demo (with ProToolbar, CrudToolbar & SchemaForm)
 cargo run -p antd-pro
 
-# 3. Verify modular facade feature subsets (0 warnings) & run all workspace tests
+# 3. Verify modular facade feature subsets (0 warnings) & run workspace tests
 cargo check -p antd-rune --no-default-features
-cargo check -p antd-rune --no-default-features --features desktop
-cargo check -p antd-rune --no-default-features --features general,data-entry
+cargo check -p antd-rune --all-features
+cargo check -p antd-rune --no-default-features --features desktop,charts
+cargo check -p antd-rune --no-default-features --features desktop,devtools
+cargo check -p antd-rune --no-default-features --features desktop,industrial
+cargo check -p antd-rune --no-default-features --features desktop,signal
+cargo check -p antd-rune --no-default-features --features desktop,ai
+cargo check -p antd-rune --no-default-features --features desktop,node-graph
+cargo check -p antd-rune --no-default-features --features pro
+cargo check -p antd-pro
 cargo test --workspace
-cargo test --workspace --doc
-cargo test -p antd-primitives --features testing --test custom_widget_contract
+cargo test --profile test-quick -p antd-gallery --test perf_bench -- --ignored --nocapture --test-threads=1
 
-# 4. Re-render and optimize all 8 showcase + 71 component + 13 desktop suite DX12 snapshots
+# 4. Re-render and optimize showcase (8), flagship pillars (38), 71 Tier-1 component, and 15 desktop suite DX12 snapshots
 cargo build --profile test-quick -p antd-gallery --features dev-knobs
 cargo build --profile test-quick -p antd-pro
 uv run --project tools/parity python tools/capture_readme_snaps.py
@@ -987,4 +1416,4 @@ uv run --project tools/parity parity check
 ## 📄 License and Acknowledgments
 
 - Released under the [MIT License](Cargo.toml).
-- Design language, token system, and component patterns are inspired by [`ant-design/ant-design`](https://github.com/ant-design/ant-design); native WGPU rendering and interaction runtime are powered by [`anomalyco/rune`](https://github.com/anomalyco/rune).
+- Design language, token system, and component patterns are inspired by [`ant-design`](https://ant.design); native WGPU rendering and interaction runtime are powered by Rune.

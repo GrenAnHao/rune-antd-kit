@@ -3,23 +3,63 @@
 <h1 align="center">Ant Design Rune (<code>antd-rune</code>)</h1>
 
 <p align="center">
-  <strong>基于 <a href="https://github.com/anomalyco/rune">Rune</a> 原生 GPU 引擎构建的 Ant Design v6 组件库（71 标准组件 + 13 桌面原生套件 · 零 DOM / 100% Safe Rust）</strong><br />
+  <strong>基于 Rune 原生 GPU 引擎构建的 Ant Design v6 组件库 — <code>v1.0.0</code> 首个稳定版（8 大分组 134 个组件页 + 3 个框架页 = 137 路由 · 零 DOM / 100% Safe Rust）</strong><br />
   <sub>Native WGPU-rendered Ant Design v6 Component Suite in Pure Safe Rust — Full 3-Tier Design Tokens, Vector Icons &amp; Interactive Parity</sub>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
-<p align="center"><a href="#-核心特性"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-应用与主题实机预览"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-71-个组件全览快照"><img src="https://img.shields.io/badge/Components-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-桌面原生组件套件-13"><img src="https://img.shields.io/badge/Desktop%20Suites-13-08979C?style=flat-square" alt="13 Desktop Suites" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
+<p align="center"><a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.0%20Stable-52C41A?style=flat-square" alt="v1.0.0 Stable" /></a> <a href="#-核心特性"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-应用与主题实机预览"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-71-个组件全览快照"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-分类组件矩阵v100"><img src="https://img.shields.io/badge/路由总数-134%20组件%20%2B%203%20框架%20%3D%20137-08979C?style=flat-square" alt="137 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
 
 <p align="center">
   <a href="#-核心特性">核心特性</a> ·
+  <a href="#-分类组件矩阵v100">分类组件矩阵</a> ·
+  <a href="#-性能与内存亮点v100">性能摘要</a> ·
   <a href="#-应用与主题实机预览">应用预览</a> ·
+  <a href="#-原生桌面六大支柱实机展示">六大支柱实机展示</a> ·
   <a href="#-71-个组件全览快照">71 个组件快照</a> ·
-  <a href="#-桌面原生组件套件-13">桌面原生套件 (13)</a> ·
-  <a href="#-design-token-与-linear-srgb-管线">Design Token</a> ·
+  <a href="#-桌面原生组件套件-15">桌面原生套件 (15)</a> ·
   <a href="#-工作区架构">工作区架构</a> ·
-  <a href="#-快速开始热开发与快照生成">快速开始</a>
+  <a href="#-快速开始热开发与快照生成">快速开始</a> ·
+  <a href="CHANGELOG.md">更新日志</a>
 </p>
+
+---
+
+## 📦 分类组件矩阵（`v1.0.0`）
+
+`antd-rune` `v1.0.0` 完整提供 **8 大分组共 134 个组件页 + 3 个框架页（`overview`、`changelog`、`desktop`）= 137 个交互式 `antd-gallery` 路由**，并附带 `antd-pro-kit` 企业级复合模式（`antd-pro`），全面完成 **5 大原生桌面核心支柱**升级（`FlowCanvas`、Ant Design Charts 12 页、5 区 IDE `Dev Workbench`、工控仪表与物理行程开关、Signal/DSP 分析套件）：
+
+| 分组 / 层次 | Feature Flag | 页面数 | 包含模块与组件 |
+| --- | --- | :---: | --- |
+| **1. Ant Design v6.7.3 官方核心** | `widgets-full` *(默认)* | **71** | **通用 (4)**：`Button`, `FloatButton`, `Icon`, `Typography` · **布局 (7)**：`Divider`, `Flex`, `Grid`, `Layout`, `Masonry`, `Space`, `Splitter` · **导航 (7)**：`Anchor`, `Breadcrumb`, `Dropdown`, `Menu`, `Pagination`, `Steps`, `Tabs` · **数据录入 (18)**：`AutoComplete`, `Cascader`, `Checkbox`, `ColorPicker`, `DatePicker`, `Form`, `Input`, `InputNumber`, `Mentions`, `Radio`, `Rate`, `Select`, `Slider`, `Switch`, `TimePicker`, `Transfer`, `TreeSelect`, `Upload` · **数据展示 (20)**：`Avatar`, `Badge`, `Calendar`, `Card`, `Carousel`, `Collapse`, `Descriptions`, `Empty`, `Image`, `Listy`, `Popover`, `QRCode`, `Segmented`, `Statistic`, `Table`, `Tag`, `Timeline`, `Tooltip`, `Tour`, `Tree` · **反馈 (11)**：`Alert`, `Drawer`, `Message`, `Modal`, `Notification`, `Popconfirm`, `Progress`, `Result`, `Skeleton`, `Spin`, `Watermark` · **其他 (4)**：`Affix`, `App`, `BorderBeam`, `ConfigProvider` |
+| **2. 原生桌面扩展套件** | `desktop` *(默认)* | **15** | `TitleBar`/`WindowFrame`, `ContextMenu`, `CommandPalette`/`Shortcuts`, `FilePicker`/`DropZone`, `VirtualDataGrid`（十万行）, `SplitWorkspace`/`DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider`/`PreviewSlider`, `TimeBar`（多轨 APM/NVR/NLE 泳道）, `Magnifier`/`ScreenshotOverlay`, `Ribbon`, `Mermaid`（17 类图 / 16 主题）, `Markdown`（`BlockChrome` / GFM / LaTeX），及统一 `AntIcon` 扩展图标目录（`382` 品牌/AI + `37` 扩展描边） |
+| **3. Signal 与 GPU DSP 套件** | `signal` *(默认)* | **8** | `Signal &amp; DSP Lab` 旗舰实验室、`PlotCanvas`（双 Y 轴/Log10/框选/斜率游标）、`AudioWaveform`（百万采样/Loop/Cue/Minimap/dB 标尺）、`Oscilloscope`（Math/触发/自动测量/`XY` 李萨如）、`SpectrumAnalyzer`（Radix-2 FFT/dBFS/峰值保持/THD/SNR）、`Spectrogram`（STFT/5 套配色）、`LogicAnalyzer`（8/16 通道 `SPI`/`I2C`/`UART` 解码气泡与 Hex 总线）、`BodePlot`（`GM`/`PM`）/`EyeDiagram`/`ConstellationPlot` |
+| **4. AI 与对话工作台** | `ai` *(默认)* | **8** | `AI Workbench` 旗舰工作台 + 7 个专题页（涵盖 11+ 原语）：`ChatBubble`/`ChatList`, `ChatComposer`, `ThoughtChain`/`ThinkingPanel`, `WelcomeBanner`/`PromptSuggestions`, `CodeBlock`/`Snippet`, `ActionIcon`/`EditableText`/`SearchBar`/`ModelBadge`/`TokenTag`, `SideNav`/`DraggablePanel` |
+| **5. 工控仪表与物理行程开关** | `industrial` *(默认)* | **10** | `SCADA Dashboard` 旗舰面板、`RealtimeTrend`、`DialGauge`/`RadialGauge`/`LevelMeter`/`TankGauge`/`BargraphMeter`/`ThermometerGauge`、`StatusLamp`/`AlarmBanner`、`DigitalReadout`/`SevenSegment`/`RotaryKnob`、`PIDFaceplate`、`ValveActuator`/`PumpMotor`/`PipeFlow`、`CompassHeading`/`AttitudeIndicator`/`Synchroscope`/`AnalogMultimeter`、`BitRegister`，及全套连续物理行程可拖拉开关（`SafetySwitch`、`EStopButton`、`CircuitBreaker`、`KnifeSwitch`、`ToggleSwitch`、`SelectorSwitch`、`LinearFader`/`ThrottleLever`、`KeySwitch`） |
+| **6. Ant Design Charts（GPU）** | `charts` *(默认)* | **12** | `Charts Dashboard`、`LineAreaChart`/`Sparkline`、`BarChart`、`PieDonutChart`、`Heatmap`（矩阵/日历）、`DualAxesChart`/`WaterfallChart`/`BulletChart`、`RadarChart`/`Scatter`/`Bubble`/`BoxPlot`、`RoseChart`/`FunnelChart`/`LiquidChart`（`0 FPS` 静止）/`RadialBarChart`、`TreemapChart`/`SankeyChart`、`StockChart`/`CandlestickChart`、`RelationGraph`（Org/MindMap/Flow）、离线矢量 `ChoroplethMap`/`GeoScatterMap`（World &amp; China） |
+| **7. 开发者工作台（原生 IDE）** | `devtools` *(默认)* | **9** | 5 区 `SplitWorkspace` `Dev Workbench`（Activity Bar/多标签 Breadcrumb/Status Bar）、`DiffViewer`（语法着色/斜线空行/Stage &amp; Revert）、`LogViewer`（十万行虚拟/正则高亮/JSON 抽屉）、`JsonTree`/`ObjectInspector`、`KeyValueEditor`（Table↔Bulk .env/预设/cURL）、`KanbanBoard`（跨列拖拽/抽屉/筛选）、`FileTree`（矢量图标/CRUD）、`TerminalPanel`（ANSI/`0 FPS`）、`DiagnosticsPanel` |
+| **8. `FlowCanvas`** | `node-graph` *(默认)* | **1** | `NodeGraph` / `FlowCanvas`：**8 套旗舰创意预设**（`AI Agent`、`AI 视频生成流`、`3D PBR 着色器`、`无限白板画布`、`游戏逻辑蓝图`、`120+ 虚拟化拓扑大图`、`SCADA 工艺流`、`嵌套 SubFlow`）、**19 种纯矢量 `Shape` 自定义 `NodeRenderer`**（`default_custom_node_renderers`、`nodrag`/`nowheel` 隔离、`0.25×–2.5×` 等比缩放）、**5 种边型**（`Bezier`/`SmoothStep`/`Step`/`Straight`/`Floating` 动态悬浮边 + 平行边偏移/Waypoints/`EdgeLabelRenderer` 胶囊）、**11 种确定性复合安全自动布局**（`GraphLayoutKind`：层级 `LR`/`TB`/`RL`/`BT`、紧凑树 `LR`/`TB`、径向、力导向、环形、网格、泳道）、`FlowController`、`Quick-Add`、`Ctrl+F` 搜索跳转、DAG 脉冲执行（`compute_dag_waves`）、Space/中键平移、全屏专注画布、`120+` 视口裁剪（`only_render_visible_elements`）、Undo/Redo、JSON 快照与严格 `0 FPS` 静止 |
+| **框架壳页面** | *`antd-gallery`* | **3** | `overview`, `changelog`, `desktop` 工作台（*71+15+8+8+10+12+9+1 + 3 = **137 路由***） |
+| **企业级复合模式** | `pro` | *kit* | `SchemaForm`, `ProToolbar`, `CrudToolbar`, `ProLocale`（`antd-pro-kit`，见 `examples/antd-pro`） |
+
+---
+
+## ⚡ 性能与内存亮点（`v1.0.0`）
+
+**Sprint 14** 收官阶段在 Windows 11（i9-12900H）下使用 `--profile test-quick`（`[optimized]`）无头实测（`examples/antd-gallery/tests/perf_bench.rs`），完整对比（含 Sprint 8/Sprint 5 基线）与内存曲线详见 **[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)**（测试套件同时包含 `LargeBlueprint120` 124 节点 / 185 边虚拟化对比基准 `bench_08_node_graph_large_blueprint_120_virtualization`）：
+
+| 基准负载 | P50 (ms) | P95 (ms) | 说明 |
+| --- | ---: | ---: | --- |
+| **全量 137 路由 Cold / Hot 切换** | 12.578 / 12.722 | 39.873 / 24.645 | 相比 Sprint 8（119 路由），Cold P99 **95.711 ms（-1.2%）** |
+| **`VirtualDataGrid` 100k / `Listy` 50k 虚拟滚动** | 3.341 / 0.962 | **6.008 / 1.454** | 严格 `O(可见行)` DOM |
+| **`LogViewer` 100k 滚动 / 级别过滤（20×）** | 2.317 / 1.909 | **3.049 / 2.338** | 1-byte/行 `LogLevelIndex` 缓存，仅 25 行 DOM；正则过滤后滚动 **0.173 ms P95** |
+| **`Dev Workbench` `SplitWorkspace` 分栏拖拽（40f）** | 6.750 | **8.062** | `< 49%` 帧预算，静止 `0 FPS` |
+| **Ant Design Charts（`DualAxes`/`Treemap`/`Sankey`/`Stock`/`GeoMap`）** | 0.003–1.077 | **0.003–1.961** | `LineArea` `2.244`，`Heatmap` `3.041`，全静态 `0 FPS` |
+| **`FlowCanvas` / `NodeGraph` 综合（11 节点，162f）** | 3.647 | **5.849** | 平移拖拽 `4.647`、`SubFlow` 预设 `6.769`、`Shift` 多选+`MiniMap` `5.446` |
+| **工控（`SafetySwitch` / `PIDFaceplate` / `SCADA Dashboard`）** | 0.773–4.799 | **0.928–6.806** | 连续物理行程与全看板 `< 41%` 帧预算 |
+| **Signal &amp; DSP（`FFT 2048` / `STFT` / `Logic` / `BodePlot`）** | 0.002–0.871 | **0.002–1.423** | **2048 点 Radix-2 FFT `67.9 µs` P50**，`SPI/I2C/UART` 解码 `2 µs` |
+| **3 轮完整遍历内存 &amp; `WidgetStore` GC（137×3 + 20 切换）** | — | — | `Non-idle static pages == 0`；峰值恒定 `542 -> 6`；R1→R3 **`+20.25 MiB`** |
 
 ---
 
@@ -27,9 +67,9 @@
 
 | 维度 | 实现细节 |
 | --- | --- |
-| **1:1 官方设计规范与图标** | 完整复刻 Ant Design v6 三层 Design Token（`SeedToken` → `MapToken` → `AliasToken` + `ResolvedComponentTokens`），严格校验 `@ant-design/colors` 与官方 `1024×1024` SVG 矢量图标，无近似手绘路径。 |
-| **零 DOM 原生 GPU 渲染** | 直接构建于 [`anomalyco/rune`](https://github.com/anomalyco/rune) WGPU 渲染管线（DX12 / Metal / Vulkan），全工作区启用 `#![forbid(unsafe_code)]` 与 `unused_must_use = "deny"`，静止按需 0 FPS，高频动画直连 GPU 旋转与局部脏矩形。 |
-| **真实交互与响应式体验** | 仅键盘触发焦点环（`.keyboard_focus_only()`）、`1:1` 拖拽零漂移（`Splitter` / `Slider` / `ColorPicker`）、`Button` / `Switch` 弥散波纹、`Anchor` 双向绑定平滑滚动、`< 768px` 自动收起为 `Drawer` 侧栏。 |
+| **1:1 官方设计规范与 618 枚统一图标** | 完整复刻 Ant Design v6 三层 Design Token（`SeedToken` → `MapToken` → `AliasToken` + `ResolvedComponentTokens`）并严格校验 `@ant-design/colors`，内置 **618 枚统一 `AntIcon` 矢量图标**：**199** 枚官方同步 `1024×1024` Ant Design 图标（`163` Outlined + `36` Filled/TwoTone）、**382** 枚内置品牌/AI/LLM/认证/通信图标（`find_model_icon` / `find_provider_icon`）及 **37** 枚扩展描边图标（`STROKE_*`）。 |
+| **零 DOM 原生 GPU 渲染与 WGSL 回退** | 直接构建于 Rune WGPU 渲染管线（DX12 / Metal / Vulkan），全工作区启用 `#![forbid(unsafe_code)]`、`unused_must_use = "deny"`、零生产 `thread_local!`，默认严格 `0 FPS` 静止，全部自定义 WGSL Shader 在 `antd_rune::builtin_shaders()` 注册预热并具备 `UiCtx::shader_status` CPU/Shape 回退。 |
+| **真实交互、桌面体验与响应式布局** | 原生无边框 `TitleBar`/`WindowFrame` 窗体外壳、4 档 `DensityProfile`（`Standard`/`Compact`/`DesktopCompact`/`IdeDense`）、惰性双语 `AntLocale`（`en-US`/`zh-CN`）+ `CustomLocale`、OS 级置顶 `Notification` 桌面浮层、仅键盘触发焦点环（`.keyboard_focus_only()`）、`1:1` 拖拽零漂移（`Splitter` / `Slider` / `ColorPicker`）、`Button` / `Switch` 弥散波纹、`Anchor` 双向绑定平滑滚动、`< 768px` 自动收起为 `Drawer` 侧栏。 |
 | **Web vs Rune 自动化对拍** | 内置 [`tools/parity`](tools/parity/pyproject.toml) 自动化 Playwright vs Rune 对比流水线、[`tools/dev_watch.ps1`](tools/dev_watch.ps1) 热重载并排对照与 [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) 全量无头快照脚本。 |
 
 ---
@@ -45,7 +85,7 @@
         <img src="docs/assets/showcase/overview-light.png" alt="组件总览 · Light 模式" width="100%" />
       </a><br />
       <strong>组件总览 · 浅色主题 (Light)</strong><br />
-      <sub>71 个标准组件 + 13 个桌面原生套件（共 84 张卡片）、1:1 官方顶栏与即时搜索过滤（<code>antd-gallery --scene overview</code>）</sub>
+      <sub>8 大分组共 134 个组件页、1:1 官方顶栏与即时搜索过滤（<code>antd-gallery --scene overview</code>）</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/showcase/overview-dark.png">
@@ -93,14 +133,354 @@
         <img src="docs/assets/showcase/desktop-workbench.png" alt="原生桌面组件工作台" width="100%" />
       </a><br />
       <strong>原生桌面套件工作台</strong><br />
-      <sub>集成 <code>WindowFrame</code> + <code>SplitWorkspace</code> + 万行 <code>VirtualDataGrid</code> + <code>ContextMenu</code> + <code>CommandPalette</code> 与 13 张套件入口卡片（<code>antd-gallery --scene desktop</code>）</sub>
+      <sub>集成 <code>WindowFrame</code> + <code>SplitWorkspace</code> + 万行 <code>VirtualDataGrid</code> + <code>ContextMenu</code> + <code>CommandPalette</code> 与 15 张套件入口卡片（<code>antd-gallery --scene desktop</code>）</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/showcase/data-grid-finance.png">
         <img src="docs/assets/showcase/data-grid-finance.png" alt="VirtualDataGrid 实时金融行情看板" width="100%" />
       </a><br />
       <strong>VirtualDataGrid · 实时金融行情看板</strong><br />
-      <sub>暗色 AG-Grid 风格高密度仪表盘：24 柱迷你走势图、红绿涨跌闪烁胶囊、可编辑持仓量、动态行分组，暂停时严格 0 FPS（<code>antd-gallery --scene desktop-data-grid-finance</code>）</sub>
+      <sub>暗色高密度仪表盘：24 柱迷你走势图、红绿涨跌闪烁胶囊、可编辑持仓量、动态行分组，暂停时严格 0 FPS（<code>antd-gallery --scene desktop-data-grid-finance</code>）</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🚀 原生桌面六大支柱实机展示
+
+以下 38 张精选画面均由 Windows DX12 后端通过 `--snap` 无头实机渲染生成，直观展示六大原生桌面支柱（默认严格 `0 FPS` 静止）：
+
+### NodeGraph / FlowCanvas (6)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-video.png">
+        <img src="docs/assets/pillars/node-graph-video.png" alt="FlowCanvas AI 视频生成流预设" width="100%" />
+      </a><br />
+      <strong>AI 视频生成流 · 自定义矢量节点</strong><br />
+      <sub>三分法分镜预览、步进器、运镜轨迹、音频波形与胶片齿孔节点，内嵌交互通过 <code>nodrag</code>/<code>nowheel</code> 隔离（<code>--scene node-graph-video-dark</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-3d.png">
+        <img src="docs/assets/pillars/node-graph-3d.png" alt="FlowCanvas 3D PBR 着色器预设" width="100%" />
+      </a><br />
+      <strong>3D 程序化建模与 PBR 着色器</strong><br />
+      <sub>等轴测线框、程序化噪点高度场、CSG 布尔运算与实时着色 BSDF 球体及色板（<code>--scene node-graph-3d-dark</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-whiteboard.png">
+        <img src="docs/assets/pillars/node-graph-whiteboard.png" alt="FlowCanvas 无限白板画布预设" width="100%" />
+      </a><br />
+      <strong>无限白板画布 · 动态悬浮边</strong><br />
+      <sub>双向边界动态 <code>Floating</code> 悬浮边、可切换色点便签、可勾选任务清单与 Markdown 卡片（<code>--scene node-graph-whiteboard</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-subflow.png">
+        <img src="docs/assets/pillars/node-graph-subflow.png" alt="FlowCanvas 嵌套 SubFlow 预设" width="100%" />
+      </a><br />
+      <strong>嵌套 SubFlow 父子容器</strong><br />
+      <sub>多层可折叠分组容器、<code>NodeExtent::Parent</code> 边界约束、MiniMap 缩略图、右侧检查器与 JSON 快照（<code>--scene node-graph-subflow-dark</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-blueprint.png">
+        <img src="docs/assets/pillars/node-graph-blueprint.png" alt="FlowCanvas 游戏逻辑蓝图预设" width="100%" />
+      </a><br />
+      <strong>游戏逻辑蓝图 · 宏分组容器</strong><br />
+      <sub>类型化 Exec/数据连线、可折叠 Combat Logic 宏容器、阈值滑块与双向反馈连线（<code>--scene node-graph-blueprint-dark</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/node-graph-120.png">
+        <img src="docs/assets/pillars/node-graph-120.png" alt="FlowCanvas 120+ 大型拓扑虚拟化蓝图" width="100%" />
+      </a><br />
+      <strong>120+ 拓扑蓝图 · 视口虚拟化</strong><br />
+      <sub>124 节点 / 185 连线 / 4 嵌套分组，自动启用视口裁剪（<code>34 / 124</code> 可见），配实时统计芯片与 <code>Ctrl+F</code> 跳转（<code>--scene node-graph-120-dark</code>）</sub>
+    </td>
+  </tr>
+</table>
+
+### Ant Design Charts — GPU 统计图、关系图与离线地图 (8)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-dashboard.png">
+        <img src="docs/assets/pillars/charts-dashboard.png" alt="数据大屏总览" width="100%" />
+      </a><br />
+      <strong>数据大屏总览 · 旗舰 BI 看板</strong><br />
+      <sub>融合 <code>Sparkline</code>、<code>RingProgress</code>、带 <code>ChartSlider</code> 的堆叠折线面积图、外置蜘蛛标签环形图、柱状图与热力图（<code>--scene chart-dashboard-dark</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-stock.png">
+        <img src="docs/assets/pillars/charts-stock.png" alt="金融 K 线图" width="100%" />
+      </a><br />
+      <strong>Stock / Candlestick 金融 K 线图</strong><br />
+      <sub>OHLC 蜡烛图、MA5/MA10 均线开关、底部成交量副图与联动 <code>ChartSlider</code> 区间缩放（<code>--scene chart-stock-dark</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-relation.png">
+        <img src="docs/assets/pillars/charts-relation.png" alt="RelationGraph 组织架构图" width="100%" />
+      </a><br />
+      <strong>RelationGraph · 组织架构 / 导图 / 流向图</strong><br />
+      <sub>一键切换三模式关系图谱，支持节点折叠、平移缩放与详情侧卡（<code>--scene chart-relation-graph-dark</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-geo-map.png">
+        <img src="docs/assets/pillars/charts-geo-map.png" alt="离线世界区域填色分级图" width="100%" />
+      </a><br />
+      <strong>离线矢量地图（World / China）</strong><br />
+      <sub>纯 Rust 内置多边形 <code>ChoroplethMap</code> / <code>GeoScatterMap</code>，零网络依赖（<code>--scene chart-geo-map-dark</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-treemap.png">
+        <img src="docs/assets/pillars/charts-treemap.png" alt="TreemapChart 下钻矩形树图" width="100%" />
+      </a><br />
+      <strong>TreemapChart · Squarified 下钻矩形树图</strong><br />
+      <sub>纯 Rust Squarified 矩形树图布局，支持点击分组逐层下钻与面包屑返回（<code>--demo chart-treemap-sankey/chart-treemap-demo</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-sankey.png">
+        <img src="docs/assets/pillars/charts-sankey.png" alt="SankeyChart 桑基流向图" width="100%" />
+      </a><br />
+      <strong>SankeyChart · 贝塞尔流向桑基图</strong><br />
+      <sub>三次贝塞尔流带，悬停高亮关联路径并弱化无关分支（<code>--demo chart-treemap-sankey/chart-sankey-demo</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-liquid.png">
+        <img src="docs/assets/pillars/charts-liquid.png" alt="LiquidChart 水波球" width="100%" />
+      </a><br />
+      <strong>LiquidChart · WGSL 水波球仪表</strong><br />
+      <sub>双正弦波液位球，支持圆形/菱形/圆角矩形容器，默认严格静止 <code>0 FPS</code>（<code>--demo chart-rose-funnel-liquid/chart-liquid-demo</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/charts-radar.png">
+        <img src="docs/assets/pillars/charts-radar.png" alt="RadarChart 多维雷达图" width="100%" />
+      </a><br />
+      <strong>RadarChart · 多边形 / 圆形雷达图</strong><br />
+      <sub>多系列能力雷达图，支持网格形状切换、图例聚焦与顶点悬停提示（<code>--demo chart-radar-scatter-box/chart-radar-demo</code>）</sub>
+    </td>
+  </tr>
+</table>
+
+### 开发者工作台 — 5 区原生 IDE (6)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-workbench.png">
+        <img src="docs/assets/pillars/devtools-workbench.png" alt="5 区原生 IDE 开发者工作台" width="100%" />
+      </a><br />
+      <strong>Dev Workbench · 5 区 <code>SplitWorkspace</code> IDE</strong><br />
+      <sub>Activity Bar、矢量图标 <code>FileTree</code>、多标签 Breadcrumb <code>DiffViewer</code>、ANSI <code>TerminalPanel</code>、十万行 <code>LogViewer</code> 与 Status Bar（<code>--scene dev-workbench-dark</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-diff-viewer.png">
+        <img src="docs/assets/pillars/devtools-diff-viewer.png" alt="Split DiffViewer 代码差异对比" width="100%" />
+      </a><br />
+      <strong>DiffViewer · 语法着色与 Hunk 暂存</strong><br />
+      <sub>并排/统一代码差异对比：语法高亮、斜线填充空行、行内字符差异高亮与 Stage/Revert 操作（<code>--scene dev-diff-viewer-dark</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-kanban.png">
+        <img src="docs/assets/pillars/devtools-kanban.png" alt="KanbanBoard 任务看板与详情抽屉" width="100%" />
+      </a><br />
+      <strong>KanbanBoard · 跨列拖拽与详情抽屉</strong><br />
+      <sub>指针跨列拖拽放置、WIP 上限告警、顶部筛选条、列折叠与右侧卡片编辑抽屉（<code>--scene dev-kanban-drawer-dark</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-log-viewer.png">
+        <img src="docs/assets/pillars/devtools-log-viewer.png" alt="LogViewer 十万行虚拟日志" width="100%" />
+      </a><br />
+      <strong>LogViewer · 十万行虚拟日志流</strong><br />
+      <sub><code>O(可见行)</code> 100k 虚拟滚动（22 DOM 行）、1-byte/行级别索引胶囊、正则/大小写搜索与 JSON 详情抽屉（<code>--scene dev-log-viewer-dark</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-json-tree.png">
+        <img src="docs/assets/pillars/devtools-json-tree.png" alt="JsonTree 对象树检查器" width="100%" />
+      </a><br />
+      <strong>JsonTree · 内联编辑与 Raw 切换</strong><br />
+      <sub>垂直缩进参考线、<code>D1</code>/<code>D2</code>/<code>D3</code>/全部 深度预设、搜索高亮、原语内联编辑及 Tree &harr; Raw JSON 切换（<code>--scene dev-json-tree-dark</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/devtools-kv-editor.png">
+        <img src="docs/assets/pillars/devtools-kv-editor.png" alt="KeyValueEditor 环境变量编辑器" width="100%" />
+      </a><br />
+      <strong>KeyValueEditor · Table &harr; Bulk <code>.env</code></strong><br />
+      <sub>重复键告警、密钥掩码开关、行上下排序、预设（Rust/LLM/SCADA）及 <code>.env</code>/JSON/cURL 导出预览（<code>--scene dev-kv-editor-dark</code>）</sub>
+    </td>
+  </tr>
+</table>
+
+### 工控与 SCADA — 连续物理行程开关与遥测面板 (6)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-scada.png">
+        <img src="docs/assets/pillars/industrial-scada.png" alt="SCADA 综合监控面板" width="100%" />
+      </a><br />
+      <strong>SCADA Dashboard · 综合监控控制台</strong><br />
+      <sub>集成 <code>AlarmBanner</code>、<code>SevenSegment</code> 数码管、<code>RealtimeTrend</code>、ISA-101 <code>PIDFaceplate</code>、P&amp;ID 工艺图元、<code>TankGauge</code> 与 4× RGSS 表盘（<code>--scene ind-scada-dashboard-dark</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-switches.png">
+        <img src="docs/assets/pillars/industrial-switches.png" alt="机械开关与物理行程" width="100%" />
+      </a><br />
+      <strong>机械开关与连续物理行程</strong><br />
+      <sub>防护盖联锁 <code>SafetySwitch</code>（&ge;65% 锁定）、旋转复位 <code>EStopButton</code>（&ge;55&deg;）、<code>CircuitBreaker</code>、<code>ToggleSwitch</code>、<code>LinearFader</code> 与 <code>KeySwitch</code>（<code>--scene ind-mechanical-switches-dark</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-pid-faceplate.png">
+        <img src="docs/assets/pillars/industrial-pid-faceplate.png" alt="ISA-101 PIDFaceplate 控制回路面板" width="100%" />
+      </a><br />
+      <strong>PIDFaceplate · ISA-101 控制回路</strong><br />
+      <sub>PV/SP/MV 柱状显示、自动/手动/串级模式切换、Kp/Ki/Kd 整定与可选步进仿真（暂停 <code>0 FPS</code>）（<code>--demo ind-pid-mimics/ind-pid-faceplate-demo</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-compass-adi.png">
+        <img src="docs/assets/pillars/industrial-compass-adi.png" alt="CompassHeading 与 AttitudeIndicator" width="100%" />
+      </a><br />
+      <strong>CompassHeading &amp; AttitudeIndicator</strong><br />
+      <sub>360&deg; 可拖目标游标磁罗盘航向仪与裁剪俯仰/横滚人工地平仪 ADI（<code>--demo ind-compass-power/ind-compass-adi-demo</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-sync-multimeter.png">
+        <img src="docs/assets/pillars/industrial-sync-multimeter.png" alt="Synchroscope 与 AnalogMultimeter" width="100%" />
+      </a><br />
+      <strong>Synchroscope &amp; AnalogMultimeter</strong><br />
+      <sub>发电机并网同步指示表（慢 &larr; 12 点 &rarr; 快）与带防视差镜像刻度及量程旋钮的指针万用表（<code>--demo ind-compass-power/ind-sync-multimeter-demo</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/industrial-bit-register.png">
+        <img src="docs/assets/pillars/industrial-bit-register.png" alt="PLC BitRegister 寄存器矩阵" width="100%" />
+      </a><br />
+      <strong>BitRegister · 8 / 16 / 32 位 PLC IO</strong><br />
+      <sub>只读 DI 与可点击翻转 DO 线圈矩阵，实时同步 HEX / DEC / BIN 读数（<code>--demo ind-safety-io/ind-reg-demo</code>）</sub>
+    </td>
+  </tr>
+</table>
+
+### Signal 与 GPU DSP 分析套件 (8)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-dsp-lab.png">
+        <img src="docs/assets/pillars/signal-dsp-lab.png" alt="Signal & DSP Lab 综合实验室" width="100%" />
+      </a><br />
+      <strong>Signal &amp; DSP Lab · 四合一综合实验室</strong><br />
+      <sub>一站式联动 <code>Oscilloscope</code>、Radix-2 FFT <code>SpectrumAnalyzer</code>、5 套科学配色 STFT <code>Spectrogram</code> 与 <code>LogicAnalyzer</code>，默认 0-FPS 待机（<code>--demo signal-dsp-lab/dsp-lab-flagship</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-logic-analyzer.png">
+        <img src="docs/assets/pillars/signal-logic-analyzer.png" alt="LogicAnalyzer 协议解码" width="100%" />
+      </a><br />
+      <strong>LogicAnalyzer · 多协议气泡解码</strong><br />
+      <sub>8/16 通道数字波形配纯 Rust <code>SPI</code>/<code>I2C</code>/<code>UART</code> 解码气泡、并行 <code>BUS Hex</code> 轨道与边沿吸附游标 T1/T2（<code>--demo signal-logic-analyzer/la-protocol-decoder</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-oscilloscope.png">
+        <img src="docs/assets/pillars/signal-oscilloscope.png" alt="Oscilloscope 多通道示波器" width="100%" />
+      </a><br />
+      <strong>Oscilloscope · 数学通道、触发与自动测量</strong><br />
+      <sub>双通道波形配 <code>CH1+CH2</code> 运算曲线、C1/C2 斜率游标、边沿触发手柄及 Vpp/Vrms/Freq/Duty 测量栏（<code>--demo signal-oscilloscope/osc-dual-channel</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-spectrum-fft.png">
+        <img src="docs/assets/pillars/signal-spectrum-fft.png" alt="SpectrumAnalyzer Radix-2 FFT 频谱仪" width="100%" />
+      </a><br />
+      <strong>SpectrumAnalyzer · Radix-2 FFT 频谱仪</strong><br />
+      <sub>纯 Rust 256..2048 点 FFT、5 种窗函数、dBFS/Log10、峰值保持、H1..H5 谐波及 THD/SNR/RBW 遥测（<code>--demo signal-spectrum-fft/fft-analyzer-main</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-spectrogram.png">
+        <img src="docs/assets/pillars/signal-spectrogram.png" alt="Spectrogram 时频瀑布图" width="100%" />
+      </a><br />
+      <strong>Spectrogram · 2D STFT 时频瀑布图</strong><br />
+      <sub>基于 GPU <code>Pixels</code> 的时频热力图，内置 Viridis/Magma/Inferno/Plasma/Turbo 五套配色与 dB 色标（<code>--demo signal-spectrogram/sg-main-demo</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-audio-waveform.png">
+        <img src="docs/assets/pillars/signal-audio-waveform.png" alt="AudioWaveform 立体声音频波形编辑器" width="100%" />
+      </a><br />
+      <strong>AudioWaveform · 百万采样立体声编辑</strong><br />
+      <sub>Peak+RMS 立体声包络、可拖 Loop <code>[A, B]</code> 把手、命名 Cue 标记、全局缩略导航条与右侧 dB 标尺（<code>--demo signal-audio-waveform/daw-audio-editor</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-bode-plot.png">
+        <img src="docs/assets/pillars/signal-bode-plot.png" alt="BodePlot 伯德图" width="100%" />
+      </a><br />
+      <strong>BodePlot · 上下联动幅频与相频</strong><br />
+      <sub>Log10 频率响应自动解算穿越频率与 GM/PM 稳定裕度徽章（<code>--demo signal-bode-rf/bode-gm-pm-demo</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/signal-rf-eye-constellation.png">
+        <img src="docs/assets/pillars/signal-rf-eye-constellation.png" alt="EyeDiagram 眼图与 ConstellationPlot 星座图" width="100%" />
+      </a><br />
+      <strong>EyeDiagram &amp; ConstellationPlot</strong><br />
+      <sub>2-UI 高速 SerDes 眼图（眼高/眼宽/抖动/模板）与 QPSK/16-QAM/64-QAM 星座图（EVM/SNR）（<code>--demo signal-bode-rf/rf-eye-constellation-demo</code>）</sub>
+    </td>
+  </tr>
+</table>
+
+### AI 与对话工作台 (4)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/ai-workbench.png">
+        <img src="docs/assets/pillars/ai-workbench.png" alt="AI 对话工作台" width="100%" />
+      </a><br />
+      <strong>AI Workbench · 综合智能助手</strong><br />
+      <sub>串接 <code>SideNav</code>、<code>SearchBar</code>、<code>ModelBadge</code>、<code>TokenTag</code>、<code>ThoughtChain</code>、<code>CodeBlock</code>、内嵌 <code>Mermaid</code>、<code>ChatComposer</code> 与 <code>DraggablePanel</code>（<code>--scene ai-workbench-dark</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/ai-chat.png">
+        <img src="docs/assets/pillars/ai-chat.png" alt="ChatBubble 与 ChatList" width="100%" />
+      </a><br />
+      <strong>ChatBubble &amp; ChatList 对话流</strong><br />
+      <sub>支持气泡/通栏多角色布局、附件标签、内置厂商徽标、语法高亮 <code>CodeBlock</code> 与内嵌图表（<code>--scene ai-chat</code>）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/ai-thought-chain.png">
+        <img src="docs/assets/pillars/ai-thought-chain.png" alt="ThoughtChain 思维链与思考面板" width="100%" />
+      </a><br />
+      <strong>ThoughtChain &amp; ThinkingPanel</strong><br />
+      <sub>可折叠推理时间线，支持 Pending/Running/Success/Error 状态、等宽耗时、可展开 I/O 框与完成后 <code>0 FPS</code> 待机（<code>--demo ai-thought-chain/ai-thought-demo</code>）</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/pillars/ai-welcome.png">
+        <img src="docs/assets/pillars/ai-welcome.png" alt="WelcomeBanner 与 PromptSuggestions" width="100%" />
+      </a><br />
+      <strong>WelcomeBanner &amp; PromptSuggestions</strong><br />
+      <sub>对话空状态欢迎横幅、快捷操作按钮、响应式推荐引导卡片与可点击追问 Chip（<code>--demo ai-welcome/ai-welcome-demo</code>）</sub>
     </td>
   </tr>
 </table>
@@ -120,7 +500,7 @@
 | [**数据展示 Data Display**](#数据展示-data-display-20) | 20 | `Avatar`, `Badge`, `Calendar`, `Card`, `Carousel`, `Collapse`, `Descriptions`, `Empty`, `Image`, `Listy`, `Popover`, `QRCode`, `Segmented`, `Statistic`, `Table`, `Tag`, `Timeline`, `Tooltip`, `Tour`, `Tree` |
 | [**反馈 Feedback**](#反馈-feedback-11) | 11 | `Alert`, `Drawer`, `Message`, `Modal`, `Notification`, `Popconfirm`, `Progress`, `Result`, `Skeleton`, `Spin`, `Watermark` |
 | [**其他 Other**](#其他-other-4) | 4 | `Affix`, `App`, `BorderBeam`, `ConfigProvider` |
-| [**桌面原生 Desktop Native**](#-桌面原生组件套件-13) *(Tier-2)* | 13 | `TitleBar` / `WindowFrame`, `ContextMenu`, `CommandPalette` / `Shortcuts`, `FilePicker` / `DropZone`, `VirtualDataGrid`, `SplitWorkspace` / `DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider` / `PreviewSlider`, `TimeBar`, `Magnifier` / `ScreenshotOverlay`, `Ribbon` |
+| [**桌面原生 Desktop Native**](#-桌面原生组件套件-15) *(Tier-2)* | 15 | `TitleBar` / `WindowFrame`, `ContextMenu`, `CommandPalette` / `Shortcuts`, `FilePicker` / `DropZone`, `VirtualDataGrid`, `SplitWorkspace` / `DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider` / `PreviewSlider`, `TimeBar`, `Magnifier` / `ScreenshotOverlay`, `Ribbon`, `Mermaid`, `Markdown` |
 
 ### 通用 General (4)
 
@@ -733,9 +1113,9 @@
 
 ---
 
-## 💻 桌面原生组件套件 (13)
+## 💻 桌面原生组件套件 (15)
 
-位于 [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) 的 Tier-2 原生桌面生产力与 GPU 特效套件（独立于 `antd-widgets`，在 `tools/parity/mapping.toml` 中按 `[tier2-desktop.*]` 管理）：
+位于 [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) 的 Tier-2 原生桌面生产力、富文本、图表与 GPU 特效套件（独立于 `antd-widgets`，在 `tools/parity/mapping.toml` 中按 `[tier2-desktop.*]` 管理）：
 
 | 套件 | 模块 | 预览场景 | 核心能力 |
 | --- | --- | --- | --- |
@@ -743,15 +1123,17 @@
 | **ContextMenu** 指针上下文菜单 | `context_menu` | `desktop-context-menu` | 指针锚定右键菜单、标准编辑项、复选/单选分组、多级子菜单与视口边界翻转 |
 | **CommandPalette & Shortcuts** 命令面板与快捷键 | `command_palette`, `shortcuts` | `desktop-command-palette` | 全局 `Mod+K` 面板、子序列模糊匹配、LRU 最近使用与作用域 `ShortcutRegistry` 冲突检测 |
 | **FilePicker & DropZone** 文件挑选与拖拽区 | `file_picker` | `desktop-file-picker` | 纯 Rust `DesktopHost` 文件/目录拾取、`PathInput` 路径规范化与强类型 `FileDropZone` 校验 |
-| **VirtualDataGrid** 十万行虚拟数据网格 | `data_grid` | `desktop-data-grid` | O(视口) 十万行级网格：固定列、行分组/透视、公式、撤销重做、迷你图/图表、查找、分页与 CSV/Excel/PDF/TSV 导出 |
+| **VirtualDataGrid** 十万行虚拟数据网格 | `data_grid` | `desktop-data-grid` | O(视口) 十万行级网格：固定列、行分组/透视、公式、撤销重做、迷你图/图表、查找、分页与 CSV/XLSX/PDF/TSV 导出 |
 | **SplitWorkspace & DockPanel** 分栏与停靠工作区 | `dock` | `desktop-dock-workspace` | 嵌套分栏与页签停靠面板、拖拽页签重排、零漂移分割拖拽、最大化/还原与 JSON 快照 |
 | **FloatingBlock** 悬浮反馈块 | `floating_block` | `desktop-floating-block` | 指针原点漂浮反馈块、`FloatingBlockArea` / `FloatingBlockExt`、斜向偏移与 `PowerInOut` 缓动 |
 | **ConfettiCannon** 礼炮粒子 | `confetti_cannon` | `desktop-confetti-cannon` | 二维弹道阻尼、3D 翻转摆动、方形/圆形/星形网格、烟花/飘雪/校园庆典演出、容器裁剪与闲置 0 FPS |
 | **PropertyGrid** 属性检查器 | `property_grid` | `desktop-property-grid` | 双栏桌面属性检查器：实时搜索过滤、分类折叠、Escape 回滚列宽拖拽、类型化/Slot 编辑器与底部描述栏 |
 | **Compare & Preview Sliders** 对比卷帘与预览滑块 | `compare_slider`, `preview_slider` | `desktop-compare-preview-sliders` | 零重排水平/垂直 `CompareSlider` 对比卷帘与无副作用悬停 `PreviewSlider` 预览浮层 |
-| **TimeBar** 时间轴刻度条 | `time_bar` | `desktop-time-bar` | 指针锚点滚轮缩放与平移时间轴、裁剪语义热区色带、等宽数字刻度与闲置 0 FPS |
+| **TimeBar** 时间轴刻度条 | `time_bar` | `desktop-time-bar` | 指针锚点滚轮缩放与多轨 APM/NVR/NLE 泳道时间轴、裁剪语义热区色带、等宽数字刻度与闲置 0 FPS |
 | **Magnifier & Screenshot** 放大镜与区域截图 | `magnifier`, `screenshot` | `desktop-magnifier-screenshot` | 跟随指针 GPU 像素放大镜（坐标/HEX HUD）与 8 控制柄模态 `ScreenshotOverlay` 区域裁剪复制 |
 | **Ribbon Command Bar** 功能区命令栏 | `ribbon` | `desktop-ribbon` | 多页签功能区、QAT 快捷栏、大/紧凑/分体/Slot 命令、零过冲指示条、折叠浮层与 Alt/F10 KeyTips |
+| **Mermaid Diagrams** 原生图表 | `mermaid` | `desktop-mermaid` | 纯 Rust `rune-mermaid` 17 类图表、16 套内置主题、悬停连线高亮、流式安全围栏、SVG 导出与灯箱预览 |
+| **Markdown Renderer** 富文本渲染 | `markdown` | `desktop-markdown` | GFM 富文本、`BlockChrome` 表面、语法高亮代码块、表格、告警块、LaTeX 公式、引用卡片与流式揭示 |
 
 <table>
   <tr>
@@ -792,7 +1174,7 @@
         <img src="docs/assets/desktop/data-grid.png" alt="VirtualDataGrid 十万行虚拟数据网格" width="100%" />
       </a><br />
       <strong>VirtualDataGrid 十万行虚拟数据网格</strong><br />
-      <sub>AG-Grid 级十万行虚拟数据网格：列固定、分组透视、公式、查找栏、浮动筛选、图表、撤销重做与多格式导出。</sub>
+      <sub>十万行虚拟数据网格：列固定、分组透视、公式、查找栏、浮动筛选、图表、撤销重做与多格式导出。</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/desktop/dock-workspace.png">
@@ -840,7 +1222,7 @@
         <img src="docs/assets/desktop/time-bar.png" alt="TimeBar 时间轴刻度条" width="100%" />
       </a><br />
       <strong>TimeBar 时间轴刻度条</strong><br />
-      <sub>可缩放平移时间轴标尺：指针锚点滚轮缩放、裁剪语义热区色带、等宽数字时间戳与游标寻址。</sub>
+      <sub>可缩放平移时间轴标尺：多轨 APM/NVR/NLE 泳道、指针锚点滚轮缩放、裁剪语义热区色带、等宽数字时间戳与游标寻址。</sub>
     </td>
     <td width="50%" valign="top">
       <a href="docs/assets/desktop/magnifier-screenshot.png">
@@ -857,6 +1239,22 @@
       </a><br />
       <strong>Ribbon Command Bar 功能区命令栏</strong><br />
       <sub>多页签功能区、QAT 快捷栏、大/紧凑/分体/<code>Slot</code> 命令、零过冲指示条、折叠浮层与 Alt/F10 KeyTips。</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/mermaid.png">
+        <img src="docs/assets/desktop/mermaid.png" alt="Mermaid Diagrams 原生图表" width="100%" />
+      </a><br />
+      <strong>Mermaid Diagrams 原生图表</strong><br />
+      <sub>纯 Rust <code>rune-mermaid</code> 17 类图表、16 套内置主题、悬停连线高亮、流式安全围栏、SVG 导出与灯箱预览。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/desktop/markdown.png">
+        <img src="docs/assets/desktop/markdown.png" alt="Markdown Renderer 富文本渲染" width="100%" />
+      </a><br />
+      <strong>Markdown Renderer 富文本渲染</strong><br />
+      <sub>基于 <code>BlockChrome</code> 的 GFM 富文本渲染：语法高亮代码块、表格、告警块、沙箱 LaTeX 公式、引用卡片与流式揭示。</sub>
     </td>
     <td width="50%"></td>
   </tr>
@@ -906,7 +1304,7 @@ antd-primitives   (UiCtx、四层 OverlayCollector、WidgetStore、DesktopHost�
      │
      ├───────────────────┐
      ▼                   ▼
-antd-widgets       antd-desktop         (71 个标准组件 + full-icons；13 大桌面原生套件 + DesktopLocale)
+antd-widgets       antd-desktop         (71 个标准组件 + full-icons；15 桌面 + 8 信号/DSP + 8 AI + 10 工控 + 12 图表 + 9 开发工具 + 1 节点画布)
      │                   │
      └─────────┬─────────┘
                ▼
@@ -921,30 +1319,55 @@ antd-widgets       antd-desktop         (71 个标准组件 + full-icons；13 �
 | [`crates/antd-tokens`](crates/antd-tokens/src/lib.rs) | 纯 Rust 线性 sRGB 色彩算法、三层 Design Token、`DensityProfile`、`CustomToken`、`AntLocale` 与 `CustomLocale` |
 | [`crates/antd-primitives`](crates/antd-primitives/src/lib.rs) | `UiCtx`、四层 `OverlayCollector`、帧代 GC `WidgetStore`、纯 Rust `DesktopHost`、`AntApp`、核心系统图标、`dnd/*`、`primitives/*`（含弹层表面/箭头/关闭与覆盖滚动条）及可选 `testing` 套件（`RuneTestHarness`） |
 | [`crates/antd-widgets`](crates/antd-widgets/src/lib.rs) | 7 大分类共 71 个标准 Ant Design v6 GPU 组件与官方 `1024×1024` SVG 矢量图标目录 |
-| [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) | 13 大原生桌面生产力与特效套件（`TitleBar`/`WindowFrame`、`ContextMenu`、`ShortcutRegistry`、`CommandPalette`、`FilePicker`、`VirtualDataGrid`、`SplitWorkspace`/`DockPanel`、`FloatingBlock`、`ConfettiCannon`、`PropertyGrid`、`CompareSlider`/`PreviewSlider`、`TimeBar`、`Magnifier`/`ScreenshotOverlay`、`Ribbon`）及 `DesktopLocale` |
+| [`crates/antd-desktop`](crates/antd-desktop/src/lib.rs) | 15 大原生桌面套件 + 信号绘图、AI 工作台、工控 SCADA、GPU 图表、开发者工作台（含十万行 `LogViewer`）、`NodeGraph`/`FlowCanvas` 及 `DesktopLocale` |
 | [`crates/antd-pro-kit`](crates/antd-pro-kit/src/lib.rs) | 企业级高阶复合组件（`SchemaForm`、`ProToolbar`、`CrudToolbar`）与 `ProLocale` 多语言包 |
 | [`crates/antd-rune`](crates/antd-rune/src/lib.rs) | 顶层伞状门面包，在根模块与 `antd_rune::prelude::*` 按需重导出已启用的组件与原语层 |
-| [`examples/antd-gallery`](examples/antd-gallery/src/lib.rs) | 文档与组件展示站点 — `设计`（5 篇设计规范 + Token Playground）、`组件总览`（71 个标准 + 13 个桌面套件卡片 + 搜索）、桌面套件文档与交互式 `CodeBox` + `API` + `Design Token` 文档页 |
+| [`examples/antd-gallery`](examples/antd-gallery/src/lib.rs) | 文档与组件展示站点 — `设计`（5 篇设计规范 + Token Playground）、8 大分组 134 个组件页 + 3 个框架页 = **137 路由**及交互式 `CodeBox` + `API` + `Design Token` 文档页 |
 | [`examples/antd-pro`](examples/antd-pro/src/lib.rs) | 企业级控制台示例 — `#001529` 可折叠深色侧栏、KPI 看板、`CrudToolbar` + `SchemaForm` 工单 CRUD、2 万行 `VirtualDataGrid` + `ProToolbar` + `ContextMenu`、`CommandPalette` 与三步发布向导 |
+| [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) | 可复现量化性能、内存 RSS、`WidgetStore` GC 与 `0-FPS` 闲置体检报告（`examples/antd-gallery/tests/perf_bench.rs`） |
 | [`docs/CUSTOM_WIDGET_GUIDE.md`](docs/CUSTOM_WIDGET_GUIDE.md) | 自定义组件扩展开发指南：基于 `antd-tokens` + `antd-primitives` 实现 `CustomToken`、`CustomLocale` 与 `RuneTestHarness` 自动化测试 |
 | [`docs/REACT_TO_ANTD_RUNE.md`](docs/REACT_TO_ANTD_RUNE.md) | React `antd` JSX → `antd-rune` Rust 迁移对照指南 |
-| [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) | 自动化批量渲染并优化本 README 8 张 Showcase 展示图、71 张标准组件与 13 张桌面原生套件 DX12 快照的 Python 脚本 |
+| [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) | 自动化批量渲染并优化本 README 展示图、71 张标准组件与桌面原生套件 DX12 快照的 Python 脚本 |
 | [`tools/dev_watch.ps1`](tools/dev_watch.ps1) | 监听 `crates/*/src` 与 `examples/antd-gallery/src` 自动编译重启，配合官方 Demo 并排热调试 |
 | [`tools/parity`](tools/parity/pyproject.toml) | 官方 React Web (`Playwright`) vs `antd-rune` 像素与几何结构自动化对比门禁（详见 [coverage.md](tools/parity/coverage.md)） |
 
 ### Cargo Feature 裁剪矩阵（`antd-rune`）
 
-`antd-rune` 默认开启 `default = ["widgets-full", "desktop", "full-icons"]`。轻量级桌面客户端可配置 `default-features = false` 并仅勾选所需特性（所有合法特性子集均零警告编译）：
+`antd-rune` 默认开启 `default = ["widgets-full", "desktop", "ai", "industrial", "charts", "devtools", "node-graph", "signal", "full-icons"]`。内部对 `antd-desktop` 显式启用 `default-features = false`，因此轻量级桌面客户端可配置 `default-features = false` 并仅编译所需子集（所有组合均经验证 **0 警告**）：
 
 | Feature | 启用内容 | 说明 |
 | --- | --- | --- |
 | `widgets-full` | `general`, `layout`, `navigation`, `data-entry`, `data-display`, `feedback`, `other` | `antd-widgets` 全部 71 个标准组件 |
 | `general`, `layout`, `navigation`, `data-entry`, `data-display`, `feedback`, `other`, `tree-transfer` | 细粒度标准组件分类子集 | 自动按需拉取必要内部依赖分类（如 `data-entry` 自动开启 `general`、`feedback`） |
-| `desktop` | `antd-desktop` | 原生桌面专属套件，不拉取 `antd-widgets` 或 `antd-pro-kit` |
+| `desktop` | `antd-desktop` + `brand-icons` | 15 个原生桌面专属套件 + `brand-icons`（`382` 品牌/AI + `37` 扩展描边 矢量图标）+ `PlotCanvas`/`AudioWaveform` 集成 |
+| `ai` | `desktop` + `antd-desktop/ai` | 导出 `antd_rune::ai::*`（8 个画廊页 / 11+ 个 ChatAI 与 AI 工作台原语） |
+| `industrial` | `desktop` + `antd-desktop/industrial` | 导出 `antd_rune::industrial::*`（**10** 个画廊页 / 20+ 个工控、P&amp;ID 图元、航姿/电力仪表与连续物理行程开关原语：`RealtimeTrend`、`DialGauge`/`RadialGauge`、`LevelMeter`/`TankGauge`、`BargraphMeter`、`ThermometerGauge`、`PIDFaceplate`、`ValveActuator`/`PumpMotor`/`PipeFlow`、`CompassHeading`/`AttitudeIndicator`/`Synchroscope`/`AnalogMultimeter`、`SafetySwitch`、`EStopButton`、`CircuitBreaker`/`KnifeSwitch`、`ToggleSwitch`、`SelectorSwitch`、`LinearFader`/`ThrottleLever`、`KeySwitch`、`BitRegister`） |
+| `charts` | `desktop` + `antd-desktop/charts` | 导出 `antd_rune::charts::*`（**12** 个画廊页：`LineAreaChart`/`Sparkline`、`BarChart`/`ColumnChart`、`PieDonutChart`、`Heatmap`、`DualAxesChart`、`WaterfallChart`、`BulletChart`、`RadarChart`、`ScatterChart`/`BubbleChart`、`BoxPlot`、`RoseChart`、`FunnelChart`、`LiquidChart`、`RadialBarChart`、`TreemapChart`、`SankeyChart`、`StockChart`/`CandlestickChart`、`RelationGraph`、`ChoroplethMap`/`GeoScatterMap`） |
+| `devtools` | `desktop` + `antd-desktop/devtools` | 导出 `antd_rune::devtools::*`（**9** 个画廊页：5 区 IDE `Dev Workbench`、`DiffViewer`、十万行 `LogViewer`、`JsonTree`/`ObjectInspector`、`KeyValueEditor`、`KanbanBoard`、`FileTree`、`TerminalPanel`/`CommandConsole`、`DiagnosticsPanel`/`ProblemsList`） |
+| `node-graph` | `desktop` + `antd-desktop/node-graph` | 导出 `antd_rune::node_graph::*`（`NodeGraph`、`FlowCanvas`、`FlowController`、8 套预设、19 种自定义 `NodeRenderer`、11 种 `GraphLayoutKind` 自动布局、含 `Floating` 在内 5 种边型、`120+` 视口裁剪） |
+| `signal` | `desktop` + `antd-desktop/signal` | 导出 `antd_rune::signal::*`（**8** 个画廊页：`Signal &amp; DSP Lab`、`PlotCanvas`、`AudioWaveform`、`Oscilloscope`、`SpectrumAnalyzer`/`FftPlot`、`Spectrogram`/`WaterfallPlot`、`LogicAnalyzer`、`BodePlot`、`EyeDiagram`、`ConstellationPlot`） |
 | `pro` | `antd-pro-kit` + `desktop` + 核心标准组件域 | `SchemaForm`、`ProToolbar`、`CrudToolbar`、`ProLocale` |
-| `full-icons` | 700+ 全量官方图标目录（`antd-widgets/full-icons`） | 省略时仅保留内置核心 UI 图标静态定义 |
+| `full-icons` | 全量官方同步 Ant Design SVG 图标目录（`antd-widgets/full-icons`） | **199** 枚图标（`163` Outlined + `36` Filled/TwoTone）；省略时仅保留内置核心 UI 图标静态定义（`antd-primitives` 中 `94` 枚） |
 | `native-host` | `antd-primitives/native-host`（并向已启用的 `antd-widgets` 透传） | 可选原生系统对话框/剪贴板宿主适配开关 |
 | `testing` | `antd-primitives/testing`（并透传至已启用的上层测试支持） | 公开 `RuneTestHarness`、`HeadlessHost`、`run_matrix` 与 `ScriptBuilder` |
+
+```toml
+# Cargo.toml — 默认全量（v1.0.0）
+antd-rune = "1.0.0"
+
+# 或按需裁剪轻量级子集（如仅 Charts + DevTools + NodeGraph）
+antd-rune = { version = "1.0.0", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
+```
+
+```rust
+use antd_rune::prelude::*;          // 统一访问所有已启用套件
+use antd_rune::ai::{ChatBubble, ChatComposer, ChatRole, ModelBadge};
+use antd_rune::charts::{CandlestickChart, ChoroplethMap, LineAreaChart, PieDonutChart, RelationGraph};
+use antd_rune::devtools::{DiagnosticsPanel, DiffViewer, KanbanBoard, LogViewer, TerminalPanel};
+use antd_rune::industrial::{DialGauge, EStopButton, PIDFaceplate, SafetySwitch, TankGauge};
+use antd_rune::node_graph::{FlowCanvas, FlowController, GraphLayoutKind, NodeGraphPreset};
+use antd_rune::signal::{BodePlot, LogicAnalyzer, Oscilloscope, Spectrogram, SpectrumAnalyzer};
+```
 
 ### 自定义组件扩展与无头自动化测试（`antd-primitives/testing`）
 
@@ -959,21 +1382,27 @@ antd-widgets       antd-desktop         (71 个标准组件 + full-icons；13 �
 ## 🚀 快速开始、热开发与快照生成
 
 ```powershell
-# 1. 启动文档与 71 组件展示站点
+# 1. 启动文档与 134 组件（137 路由）展示站点
 cargo run -p antd-gallery
 
 # 2. 启动 Ant Design Pro 企业级控制台示例（集成 ProToolbar / CrudToolbar / SchemaForm）
 cargo run -p antd-pro
 
-# 3. 校验模块化 Feature 裁剪矩阵（0 警告）并运行工作区全量测试
+# 3. 校验模块化 Feature 裁剪矩阵（0 警告）并运行测试与性能压测
 cargo check -p antd-rune --no-default-features
-cargo check -p antd-rune --no-default-features --features desktop
-cargo check -p antd-rune --no-default-features --features general,data-entry
+cargo check -p antd-rune --all-features
+cargo check -p antd-rune --no-default-features --features desktop,charts
+cargo check -p antd-rune --no-default-features --features desktop,devtools
+cargo check -p antd-rune --no-default-features --features desktop,industrial
+cargo check -p antd-rune --no-default-features --features desktop,signal
+cargo check -p antd-rune --no-default-features --features desktop,ai
+cargo check -p antd-rune --no-default-features --features desktop,node-graph
+cargo check -p antd-rune --no-default-features --features pro
+cargo check -p antd-pro
 cargo test --workspace
-cargo test --workspace --doc
-cargo test -p antd-primitives --features testing --test custom_widget_contract
+cargo test --profile test-quick -p antd-gallery --test perf_bench -- --ignored --nocapture --test-threads=1
 
-# 4. 一键重新渲染并优化 README 全部 8 张 Showcase + 71 张组件 + 13 张桌面原生套件 DX12 快照
+# 4. 一键重新渲染并优化 README 展示图（8）、六大支柱旗舰图（38）、71 张组件与 15 张桌面原生套件 DX12 快照
 cargo build --profile test-quick -p antd-gallery --features dev-knobs
 cargo build --profile test-quick -p antd-pro
 uv run --project tools/parity python tools/capture_readme_snaps.py
@@ -988,4 +1417,4 @@ uv run --project tools/parity parity check
 ## 📄 开源协议与致谢
 
 - 基于 [MIT License](Cargo.toml) 开源。
-- 设计语言、Token 体系与组件范式致敬 [`ant-design/ant-design`](https://github.com/ant-design/ant-design)；原生 WGPU 渲染与交互运行时由 [`anomalyco/rune`](https://github.com/anomalyco/rune) 强力驱动。
+- 设计语言、Token 体系与组件范式致敬 [`ant-design`](https://ant.design)；原生 WGPU 渲染与交互运行时由 Rune 强力驱动。
