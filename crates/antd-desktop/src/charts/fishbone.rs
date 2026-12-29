@@ -20,14 +20,16 @@ use rune::{
     WheelHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_tooltip_card, paint_disc};
+use super::common::{ChartTooltipRow, paint_disc};
 use super::graph_chrome::{
     GraphMinimapSpec, GraphToolbarCallbacks, GraphToolbarSpec, GraphViewportState,
-    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, blend_opaque,
-    build_graph_minimap, build_graph_toolbar, center_on_node, clamp_pan, collect_match_ids,
-    compute_visible_world_rect, count_descendants, fit_view_transform, sanitize_zoom,
-    scaled_zoom_metrics, zoom_around_center,
+    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, apply_graph_node_motion,
+    blend_opaque, build_graph_minimap, build_graph_toolbar, center_on_node, clamp_pan,
+    collect_match_ids, compute_visible_world_rect, count_descendants, fit_view_transform,
+    graph_chain_opacity, sanitize_zoom, scaled_zoom_metrics, sync_graph_camera_transition,
+    zoom_around_center,
 };
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
     format_chart_number,
@@ -112,7 +114,7 @@ struct FishboneUiState {
     collapsed_ribs: HashSet<String>,
     hover_idx: Option<usize>,
     selected_idx: Option<usize>,
-    hover_pos: [f32; 2],
+    is_dragging: bool,
     vp: GraphViewportState,
 }
 
@@ -122,7 +124,7 @@ impl Default for FishboneUiState {
             collapsed_ribs: HashSet::new(),
             hover_idx: None,
             selected_idx: None,
-            hover_pos: [0.0, 0.0],
+            is_dragging: false,
             vp: GraphViewportState::default(),
         }
     }
@@ -419,6 +421,8 @@ pub struct FishboneGraph {
     default_minimap_open: bool,
     show_search: bool,
     height: f32,
+    animate: ChartAnimate,
+    replay_token: u64,
     parts: PartModifiers<FishbonePart>,
 }
 
@@ -435,6 +439,8 @@ impl FishboneGraph {
             default_minimap_open: false,
             show_search: true,
             height: 390.0,
+            animate: ChartAnimate::graph_tween(),
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -492,6 +498,16 @@ impl FishboneGraph {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
         let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
@@ -514,6 +530,9 @@ impl FishboneGraph {
         let pan = clamp_pan(ui.vp.pan, 2400.0);
         let canvas_w = ui.vp.measured_w;
         let canvas_h = self.height;
+        let anim_on = self.animate.is_active(theme);
+        let node_anim_on = anim_on && !ui.is_dragging;
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         if self.root.label.trim().is_empty() && self.root.children.is_empty() {
             let header = self.build_toolbar(
@@ -568,9 +587,18 @@ impl FishboneGraph {
             self.rib_angle_deg,
             &ui.collapsed_ribs,
         ));
-        let (eff_z, content_center) =
+        let (base_z, content_center) =
+            fit_view_transform(layout.bounds, canvas_w, canvas_h, 18.0, 1.0);
+        let (eff_z, _) =
             fit_view_transform(layout.bounds, canvas_w, canvas_h, 18.0, user_zoom);
-        let tx_pt = |pt: [f32; 2]| -> [f32; 2] {
+        let cam = sync_graph_camera_transition(cx, &self.key, pan, user_zoom, ui.is_dragging || !anim_on);
+        let tx_local = |pt: [f32; 2]| -> [f32; 2] {
+            [
+                (pt[0] - content_center[0]) * base_z + canvas_w * 0.5,
+                (pt[1] - content_center[1]) * base_z + canvas_h * 0.5,
+            ]
+        };
+        let tx_screen = |pt: [f32; 2]| -> [f32; 2] {
             [
                 (pt[0] - content_center[0]) * eff_z + canvas_w * 0.5 + pan[0],
                 (pt[1] - content_center[1]) * eff_z + canvas_h * 0.5 + pan[1],
@@ -618,16 +646,16 @@ impl FishboneGraph {
         let spine_color = ensure_chart_aa_contrast(theme.color_text_secondary, rec, theme.dark);
         let layout_draw = Arc::clone(&layout);
         let path_draw = causal_path.clone();
-        let zm_view = scaled_zoom_metrics(eff_z);
+        let zm_view = scaled_zoom_metrics(base_z);
 
         let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
             let ch = sz[1].max(1.0);
-            let (dz, dcenter) = fit_view_transform(layout_draw.bounds, cw, ch, 18.0, user_zoom);
+            let (dz, dcenter) = fit_view_transform(layout_draw.bounds, cw, ch, 18.0, 1.0);
             let map = |p: [f32; 2]| -> [f32; 2] {
                 [
-                    (p[0] - dcenter[0]) * dz + cw * 0.5 + pan[0],
-                    (p[1] - dcenter[1]) * dz + ch * 0.5 + pan[1],
+                    (p[0] - dcenter[0]) * dz + cw * 0.5,
+                    (p[1] - dcenter[1]) * dz + ch * 0.5,
                 ]
             };
 
@@ -694,9 +722,9 @@ impl FishboneGraph {
                 } else if on_path {
                     1.0
                 } else if same_branch {
-                    0.36
+                    0.42
                 } else {
-                    0.2
+                    graph_chain_opacity(false, true)
                 };
                 let base_w = match seg.depth {
                     1 => {
@@ -727,84 +755,17 @@ impl FishboneGraph {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
 
-        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
-        let (st_pan, sc_pan, k_pan) = (store.clone(), scope.clone(), self.key.clone());
-        let (st_wh, sc_wh, k_wh) = (store.clone(), scope.clone(), self.key.clone());
-
-        let mut canvas = el()
+        let mut world_layer = el()
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .clip_rounded(0.0)
-            .cursor(Cursor::Grab)
-            .on_layout_any(move |rect, _| {
-                let prev = st_lay
-                    .get::<FishboneUiState>(&sc_lay, &k_lay)
-                    .unwrap_or_default()
-                    .vp
-                    .measured_w;
-                if rect[2] > 180.0 && rect[2].is_finite() && (rect[2] - prev).abs() > 1.5 {
-                    st_lay.update(&sc_lay, &k_lay, FishboneUiState::default, |u| {
-                        u.vp.measured_w = rect[2];
-                    });
-                }
-            })
-            .on_wheel_handler(WheelHandler::from_erased(move |_, ev: WheelEvent, tx| {
-                if !ev.dy.is_finite() || ev.dy.abs() <= 1e-4 {
-                    return false;
-                }
-                let steps = ev
-                    .ticks
-                    .filter(|t| t.is_finite() && t.abs() > 1e-4)
-                    .unwrap_or_else(|| {
-                        if ev.dy.abs() >= 40.0 {
-                            ev.dy / 120.0
-                        } else {
-                            ev.dy / 60.0
-                        }
-                    })
-                    .clamp(-3.0, 3.0);
-                let factor = 1.12_f32.powf(steps);
-                st_wh.update(&sc_wh, &k_wh, FishboneUiState::default, |u| {
-                    let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, factor);
-                    u.vp.zoom = nz;
-                    u.vp.pan = np;
-                });
-                tx.instant();
-                true
-            }))
-            .on_drag_handler(DragHandler::from_erased(move |_, d: &mut Drag, tx| {
-                let next_pan = match d.phase {
-                    Phase::Down => {
-                        let cur = st_pan
-                            .get::<FishboneUiState>(&sc_pan, &k_pan)
-                            .unwrap_or_default()
-                            .vp
-                            .pan;
-                        d.set_data_rect([cur[0], cur[1], 0.0, 0.0]);
-                        cur
-                    }
-                    Phase::Move | Phase::Up => {
-                        let [p0x, p0y, _, _] = d.data_rect();
-                        if d.phase == Phase::Up && d.cancelled() {
-                            [p0x, p0y]
-                        } else {
-                            clamp_pan([p0x + d.dx, p0y + d.dy], 2400.0)
-                        }
-                    }
-                };
-                st_pan.update(&sc_pan, &k_pan, FishboneUiState::default, |u| {
-                    u.vp.pan = next_pan;
-                });
-                tx.instant();
-            }))
             .child(canvas_el);
 
         // Right-side Fish-Head problem card (strict proportional vector zoom).
-        let head_tl = tx_pt([layout.head_rect[0], layout.head_rect[1]]);
-        let head_w = layout.head_rect[2] * eff_z;
-        let head_h = layout.head_rect[3] * eff_z;
+        let head_tl = tx_local([layout.head_rect[0], layout.head_rect[1]]);
+        let head_w = layout.head_rect[2] * base_z;
+        let head_h = layout.head_rect[3] * base_z;
         let head_bg = self.root.color.unwrap_or(theme.error.base);
         let head_ink = best_contrast_ink(head_bg);
-        let head_rad = (8.0 * eff_z).clamp(2.0, 18.0);
+        let head_rad = (8.0 * base_z).clamp(2.0, 18.0);
         let mut head_el = col()
             .key(format!("{}/fish-head", self.key))
             .pin(Some(head_tl[0]), Some(head_tl[1]), None, None)
@@ -820,8 +781,8 @@ impl FishboneGraph {
                 text(self.root.label.clone())
                     .min_w(0.0)
                     .font(
-                        TextStyle::new((11.5 * eff_z).clamp(4.2, 28.0), 700.0)
-                            .lh((14.0 * eff_z).clamp(5.2, 34.0)),
+                        TextStyle::new((11.5 * base_z).clamp(4.2, 28.0), 700.0)
+                            .lh((14.0 * base_z).clamp(5.2, 34.0)),
                     )
                     .color(head_ink)
                     .truncate(),
@@ -840,10 +801,11 @@ impl FishboneGraph {
                 .truncate(),
             );
         }
-        canvas = canvas.child(
-            self.parts
-                .apply_part(FishbonePart::FishHead, head_el, theme),
-        );
+        world_layer = world_layer.child(apply_graph_node_motion(
+            self.parts.apply_part(FishbonePart::FishHead, head_el, theme),
+            theme,
+            node_anim_on,
+        ));
 
         let mut mini_nodes = vec![MinimapNodeBox {
             id: self.root.id.clone(),
@@ -857,9 +819,9 @@ impl FishboneGraph {
         }];
 
         for pn in &layout.nodes {
-            let tl = tx_pt([pn.x, pn.y]);
-            let w = pn.w * eff_z;
-            let h = pn.h * eff_z;
+            let tl = tx_local([pn.x, pn.y]);
+            let w = pn.w * base_z;
+            let h = pn.h * base_z;
             let accent = pn
                 .explicit_color
                 .unwrap_or(palette[pn.color_idx % palette.len()]);
@@ -873,9 +835,9 @@ impl FishboneGraph {
             let op = if causal_path.is_none() || on_path || is_match {
                 1.0
             } else if causal_branch == Some(pn.branch_idx) {
-                0.45
+                0.48
             } else {
-                0.24
+                graph_chain_opacity(false, true)
             };
             let is_hov = ui.hover_idx == Some(pn.idx);
             let is_sel = ui.selected_idx == Some(pn.idx);
@@ -893,7 +855,6 @@ impl FishboneGraph {
 
             let (st_h, sc_h, k_h) = (store.clone(), scope.clone(), self.key.clone());
             let hov_i = pn.idx;
-            let anchor_pos = [tl[0] + w * 0.5, tl[1] + h * 0.5];
 
             if pn.depth == 1 {
                 let is_col = pn.hidden_count > 0;
@@ -921,7 +882,7 @@ impl FishboneGraph {
                     blend_opaque(accent, 0.35, accent)
                 };
                 let bw = if is_hov || is_active_match {
-                    (2.0 * eff_z).clamp(1.2, 3.4)
+                    (2.0 * base_z).clamp(1.2, 3.4)
                 } else {
                     zm_view.border_w
                 };
@@ -929,21 +890,23 @@ impl FishboneGraph {
                     .key(format!("{}/cat-{}", self.key, pn.idx))
                     .pin(Some(tl[0]), Some(tl[1]), None, None)
                     .size(w, h)
-                    .px((7.0 * eff_z).clamp(1.5, 16.0))
+                    .px((7.0 * base_z).clamp(1.5, 16.0))
                     .radius(zm_view.radius)
                     .fill(accent)
                     .border(bw, border_c)
                     .opacity(op)
                     .clip_rounded(zm_view.radius)
-                    .cursor(if has_ch { Cursor::Pointer } else { Cursor::Default })
+                    .cursor(Cursor::Pointer)
                     .center()
                     .on_hover_change_any(move |inside, _| {
                         let cur = st_h.get::<FishboneUiState>(&sc_h, &k_h).unwrap_or_default();
+                        if cur.is_dragging {
+                            return;
+                        }
                         if inside {
                             if cur.hover_idx != Some(hov_i) {
                                 st_h.update(&sc_h, &k_h, FishboneUiState::default, |u| {
                                     u.hover_idx = Some(hov_i);
-                                    u.hover_pos = anchor_pos;
                                 });
                             }
                         } else if cur.hover_idx == Some(hov_i) {
@@ -956,8 +919,8 @@ impl FishboneGraph {
                         text(display_lbl)
                             .min_w(0.0)
                             .font(
-                                TextStyle::new((10.5 * eff_z).clamp(4.0, 26.0), 600.0)
-                                    .lh((13.0 * eff_z).clamp(5.0, 32.0)),
+                                TextStyle::new((10.5 * base_z).clamp(4.0, 26.0), 600.0)
+                                    .lh((13.0 * base_z).clamp(5.0, 32.0)),
                             )
                             .color(ink)
                             .truncate(),
@@ -973,6 +936,7 @@ impl FishboneGraph {
                             st_c.update(&sc_c, &k_c, FishboneUiState::default, |u| {
                                 u.hover_idx = None;
                                 u.selected_idx = None;
+                                u.is_dragging = false;
                                 if u.collapsed_ribs.contains(&nid) {
                                     u.collapsed_ribs.remove(&nid);
                                 } else {
@@ -981,7 +945,7 @@ impl FishboneGraph {
                             });
                         }));
                 }
-                canvas = canvas.child(pill);
+                world_layer = world_layer.child(apply_graph_node_motion(pill, theme, node_anim_on));
             } else {
                 let pill_text = if self.show_weights
                     && zm_view.show_secondary
@@ -1001,21 +965,21 @@ impl FishboneGraph {
                 } else {
                     blend_opaque(accent, 0.55, bg)
                 };
-                let pr = (4.0 * eff_z).clamp(1.2, 9.0);
+                let pr = (4.0 * base_z).clamp(1.2, 9.0);
                 let bw = if is_hov || is_sel || is_active_match {
-                    (2.0 * eff_z).clamp(1.2, 3.4)
+                    (2.0 * base_z).clamp(1.2, 3.4)
                 } else {
                     zm_view.border_w
                 };
-                let fs = (if pn.depth == 2 { 10.0 } else { 9.0 } * eff_z).clamp(3.6, 22.0);
-                let lh = (12.0 * eff_z).clamp(4.6, 26.0);
+                let fs = (if pn.depth == 2 { 10.0 } else { 9.0 } * base_z).clamp(3.6, 22.0);
+                let lh = (12.0 * base_z).clamp(4.6, 26.0);
                 let pill = el()
                     .key(format!("{}/cause-{}", self.key, pn.idx))
                     .role("button")
                     .label(pn.label.clone())
                     .pin(Some(tl[0]), Some(tl[1]), None, None)
                     .size(w, h)
-                    .px((6.0 * eff_z).clamp(1.5, 14.0))
+                    .px((6.0 * base_z).clamp(1.5, 14.0))
                     .radius(pr)
                     .fill(bg)
                     .border(bw, border_c)
@@ -1028,11 +992,13 @@ impl FishboneGraph {
                     .center_y()
                     .on_hover_change_any(move |inside, _| {
                         let cur = st_h.get::<FishboneUiState>(&sc_h, &k_h).unwrap_or_default();
+                        if cur.is_dragging {
+                            return;
+                        }
                         if inside {
                             if cur.hover_idx != Some(hov_i) {
                                 st_h.update(&sc_h, &k_h, FishboneUiState::default, |u| {
                                     u.hover_idx = Some(hov_i);
-                                    u.hover_pos = anchor_pos;
                                 });
                             }
                         } else if cur.hover_idx == Some(hov_i) {
@@ -1057,14 +1023,103 @@ impl FishboneGraph {
                             .color(fg)
                             .truncate(),
                     );
-                canvas = canvas.child(pill);
+                world_layer = world_layer.child(apply_graph_node_motion(pill, theme, node_anim_on));
             }
         }
 
-        // Clamped opaque hover tooltip.
-        if let Some(h_idx) = ui.hover_idx
-            && let Some(hn) = layout.nodes.get(h_idx)
+        let mut transformed = cam.apply_transform(world_layer, theme);
+        if enter.is_active()
+            && let Some(tw) = enter.progress_tween()
         {
+            transformed = transformed.live_opacity(tw);
+        }
+
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_pan, sc_pan, k_pan) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_wh, sc_wh, k_wh) = (store.clone(), scope.clone(), self.key.clone());
+
+        let mut canvas = el()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
+            .cursor(Cursor::Grab)
+            .on_layout_any(move |rect, _| {
+                let prev = st_lay
+                    .get::<FishboneUiState>(&sc_lay, &k_lay)
+                    .unwrap_or_default()
+                    .vp
+                    .measured_w;
+                if rect[2] > 180.0 && rect[2].is_finite() && (rect[2] - prev).abs() > 1.5 {
+                    st_lay.update(&sc_lay, &k_lay, FishboneUiState::default, |u| {
+                        u.vp.measured_w = rect[2];
+                    });
+                }
+            })
+            .on_wheel_handler(WheelHandler::from_erased(move |_, ev: WheelEvent, _| {
+                if !ev.dy.is_finite() || ev.dy.abs() <= 1e-4 {
+                    return false;
+                }
+                let steps = ev
+                    .ticks
+                    .filter(|t| t.is_finite() && t.abs() > 1e-4)
+                    .unwrap_or_else(|| {
+                        if ev.dy.abs() >= 40.0 {
+                            ev.dy / 120.0
+                        } else {
+                            ev.dy / 60.0
+                        }
+                    })
+                    .clamp(-3.0, 3.0);
+                let factor = 1.12_f32.powf(steps);
+                st_wh.update(&sc_wh, &k_wh, FishboneUiState::default, |u| {
+                    let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, factor);
+                    u.vp.zoom = nz;
+                    u.vp.pan = np;
+                    u.is_dragging = false;
+                });
+                true
+            }))
+            .on_drag_handler(DragHandler::from_erased(move |_, d: &mut Drag, tx| {
+                match d.phase {
+                    Phase::Down => {
+                        let cur = st_pan
+                            .get::<FishboneUiState>(&sc_pan, &k_pan)
+                            .unwrap_or_default()
+                            .vp
+                            .pan;
+                        d.set_data_rect([cur[0], cur[1], 0.0, 0.0]);
+                    }
+                    Phase::Move => {
+                        let [p0x, p0y, _, _] = d.data_rect();
+                        let next_pan = clamp_pan([p0x + d.dx, p0y + d.dy], 2400.0);
+                        st_pan.update(&sc_pan, &k_pan, FishboneUiState::default, |u| {
+                            u.vp.pan = next_pan;
+                            u.is_dragging = true;
+                        });
+                        tx.instant();
+                    }
+                    Phase::Up => {
+                        let [p0x, p0y, _, _] = d.data_rect();
+                        let cancelled = d.cancelled();
+                        let next_pan = if cancelled {
+                            [p0x, p0y]
+                        } else {
+                            clamp_pan([p0x + d.dx, p0y + d.dy], 2400.0)
+                        };
+                        st_pan.update(&sc_pan, &k_pan, FishboneUiState::default, |u| {
+                            u.vp.pan = next_pan;
+                            u.is_dragging = false;
+                        });
+                        if cancelled {
+                            tx.instant();
+                        }
+                    }
+                }
+            }))
+            .child(transformed);
+
+        // Gliding `.g2-tooltip` pinned in crisp unscaled screen coordinates.
+        let tip_content = ui.hover_idx.and_then(|h_idx| {
+            let hn = layout.nodes.get(h_idx)?;
             let branch_name = self
                 .root
                 .children
@@ -1100,28 +1155,26 @@ impl FishboneGraph {
                     None,
                 ));
             }
-            let tip = build_tooltip_card(
-                format!("{}/tooltip", self.key),
-                hn.label.clone(),
-                rows,
-                theme,
-            );
+            let sc = tx_screen([hn.x + hn.w * 0.5, hn.y + hn.h * 0.5]);
             let tip_w = 196.0_f32;
-            let tip_h = 88.0_f32;
-            let tx = (if ui.hover_pos[0] > canvas_w * 0.58 {
-                ui.hover_pos[0] - tip_w - 12.0
+            let tip_h = (44.0 + rows.len() as f32 * 20.0).min(128.0);
+            let tx = (if sc[0] > canvas_w * 0.58 {
+                sc[0] - tip_w - 12.0
             } else {
-                ui.hover_pos[0] + 12.0
+                sc[0] + 12.0
             })
-            .clamp(4.0, (canvas_w - tip_w - 4.0).max(4.0));
-            let ty = (if ui.hover_pos[1] > canvas_h * 0.62 {
-                ui.hover_pos[1] - tip_h - 10.0
+            .clamp(6.0, (canvas_w - tip_w - 6.0).max(6.0));
+            let ty = (if sc[1] > canvas_h * 0.62 {
+                sc[1] - tip_h - 10.0
             } else {
-                ui.hover_pos[1] + 10.0
+                sc[1] + 10.0
             })
-            .clamp(4.0, (canvas_h - tip_h - 4.0).max(4.0));
+            .clamp(6.0, (canvas_h - tip_h - 6.0).max(6.0));
+            Some((hn.label.clone(), rows, [tx, ty]))
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
             let tip = self.parts.apply_part(FishbonePart::Tooltip, tip, theme);
-            canvas = canvas.child(tip.pin(Some(tx), Some(ty), None, None));
+            canvas = canvas.child(tip);
         }
 
         // Interactive real-time minimap.
@@ -1280,74 +1333,74 @@ impl FishboneGraph {
                 search_match_count: match_count,
                 search_active_idx: active_match_idx,
                 callbacks: GraphToolbarCallbacks {
-                    on_zoom_in: TxHandler::from_erased(move |_, tx| {
+                    on_zoom_in: TxHandler::from_erased(move |_, _| {
                         st_zi.update(&sc_zi, &k_zi, FishboneUiState::default, |u| {
                             let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, 1.18);
                             u.vp.zoom = nz;
                             u.vp.pan = np;
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
-                    on_zoom_out: TxHandler::from_erased(move |_, tx| {
+                    on_zoom_out: TxHandler::from_erased(move |_, _| {
                         st_zo.update(&sc_zo, &k_zo, FishboneUiState::default, |u| {
                             let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, 1.0 / 1.18);
                             u.vp.zoom = nz;
                             u.vp.pan = np;
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
-                    on_fit_view: TxHandler::from_erased(move |_, tx| {
+                    on_fit_view: TxHandler::from_erased(move |_, _| {
                         st_ft.update(&sc_ft, &k_ft, FishboneUiState::default, |u| {
                             u.vp.reset_view();
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
-                    on_reset: TxHandler::from_erased(move |_, tx| {
+                    on_reset: TxHandler::from_erased(move |_, _| {
                         st_rs.update(&sc_rs, &k_rs, FishboneUiState::default, |u| {
                             u.vp.reset_view();
                             u.vp.sync_search_query(String::new());
                             u.selected_idx = None;
                             u.hover_idx = None;
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
-                    on_expand_all: Some(TxHandler::from_erased(move |_, tx| {
+                    on_expand_all: Some(TxHandler::from_erased(move |_, _| {
                         st_ea.update(&sc_ea, &k_ea, FishboneUiState::default, |u| {
                             u.collapsed_ribs.clear();
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     })),
-                    on_collapse_all: Some(TxHandler::from_erased(move |_, tx| {
+                    on_collapse_all: Some(TxHandler::from_erased(move |_, _| {
                         st_ca.update(&sc_ca, &k_ca, FishboneUiState::default, |u| {
                             u.selected_idx = None;
                             u.hover_idx = None;
+                            u.is_dragging = false;
                             u.collapsed_ribs = all_ribs.clone();
                         });
-                        tx.instant();
                     })),
-                    on_toggle_minimap: Some(TxHandler::from_erased(move |_, tx| {
+                    on_toggle_minimap: Some(TxHandler::from_erased(move |_, _| {
                         st_mm.update(&sc_mm, &k_mm, FishboneUiState::default, |u| {
                             u.vp.minimap_open = !u.vp.minimap_open;
                         });
-                        tx.instant();
                     })),
-                    on_search_change: Some(Rc::new(move |q, tx| {
+                    on_search_change: Some(Rc::new(move |q, _| {
                         let ms = collect_match_ids(
                             tg_sq.iter().map(|(id, t)| (id.as_str(), t.as_str())),
                             &q,
                         );
                         st_sq.update(&sc_sq, &k_sq, FishboneUiState::default, |u| {
                             u.vp.sync_search_query(q);
+                            u.is_dragging = false;
                             if let Some(first) = ms.first()
                                 && let Some(&nc) = nc_sq.get(first)
                             {
                                 u.vp.pan = center_on_node(nc, content_center, eff_z);
                             }
                         });
-                        tx.instant();
                     })),
-                    on_search_step: Some(Rc::new(move |delta, tx| {
+                    on_search_step: Some(Rc::new(move |delta, _| {
                         st_ss.update(&sc_ss, &k_ss, FishboneUiState::default, |u| {
+                            u.is_dragging = false;
                             let ms = collect_match_ids(
                                 tg_ss.iter().map(|(id, t)| (id.as_str(), t.as_str())),
                                 &u.vp.search_query,
@@ -1359,7 +1412,6 @@ impl FishboneGraph {
                                 u.vp.pan = center_on_node(nc, content_center, eff_z);
                             }
                         });
-                        tx.instant();
                     })),
                 },
             },

@@ -20,15 +20,17 @@ use rune::{
     TxHandler, WheelEvent, WheelHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::build_chip_button;
+use super::common::{ChartTooltipRow, build_chip_button};
 use super::graph_chrome::{
     DetailCardSpec, GraphMinimapSpec, GraphToolbarCallbacks, GraphToolbarSpec, GraphViewportState,
-    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, blend_opaque,
-    build_detail_card, build_graph_minimap, build_graph_toolbar, build_zoom_toggle_pill,
-    center_on_node, clamp_pan, collect_match_ids, compute_visible_world_rect, count_descendants,
-    estimate_label_width, fit_view_transform, graph_connector_neutral, sample_rounded_polyline,
-    sanitize_zoom, scaled_zoom_metrics, zoom_around_center,
+    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, apply_graph_node_motion,
+    blend_opaque, build_detail_card, build_graph_minimap, build_graph_toolbar,
+    build_zoom_toggle_pill, center_on_node, clamp_pan, collect_match_ids,
+    compute_tree_active_chain, compute_visible_world_rect, count_descendants, estimate_label_width,
+    fit_view_transform, graph_chain_opacity, graph_connector_neutral, sample_rounded_polyline,
+    sanitize_zoom, scaled_zoom_metrics, sync_graph_camera_transition, zoom_around_center,
 };
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
 use super::theme::{chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast};
 
 const MIN_NODE_W: f32 = 196.0;
@@ -134,12 +136,14 @@ struct IndentedUiState {
     collapsed_ids: HashSet<String>,
     selected_id: Option<String>,
     hover_idx: Option<usize>,
+    is_dragging: bool,
     vp: GraphViewportState,
 }
 
 #[derive(Clone, Debug)]
 struct PlacedNode {
     node_idx: usize,
+    #[cfg(test)]
     parent_idx: Option<usize>,
     id: String,
     title: String,
@@ -185,6 +189,7 @@ fn collect_all_internal_ids(root: &IndentedTreeNode) -> HashSet<String> {
     out
 }
 
+#[cfg(test)]
 fn ancestor_chain(nodes: &[PlacedNode], start_idx: usize) -> HashSet<usize> {
     let mut set = HashSet::new();
     let mut cur = Some(start_idx);
@@ -237,8 +242,10 @@ impl WalkConfig<'_> {
 
         let idx = self.nodes.len();
         let node_color = node.color.or(color_hint);
+        let _ = parent_idx;
         self.nodes.push(PlacedNode {
             node_idx: idx,
+            #[cfg(test)]
             parent_idx,
             id: node.id.clone(),
             title: node.title.clone(),
@@ -326,6 +333,7 @@ fn compute_indented_layout(
             let root_w = compute_node_card_width(root);
             cfg.nodes.push(PlacedNode {
                 node_idx: 0,
+                #[cfg(test)]
                 parent_idx: None,
                 id: root.id.clone(),
                 title: root.title.clone(),
@@ -452,6 +460,8 @@ pub struct IndentedTree {
     height: f32,
     indent_step: f32,
     row_gap: f32,
+    animate: ChartAnimate,
+    replay_token: u64,
     parts: PartModifiers<IndentedTreePart>,
 }
 
@@ -472,6 +482,8 @@ impl IndentedTree {
             height: 360.0,
             indent_step: DEFAULT_INDENT,
             row_gap: DEFAULT_ROW_GAP,
+            animate: ChartAnimate::graph_tween(),
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -557,6 +569,16 @@ impl IndentedTree {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
         let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
@@ -596,6 +618,9 @@ impl IndentedTree {
         let pan = clamp_pan(ui.vp.pan, 2400.0);
         let canvas_w = ui.vp.measured_w;
         let canvas_h = self.height;
+        let anim_on = self.animate.is_active(theme);
+        let node_anim_on = anim_on && !ui.is_dragging;
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let is_empty = self.root.title.trim().is_empty() && self.root.children.is_empty();
         if is_empty {
@@ -658,25 +683,36 @@ impl IndentedTree {
             self.row_gap,
             &ui.collapsed_ids,
         ));
-        let (eff_z, content_center) =
+        let (base_z, content_center) =
+            fit_view_transform(layout.bounds, canvas_w, canvas_h, 22.0, 1.0);
+        let (eff_z, _) =
             fit_view_transform(layout.bounds, canvas_w, canvas_h, 22.0, user_zoom);
-        let tx_pt = |pt: [f32; 2]| -> [f32; 2] {
+        let cam = sync_graph_camera_transition(cx, &self.key, pan, user_zoom, ui.is_dragging || !anim_on);
+        let tx_local = |pt: [f32; 2]| -> [f32; 2] {
+            [
+                (pt[0] - content_center[0]) * base_z + canvas_w * 0.5,
+                (pt[1] - content_center[1]) * base_z + canvas_h * 0.5,
+            ]
+        };
+        let tx_screen = |pt: [f32; 2]| -> [f32; 2] {
             [
                 (pt[0] - content_center[0]) * eff_z + canvas_w * 0.5 + pan[0],
                 (pt[1] - content_center[1]) * eff_z + canvas_h * 0.5 + pan[1],
             ]
         };
 
-        // Ancestor chain highlight on hover or selection.
-        let focus_idx = ui
+        // Ancestor + descendant chain highlight via shared `compute_tree_active_chain`.
+        let edge_pairs: Vec<(String, String)> = layout
+            .edges
+            .iter()
+            .map(|e| (layout.nodes[e.parent_idx].id.clone(), layout.nodes[e.child_idx].id.clone()))
+            .collect();
+        let focus_id = ui
             .hover_idx
             .filter(|&i| i < layout.nodes.len())
-            .or_else(|| {
-                ui.selected_id
-                    .as_deref()
-                    .and_then(|sid| layout.nodes.iter().find(|n| n.id == sid).map(|n| n.node_idx))
-            });
-        let chain = focus_idx.map(|fi| ancestor_chain(&layout.nodes, fi));
+            .map(|i| layout.nodes[i].id.as_str())
+            .or_else(|| ui.selected_id.as_deref().filter(|sid| layout.nodes.iter().any(|n| n.id == *sid)));
+        let chain = focus_id.map(|fid| compute_tree_active_chain(fid, &edge_pairs));
 
         // Search matches.
         let match_ids: Vec<String> = if ui.vp.search_query.trim().is_empty() {
@@ -709,29 +745,29 @@ impl IndentedTree {
         let layout_draw = Arc::clone(&layout);
         let chain_draw = chain.clone();
         let border_default = graph_connector_neutral(theme);
-        let zm_view = scaled_zoom_metrics(eff_z);
+        let zm_view = scaled_zoom_metrics(base_z);
 
         let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
             let ch = sz[1].max(1.0);
-            let (dz, dcenter) = fit_view_transform(layout_draw.bounds, cw, ch, 22.0, user_zoom);
+            let (dz, dcenter) = fit_view_transform(layout_draw.bounds, cw, ch, 22.0, 1.0);
             let mut sh = Shape::with_capacity(layout_draw.edges.len() * 2 + 2);
             let style = StrokeStyle::new()
                 .with_cap(LineCap::Round)
                 .with_join(LineJoin::Round);
             let corner_r = (6.0 * dz).clamp(1.5, 14.0);
-            for e in &layout_draw.edges {
+            for (ei, e) in layout_draw.edges.iter().enumerate() {
                 let on_chain = chain_draw
                     .as_ref()
-                    .is_some_and(|set| set.contains(&e.parent_idx) && set.contains(&e.child_idx));
+                    .is_some_and(|ch| ch.edge_indices.contains(&ei));
                 let dimmed = chain_draw.is_some() && !on_chain;
                 let pts: Vec<[f32; 2]> = e
                     .points
                     .iter()
                     .map(|p| {
                         [
-                            (p[0] - dcenter[0]) * dz + cw * 0.5 + pan[0],
-                            (p[1] - dcenter[1]) * dz + ch * 0.5 + pan[1],
+                            (p[0] - dcenter[0]) * dz + cw * 0.5,
+                            (p[1] - dcenter[1]) * dz + ch * 0.5,
                         ]
                     })
                     .collect();
@@ -743,7 +779,7 @@ impl IndentedTree {
                     border_default
                 };
                 let alpha = if dimmed {
-                    0.35
+                    graph_chain_opacity(false, true)
                 } else if on_chain {
                     1.0
                 } else {
@@ -771,88 +807,25 @@ impl IndentedTree {
         let (st_pan, sc_pan, k_pan) = (store.clone(), scope.clone(), self.key.clone());
         let (st_wh, sc_wh, k_wh) = (store.clone(), scope.clone(), self.key.clone());
 
-        let mut canvas = el()
+        let mut world_layer = el()
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .clip_rounded(0.0)
-            .cursor(Cursor::Grab)
-            .on_layout_any(move |rect, _| {
-                let prev = st_lay
-                    .get::<IndentedUiState>(&sc_lay, &k_lay)
-                    .unwrap_or_default()
-                    .vp
-                    .measured_w;
-                if rect[2] > 180.0 && rect[2].is_finite() && (rect[2] - prev).abs() > 1.5 {
-                    st_lay.update(&sc_lay, &k_lay, IndentedUiState::default, |u| {
-                        u.vp.measured_w = rect[2];
-                    });
-                }
-            })
-            .on_wheel_handler(WheelHandler::from_erased(move |_, ev: WheelEvent, tx| {
-                if !ev.dy.is_finite() || ev.dy.abs() <= 1e-4 {
-                    return false;
-                }
-                let steps = ev
-                    .ticks
-                    .filter(|t| t.is_finite() && t.abs() > 1e-4)
-                    .unwrap_or_else(|| {
-                        if ev.dy.abs() >= 40.0 {
-                            ev.dy / 120.0
-                        } else {
-                            ev.dy / 60.0
-                        }
-                    })
-                    .clamp(-3.0, 3.0);
-                let factor = 1.12_f32.powf(steps);
-                st_wh.update(&sc_wh, &k_wh, IndentedUiState::default, |u| {
-                    let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, factor);
-                    u.vp.zoom = nz;
-                    u.vp.pan = np;
-                });
-                tx.instant();
-                true
-            }))
-            .on_drag_handler(DragHandler::from_erased(move |_, d: &mut Drag, tx| {
-                let next_pan = match d.phase {
-                    Phase::Down => {
-                        let cur = st_pan
-                            .get::<IndentedUiState>(&sc_pan, &k_pan)
-                            .unwrap_or_default()
-                            .vp
-                            .pan;
-                        d.set_data_rect([cur[0], cur[1], 0.0, 0.0]);
-                        cur
-                    }
-                    Phase::Move | Phase::Up => {
-                        let [p0x, p0y, _, _] = d.data_rect();
-                        if d.phase == Phase::Up && d.cancelled() {
-                            [p0x, p0y]
-                        } else {
-                            clamp_pan([p0x + d.dx, p0y + d.dy], 2400.0)
-                        }
-                    }
-                };
-                st_pan.update(&sc_pan, &k_pan, IndentedUiState::default, |u| {
-                    u.vp.pan = next_pan;
-                });
-                tx.instant();
-            }))
             .child(canvas_el);
 
         let mut mini_nodes = Vec::with_capacity(layout.nodes.len());
-        let stripe_w = (3.0 * eff_z).clamp(1.0, 7.0);
+        let stripe_w = (3.0 * base_z).clamp(1.0, 7.0);
         for pn in &layout.nodes {
-            let tl = tx_pt([pn.x, pn.y]);
-            let w = pn.w * eff_z;
-            let h = pn.h * eff_z;
+            let tl = tx_local([pn.x, pn.y]);
+            let w = pn.w * base_z;
+            let h = pn.h * base_z;
             let accent = pn.color.unwrap_or(palette[pn.depth % palette.len()]);
             let is_sel = ui.selected_id.as_deref() == Some(pn.id.as_str());
             let is_match = match_set.contains(pn.id.as_str());
             let is_active_match = active_match_id == Some(pn.id.as_str());
-            let on_chain = chain.as_ref().is_none_or(|s| s.contains(&pn.node_idx));
-            let op = if chain.is_some() && !on_chain && !is_match {
-                0.32
-            } else {
+            let on_chain = chain.as_ref().is_none_or(|s| s.nodes.contains(&pn.id));
+            let op = if is_match {
                 1.0
+            } else {
+                graph_chain_opacity(on_chain, chain.is_some())
             };
             let has_ch = pn.child_count > 0;
             let is_col = pn.hidden_count > 0;
@@ -878,10 +851,10 @@ impl IndentedTree {
                 .grow(1.0)
                 .min_w(0.0)
                 .justify_center()
-                .gap((1.5 * eff_z).clamp(0.5, 4.0))
+                .gap((1.5 * base_z).clamp(0.5, 4.0))
                 .px(zm_view.pad_x)
                 .child(
-                    row().w_full().min_w(0.0).gap((4.0 * eff_z).clamp(1.0, 8.0)).center_y().child(
+                    row().w_full().min_w(0.0).gap((4.0 * base_z).clamp(1.0, 8.0)).center_y().child(
                         text(pn.title.clone())
                             .grow(1.0)
                             .min_w(0.0)
@@ -922,7 +895,7 @@ impl IndentedTree {
                 blend_opaque(accent, 0.45, bg)
             };
             let border_w = if is_sel || is_active_match {
-                (2.0 * eff_z).clamp(1.2, 3.6)
+                (2.0 * base_z).clamp(1.2, 3.6)
             } else {
                 zm_view.border_w
             };
@@ -946,6 +919,9 @@ impl IndentedTree {
                     let cur = st_h
                         .get::<IndentedUiState>(&sc_h, &k_h)
                         .unwrap_or_default();
+                    if cur.is_dragging {
+                        return;
+                    }
                     if inside {
                         if cur.hover_idx != Some(hov_i) {
                             st_h.update(&sc_h, &k_h, IndentedUiState::default, |u| {
@@ -964,7 +940,7 @@ impl IndentedTree {
                     });
                 }))
                 .child(card_inner);
-            canvas = canvas.child(card);
+            world_layer = world_layer.child(apply_graph_node_motion(card, theme, node_anim_on));
 
             if has_ch {
                 let nid_t = pn.id.clone();
@@ -980,9 +956,9 @@ impl IndentedTree {
                 let (cx_b, cy_b) = if pn.branch_side == 0 {
                     (tl[0] + w * 0.5, tl[1] + h)
                 } else if pn.branch_side < 0 {
-                    (tl[0] + w - TRUNK_OFFSET * eff_z, tl[1] + h)
+                    (tl[0] + w - TRUNK_OFFSET * base_z, tl[1] + h)
                 } else {
-                    (tl[0] + TRUNK_OFFSET * eff_z, tl[1] + h)
+                    (tl[0] + TRUNK_OFFSET * base_z, tl[1] + h)
                 };
                 let label_verb = if is_col {
                     if is_zh { "展开" } else { "Expand" }
@@ -999,12 +975,13 @@ impl IndentedTree {
                     accent,
                     bg,
                     border_default,
-                    eff_z,
+                    base_z,
                     theme,
                     TxHandler::from_erased(move |_, _| {
                         st_t.update(&sc_t, &k_t, IndentedUiState::default, |u| {
                             u.collapsed_initialized = true;
                             u.hover_idx = None;
+                            u.is_dragging = false;
                             if u.collapsed_ids.contains(&nid_t) {
                                 u.collapsed_ids.remove(&nid_t);
                             } else {
@@ -1013,13 +990,153 @@ impl IndentedTree {
                         });
                     }),
                 );
-                canvas = canvas.child(pill.pin(
-                    Some(cx_b - pill_w_est * 0.5),
-                    Some(cy_b - btn_h * 0.5),
-                    None,
+                world_layer = world_layer.child(apply_graph_node_motion(
+                    pill.pin(
+                        Some(cx_b - pill_w_est * 0.5),
+                        Some(cy_b - btn_h * 0.5),
+                        None,
+                        None,
+                    ),
+                    theme,
+                    node_anim_on,
+                ));
+            }
+        }
+
+        let mut transformed = cam.apply_transform(world_layer, theme);
+        if enter.is_active()
+            && let Some(tw) = enter.progress_tween()
+        {
+            transformed = transformed.live_opacity(tw);
+        }
+
+        let mut canvas = el()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
+            .cursor(Cursor::Grab)
+            .on_layout_any(move |rect, _| {
+                let prev = st_lay
+                    .get::<IndentedUiState>(&sc_lay, &k_lay)
+                    .unwrap_or_default()
+                    .vp
+                    .measured_w;
+                if rect[2] > 180.0 && rect[2].is_finite() && (rect[2] - prev).abs() > 1.5 {
+                    st_lay.update(&sc_lay, &k_lay, IndentedUiState::default, |u| {
+                        u.vp.measured_w = rect[2];
+                    });
+                }
+            })
+            .on_wheel_handler(WheelHandler::from_erased(move |_, ev: WheelEvent, _| {
+                if !ev.dy.is_finite() || ev.dy.abs() <= 1e-4 {
+                    return false;
+                }
+                let steps = ev
+                    .ticks
+                    .filter(|t| t.is_finite() && t.abs() > 1e-4)
+                    .unwrap_or_else(|| {
+                        if ev.dy.abs() >= 40.0 {
+                            ev.dy / 120.0
+                        } else {
+                            ev.dy / 60.0
+                        }
+                    })
+                    .clamp(-3.0, 3.0);
+                let factor = 1.12_f32.powf(steps);
+                st_wh.update(&sc_wh, &k_wh, IndentedUiState::default, |u| {
+                    let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, factor);
+                    u.vp.zoom = nz;
+                    u.vp.pan = np;
+                    u.is_dragging = false;
+                });
+                true
+            }))
+            .on_drag_handler(DragHandler::from_erased(move |_, d: &mut Drag, tx| {
+                match d.phase {
+                    Phase::Down => {
+                        let cur = st_pan
+                            .get::<IndentedUiState>(&sc_pan, &k_pan)
+                            .unwrap_or_default()
+                            .vp
+                            .pan;
+                        d.set_data_rect([cur[0], cur[1], 0.0, 0.0]);
+                    }
+                    Phase::Move => {
+                        let [p0x, p0y, _, _] = d.data_rect();
+                        let next_pan = clamp_pan([p0x + d.dx, p0y + d.dy], 2400.0);
+                        st_pan.update(&sc_pan, &k_pan, IndentedUiState::default, |u| {
+                            u.vp.pan = next_pan;
+                            u.is_dragging = true;
+                        });
+                        tx.instant();
+                    }
+                    Phase::Up => {
+                        let [p0x, p0y, _, _] = d.data_rect();
+                        let cancelled = d.cancelled();
+                        let next_pan = if cancelled {
+                            [p0x, p0y]
+                        } else {
+                            clamp_pan([p0x + d.dx, p0y + d.dy], 2400.0)
+                        };
+                        st_pan.update(&sc_pan, &k_pan, IndentedUiState::default, |u| {
+                            u.vp.pan = next_pan;
+                            u.is_dragging = false;
+                        });
+                        if cancelled {
+                            tx.instant();
+                        }
+                    }
+                }
+            }))
+            .child(transformed);
+
+        let tip_content = ui.hover_idx.and_then(|hi| {
+            let pn = layout.nodes.get(hi)?;
+            let accent = pn.color.unwrap_or(palette[pn.depth % palette.len()]);
+            let mut rows = vec![ChartTooltipRow::new(
+                if is_zh { "层级" } else { "Depth" },
+                pn.depth.to_string(),
+                Some(accent),
+            )];
+            if let Some(ref sub) = pn.subtitle {
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "说明" } else { "Detail" },
+                    sub.clone(),
                     None,
                 ));
             }
+            if pn.child_count > 0 {
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "直属子节点" } else { "Children" },
+                    pn.child_count.to_string(),
+                    None,
+                ));
+            }
+            if pn.hidden_count > 0 {
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "已折叠" } else { "Collapsed" },
+                    format!("+{}", pn.hidden_count),
+                    None,
+                ));
+            }
+            let sc = tx_screen([pn.x + pn.w * 0.5, pn.y + pn.h * 0.5]);
+            let tip_w = 192.0_f32;
+            let tip_h = (44.0 + rows.len() as f32 * 20.0).min(136.0);
+            let tx_x = (if sc[0] > canvas_w * 0.58 {
+                sc[0] - tip_w - 14.0
+            } else {
+                sc[0] + 14.0
+            })
+            .clamp(6.0, (canvas_w - tip_w - 6.0).max(6.0));
+            let tx_y = (if sc[1] > canvas_h * 0.62 {
+                sc[1] - tip_h - 10.0
+            } else {
+                sc[1] + 10.0
+            })
+            .clamp(6.0, (canvas_h - tip_h - 6.0).max(6.0));
+            Some((pn.title.clone(), rows, [tx_x, tx_y]))
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+            canvas = canvas.child(tip);
         }
 
         // Interactive real-time minimap pinned bottom-right when toggled open.
@@ -1217,13 +1334,13 @@ impl IndentedTree {
                     lbl,
                     active_dir == dir,
                     theme,
-                    TxHandler::from_erased(move |_, tx| {
+                    TxHandler::from_erased(move |_, _| {
                         if !ctrl_dir {
                             st_d.update(&sc_d, &k_d, IndentedUiState::default, |u| {
                                 u.direction_override = Some(dir);
+                                u.is_dragging = false;
                                 u.vp.reset_view();
                             });
-                            tx.instant();
                         }
                     }),
                 ));
@@ -1258,74 +1375,74 @@ impl IndentedTree {
                 search_match_count: match_count,
                 search_active_idx: active_match_idx,
                 callbacks: GraphToolbarCallbacks {
-                    on_zoom_in: TxHandler::from_erased(move |_, tx| {
+                    on_zoom_in: TxHandler::from_erased(move |_, _| {
                         st_zi.update(&sc_zi, &k_zi, IndentedUiState::default, |u| {
                             let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, 1.18);
                             u.vp.zoom = nz;
                             u.vp.pan = np;
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
-                    on_zoom_out: TxHandler::from_erased(move |_, tx| {
+                    on_zoom_out: TxHandler::from_erased(move |_, _| {
                         st_zo.update(&sc_zo, &k_zo, IndentedUiState::default, |u| {
                             let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, 1.0 / 1.18);
                             u.vp.zoom = nz;
                             u.vp.pan = np;
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
-                    on_fit_view: TxHandler::from_erased(move |_, tx| {
+                    on_fit_view: TxHandler::from_erased(move |_, _| {
                         st_ft.update(&sc_ft, &k_ft, IndentedUiState::default, |u| {
                             u.vp.reset_view();
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
-                    on_reset: TxHandler::from_erased(move |_, tx| {
+                    on_reset: TxHandler::from_erased(move |_, _| {
                         st_rs.update(&sc_rs, &k_rs, IndentedUiState::default, |u| {
                             u.vp.reset_view();
                             u.vp.sync_search_query(String::new());
                             u.selected_id = None;
                             u.hover_idx = None;
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
-                    on_expand_all: Some(TxHandler::from_erased(move |_, tx| {
+                    on_expand_all: Some(TxHandler::from_erased(move |_, _| {
                         st_ea.update(&sc_ea, &k_ea, IndentedUiState::default, |u| {
                             u.collapsed_initialized = true;
                             u.collapsed_ids.clear();
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     })),
-                    on_collapse_all: Some(TxHandler::from_erased(move |_, tx| {
+                    on_collapse_all: Some(TxHandler::from_erased(move |_, _| {
                         st_ca.update(&sc_ca, &k_ca, IndentedUiState::default, |u| {
                             u.collapsed_initialized = true;
                             u.collapsed_ids = all_internal.clone();
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     })),
-                    on_toggle_minimap: Some(TxHandler::from_erased(move |_, tx| {
+                    on_toggle_minimap: Some(TxHandler::from_erased(move |_, _| {
                         st_mm.update(&sc_mm, &k_mm, IndentedUiState::default, |u| {
                             u.vp.minimap_open = !u.vp.minimap_open;
                         });
-                        tx.instant();
                     })),
-                    on_search_change: Some(Rc::new(move |q, tx| {
+                    on_search_change: Some(Rc::new(move |q, _| {
                         let ms = collect_match_ids(
                             tg_sq.iter().map(|(id, t)| (id.as_str(), t.as_str())),
                             &q,
                         );
                         st_sq.update(&sc_sq, &k_sq, IndentedUiState::default, |u| {
                             u.vp.sync_search_query(q);
+                            u.is_dragging = false;
                             if let Some(first) = ms.first()
                                 && let Some(&nc) = nc_sq.get(first)
                             {
                                 u.vp.pan = center_on_node(nc, content_center, eff_z);
                             }
                         });
-                        tx.instant();
                     })),
-                    on_search_step: Some(Rc::new(move |delta, tx| {
+                    on_search_step: Some(Rc::new(move |delta, _| {
                         st_ss.update(&sc_ss, &k_ss, IndentedUiState::default, |u| {
+                            u.is_dragging = false;
                             let ms = collect_match_ids(
                                 tg_ss.iter().map(|(id, t)| (id.as_str(), t.as_str())),
                                 &u.vp.search_query,
@@ -1337,7 +1454,6 @@ impl IndentedTree {
                                 u.vp.pan = center_on_node(nc, content_center, eff_z);
                             }
                         });
-                        tx.instant();
                     })),
                 },
             },

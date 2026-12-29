@@ -29,8 +29,9 @@ use rune::{
 };
 
 use super::common::{
-    ChartTooltipRow, build_chip_button, build_tooltip_card, paint_disc, paint_ring_stroke,
+    ChartTooltipRow, build_chip_button, paint_disc, paint_ring_stroke,
 };
+use super::plot_kit::{ChartAnimate, build_gliding_tooltip_card, chart_enter_progress};
 use super::geo_data::{GeoMapData, GeoRegionScope, match_datum, normalize_lookup_key};
 use super::geo_projection::{
     MapProjection, MapViewportTransform, ProjectedMapCache, ScsInsetCache, aabb_intersects,
@@ -474,6 +475,23 @@ struct ScatterOverlaySyncKey {
     data_fp: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DotOverlaySyncKey {
+    scope: GeoRegionScope,
+    proj: MapProjection,
+    dark: bool,
+    color_key: u64,
+    cw_q: i32,
+    ch_q: i32,
+    zoom_q: i32,
+    pan_q: [i32; 2],
+    hover_pt: Option<String>,
+    select_pt: Option<String>,
+    min_r_q: i32,
+    max_r_q: i32,
+    data_fp: u64,
+}
+
 struct GeoRuntimeMirror {
     zoom: f32,
     pan: [f32; 2],
@@ -487,8 +505,11 @@ struct GeoRuntimeMirror {
     hover_pt: Option<String>,
     hover_line: Option<usize>,
     select_idx: Option<usize>,
+    select_pt: Option<String>,
+    had_tip: bool,
     choro_overlay_key: Option<OverlaySyncKey>,
     scatter_overlay_key: Option<ScatterOverlaySyncKey>,
+    dot_overlay_key: Option<DotOverlaySyncKey>,
 }
 
 impl Default for GeoRuntimeMirror {
@@ -506,8 +527,11 @@ impl Default for GeoRuntimeMirror {
             hover_pt: None,
             hover_line: None,
             select_idx: None,
+            select_pt: None,
+            had_tip: false,
             choro_overlay_key: None,
             scatter_overlay_key: None,
+            dot_overlay_key: None,
         }
     }
 }
@@ -647,6 +671,8 @@ pub struct ChoroplethMap {
     height: f32,
     unit: String,
     decimals: usize,
+    animate: ChartAnimate,
+    replay_token: u64,
     parts: PartModifiers<GeoMapPart>,
 }
 
@@ -676,6 +702,8 @@ impl ChoroplethMap {
             height: 360.0,
             unit: String::new(),
             decimals: 0,
+            animate: ChartAnimate::fade_in(),
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -797,6 +825,16 @@ impl ChoroplethMap {
 
     pub fn decimals(mut self, decimals: usize) -> Self {
         self.decimals = decimals.min(2);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
         self
     }
 
@@ -1114,19 +1152,22 @@ impl ChoroplethMap {
             .inert();
 
         // Explicit transform nesting clipped by outer unscaled `plot.clip_rounded(...)`.
-        let transformed_layers = el()
-            .key(format!("{}/xf-pan", self.key))
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .inert()
-            .live_offset(&handles.live_pan)
-            .child(
-                el().key(format!("{}/xf-zoom", self.key))
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .origin(0.5, 0.5)
-                    .live_scale(&handles.live_zoom_ratio)
-                    .child(layer1)
-                    .child(layer2),
-            );
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let transformed_layers = enter.wrap_plot(
+            &self.key,
+            el().key(format!("{}/xf-pan", self.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert()
+                .live_offset(&handles.live_pan)
+                .child(
+                    el().key(format!("{}/xf-zoom", self.key))
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .origin(0.5, 0.5)
+                        .live_scale(&handles.live_zoom_ratio)
+                        .child(layer1)
+                        .child(layer2),
+                ),
+        );
 
         // Prepare unscaled interactive handlers sharing the projected cache & live handles.
         let (st_wh, sc_wh, k_wh) = (store.clone(), scope_id.clone(), self.key.clone());
@@ -1166,7 +1207,11 @@ impl ChoroplethMap {
 
         let interactive_layer = el()
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .cursor(Cursor::Grab)
+            .cursor(if ui.hover_pt.is_some() || ui.hover_line.is_some() {
+                Cursor::Pointer
+            } else {
+                Cursor::Grab
+            })
             .on_wheel_handler(WheelHandler::from_erased(move |_, ev: WheelEvent, tx| {
                 if !ev.dy.is_finite() || ev.dy.abs() <= 1e-4 {
                     return false;
@@ -1387,7 +1432,13 @@ impl ChoroplethMap {
                             CHORO_TIP_W,
                             CHORO_TIP_H,
                         );
-                        h_mv.live_tip_offset.set([tx_px, ty_px]);
+                        let mut m = h_mv.mirror.borrow_mut();
+                        if !m.had_tip {
+                            h_mv.live_tip_offset.snap([tx_px, ty_px]);
+                            m.had_tip = true;
+                        } else {
+                            h_mv.live_tip_offset.set([tx_px, ty_px]);
+                        }
                     }
 
                     if !changed {
@@ -1426,6 +1477,7 @@ impl ChoroplethMap {
                     let (had_hover, sel_idx, w, baked_zoom, baked_pan, ratio) = {
                         let mut m = h_ex.mirror.borrow_mut();
                         let had = m.hover_idx.take().is_some() || m.hover_code.take().is_some();
+                        m.had_tip = false;
                         if had {
                             m.choro_overlay_key = None;
                         }
@@ -1629,12 +1681,15 @@ impl ChoroplethMap {
                     Some(pal.neutral_land),
                 ));
             }
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme);
-            let tip = self.parts.apply_part(GeoMapPart::Tooltip, tip, theme);
-            plot = plot.child(
-                tip.pin(Some(0.0), Some(0.0), None, None)
-                    .live_offset(&handles.live_tip_offset),
+            let tip = build_gliding_tooltip_card(
+                format!("{}/tooltip", self.key),
+                title,
+                rows,
+                &handles.live_tip_offset,
+                theme,
             );
+            let tip = self.parts.apply_part(GeoMapPart::Tooltip, tip, theme);
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(GeoMapPart::Plot, plot, theme);
@@ -1656,6 +1711,7 @@ impl ChoroplethMap {
             false,
             false,
             false,
+            None,
             &store,
             &scope_id,
             &handles,
@@ -1722,6 +1778,8 @@ pub struct GeoScatterMap {
     height: f32,
     unit: String,
     decimals: usize,
+    animate: ChartAnimate,
+    replay_token: u64,
     parts: PartModifiers<GeoMapPart>,
 }
 
@@ -1746,6 +1804,8 @@ impl GeoScatterMap {
             height: 360.0,
             unit: String::new(),
             decimals: 0,
+            animate: ChartAnimate::fade_in(),
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -1827,6 +1887,16 @@ impl GeoScatterMap {
 
     pub fn decimals(mut self, decimals: usize) -> Self {
         self.decimals = decimals.min(2);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
         self
     }
 
@@ -2062,18 +2132,21 @@ impl GeoScatterMap {
         };
 
         // Layer 1 inside live_offset + live_scale transform wrapper (unscaled clip on outer `plot`).
-        let transformed_basemap = el()
-            .key(format!("{}/xf-pan", self.key))
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .inert()
-            .live_offset(&handles.live_pan)
-            .child(
-                el().key(format!("{}/xf-zoom", self.key))
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .origin(0.5, 0.5)
-                    .live_scale(&handles.live_zoom_ratio)
-                    .child(layer1),
-            );
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let transformed_basemap = enter.wrap_plot(
+            &self.key,
+            el().key(format!("{}/xf-pan", self.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert()
+                .live_offset(&handles.live_pan)
+                .child(
+                    el().key(format!("{}/xf-zoom", self.key))
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .origin(0.5, 0.5)
+                        .live_scale(&handles.live_zoom_ratio)
+                        .child(layer1),
+                ),
+        );
 
         // Layer 2: Unscaled crisp `LiveShape` for fly-lines & bubbles (opaque strokes -> `KIND_SEGMENT`).
         let layer2 = canvas_live(&handles.live_overlay)
@@ -2104,7 +2177,11 @@ impl GeoScatterMap {
 
         let interactive_layer = el()
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .cursor(Cursor::Grab)
+            .cursor(if ui.hover_pt.is_some() || ui.hover_line.is_some() {
+                Cursor::Pointer
+            } else {
+                Cursor::Grab
+            })
             .on_wheel_handler(WheelHandler::from_erased(move |_, ev: WheelEvent, tx| {
                 if !ev.dy.is_finite() || ev.dy.abs() <= 1e-4 {
                     return false;
@@ -2304,7 +2381,13 @@ impl GeoScatterMap {
                             SCATTER_PT_TIP_W,
                             SCATTER_PT_TIP_H,
                         );
-                        h_mv.live_tip_offset.set([tx_px, ty_px]);
+                        let mut m = h_mv.mirror.borrow_mut();
+                        if !m.had_tip {
+                            h_mv.live_tip_offset.snap([tx_px, ty_px]);
+                            m.had_tip = true;
+                        } else {
+                            h_mv.live_tip_offset.set([tx_px, ty_px]);
+                        }
                     } else if next_line.is_some() {
                         let (tx_px, ty_px) = place_clamped_tooltip(
                             pt,
@@ -2313,7 +2396,13 @@ impl GeoScatterMap {
                             SCATTER_LINE_TIP_W,
                             SCATTER_LINE_TIP_H,
                         );
-                        h_mv.live_tip_offset.set([tx_px, ty_px]);
+                        let mut m = h_mv.mirror.borrow_mut();
+                        if !m.had_tip {
+                            h_mv.live_tip_offset.snap([tx_px, ty_px]);
+                            m.had_tip = true;
+                        } else {
+                            h_mv.live_tip_offset.set([tx_px, ty_px]);
+                        }
                     }
 
                     if prev_pt == next_pt && prev_line == next_line {
@@ -2355,6 +2444,7 @@ impl GeoScatterMap {
                     let (had, w, ez, ep) = {
                         let mut m = h_ex.mirror.borrow_mut();
                         let had = m.hover_pt.take().is_some() || m.hover_line.take().is_some();
+                        m.had_tip = false;
                         if had {
                             m.scatter_overlay_key = None;
                         }
@@ -2544,7 +2634,7 @@ impl GeoScatterMap {
             && let Some(p) = self.points.iter().find(|pt| pt.id == pid)
         {
             let coord = format!("{:.2}°, {:.2}°", p.lon, p.lat);
-            let tip = build_tooltip_card(
+            let tip = build_gliding_tooltip_card(
                 format!("{}/tooltip", self.key),
                 p.label.clone(),
                 vec![
@@ -2555,13 +2645,11 @@ impl GeoScatterMap {
                         Some(p.color.unwrap_or(theme.warning.base)),
                     ),
                 ],
+                &handles.live_tip_offset,
                 theme,
             );
             let tip = self.parts.apply_part(GeoMapPart::Tooltip, tip, theme);
-            plot = plot.child(
-                tip.pin(Some(0.0), Some(0.0), None, None)
-                    .live_offset(&handles.live_tip_offset),
-            );
+            plot = plot.child(tip);
         } else if let Some(li) = ui.hover_line
             && let Some(fl) = self.fly_lines.get(li)
         {
@@ -2575,7 +2663,7 @@ impl GeoScatterMap {
                 || "—".to_owned(),
                 |v| format!("{}{}", format_chart_number(v, self.decimals), self.unit),
             );
-            let tip = build_tooltip_card(
+            let tip = build_gliding_tooltip_card(
                 format!("{}/tooltip", self.key),
                 title,
                 vec![ChartTooltipRow::new(
@@ -2583,13 +2671,11 @@ impl GeoScatterMap {
                     val_text,
                     Some(fl.color.unwrap_or(theme.primary.base)),
                 )],
+                &handles.live_tip_offset,
                 theme,
             );
             let tip = self.parts.apply_part(GeoMapPart::Tooltip, tip, theme);
-            plot = plot.child(
-                tip.pin(Some(0.0), Some(0.0), None, None)
-                    .live_offset(&handles.live_tip_offset),
-            );
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(GeoMapPart::Plot, plot, theme);
@@ -2610,6 +2696,7 @@ impl GeoScatterMap {
             self.show_animation_toggle,
             is_anim,
             ctrl_anim,
+            None,
             &store,
             &scope_id,
             &handles,
@@ -2633,6 +2720,1196 @@ impl GeoScatterMap {
 
         self.parts.apply_root(root, theme)
     }
+}
+
+/// Event emitted when a point dot is clicked/selected on [`DotMap`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeoPointSelectEvent {
+    pub id: String,
+    pub label: String,
+    pub lon: f32,
+    pub lat: f32,
+    pub value: f64,
+}
+
+/// Type-erased callback invoked when a point dot is selected on [`DotMap`].
+pub type GeoPointSelectFn = Rc<dyn Fn(StateAccess<'_>, GeoPointSelectEvent, &mut Tx)>;
+
+/// Dedicated offline vector proportional dot map (`@ant-design/maps` `DotMap` / `点地图`)
+/// with 3-layer decoupled rendering: Layer 1 (cached opaque-stroke basemap + `cx.memo`), Layer 2
+/// (`LiveShape` size- and color-mapped dots with active hover ring, selected double ring, and
+/// strictly opaque `a = 1.0` strokes for `KIND_SEGMENT` fast path), and Layer 3 (optional ripple
+/// rings defaulting to **`false`** = strict `0 FPS` idle). Uses gliding `.g2-tooltip` and
+/// finite `FadeIn` enter animation.
+pub struct DotMap {
+    key: String,
+    title: Option<String>,
+    scope: Option<GeoRegionScope>,
+    default_scope: GeoRegionScope,
+    projection: Option<MapProjection>,
+    custom_map: Option<Arc<GeoMapData>>,
+    show_scope_toggle: bool,
+    show_projection_toggle: bool,
+    color_ramp: Option<GeoColorRamp>,
+    scale: Option<ChartColorScale>,
+    show_palette_toggle: bool,
+    show_labels: Option<bool>,
+    show_labels_toggle: bool,
+    ripple: Option<bool>,
+    default_ripple: bool,
+    show_ripple_toggle: bool,
+    size_min: f32,
+    size_max: f32,
+    points: Vec<GeoPointDatum>,
+    selected: Option<String>,
+    on_select: Option<GeoPointSelectFn>,
+    height: f32,
+    unit: String,
+    decimals: usize,
+    animate: ChartAnimate,
+    replay_token: u64,
+    parts: PartModifiers<GeoMapPart>,
+}
+
+impl DotMap {
+    pub fn new(key: impl Into<String>, points: Vec<GeoPointDatum>) -> Self {
+        Self {
+            key: key.into(),
+            title: None,
+            scope: None,
+            default_scope: GeoRegionScope::World,
+            projection: None,
+            custom_map: None,
+            show_scope_toggle: true,
+            show_projection_toggle: false,
+            color_ramp: None,
+            scale: None,
+            show_palette_toggle: false,
+            show_labels: None,
+            show_labels_toggle: false,
+            ripple: None,
+            default_ripple: false,
+            show_ripple_toggle: false,
+            size_min: 4.5,
+            size_max: 16.0,
+            points,
+            selected: None,
+            on_select: None,
+            height: 360.0,
+            unit: String::new(),
+            decimals: 0,
+            animate: ChartAnimate::fade_in(),
+            replay_token: 0,
+            parts: PartModifiers::new(),
+        }
+    }
+
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn scope(mut self, scope: GeoRegionScope) -> Self {
+        self.scope = Some(scope);
+        self
+    }
+
+    pub fn default_scope(mut self, scope: GeoRegionScope) -> Self {
+        self.default_scope = scope;
+        self
+    }
+
+    pub fn show_scope_toggle(mut self, show: bool) -> Self {
+        self.show_scope_toggle = show;
+        self
+    }
+
+    pub fn projection(mut self, projection: MapProjection) -> Self {
+        self.projection = Some(projection);
+        self
+    }
+
+    pub fn show_projection_toggle(mut self, show: bool) -> Self {
+        self.show_projection_toggle = show;
+        self
+    }
+
+    pub fn custom_map(mut self, map: Arc<GeoMapData>) -> Self {
+        self.custom_map = Some(map);
+        self
+    }
+
+    pub fn color_ramp(mut self, ramp: GeoColorRamp) -> Self {
+        self.color_ramp = Some(ramp);
+        self
+    }
+
+    pub fn scale(mut self, scale: ChartColorScale) -> Self {
+        self.scale = Some(scale);
+        self
+    }
+
+    pub fn show_palette_toggle(mut self, show: bool) -> Self {
+        self.show_palette_toggle = show;
+        self
+    }
+
+    pub fn show_labels(mut self, show: bool) -> Self {
+        self.show_labels = Some(show);
+        self
+    }
+
+    pub fn show_labels_toggle(mut self, show: bool) -> Self {
+        self.show_labels_toggle = show;
+        self
+    }
+
+    /// Opt-in ripple pulse rings on dots (defaults to `false` for strict `0 FPS` idle).
+    pub fn ripple(mut self, enabled: bool) -> Self {
+        self.ripple = Some(enabled);
+        self
+    }
+
+    pub fn default_ripple(mut self, enabled: bool) -> Self {
+        self.default_ripple = enabled;
+        self
+    }
+
+    pub fn show_ripple_toggle(mut self, show: bool) -> Self {
+        self.show_ripple_toggle = show;
+        self
+    }
+
+    /// Configures dot radius mapping range `[min_r, max_r]` in logical points.
+    pub fn size_range(mut self, min_r: f32, max_r: f32) -> Self {
+        let a = if min_r.is_finite() { min_r.clamp(2.0, 28.0) } else { 4.5 };
+        let b = if max_r.is_finite() { max_r.clamp(2.0, 36.0) } else { 16.0 };
+        self.size_min = a.min(b);
+        self.size_max = a.max(b).max(self.size_min + 0.5);
+        self
+    }
+
+    pub fn selected(mut self, id: impl Into<String>) -> Self {
+        self.selected = Some(id.into());
+        self
+    }
+
+    pub fn on_select<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, GeoPointSelectEvent, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_select = Some(Rc::new(move |sa, ev, tx| {
+            f(sa.downcast::<S>(), ev, tx);
+        }));
+        self
+    }
+
+    pub fn on_select_any(mut self, f: GeoPointSelectFn) -> Self {
+        self.on_select = Some(f);
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height.max(180.0);
+        self
+    }
+
+    pub fn unit(mut self, unit: impl Into<String>) -> Self {
+        self.unit = unit.into();
+        self
+    }
+
+    pub fn decimals(mut self, decimals: usize) -> Self {
+        self.decimals = decimals.min(2);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn parts(mut self, parts: PartModifiers<GeoMapPart>) -> Self {
+        self.parts = parts;
+        self
+    }
+
+    pub fn build(self, cx: &UiCtx) -> El {
+        let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
+        let loc = &cx.locale_ext::<DesktopLocale>().charts;
+        let store = cx.store().clone();
+        let scope_id = cx.scope().to_owned();
+        let ui = store
+            .get::<GeoMapUiState>(&scope_id, &self.key)
+            .unwrap_or_default();
+        let handles =
+            store.get_or_insert_with::<GeoLiveHandles>(&scope_id, &self.key, GeoLiveHandles::default);
+
+        let is_custom = self.custom_map.is_some();
+        let ctrl_scope = self.scope.is_some();
+        let ctrl_proj = self.projection.is_some();
+        let ctrl_ramp = self.color_ramp.is_some();
+        let ctrl_labels = self.show_labels.is_some();
+        let ctrl_ripple = self.ripple.is_some();
+        let active_scope = self
+            .scope
+            .unwrap_or_else(|| ui.scope_override.unwrap_or(self.default_scope));
+        let proj = self.projection.unwrap_or_else(|| {
+            ui.proj_override
+                .filter(|p| is_custom || is_valid_projection_for_scope(*p, active_scope))
+                .unwrap_or_else(|| {
+                    if is_custom {
+                        MapProjection::Equirectangular
+                    } else {
+                        MapProjection::default_for(active_scope)
+                    }
+                })
+        });
+        let is_ripple = self
+            .ripple
+            .unwrap_or_else(|| ui.animated_override.unwrap_or(self.default_ripple));
+        let labels_on = self
+            .show_labels
+            .unwrap_or_else(|| ui.labels_override.unwrap_or(false));
+        let active_ramp = if let Some(r) = self.color_ramp {
+            ActiveRamp::Ramp(r)
+        } else if let Some(r) = ui.ramp_override {
+            ActiveRamp::Ramp(r)
+        } else if let Some(s) = self.scale {
+            ActiveRamp::Scale(s)
+        } else {
+            ActiveRamp::Ramp(GeoColorRamp::AntBlue)
+        };
+        let active_ramp_enum = match active_ramp {
+            ActiveRamp::Ramp(r) => Some(r),
+            ActiveRamp::Scale(_) => None,
+        };
+        let active_selected = self.selected.clone().or_else(|| ui.selected_code.clone());
+        let ctrl_sel = self.selected.is_some();
+
+        let custom_ptr = self
+            .custom_map
+            .as_ref()
+            .map_or(0, |arc| Arc::as_ptr(arc) as usize);
+        let cache: Arc<ProjectedMapCache> = if let Some(custom) = &self.custom_map {
+            Arc::new(ProjectedMapCache::build(custom, proj, false))
+        } else {
+            Arc::clone(ProjectedMapCache::builtin(active_scope, proj))
+        };
+
+        let bg = chart_surface(theme);
+        let pal = MapPalette::from_theme(theme);
+        let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
+        let plot_w = if ui.measured_w > 120.0 {
+            ui.measured_w
+        } else {
+            640.0
+        };
+        let plot_h = self.height;
+        let (pad_x, pad_y) = if !is_custom && active_scope == GeoRegionScope::China {
+            (18.0, 14.0)
+        } else {
+            (12.0, 12.0)
+        };
+
+        let cur_zoom = ui.zoom.clamp(0.8, 8.0);
+        let (zoom_octave, baked_zoom) = zoom_octave_base(cur_zoom);
+        let (pan_bucket, baked_pan) = compute_pan_bucket(ui.pan_snapshot, plot_w, plot_h, baked_zoom);
+        let cw_q = (plot_w * 0.5).round() as i32;
+        let ch_q = (plot_h * 0.5).round() as i32;
+        let color_key = active_ramp.fingerprint();
+        let basemap_key = BasemapCacheKey {
+            scope: active_scope,
+            proj,
+            dark: theme.dark,
+            color_key: 0xD070_0000,
+            classify_key: 0,
+            data_fp: 0,
+            cw_q,
+            ch_q,
+            zoom_octave,
+            pan_bucket,
+            custom_ptr,
+        };
+
+        let _ = store.read_with::<CachedBasemap, _>(&scope_id, &self.key, |_| ());
+
+        let cache_l1 = Arc::clone(&cache);
+        let basemap_key_l1 = basemap_key.clone();
+        let store_l1 = store.clone();
+        let scope_l1 = scope_id.clone();
+        let key_l1 = self.key.clone();
+        let layer1 = cx
+            .with_scope(&self.key)
+            .memo("basemap", basemap_key.clone(), |_| {
+                let shape = store_l1
+                    .read_with::<CachedBasemap, _>(&scope_l1, &key_l1, |entry| {
+                        (entry.key == basemap_key_l1).then(|| entry.shape.clone())
+                    })
+                    .flatten()
+                    .unwrap_or_else(|| {
+                        let fills: Arc<Vec<Color>> =
+                            Arc::new(vec![pal.neutral_land; cache_l1.features.len()]);
+                        let built = build_choropleth_basemap_shape(
+                            &cache_l1,
+                            &fills,
+                            plot_w,
+                            plot_h,
+                            pad_x,
+                            pad_y,
+                            baked_zoom,
+                            baked_pan,
+                            pal,
+                        );
+                        store_l1.set_silent(
+                            &scope_l1,
+                            &key_l1,
+                            CachedBasemap {
+                                key: basemap_key_l1.clone(),
+                                shape: built.clone(),
+                                fills,
+                            },
+                        );
+                        built
+                    });
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .inert()
+                    .shape(shape)
+            });
+
+        let (lo_v, hi_v) = compute_point_value_bounds(&self.points);
+        let min_r = self.size_min;
+        let max_r = self.size_max;
+        let pts_canon: Arc<Vec<DotCanonItem>> = Arc::new(
+            self.points
+                .iter()
+                .map(|p| {
+                    let t = dot_value_norm(p.value, lo_v, hi_v);
+                    let r = dot_radius_for_norm(t, min_r, max_r);
+                    let c = p
+                        .color
+                        .unwrap_or_else(|| active_ramp.sample(t, theme.dark));
+                    (
+                        p.id.clone(),
+                        p.label.clone(),
+                        proj.project(p.lon, p.lat),
+                        r,
+                        c,
+                        p.value,
+                    )
+                })
+                .collect(),
+        );
+        let select_meta: Vec<GeoPointSelectEvent> = self
+            .points
+            .iter()
+            .map(|p| GeoPointSelectEvent {
+                id: p.id.clone(),
+                label: p.label.clone(),
+                lon: p.lon,
+                lat: p.lat,
+                value: p.value,
+            })
+            .collect();
+        let data_fp = hash_scatter_data(&self.points, &[]);
+
+        let (eff_zoom, eff_pan) = {
+            let mut m = handles.mirror.borrow_mut();
+            m.measured_w = plot_w;
+            m.zoom = cur_zoom;
+            m.baked_zoom = baked_zoom;
+            m.baked_pan = baked_pan;
+            m.hover_pt = ui.hover_pt.clone();
+            m.select_pt = active_selected.clone();
+            let ez = m.zoom;
+            let ep = m.pan;
+            let ratio = ez / baked_zoom;
+            let offset = [ep[0] - baked_pan[0] * ratio, ep[1] - baked_pan[1] * ratio];
+            if (m.last_live_ratio - ratio).abs() > 1e-5 {
+                handles.live_zoom_ratio.set(ratio);
+                m.last_live_ratio = ratio;
+            }
+            if (m.last_live_offset[0] - offset[0]).abs() > 1e-4
+                || (m.last_live_offset[1] - offset[1]).abs() > 1e-4
+            {
+                handles.live_pan.set(offset);
+                m.last_live_offset = offset;
+            }
+            let dk = DotOverlaySyncKey {
+                scope: active_scope,
+                proj,
+                dark: theme.dark,
+                color_key,
+                cw_q,
+                ch_q,
+                zoom_q: (ez * 100.0).round() as i32,
+                pan_q: [ep[0].round() as i32, ep[1].round() as i32],
+                hover_pt: ui.hover_pt.clone(),
+                select_pt: active_selected.clone(),
+                min_r_q: (min_r * 10.0).round() as i32,
+                max_r_q: (max_r * 10.0).round() as i32,
+                data_fp,
+            };
+            if m.dot_overlay_key.as_ref() != Some(&dk) {
+                let ov = build_dot_overlay_shape(
+                    &cache,
+                    &pts_canon,
+                    plot_w,
+                    plot_h,
+                    pad_x,
+                    pad_y,
+                    ez,
+                    ep,
+                    ui.hover_pt.as_deref(),
+                    active_selected.as_deref(),
+                    pal,
+                );
+                handles.live_overlay.set(ov);
+                m.dot_overlay_key = Some(dk);
+            }
+            (ez, ep)
+        };
+
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let transformed_basemap = enter.wrap_plot(
+            &self.key,
+            el().key(format!("{}/xf-pan", self.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert()
+                .live_offset(&handles.live_pan)
+                .child(
+                    el().key(format!("{}/xf-zoom", self.key))
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .origin(0.5, 0.5)
+                        .live_scale(&handles.live_zoom_ratio)
+                        .child(layer1),
+                ),
+        );
+
+        let layer2 = canvas_live(&handles.live_overlay)
+            .key(format!("{}/l2-dots", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+
+        let (st_wh, sc_wh, k_wh) = (store.clone(), scope_id.clone(), self.key.clone());
+        let (st_dr, sc_dr, k_dr) = (store.clone(), scope_id.clone(), self.key.clone());
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope_id.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope_id.clone(), self.key.clone());
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope_id.clone(), self.key.clone());
+
+        let h_wh = handles.clone();
+        let h_dr = handles.clone();
+        let h_mv = handles.clone();
+        let h_ex = handles.clone();
+
+        let cache_dr = Arc::clone(&cache);
+        let cache_mv = Arc::clone(&cache);
+        let cache_ex = Arc::clone(&cache);
+        let pts_dr = Arc::clone(&pts_canon);
+        let pts_mv = Arc::clone(&pts_canon);
+        let pts_ex = Arc::clone(&pts_canon);
+        let on_sel_cb = self.on_select.clone();
+
+        let interactive_layer = el()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .cursor(if ui.hover_pt.is_some() {
+                Cursor::Pointer
+            } else {
+                Cursor::Grab
+            })
+            .on_wheel_handler(WheelHandler::from_erased(move |_, ev: WheelEvent, tx| {
+                if !ev.dy.is_finite() || ev.dy.abs() <= 1e-4 {
+                    return false;
+                }
+                let steps = ev
+                    .ticks
+                    .filter(|t| t.is_finite() && t.abs() > 1e-4)
+                    .unwrap_or_else(|| {
+                        if ev.dy.abs() >= 40.0 {
+                            ev.dy / 120.0
+                        } else {
+                            ev.dy / 60.0
+                        }
+                    })
+                    .clamp(-3.0, 3.0);
+                let factor = 1.15_f32.powf(steps);
+                let (nz, np) = {
+                    let mut m = h_wh.mirror.borrow_mut();
+                    let w = m.measured_w.max(120.0);
+                    let (nz, np) = MapViewportTransform::zoom_around_cursor(
+                        m.zoom,
+                        m.pan,
+                        m.zoom * factor,
+                        [ev.x, ev.y],
+                        w,
+                        plot_h,
+                    );
+                    m.zoom = nz;
+                    m.pan = np;
+                    let ratio = nz / m.baked_zoom.max(1e-4);
+                    h_wh.live_zoom_ratio.set(ratio);
+                    h_wh.live_pan.set([
+                        np[0] - m.baked_pan[0] * ratio,
+                        np[1] - m.baked_pan[1] * ratio,
+                    ]);
+                    m.dot_overlay_key = None;
+                    (nz, np)
+                };
+                st_wh.update(&sc_wh, &k_wh, GeoMapUiState::default, |u| {
+                    u.zoom = nz;
+                    u.pan_snapshot = np;
+                });
+                tx.instant();
+                true
+            }))
+            .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                match d.phase {
+                    Phase::Down => {
+                        let cur_pan = h_dr.mirror.borrow().pan;
+                        d.set_data_rect([cur_pan[0], cur_pan[1], 0.0, 0.0]);
+                    }
+                    Phase::Move => {
+                        let [p0x, p0y, _, _] = d.data_rect();
+                        if d.dx.hypot(d.dy) > 2.0 {
+                            let (need_rebake, np, ez, w, hov_pt, sel_pt) = {
+                                let mut m = h_dr.mirror.borrow_mut();
+                                let w = m.measured_w.max(120.0);
+                                let next_pan = MapViewportTransform::clamp_pan(
+                                    [p0x + d.dx, p0y + d.dy],
+                                    w,
+                                    plot_h,
+                                    m.zoom,
+                                );
+                                m.pan = next_pan;
+                                let ratio = m.zoom / m.baked_zoom.max(1e-4);
+                                h_dr.live_pan.set([
+                                    next_pan[0] - m.baked_pan[0] * ratio,
+                                    next_pan[1] - m.baked_pan[1] * ratio,
+                                ]);
+                                let rb = if m.baked_zoom > 1.15 {
+                                    let (nb, _) =
+                                        compute_pan_bucket(next_pan, w, plot_h, m.baked_zoom);
+                                    let (cb, _) =
+                                        compute_pan_bucket(m.baked_pan, w, plot_h, m.baked_zoom);
+                                    nb != cb
+                                } else {
+                                    false
+                                };
+                                m.dot_overlay_key = None;
+                                (rb, next_pan, m.zoom, w, m.hover_pt.clone(), m.select_pt.clone())
+                            };
+                            h_dr.live_overlay.set(build_dot_overlay_shape(
+                                &cache_dr,
+                                &pts_dr,
+                                w,
+                                plot_h,
+                                pad_x,
+                                pad_y,
+                                ez,
+                                np,
+                                hov_pt.as_deref(),
+                                sel_pt.as_deref(),
+                                pal,
+                            ));
+                            if need_rebake {
+                                st_dr.update(&sc_dr, &k_dr, GeoMapUiState::default, |u| {
+                                    u.pan_snapshot = np;
+                                });
+                                tx.instant();
+                            } else {
+                                tx.live_only();
+                            }
+                        }
+                    }
+                    Phase::Up => {
+                        let [p0x, p0y, _, _] = d.data_rect();
+                        if d.cancelled() {
+                            let (ez, w, hov_pt, sel_pt) = {
+                                let mut m = h_dr.mirror.borrow_mut();
+                                m.pan = [p0x, p0y];
+                                let ratio = m.zoom / m.baked_zoom.max(1e-4);
+                                h_dr.live_pan.set([
+                                    p0x - m.baked_pan[0] * ratio,
+                                    p0y - m.baked_pan[1] * ratio,
+                                ]);
+                                m.dot_overlay_key = None;
+                                (m.zoom, m.measured_w.max(120.0), m.hover_pt.clone(), m.select_pt.clone())
+                            };
+                            h_dr.live_overlay.set(build_dot_overlay_shape(
+                                &cache_dr,
+                                &pts_dr,
+                                w,
+                                plot_h,
+                                pad_x,
+                                pad_y,
+                                ez,
+                                [p0x, p0y],
+                                hov_pt.as_deref(),
+                                sel_pt.as_deref(),
+                                pal,
+                            ));
+                            st_dr.update(&sc_dr, &k_dr, GeoMapUiState::default, |u| {
+                                u.pan_snapshot = [p0x, p0y];
+                            });
+                            tx.instant();
+                        } else if d.dx.hypot(d.dy) <= 4.0 {
+                            let (hit_idx, next_sel, w, ez, ep, hov_pt) = {
+                                let m = h_dr.mirror.borrow();
+                                let w = m.measured_w.max(120.0);
+                                let tf = MapViewportTransform::fit(
+                                    cache_dr.proj_bounds,
+                                    w,
+                                    plot_h,
+                                    pad_x,
+                                    pad_y,
+                                    m.zoom,
+                                    m.pan,
+                                );
+                                let mut best: Option<(usize, f32)> = None;
+                                for (idx, (_, _, cpos, r, _, _)) in pts_dr.iter().enumerate() {
+                                    let sp = tf.to_screen(*cpos);
+                                    let dist = (d.x - sp[0]).hypot(d.y - sp[1]);
+                                    if dist <= *r + 8.0 && best.is_none_or(|b| dist < b.1) {
+                                        best = Some((idx, dist));
+                                    }
+                                }
+                                let hit = best.map(|b| b.0);
+                                let ns = hit.and_then(|hi| {
+                                    let id = &pts_dr[hi].0;
+                                    if ctrl_sel {
+                                        m.select_pt.clone()
+                                    } else if m.select_pt.as_deref() == Some(id.as_str()) {
+                                        None
+                                    } else {
+                                        Some(id.clone())
+                                    }
+                                });
+                                (hit, ns, w, m.zoom, m.pan, m.hover_pt.clone())
+                            };
+                            if let Some(hi) = hit_idx {
+                                let ev = select_meta[hi].clone();
+                                if !ctrl_sel {
+                                    {
+                                        let mut m = h_dr.mirror.borrow_mut();
+                                        m.select_pt = next_sel.clone();
+                                        m.dot_overlay_key = None;
+                                    }
+                                    h_dr.live_overlay.set(build_dot_overlay_shape(
+                                        &cache_dr,
+                                        &pts_dr,
+                                        w,
+                                        plot_h,
+                                        pad_x,
+                                        pad_y,
+                                        ez,
+                                        ep,
+                                        hov_pt.as_deref(),
+                                        next_sel.as_deref(),
+                                        pal,
+                                    ));
+                                    st_dr.update(&sc_dr, &k_dr, GeoMapUiState::default, |u| {
+                                        u.selected_code = next_sel;
+                                    });
+                                }
+                                if let Some(cb) = &on_sel_cb {
+                                    cb(sa, ev, tx);
+                                }
+                            }
+                        } else if is_ripple {
+                            let np = h_dr.mirror.borrow().pan;
+                            st_dr.update(&sc_dr, &k_dr, GeoMapUiState::default, |u| {
+                                u.pan_snapshot = np;
+                            });
+                            tx.instant();
+                        }
+                    }
+                }
+            }))
+            .on_pointer_move_local_handler(PointerHandler::from_erased(
+                move |_, ev: PointerEvent, tx| {
+                    let (w, ez, ep, prev_pt, sel_pt) = {
+                        let m = h_mv.mirror.borrow();
+                        (
+                            m.measured_w.max(120.0),
+                            m.zoom,
+                            m.pan,
+                            m.hover_pt.clone(),
+                            m.select_pt.clone(),
+                        )
+                    };
+                    let tf = MapViewportTransform::fit(
+                        cache_mv.proj_bounds,
+                        w,
+                        plot_h,
+                        pad_x,
+                        pad_y,
+                        ez,
+                        ep,
+                    );
+                    let mut best: Option<(String, f32)> = None;
+                    for (id, _, cpos, r, _, _) in pts_mv.iter() {
+                        let sp = tf.to_screen(*cpos);
+                        let d = (ev.x - sp[0]).hypot(ev.y - sp[1]);
+                        if d <= *r + 8.0 && best.as_ref().is_none_or(|b| d < b.1) {
+                            best = Some((id.clone(), d));
+                        }
+                    }
+                    let next_pt = best.map(|b| b.0);
+                    if next_pt.is_some() {
+                        let (tx_px, ty_px) = place_clamped_tooltip(
+                            [ev.x, ev.y],
+                            w,
+                            plot_h,
+                            SCATTER_PT_TIP_W,
+                            SCATTER_PT_TIP_H,
+                        );
+                        let mut m = h_mv.mirror.borrow_mut();
+                        if !m.had_tip {
+                            h_mv.live_tip_offset.snap([tx_px, ty_px]);
+                            m.had_tip = true;
+                        } else {
+                            h_mv.live_tip_offset.set([tx_px, ty_px]);
+                        }
+                    }
+                    if prev_pt == next_pt {
+                        if next_pt.is_some() {
+                            tx.live_only();
+                        }
+                        return;
+                    }
+                    {
+                        let mut m = h_mv.mirror.borrow_mut();
+                        m.hover_pt = next_pt.clone();
+                        m.dot_overlay_key = None;
+                    }
+                    h_mv.live_overlay.set(build_dot_overlay_shape(
+                        &cache_mv,
+                        &pts_mv,
+                        w,
+                        plot_h,
+                        pad_x,
+                        pad_y,
+                        ez,
+                        ep,
+                        next_pt.as_deref(),
+                        sel_pt.as_deref(),
+                        pal,
+                    ));
+                    st_mv.update(&sc_mv, &k_mv, GeoMapUiState::default, |u| {
+                        u.hover_pt = next_pt;
+                    });
+                    tx.instant();
+                },
+            ))
+            .on_hover_change_any(move |inside, tx| {
+                if !inside {
+                    let (had, w, ez, ep, sel_pt) = {
+                        let mut m = h_ex.mirror.borrow_mut();
+                        let had = m.hover_pt.take().is_some();
+                        m.had_tip = false;
+                        if had {
+                            m.dot_overlay_key = None;
+                        }
+                        (had, m.measured_w.max(120.0), m.zoom, m.pan, m.select_pt.clone())
+                    };
+                    if had {
+                        h_ex.live_overlay.set(build_dot_overlay_shape(
+                            &cache_ex,
+                            &pts_ex,
+                            w,
+                            plot_h,
+                            pad_x,
+                            pad_y,
+                            ez,
+                            ep,
+                            None,
+                            sel_pt.as_deref(),
+                            pal,
+                        ));
+                        st_ex.update(&sc_ex, &k_ex, GeoMapUiState::default, |u| {
+                            u.hover_pt = None;
+                        });
+                        tx.instant();
+                    }
+                }
+            });
+
+        // Layer 3: Opt-in GPU ripple pulse rings (strictly ZERO looping elements when `ripple == false`).
+        let vp = MapViewportTransform::fit(
+            cache.proj_bounds,
+            plot_w,
+            plot_h,
+            pad_x,
+            pad_y,
+            eff_zoom,
+            eff_pan,
+        );
+        let mut pulse_layer = el()
+            .key(format!("{}/l3-ripple", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+        if is_ripple && theme.motion {
+            for (pi, (_, _, cpos, r, c, _)) in pts_canon.iter().enumerate() {
+                let pos = vp.to_screen(*cpos);
+                if pos[0] < -24.0
+                    || pos[0] > plot_w + 24.0
+                    || pos[1] < -24.0
+                    || pos[1] > plot_h + 24.0
+                {
+                    continue;
+                }
+                let d = (*r * 2.4).clamp(16.0, 48.0);
+                let ring_color = opaque_over(c.alpha(c.a * 0.55), pal.ocean);
+                let ring_sh = paint_ring_stroke(
+                    Shape::with_capacity(1),
+                    d * 0.5,
+                    d * 0.5,
+                    d * 0.42,
+                    1.5,
+                    ring_color,
+                );
+                pulse_layer = pulse_layer.child(
+                    el().key(format!("{}/ripple-{pi}", self.key))
+                        .pin(Some(pos[0] - d * 0.5), Some(pos[1] - d * 0.5), None, None)
+                        .size(d, d)
+                        .inert()
+                        .looping(LoopSpec::scale(2.2, (pi % 6) as f64 * 0.35, 0.78, 1.56))
+                        .shape(ring_sh),
+                );
+            }
+        }
+
+        let mut plot = el()
+            .key(format!("{}/plot", self.key))
+            .w_full()
+            .min_w(120.0)
+            .h(plot_h)
+            .radius(theme.border_radius)
+            .fill(if cache.globe_outline.is_some() {
+                if theme.dark {
+                    hex(0x09101A)
+                } else {
+                    hex(0xF8FAFC)
+                }
+            } else {
+                pal.ocean
+            })
+            .border(1.0, theme.color_border_secondary)
+            .clip_rounded(theme.border_radius)
+            .on_layout_any(move |rect, _| {
+                let prev = st_lay
+                    .get::<GeoMapUiState>(&sc_lay, &k_lay)
+                    .unwrap_or_default()
+                    .measured_w;
+                if rect[2] > 120.0 && (rect[2] - prev).abs() > 1.5 {
+                    st_lay.update(&sc_lay, &k_lay, GeoMapUiState::default, |u| {
+                        u.measured_w = rect[2];
+                    });
+                }
+            })
+            .child(transformed_basemap)
+            .child(layer2)
+            .child(pulse_layer)
+            .child(interactive_layer);
+
+        if labels_on {
+            let candidates: Vec<(usize, String, [f32; 2], f64)> = pts_canon
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, (_, label, cpos, r, _, val))| {
+                    let s = vp.to_screen(*cpos);
+                    if s[0] < -20.0 || s[0] > plot_w + 20.0 || s[1] < -12.0 || s[1] > plot_h + 12.0 {
+                        return None;
+                    }
+                    Some((idx, label.clone(), [s[0], s[1] - *r - 7.0], *val))
+                })
+                .collect();
+            let placed = place_region_labels(&candidates, [0.0, 0.0, plot_w, plot_h], 9.5, 36);
+            let lbl_bg = opaque_over(pal.panel_bg.alpha(0.84), pal.ocean);
+            let lbl_fg = ensure_chart_aa_contrast(theme.color_text, lbl_bg, theme.dark);
+            let mut label_layer = el()
+                .key(format!("{}/labels", self.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert();
+            for item in placed {
+                label_layer = label_layer.child(
+                    el().key(format!("{}/lbl-{}", self.key, item.idx))
+                        .pin(Some(item.x), Some(item.y), None, None)
+                        .px(3.0)
+                        .py(1.0)
+                        .radius(2.0)
+                        .fill(lbl_bg)
+                        .child(
+                            text(item.text)
+                                .font(TextStyle::new(9.5, 500.0).lh(11.0))
+                                .color(lbl_fg),
+                        ),
+                );
+            }
+            plot = plot.child(label_layer);
+        }
+
+        if let Some(inset) = &cache.scs_inset {
+            let scs_key = ScsCacheKey {
+                scope: active_scope,
+                proj,
+                dark: theme.dark,
+                color_key: 0xD070_0000,
+                classify_key: 0,
+                data_fp: 0,
+                plot_h_q: plot_h.round() as i32,
+            };
+            plot = plot.child(build_scs_inset_cached(
+                &self.key,
+                inset,
+                &cache,
+                None,
+                plot_h,
+                pal,
+                loc,
+                theme,
+                scs_key,
+                &store,
+                &scope_id,
+                cx,
+            ));
+        }
+
+        plot = plot.child(build_zoom_toolbar(
+            &self.key,
+            eff_zoom,
+            plot_h,
+            &store,
+            &scope_id,
+            &handles,
+            pal,
+            loc,
+            theme,
+            cx,
+        ));
+
+        if let Some(pid) = ui.hover_pt.as_deref()
+            && let Some(p) = self.points.iter().find(|pt| pt.id == pid)
+        {
+            let t = dot_value_norm(p.value, lo_v, hi_v);
+            let swatch = p.color.unwrap_or_else(|| active_ramp.sample(t, theme.dark));
+            let coord = format!("{:.2}°, {:.2}°", p.lon, p.lat);
+            let tip = build_gliding_tooltip_card(
+                format!("{}/tooltip", self.key),
+                p.label.clone(),
+                vec![
+                    ChartTooltipRow::new("Coord", coord, None),
+                    ChartTooltipRow::new(
+                        loc.actual.clone(),
+                        format!("{}{}", format_chart_number(p.value, self.decimals), self.unit),
+                        Some(swatch),
+                    ),
+                ],
+                &handles.live_tip_offset,
+                theme,
+            );
+            let tip = self.parts.apply_part(GeoMapPart::Tooltip, tip, theme);
+            plot = plot.child(tip);
+        }
+
+        let plot = self.parts.apply_part(GeoMapPart::Plot, plot, theme);
+        let ripple_labels = (
+            if is_zh { "涟漪开" } else { "Ripple on" },
+            if is_zh { "涟漪关" } else { "Ripple off" },
+        );
+        let header = build_map_header(
+            &self.key,
+            self.title,
+            active_scope,
+            ctrl_scope,
+            self.show_scope_toggle && !is_custom,
+            proj,
+            ctrl_proj,
+            self.show_projection_toggle && !is_custom,
+            None,
+            Some((active_ramp_enum, ctrl_ramp, self.show_palette_toggle)),
+            self.show_labels_toggle,
+            labels_on,
+            ctrl_labels,
+            self.show_ripple_toggle,
+            is_ripple,
+            ctrl_ripple,
+            Some(ripple_labels),
+            &store,
+            &scope_id,
+            &handles,
+            loc,
+            is_zh,
+            theme,
+        );
+        let header = self.parts.apply_part(GeoMapPart::Header, header, theme);
+        let legend = build_dot_map_legend(
+            active_ramp,
+            lo_v,
+            hi_v,
+            min_r,
+            max_r,
+            self.decimals,
+            &self.unit,
+            sec_fg,
+            theme,
+        );
+        let legend = self.parts.apply_part(GeoMapPart::Legend, legend, theme);
+
+        let root = col()
+            .key(self.key.clone())
+            .w_full()
+            .min_w(0.0)
+            .padding(14.0)
+            .gap(10.0)
+            .radius(theme.border_radius_lg)
+            .fill(bg)
+            .border(1.0, theme.color_border_secondary)
+            .child(header)
+            .child(plot)
+            .child(legend);
+
+        self.parts.apply_root(root, theme)
+    }
+}
+
+type DotCanonItem = (String, String, [f32; 2], f32, Color, f64);
+
+fn compute_point_value_bounds(points: &[GeoPointDatum]) -> (f64, f64) {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for p in points {
+        if p.value.is_finite() {
+            lo = lo.min(p.value);
+            hi = hi.max(p.value);
+        }
+    }
+    if !lo.is_finite() {
+        (0.0, 100.0)
+    } else {
+        (lo, hi)
+    }
+}
+
+#[inline]
+fn dot_value_norm(val: f64, lo: f64, hi: f64) -> f32 {
+    if !val.is_finite() {
+        return 0.0;
+    }
+    let span = hi - lo;
+    if !span.is_finite() || span.abs() < 1e-6 {
+        0.5
+    } else {
+        ((val - lo) / span).clamp(0.0, 1.0) as f32
+    }
+}
+
+#[inline]
+fn dot_radius_for_norm(t: f32, min_r: f32, max_r: f32) -> f32 {
+    let safe_t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
+    min_r + safe_t.sqrt() * (max_r - min_r).max(0.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_dot_overlay_shape(
+    cache: &ProjectedMapCache,
+    pts_canon: &[DotCanonItem],
+    cw: f32,
+    ch: f32,
+    pad_x: f32,
+    pad_y: f32,
+    zoom: f32,
+    pan: [f32; 2],
+    hover_pt: Option<&str>,
+    select_pt: Option<&str>,
+    pal: MapPalette,
+) -> Shape {
+    let tf = MapViewportTransform::fit(cache.proj_bounds, cw, ch, pad_x, pad_y, zoom, pan);
+    let mut shape = Shape::with_capacity(pts_canon.len() * 5 + 4);
+    let collar_c = Color::WHITE;
+    for (id, _, cpos, r, c, _) in pts_canon {
+        let pos = tf.to_screen(*cpos);
+        if pos[0] < -32.0 || pos[0] > cw + 32.0 || pos[1] < -32.0 || pos[1] > ch + 32.0 {
+            continue;
+        }
+        let is_hov = hover_pt == Some(id.as_str());
+        let is_sel = select_pt == Some(id.as_str());
+        let eff_r = *r * if is_hov { 1.14 } else { 1.0 };
+        let fill_c = opaque_over(c.alpha(c.a * if is_hov || is_sel { 0.96 } else { 0.84 }), pal.neutral_land);
+        let ring_c = opaque_over(collar_c.alpha(0.92), pal.neutral_land);
+
+        // Selected double ring (strictly opaque strokes -> `KIND_SEGMENT` fast path).
+        if is_sel {
+            shape = paint_ring_stroke(shape, pos[0], pos[1], eff_r + 5.0, 1.6, pal.select_border);
+            shape = paint_ring_stroke(shape, pos[0], pos[1], eff_r + 2.2, 1.2, collar_c);
+        } else if is_hov {
+            shape = paint_ring_stroke(shape, pos[0], pos[1], eff_r + 3.6, 1.8, pal.hover_border);
+        }
+
+        // Filled proportional dot with crisp opaque collar stroke.
+        shape = paint_disc(shape, pos[0], pos[1], eff_r, fill_c);
+        shape = paint_ring_stroke(shape, pos[0], pos[1], eff_r, 1.2, ring_c);
+    }
+    shape
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_dot_map_legend(
+    active_ramp: ActiveRamp,
+    lo: f64,
+    hi: f64,
+    min_r: f32,
+    max_r: f32,
+    decimals: usize,
+    unit: &str,
+    sec_fg: Color,
+    theme: &AntTheme,
+) -> El {
+    let mid_r = (min_r + max_r) * 0.5;
+    let size_dots = row().gap(10.0).center_y().children([
+        (min_r.clamp(3.0, 8.0), lo),
+        (mid_r.clamp(5.0, 11.0), (lo + hi) * 0.5),
+        (max_r.clamp(7.0, 14.0), hi),
+    ].into_iter().map(|(r, val)| {
+        let d = r * 2.0;
+        let dot_c = active_ramp.sample(dot_value_norm(val, lo, hi), theme.dark);
+        row()
+            .gap(4.0)
+            .center_y()
+            .child(el().size(d, d).radius(r).shrink_by(0.0).fill(dot_c))
+            .child(
+                text(format!("{}{unit}", format_chart_number(val, decimals)))
+                    .font(theme.font_tabular(10.0).lh(13.0))
+                    .color(sec_fg),
+            )
+    }));
+
+    let bar_segs = 24usize;
+    let ramp_bar = row()
+        .w(140.0)
+        .h(8.0)
+        .radius(4.0)
+        .clip_rounded(4.0)
+        .border(1.0, theme.color_border_secondary)
+        .children((0..bar_segs).map(|i| {
+            let t = i as f32 / (bar_segs - 1) as f32;
+            el().grow(1.0).h_full().fill(active_ramp.sample(t, theme.dark))
+        }));
+
+    row()
+        .w_full()
+        .justify_between()
+        .flex_wrap()
+        .gap(12.0)
+        .center_y()
+        .child(size_dots)
+        .child(ramp_bar)
 }
 
 #[inline]
@@ -3107,7 +4384,9 @@ fn build_zoom_toolbar(
                     h_zo.live_pan.set(off);
                     m.last_live_ratio = ratio;
                     m.last_live_offset = off;
+                    m.choro_overlay_key = None;
                     m.scatter_overlay_key = None;
+                    m.dot_overlay_key = None;
                     (nz, np)
                 };
                 st_zo.update(&sid_zo, &k_zo, GeoMapUiState::default, |u| {
@@ -3148,7 +4427,9 @@ fn build_zoom_toolbar(
                     h_zi.live_pan.set(off);
                     m.last_live_ratio = ratio;
                     m.last_live_offset = off;
+                    m.choro_overlay_key = None;
                     m.scatter_overlay_key = None;
+                    m.dot_overlay_key = None;
                     (nz, np)
                 };
                 st_zi.update(&sid_zi, &k_zi, GeoMapUiState::default, |u| {
@@ -3174,7 +4455,9 @@ fn build_zoom_toolbar(
                     m.last_live_offset = [0.0, 0.0];
                     h_zr.live_zoom_ratio.set(1.0);
                     h_zr.live_pan.set([0.0, 0.0]);
+                    m.choro_overlay_key = None;
                     m.scatter_overlay_key = None;
+                    m.dot_overlay_key = None;
                 }
                 st_zr.update(&sid_zr, &k_zr, GeoMapUiState::default, |u| {
                     u.zoom = 1.0;
@@ -3203,6 +4486,7 @@ fn build_map_header(
     show_anim_toggle: bool,
     is_anim: bool,
     ctrl_anim: bool,
+    anim_labels: Option<(&str, &str)>,
     store: &WidgetStore,
     scope_id: &str,
     handles: &GeoLiveHandles,
@@ -3253,8 +4537,13 @@ fn build_map_header(
                             m.hover_pt = None;
                             m.hover_line = None;
                             m.select_idx = None;
+                            m.select_pt = None;
+                            m.had_tip = false;
+                            m.last_live_ratio = 1.0;
+                            m.last_live_offset = [0.0, 0.0];
                             m.choro_overlay_key = None;
                             m.scatter_overlay_key = None;
+                            m.dot_overlay_key = None;
                         }
                         h_s.live_zoom_ratio.set(1.0);
                         h_s.live_pan.set([0.0, 0.0]);
@@ -3305,8 +4594,14 @@ fn build_map_header(
                             m.baked_pan = [0.0, 0.0];
                             m.hover_idx = None;
                             m.hover_code = None;
+                            m.hover_pt = None;
+                            m.hover_line = None;
+                            m.had_tip = false;
+                            m.last_live_ratio = 1.0;
+                            m.last_live_offset = [0.0, 0.0];
                             m.choro_overlay_key = None;
                             m.scatter_overlay_key = None;
+                            m.dot_overlay_key = None;
                         }
                         h_p.live_zoom_ratio.set(1.0);
                         h_p.live_pan.set([0.0, 0.0]);
@@ -3404,7 +4699,9 @@ fn build_map_header(
         let st_a = store.clone();
         let sid_a = scope_id.to_owned();
         let k_a = key.to_owned();
-        let lbl = if is_anim {
+        let lbl = if let Some((on_lbl, off_lbl)) = anim_labels {
+            if is_anim { on_lbl } else { off_lbl }
+        } else if is_anim {
             loc.pulse_on.as_str()
         } else {
             loc.pulse_off.as_str()
@@ -3947,5 +5244,49 @@ mod tests {
 
         let scatter = GeoScatterMap::new("t-scatter", vec![]);
         assert!(!scatter.default_animated, "GeoScatterMap must default to static 0-FPS idle");
+    }
+
+    #[test]
+    fn dot_map_defaults_size_color_and_renders_both_themes() {
+        let mut nan_pt = GeoPointDatum::new("gz", "Guangzhou", 113.3, 23.1, 0.0);
+        nan_pt.value = f64::NAN;
+        let pts = vec![
+            GeoPointDatum::new("bj", "Beijing", 116.4, 39.9, 100.0),
+            GeoPointDatum::new("sh", "Shanghai", 121.5, 31.2, 400.0),
+            nan_pt,
+        ];
+        let dm = DotMap::new("t-dots", pts.clone());
+        assert!(!dm.default_ripple, "DotMap must default ripple=false for 0-FPS idle");
+        assert!(dm.ripple.is_none());
+
+        let (lo, hi) = compute_point_value_bounds(&pts);
+        assert!((lo - 100.0).abs() < 1e-6 && (hi - 400.0).abs() < 1e-6);
+        assert!((dot_value_norm(100.0, lo, hi) - 0.0).abs() < 1e-5);
+        assert!((dot_value_norm(400.0, lo, hi) - 1.0).abs() < 1e-5);
+        assert_eq!(dot_value_norm(f64::NAN, lo, hi), 0.0);
+        assert!((dot_value_norm(50.0, 50.0, 50.0) - 0.5).abs() < 1e-5);
+        assert!((dot_radius_for_norm(0.0, 4.5, 16.0) - 4.5).abs() < 1e-4);
+        assert!((dot_radius_for_norm(1.0, 4.5, 16.0) - 16.0).abs() < 1e-4);
+
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = DotMap::new("dm-world", pts.clone())
+                .title("Dots")
+                .size_range(5.0, 15.0)
+                .color_ramp(GeoColorRamp::Viridis)
+                .show_ripple_toggle(true)
+                .show_palette_toggle(true)
+                .animate(ChartAnimate::fade_in())
+                .replay_token(1)
+                .build(&cx);
+            let _ = ChoroplethMap::new("ch-anim")
+                .animate(ChartAnimate::fade_in())
+                .replay_token(2)
+                .build(&cx);
+            let _ = GeoScatterMap::new("sc-anim", pts.clone())
+                .animate(ChartAnimate::fade_in())
+                .replay_token(3)
+                .build(&cx);
+        }
     }
 }

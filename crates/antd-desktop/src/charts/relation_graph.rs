@@ -24,15 +24,18 @@ use rune::{
     TxHandler, WheelEvent, WheelHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::{build_chip_button, sample_cubic_points};
+use super::common::{ChartTooltipRow, build_chip_button, sample_cubic_points};
 use super::graph_chrome::{
     DetailCardSpec, GraphMinimapSpec, GraphToolbarCallbacks, GraphToolbarSpec, GraphViewportState,
-    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, blend_opaque,
-    build_detail_card, build_graph_minimap, build_graph_toolbar, build_zoom_toggle_pill,
-    center_on_node, clamp_pan, collect_match_ids, compute_visible_world_rect, count_descendants,
-    estimate_label_width, fit_view_transform, graph_connector_neutral, sanitize_zoom,
-    scaled_zoom_metrics, zoom_around_center,
+    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, apply_graph_node_motion,
+    blend_opaque, build_detail_card, build_graph_minimap, build_graph_toolbar,
+    build_zoom_toggle_pill, center_on_node, clamp_pan, collect_match_ids,
+    compute_graph_active_chain, compute_tree_active_chain, compute_visible_world_rect,
+    count_descendants, estimate_label_width, fit_view_transform, graph_chain_opacity,
+    graph_connector_neutral, sanitize_zoom, scaled_zoom_metrics, sync_graph_camera_transition,
+    zoom_around_center,
 };
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
     format_chart_number,
@@ -75,8 +78,60 @@ fn mind_node_width(node: &RelationNode, depth: usize) -> f32 {
 }
 
 #[inline]
-fn mind_anchor_y(y: f32, h: f32, depth: usize) -> f32 {
-    if depth >= 2 { y + h - 4.0 } else { y + h * 0.5 }
+fn mind_anchor_y(y: f32, h: f32, depth: usize, style: MindMapStyle) -> f32 {
+    if style == MindMapStyle::Linear && depth >= 2 {
+        y + h - 4.0
+    } else {
+        y + h * 0.5
+    }
+}
+
+/// Visual rendering style for [`MindMap`] branch nodes (`depth >= 2`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MindMapStyle {
+    /// Clean underline text style for leaf/deep branch nodes.
+    #[default]
+    Linear,
+    /// Rounded bordered cards for all branch depths.
+    Boxed,
+}
+
+/// Semantic execution/workflow status badge for [`FlowGraph`] / [`FlowAnalysisGraph`] nodes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FlowNodeStatus {
+    #[default]
+    Default,
+    Success,
+    Processing,
+    Warning,
+    Error,
+}
+
+impl FlowNodeStatus {
+    fn palette_colors(self, theme: &antd_tokens::theme::AntTheme) -> (Color, Color, Color) {
+        match self {
+            Self::Default => (theme.color_fill_secondary, theme.color_border, theme.color_text_secondary),
+            Self::Success => (theme.success.bg, theme.success.border, theme.success.text),
+            Self::Processing => (theme.info.bg, theme.info.border, theme.info.text),
+            Self::Warning => (theme.warning.bg, theme.warning.border, theme.warning.text),
+            Self::Error => (theme.error.bg, theme.error.border, theme.error.text),
+        }
+    }
+
+    fn label(self, is_zh: bool) -> &'static str {
+        match (self, is_zh) {
+            (Self::Default, true) => "待处理",
+            (Self::Default, false) => "Default",
+            (Self::Success, true) => "已完成",
+            (Self::Success, false) => "Success",
+            (Self::Processing, true) => "进行中",
+            (Self::Processing, false) => "Processing",
+            (Self::Warning, true) => "预警",
+            (Self::Warning, false) => "Warning",
+            (Self::Error, true) => "异常",
+            (Self::Error, false) => "Error",
+        }
+    }
 }
 
 /// Layout mode for [`RelationGraph`].
@@ -133,6 +188,8 @@ pub struct RelationNode {
     pub progress: Option<f32>,
     /// Optional avatar/initial badge text override for org cards.
     pub avatar_text: Option<String>,
+    /// Optional semantic workflow status badge rendered on [`FlowGraph`] / [`FlowAnalysisGraph`] cards.
+    pub status: Option<FlowNodeStatus>,
     pub children: Vec<RelationNode>,
 }
 
@@ -149,6 +206,7 @@ impl RelationNode {
             trend_pct: None,
             progress: None,
             avatar_text: None,
+            status: None,
             children: Vec::new(),
         }
     }
@@ -194,6 +252,11 @@ impl RelationNode {
 
     pub fn avatar_text(mut self, txt: impl Into<String>) -> Self {
         self.avatar_text = Some(txt.into());
+        self
+    }
+
+    pub fn status(mut self, status: FlowNodeStatus) -> Self {
+        self.status = Some(status);
         self
     }
 
@@ -243,10 +306,12 @@ struct RelationUiState {
     mode_override: Option<RelationGraphMode>,
     dir_override: Option<GraphDirection>,
     mind_dir_override: Option<MindMapDirection>,
+    mind_style_override: Option<MindMapStyle>,
     expand_initialized: bool,
     collapsed_ids: HashSet<String>,
     selected_id: Option<String>,
     hover_id: Option<String>,
+    is_dragging: bool,
     vp: GraphViewportState,
 }
 
@@ -325,6 +390,7 @@ struct TreeLayoutCtx<'a, 'b> {
     origin: f32,
     nw: f32,
     nh: f32,
+    mind_style: MindMapStyle,
     collapsed: &'b HashSet<String>,
     nodes_out: &'b mut Vec<PlacedNode<'a>>,
     edges_out: &'b mut Vec<PlacedEdge>,
@@ -432,7 +498,7 @@ fn layout_mind_branch<'a>(
     let is_col = ctx.collapsed.contains(&node.id) && !node.children.is_empty();
     let hidden_count = if is_col { node.descendant_count() } else { 0 };
     let eff_color = node.color.or(branch_color);
-    let my_anchor_y = mind_anchor_y(y, nh, depth);
+    let my_anchor_y = mind_anchor_y(y, nh, depth, ctx.mind_style);
     let my_outer_x = if dir >= 0.0 { x + nw } else { x };
 
     ctx.nodes_out.push(PlacedNode {
@@ -603,6 +669,7 @@ struct ComputedRelation<'a> {
     bounds: [f32; 4],
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn compute_relation_layout<'a>(
     root: &'a RelationNode,
@@ -610,6 +677,31 @@ fn compute_relation_layout<'a>(
     mode: RelationGraphMode,
     org_dir: GraphDirection,
     mind_dir: MindMapDirection,
+    collapsed: &HashSet<String>,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> ComputedRelation<'a> {
+    compute_relation_layout_styled(
+        root,
+        explicit_edges,
+        mode,
+        org_dir,
+        mind_dir,
+        MindMapStyle::Linear,
+        collapsed,
+        canvas_w,
+        canvas_h,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_relation_layout_styled<'a>(
+    root: &'a RelationNode,
+    explicit_edges: &[RelationEdge],
+    mode: RelationGraphMode,
+    org_dir: GraphDirection,
+    mind_dir: MindMapDirection,
+    mind_style: MindMapStyle,
     collapsed: &HashSet<String>,
     canvas_w: f32,
     canvas_h: f32,
@@ -630,6 +722,7 @@ fn compute_relation_layout<'a>(
                 origin: 0.0,
                 nw,
                 nh,
+                mind_style,
                 collapsed,
                 nodes_out: &mut nodes,
                 edges_out: &mut edges,
@@ -691,6 +784,7 @@ fn compute_relation_layout<'a>(
                     origin: origin_x,
                     nw: root_w,
                     nh,
+                    mind_style,
                     collapsed,
                     nodes_out: &mut nodes,
                     edges_out: &mut edges,
@@ -871,6 +965,9 @@ pub struct RelationGraph {
     default_direction: GraphDirection,
     mind_direction: Option<MindMapDirection>,
     default_mind_direction: MindMapDirection,
+    mind_style: Option<MindMapStyle>,
+    default_mind_style: MindMapStyle,
+    show_style_toggle: bool,
     default_expand_level: Option<usize>,
     assign_color_by_branch: bool,
     hover_activate_chain: bool,
@@ -881,6 +978,8 @@ pub struct RelationGraph {
     default_minimap_open: bool,
     show_search: bool,
     height: f32,
+    animate: ChartAnimate,
+    replay_token: u64,
     parts: PartModifiers<RelationGraphPart>,
 }
 
@@ -897,6 +996,9 @@ impl RelationGraph {
             default_direction: GraphDirection::TB,
             mind_direction: None,
             default_mind_direction: MindMapDirection::Alternate,
+            mind_style: None,
+            default_mind_style: MindMapStyle::Linear,
+            show_style_toggle: true,
             default_expand_level: None,
             assign_color_by_branch: true,
             hover_activate_chain: true,
@@ -907,6 +1009,8 @@ impl RelationGraph {
             default_minimap_open: false,
             show_search: true,
             height: 380.0,
+            animate: ChartAnimate::graph_tween(),
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -953,6 +1057,36 @@ impl RelationGraph {
     /// Initial uncontrolled `MindMap` direction.
     pub fn default_mind_map_direction(mut self, dir: MindMapDirection) -> Self {
         self.default_mind_direction = dir;
+        self
+    }
+
+    /// Controlled `MindMap` node visual style (`Linear` underline vs `Boxed` cards).
+    pub fn style(mut self, style: MindMapStyle) -> Self {
+        self.mind_style = Some(style);
+        self
+    }
+
+    /// Initial uncontrolled `MindMap` node visual style.
+    pub fn default_style(mut self, style: MindMapStyle) -> Self {
+        self.default_mind_style = style;
+        self
+    }
+
+    /// Shows or hides the `Linear` / `Boxed` style toggle in `MindMap` mode.
+    pub fn show_style_toggle(mut self, show: bool) -> Self {
+        self.show_style_toggle = show;
+        self
+    }
+
+    /// Configures finite graph layout/camera transitions (defaults to `ChartAnimate::graph_tween()`).
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    /// Incremented to replay finite entrance transitions without looping.
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
         self
     }
 
@@ -1078,6 +1212,13 @@ impl RelationGraph {
         let active_mind_dir = self
             .mind_direction
             .unwrap_or_else(|| ui.mind_dir_override.unwrap_or(self.default_mind_direction));
+        let ctrl_mind_style = self.mind_style.is_some();
+        let active_mind_style = self
+            .mind_style
+            .unwrap_or_else(|| ui.mind_style_override.unwrap_or(self.default_mind_style));
+        let anim_on = self.animate.is_active(theme);
+        let node_anim_on = anim_on && !ui.is_dragging;
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let bg = chart_surface(theme);
         let rec = chart_recessed(theme);
@@ -1085,7 +1226,7 @@ impl RelationGraph {
         let canvas_w = ui.vp.measured_w;
         let canvas_h = self.height;
 
-        let computed = compute_relation_layout(
+        let computed = compute_relation_layout_styled(
             &self.root,
             &self.edges,
             active_mode,
@@ -1095,15 +1236,27 @@ impl RelationGraph {
                 active_dir
             },
             active_mind_dir,
+            active_mind_style,
             &ui.collapsed_ids,
             canvas_w,
             canvas_h,
         );
 
-        let (eff_z, content_center) =
-            fit_view_transform(computed.bounds, canvas_w, canvas_h, 24.0, ui.vp.zoom);
+        let user_zoom = sanitize_zoom(ui.vp.zoom);
         let pan = clamp_pan(ui.vp.pan, 2400.0);
-        let tx_pt = |pt: [f32; 2]| -> [f32; 2] {
+        let (base_z, content_center) =
+            fit_view_transform(computed.bounds, canvas_w, canvas_h, 24.0, 1.0);
+        let (eff_z, _) =
+            fit_view_transform(computed.bounds, canvas_w, canvas_h, 24.0, user_zoom);
+        let cam = sync_graph_camera_transition(cx, &self.key, pan, user_zoom, ui.is_dragging || !anim_on);
+        // Inner coordinates sit at (base_z, pan=[0,0]); `cam.apply_transform` handles pan/zoom tween.
+        let tx_local = |pt: [f32; 2]| -> [f32; 2] {
+            [
+                (pt[0] - content_center[0]) * base_z + canvas_w * 0.5,
+                (pt[1] - content_center[1]) * base_z + canvas_h * 0.5,
+            ]
+        };
+        let tx_screen = |pt: [f32; 2]| -> [f32; 2] {
             [
                 (pt[0] - content_center[0]) * eff_z + canvas_w * 0.5 + pan[0],
                 (pt[1] - content_center[1]) * eff_z + canvas_h * 0.5 + pan[1],
@@ -1142,14 +1295,17 @@ impl RelationGraph {
                 .collect(),
         );
 
-        // Upstream + downstream chain activation for FlowAnalysisGraph (hover or selection).
+        // Upstream + downstream chain activation for FlowGraph / FlowAnalysisGraph / OrganizationChart.
         let edge_pairs: Vec<(String, String)> = computed
             .edges
             .iter()
             .map(|e| (e.source_id.clone(), e.target_id.clone()))
             .collect();
-        let focus_chain_id = if active_mode == RelationGraphMode::FlowAnalysisGraph
-            && self.hover_activate_chain
+        let focus_chain_id = if self.hover_activate_chain
+            && matches!(
+                active_mode,
+                RelationGraphMode::FlowAnalysisGraph | RelationGraphMode::OrganizationChart
+            )
         {
             ui.hover_id
                 .as_deref()
@@ -1158,18 +1314,24 @@ impl RelationGraph {
         } else {
             None
         };
-        let active_chain = focus_chain_id.map(|fid| compute_active_chain(fid, &edge_pairs));
+        let active_chain = focus_chain_id.map(|fid| {
+            if active_mode == RelationGraphMode::OrganizationChart {
+                compute_tree_active_chain(fid, &edge_pairs)
+            } else {
+                compute_graph_active_chain(fid, &edge_pairs)
+            }
+        });
 
         // 1:1 edge drawing via `canvas_with` (no `view_box` distortion).
         let draw_edges: Arc<Vec<PlacedEdge>> = Arc::new(computed.edges.clone());
         let draw_underlines: Vec<MindMapUnderline> =
-            if active_mode == RelationGraphMode::MindMap {
+            if active_mode == RelationGraphMode::MindMap && active_mind_style == MindMapStyle::Linear {
                 computed
                     .nodes
                     .iter()
                     .filter(|pn| pn.depth >= 2)
                     .map(|pn| {
-                        let uy = mind_anchor_y(pn.y, pn.h, pn.depth);
+                        let uy = mind_anchor_y(pn.y, pn.h, pn.depth, active_mind_style);
                         (
                             [pn.x, uy],
                             [pn.x + pn.w, uy],
@@ -1183,19 +1345,18 @@ impl RelationGraph {
                 Vec::new()
             };
         let draw_bounds = computed.bounds;
-        let user_zoom = sanitize_zoom(ui.vp.zoom);
         let branch_color_on = self.assign_color_by_branch;
         let border_default = graph_connector_neutral(theme);
         let primary_c = theme.primary.base;
         let draw_chain = active_chain.clone();
-        let zm_view = scaled_zoom_metrics(eff_z);
+        let zm_view = scaled_zoom_metrics(base_z);
 
         let edge_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
             let ch = sz[1].max(1.0);
-            let (dz, dc) = fit_view_transform(draw_bounds, cw, ch, 24.0, user_zoom);
+            let (dz, dc) = fit_view_transform(draw_bounds, cw, ch, 24.0, 1.0);
             let map = |pt: [f32; 2]| -> [f32; 2] {
-                [(pt[0] - dc[0]) * dz + cw * 0.5 + pan[0], (pt[1] - dc[1]) * dz + ch * 0.5 + pan[1]]
+                [(pt[0] - dc[0]) * dz + cw * 0.5, (pt[1] - dc[1]) * dz + ch * 0.5]
             };
             let mut sh = Shape::with_capacity(draw_edges.len() * 2 + draw_underlines.len() + 4);
             let elbow_style = StrokeStyle::new()
@@ -1207,18 +1368,22 @@ impl RelationGraph {
                 let b = map(e.p1);
                 let on_chain = draw_chain
                     .as_ref()
-                    .is_some_and(|(_, ce)| ce.contains(&ei));
+                    .is_some_and(|ch| ch.edge_indices.contains(&ei));
                 let dimmed = draw_chain.is_some() && !on_chain;
 
                 let base_stroke = match active_mode {
                     RelationGraphMode::MindMap if branch_color_on => e
                         .explicit_branch_color
                         .unwrap_or(palette[e.branch_idx % palette.len()]),
-                    RelationGraphMode::FlowAnalysisGraph if on_chain => primary_c,
+                    RelationGraphMode::FlowAnalysisGraph | RelationGraphMode::OrganizationChart
+                        if on_chain =>
+                    {
+                        primary_c
+                    }
                     _ => border_default,
                 };
                 let alpha = if dimmed {
-                    0.28
+                    graph_chain_opacity(false, true)
                 } else if on_chain {
                     1.0
                 } else if active_mode == RelationGraphMode::MindMap && branch_color_on {
@@ -1296,92 +1461,25 @@ impl RelationGraph {
         let (st_pan, sc_pan, k_pan) = (store.clone(), scope.clone(), self.key.clone());
         let (st_wh, sc_wh, k_wh) = (store.clone(), scope.clone(), self.key.clone());
 
-        let mut canvas = el()
+        let mut world_layer = el()
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .clip_rounded(0.0)
-            .cursor(Cursor::Grab)
-            .on_layout_any(move |rect, _| {
-                let prev = st_lay
-                    .get::<RelationUiState>(&sc_lay, &k_lay)
-                    .unwrap_or_default()
-                    .vp
-                    .measured_w;
-                if rect[2] > 180.0 && rect[2].is_finite() && (rect[2] - prev).abs() > 2.0 {
-                    st_lay.update(&sc_lay, &k_lay, RelationUiState::default, |u| {
-                        u.vp.measured_w = rect[2];
-                    });
-                }
-            })
-            .on_wheel_handler(WheelHandler::from_erased(move |_, ev: WheelEvent, tx| {
-                if !ev.dy.is_finite() || ev.dy.abs() <= 1e-4 {
-                    return false;
-                }
-                let steps = ev
-                    .ticks
-                    .filter(|t| t.is_finite() && t.abs() > 1e-4)
-                    .unwrap_or_else(|| {
-                        if ev.dy.abs() >= 40.0 {
-                            ev.dy / 120.0
-                        } else {
-                            ev.dy / 60.0
-                        }
-                    })
-                    .clamp(-3.0, 3.0);
-                let factor = 1.12_f32.powf(steps);
-                st_wh.update(&sc_wh, &k_wh, RelationUiState::default, |u| {
-                    let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, factor);
-                    u.vp.zoom = nz;
-                    u.vp.pan = np;
-                });
-                tx.instant();
-                true
-            }))
-            .on_drag_handler(DragHandler::from_erased(move |_, d: &mut Drag, tx| {
-                let next_pan = match d.phase {
-                    Phase::Down => {
-                        let cur = st_pan
-                            .get::<RelationUiState>(&sc_pan, &k_pan)
-                            .unwrap_or_default()
-                            .vp
-                            .pan;
-                        d.set_data_rect([cur[0], cur[1], 0.0, 0.0]);
-                        cur
-                    }
-                    Phase::Move | Phase::Up => {
-                        let [p0x, p0y, _, _] = d.data_rect();
-                        if d.phase == Phase::Up && d.cancelled() {
-                            [p0x, p0y]
-                        } else {
-                            clamp_pan([p0x + d.dx, p0y + d.dy], 2400.0)
-                        }
-                    }
-                };
-                st_pan.update(&sc_pan, &k_pan, RelationUiState::default, |u| {
-                    u.vp.pan = next_pan;
-                });
-                tx.instant();
-            }))
             .child(edge_canvas);
 
-        // Edge badges for FlowAnalysisGraph (hidden below 0.55 zoom for clean readability)
+        // Edge badges for FlowAnalysisGraph / FlowGraph (hidden below 0.55 zoom for clean readability)
         if zm_view.show_secondary {
-            let bw_half = 22.0 * eff_z;
-            let bh = (18.0 * eff_z).clamp(8.0, 34.0);
-            let bfs = (9.5 * eff_z).clamp(4.5, 19.0);
-            let blh = (12.0 * eff_z).clamp(5.5, 22.0);
+            let bw_half = 22.0 * base_z;
+            let bh = (18.0 * base_z).clamp(8.0, 34.0);
+            let bfs = (9.5 * base_z).clamp(4.5, 19.0);
+            let blh = (12.0 * base_z).clamp(5.5, 22.0);
             for (i, e) in computed.edges.iter().enumerate() {
                 if let Some(ref lbl) = e.label {
-                    let a = tx_pt(e.p0);
-                    let b = tx_pt(e.p1);
+                    let a = tx_local(e.p0);
+                    let b = tx_local(e.p1);
                     let on_chain = active_chain
                         .as_ref()
-                        .is_some_and(|(_, ce)| ce.contains(&i));
-                    let op = if active_chain.is_some() && !on_chain {
-                        0.22
-                    } else {
-                        1.0
-                    };
-                    canvas = canvas.child(
+                        .is_some_and(|ch| ch.edge_indices.contains(&i));
+                    let op = graph_chain_opacity(on_chain, active_chain.is_some());
+                    world_layer = world_layer.child(
                         el().key(format!("{}/ebadge-{i}", self.key))
                             .pin(
                                 Some((a[0] + b[0]) * 0.5 - bw_half),
@@ -1389,9 +1487,9 @@ impl RelationGraph {
                                 None,
                                 None,
                             )
-                            .px((5.0 * eff_z).clamp(1.5, 10.0))
+                            .px((5.0 * base_z).clamp(1.5, 10.0))
                             .h(bh)
-                            .radius((4.0 * eff_z).clamp(1.5, 8.0))
+                            .radius((4.0 * base_z).clamp(1.5, 8.0))
                             .fill(bg)
                             .border(
                                 zm_view.border_w,
@@ -1414,14 +1512,14 @@ impl RelationGraph {
             }
         }
 
-        // Render cards + collapse count badges (strict proportional zoom, no floor clamps).
+        // Render cards + collapse count badges (strict proportional zoom inside camera transform).
         let mut mini_nodes = Vec::with_capacity(computed.nodes.len());
         let handle_half = zm_view.badge_r;
         for pn in &computed.nodes {
             let n = pn.node;
-            let tl = tx_pt([pn.x, pn.y]);
-            let w = pn.w * eff_z;
-            let h = pn.h * eff_z;
+            let tl = tx_local([pn.x, pn.y]);
+            let w = pn.w * base_z;
+            let h = pn.h * base_z;
 
             let accent = match active_mode {
                 RelationGraphMode::MindMap if self.assign_color_by_branch => pn
@@ -1435,12 +1533,8 @@ impl RelationGraph {
             let is_active_match = active_match_id == Some(n.id.as_str());
             let in_chain = active_chain
                 .as_ref()
-                .is_none_or(|(cn, _)| cn.contains(&n.id));
-            let op = if active_chain.is_some() && !in_chain {
-                0.28
-            } else {
-                1.0
-            };
+                .is_none_or(|ch| ch.nodes.contains(&n.id));
+            let op = graph_chain_opacity(in_chain, active_chain.is_some());
 
             mini_nodes.push(MinimapNodeBox {
                 id: n.id.clone(),
@@ -1455,7 +1549,9 @@ impl RelationGraph {
 
             let has_ch = !n.children.is_empty();
             let is_col = ui.collapsed_ids.contains(&n.id) && has_ch;
-            let is_mind_linear = active_mode == RelationGraphMode::MindMap && pn.depth >= 2;
+            let is_mind_linear = active_mode == RelationGraphMode::MindMap
+                && active_mind_style == MindMapStyle::Linear
+                && pn.depth >= 2;
             let is_mind_root = active_mode == RelationGraphMode::MindMap && pn.depth == 0;
 
             let border_c = if is_active_match {
@@ -1468,13 +1564,18 @@ impl RelationGraph {
                 Color::TRANSPARENT
             } else if is_mind_root {
                 accent
+            } else if active_mode == RelationGraphMode::FlowAnalysisGraph
+                && let Some(st) = n.status
+                && st != FlowNodeStatus::Default
+            {
+                st.palette_colors(theme).1
             } else {
                 blend_opaque(accent, 0.55, bg)
             };
             let border_w = if is_mind_linear && !is_sel && !is_match && !is_active_match {
                 0.0
             } else if is_active_match || is_sel {
-                (2.0 * eff_z).clamp(1.2, 3.6)
+                (2.0 * base_z).clamp(1.2, 3.6)
             } else {
                 zm_view.border_w
             };
@@ -1486,7 +1587,11 @@ impl RelationGraph {
                 bg
             };
             let card_radius = match active_mode {
-                RelationGraphMode::MindMap if pn.depth <= 1 => (h * 0.42).clamp(2.0, 26.0),
+                RelationGraphMode::MindMap
+                    if active_mind_style == MindMapStyle::Linear && pn.depth <= 1 =>
+                {
+                    (h * 0.42).clamp(2.0, 26.0)
+                }
                 _ => zm_view.radius,
             };
 
@@ -1512,6 +1617,9 @@ impl RelationGraph {
                 .press_on_return()
                 .on_hover_change_any(move |inside, _| {
                     let cur = st_h.get::<RelationUiState>(&sc_h, &k_h).unwrap_or_default();
+                    if cur.is_dragging {
+                        return;
+                    }
                     if inside {
                         if cur.hover_id.as_deref() != Some(nid_hov.as_str()) {
                             st_h.update(&sc_h, &k_h, RelationUiState::default, |u| {
@@ -1532,9 +1640,9 @@ impl RelationGraph {
 
             match active_mode {
                 RelationGraphMode::OrganizationChart => {
-                    let avatar_sz = (26.0 * eff_z).clamp(8.0, 56.0);
-                    let avatar_fs = (9.5 * eff_z).clamp(3.8, 22.0);
-                    let avatar_lh = (11.0 * eff_z).clamp(4.5, 24.0);
+                    let avatar_sz = (26.0 * base_z).clamp(8.0, 56.0);
+                    let avatar_fs = (9.5 * base_z).clamp(3.8, 22.0);
+                    let avatar_lh = (11.0 * base_z).clamp(4.5, 24.0);
                     let avatar_lbl = n
                         .avatar_text
                         .clone()
@@ -1554,15 +1662,15 @@ impl RelationGraph {
                         .grow(1.0)
                         .min_w(0.0)
                         .justify_center()
-                        .gap((1.0 * eff_z).clamp(0.4, 3.0))
+                        .gap((1.0 * base_z).clamp(0.4, 3.0))
                         .child(
                             text(n.title.clone())
                                 .font(
                                     TextStyle::new(
-                                        (10.5 * eff_z).clamp(4.0, 26.0),
+                                        (10.5 * base_z).clamp(4.0, 26.0),
                                         600.0,
                                     )
-                                    .lh((13.0 * eff_z).clamp(5.0, 32.0)),
+                                    .lh((13.0 * base_z).clamp(5.0, 32.0)),
                                 )
                                 .color(theme.color_text)
                                 .truncate(),
@@ -1573,10 +1681,10 @@ impl RelationGraph {
                                 text(sub.clone())
                                     .font(
                                         TextStyle::new(
-                                            (9.0 * eff_z).clamp(4.0, 22.0),
+                                            (9.0 * base_z).clamp(4.0, 22.0),
                                             400.0,
                                         )
-                                        .lh((11.0 * eff_z).clamp(5.0, 26.0)),
+                                        .lh((11.0 * base_z).clamp(5.0, 26.0)),
                                     )
                                     .color(sec_fg)
                                     .truncate(),
@@ -1587,15 +1695,15 @@ impl RelationGraph {
                                 text(format!("{mk}: {mv}"))
                                     .font(
                                         theme
-                                            .font_tabular((8.5 * eff_z).clamp(3.8, 20.0))
-                                            .lh((10.0 * eff_z).clamp(4.5, 24.0)),
+                                            .font_tabular((8.5 * base_z).clamp(3.8, 20.0))
+                                            .lh((10.0 * base_z).clamp(4.5, 24.0)),
                                     )
                                     .color(ensure_chart_aa_contrast(accent, bg, theme.dark))
                                     .truncate(),
                             );
                         }
                     }
-                    let [pt, pr, pb, pl] = org_card_content_padding(active_dir, eff_z);
+                    let [pt, pr, pb, pl] = org_card_content_padding(active_dir, base_z);
                     card = card.child(
                         row()
                             .w_full()
@@ -1604,15 +1712,15 @@ impl RelationGraph {
                             .pr(pr)
                             .pb(pb)
                             .pl(pl)
-                            .gap((6.0 * eff_z).clamp(1.5, 14.0))
+                            .gap((6.0 * base_z).clamp(1.5, 14.0))
                             .center_y()
                             .child(avatar)
                             .child(info),
                     );
                 }
                 RelationGraphMode::MindMap => {
-                    let title_fs = (if is_mind_root { 11.5 } else { 10.5 } * eff_z).clamp(4.0, 26.0);
-                    let title_lh = (if is_mind_root { 14.0 } else { 13.0 } * eff_z).clamp(5.0, 32.0);
+                    let title_fs = (if is_mind_root { 11.5 } else { 10.5 } * base_z).clamp(4.0, 26.0);
+                    let title_lh = (if is_mind_root { 14.0 } else { 13.0 } * base_z).clamp(5.0, 32.0);
                     let title_ink = if is_mind_root {
                         best_contrast_ink(accent)
                     } else {
@@ -1622,17 +1730,17 @@ impl RelationGraph {
                         .grow(1.0)
                         .min_w(0.0)
                         .px(if is_mind_linear {
-                            (5.0 * eff_z).clamp(1.5, 12.0)
+                            (5.0 * base_z).clamp(1.5, 12.0)
                         } else {
                             zm_view.pad_x
                         })
                         .pb(if is_mind_linear {
-                            (5.0 * eff_z).clamp(1.5, 12.0)
+                            (5.0 * base_z).clamp(1.5, 12.0)
                         } else {
                             0.0
                         })
                         .justify_center()
-                        .gap((1.0 * eff_z).clamp(0.4, 3.0))
+                        .gap((1.0 * base_z).clamp(0.4, 3.0))
                         .child(
                             text(n.title.clone())
                                 .font(TextStyle::new(title_fs, if is_mind_root { 700.0 } else { 600.0 }).lh(title_lh))
@@ -1651,8 +1759,8 @@ impl RelationGraph {
                         inner = inner.child(
                             text(sub.clone())
                                 .font(
-                                    TextStyle::new((9.0 * eff_z).clamp(4.0, 22.0), 400.0)
-                                        .lh((11.0 * eff_z).clamp(5.0, 26.0)),
+                                    TextStyle::new((9.0 * base_z).clamp(4.0, 22.0), 400.0)
+                                        .lh((11.0 * base_z).clamp(5.0, 26.0)),
                                 )
                                 .color(sub_ink)
                                 .truncate(),
@@ -1663,12 +1771,12 @@ impl RelationGraph {
                     } else if is_mind_linear {
                         card = card.child(row().w_full().h_full().items_end().child(inner));
                     } else {
-                        let dot_sz = (6.0 * eff_z).clamp(2.5, 14.0);
+                        let dot_sz = (6.0 * base_z).clamp(2.5, 14.0);
                         card = card.child(
                             row()
                                 .w_full()
                                 .h_full()
-                                .pl((8.0 * eff_z).clamp(2.0, 18.0))
+                                .pl((8.0 * base_z).clamp(2.0, 18.0))
                                 .center_y()
                                 .child(
                                     el().size(dot_sz, dot_sz)
@@ -1687,51 +1795,73 @@ impl RelationGraph {
                         .px(zm_view.pad_x)
                         .py(zm_view.pad_y)
                         .justify_center()
-                        .gap((3.0 * eff_z).clamp(1.0, 7.0));
+                        .gap((3.0 * base_z).clamp(1.0, 7.0));
                     let mut top = row()
                         .w_full()
                         .min_w(0.0)
-                        .gap((4.0 * eff_z).clamp(1.0, 8.0))
+                        .gap((4.0 * base_z).clamp(1.0, 8.0))
                         .center_y()
                         .child(
                             text(n.title.clone())
                                 .grow(1.0)
                                 .min_w(0.0)
                                 .font(
-                                    TextStyle::new((10.0 * eff_z).clamp(4.0, 24.0), 600.0)
-                                        .lh((12.5 * eff_z).clamp(5.0, 30.0)),
+                                    TextStyle::new((10.0 * base_z).clamp(4.0, 24.0), 600.0)
+                                        .lh((12.5 * base_z).clamp(5.0, 30.0)),
                                 )
                                 .color(theme.color_text)
                                 .truncate(),
                         );
-                    if zm_view.show_secondary
-                        && let Some(pct) = n.trend_pct
-                    {
-                        let is_up = pct >= 0.0;
-                        let badge_bg = if is_up { theme.success.bg } else { theme.error.bg };
-                        let badge_fg = ensure_chart_aa_contrast(
-                            if is_up { theme.success.text } else { theme.error.text },
-                            badge_bg,
-                            theme.dark,
-                        );
-                        let sign = if is_up { "+" } else { "" };
-                        top = top.child(
-                            el().px((4.0 * eff_z).clamp(1.5, 9.0))
-                                .h((14.0 * eff_z).clamp(7.0, 28.0))
-                                .shrink_by(0.0)
-                                .radius((3.0 * eff_z).clamp(1.0, 6.0))
-                                .fill(badge_bg)
-                                .center()
-                                .child(
-                                    text(format!("{sign}{pct:.1}%"))
-                                        .font(
-                                            theme
-                                                .font_tabular((8.5 * eff_z).clamp(4.0, 18.0))
-                                                .lh((10.0 * eff_z).clamp(5.0, 22.0)),
-                                        )
-                                        .color(badge_fg),
-                                ),
-                        );
+                    if zm_view.show_secondary {
+                        if let Some(st) = n.status {
+                            let (sbg, _sbd, sfg_raw) = st.palette_colors(theme);
+                            let sfg = ensure_chart_aa_contrast(sfg_raw, sbg, theme.dark);
+                            top = top.child(
+                                el().px((4.0 * base_z).clamp(1.5, 9.0))
+                                    .h((14.0 * base_z).clamp(7.0, 28.0))
+                                    .shrink_by(0.0)
+                                    .radius((3.0 * base_z).clamp(1.0, 6.0))
+                                    .fill(sbg)
+                                    .center()
+                                    .child(
+                                        text(st.label(is_zh))
+                                            .font(
+                                                TextStyle::new(
+                                                    (8.0 * base_z).clamp(3.8, 17.0),
+                                                    600.0,
+                                                )
+                                                .lh((10.0 * base_z).clamp(4.8, 22.0)),
+                                            )
+                                            .color(sfg),
+                                    ),
+                            );
+                        } else if let Some(pct) = n.trend_pct {
+                            let is_up = pct >= 0.0;
+                            let badge_bg = if is_up { theme.success.bg } else { theme.error.bg };
+                            let badge_fg = ensure_chart_aa_contrast(
+                                if is_up { theme.success.text } else { theme.error.text },
+                                badge_bg,
+                                theme.dark,
+                            );
+                            let sign = if is_up { "+" } else { "" };
+                            top = top.child(
+                                el().px((4.0 * base_z).clamp(1.5, 9.0))
+                                    .h((14.0 * base_z).clamp(7.0, 28.0))
+                                    .shrink_by(0.0)
+                                    .radius((3.0 * base_z).clamp(1.0, 6.0))
+                                    .fill(badge_bg)
+                                    .center()
+                                    .child(
+                                        text(format!("{sign}{pct:.1}%"))
+                                            .font(
+                                                theme
+                                                    .font_tabular((8.5 * base_z).clamp(4.0, 18.0))
+                                                    .lh((10.0 * base_z).clamp(5.0, 22.0)),
+                                            )
+                                            .color(badge_fg),
+                                    ),
+                            );
+                        }
                     }
                     body = body.child(top);
 
@@ -1741,8 +1871,8 @@ impl RelationGraph {
                                 text(val.clone())
                                     .font(
                                         theme
-                                            .font_tabular((12.5 * eff_z).clamp(5.0, 28.0))
-                                            .lh((14.0 * eff_z).clamp(6.0, 32.0)),
+                                            .font_tabular((12.5 * base_z).clamp(5.0, 28.0))
+                                            .lh((14.0 * base_z).clamp(6.0, 32.0)),
                                     )
                                     .color(theme.color_text)
                                     .truncate(),
@@ -1751,8 +1881,8 @@ impl RelationGraph {
                             body = body.child(
                                 text(sub.clone())
                                     .font(
-                                        TextStyle::new((9.0 * eff_z).clamp(4.0, 22.0), 400.0)
-                                            .lh((11.0 * eff_z).clamp(5.0, 26.0)),
+                                        TextStyle::new((9.0 * base_z).clamp(4.0, 22.0), 400.0)
+                                            .lh((11.0 * base_z).clamp(5.0, 26.0)),
                                     )
                                     .color(sec_fg)
                                     .truncate(),
@@ -1760,7 +1890,7 @@ impl RelationGraph {
                         }
 
                         if let Some(frac) = n.progress {
-                            let bar_h = (4.0 * eff_z).clamp(1.5, 9.0);
+                            let bar_h = (4.0 * base_z).clamp(1.5, 9.0);
                             let track_w = (w - zm_view.pad_x * 2.0).max(4.0);
                             body = body.child(
                                 el().w_full()
@@ -1781,7 +1911,7 @@ impl RelationGraph {
                 }
             }
 
-            canvas = canvas.child(card);
+            world_layer = world_layer.child(apply_graph_node_motion(card, theme, node_anim_on));
 
             if has_ch {
                 let nid_t = n.id.clone();
@@ -1803,7 +1933,12 @@ impl RelationGraph {
                     },
                     RelationGraphMode::MindMap => {
                         let on_left = pn.x + pn.w * 0.5 < 0.0;
-                        let anchor_y = tl[1] + if is_mind_linear { h - 4.0 * eff_z } else { h * 0.5 };
+                        let anchor_y = tl[1]
+                            + if is_mind_linear {
+                                h - 4.0 * base_z
+                            } else {
+                                h * 0.5
+                            };
                         (if on_left { tl[0] } else { tl[0] + w }, anchor_y)
                     }
                     _ => (tl[0] + w, tl[1] + h * 0.5),
@@ -1816,11 +1951,12 @@ impl RelationGraph {
                     accent,
                     bg,
                     border_default,
-                    eff_z,
+                    base_z,
                     theme,
                     TxHandler::from_erased(move |_, _| {
                         st_t.update(&sc_t, &k_t, RelationUiState::default, |u| {
                             u.expand_initialized = true;
+                            u.is_dragging = false;
                             if u.collapsed_ids.contains(&nid_t) {
                                 u.collapsed_ids.remove(&nid_t);
                             } else {
@@ -1829,13 +1965,181 @@ impl RelationGraph {
                         });
                     }),
                 );
-                canvas = canvas.child(pill.pin(
-                    Some(cx_b - pill_w_est * 0.5),
-                    Some(cy_b - handle_half),
-                    None,
+                world_layer = world_layer.child(apply_graph_node_motion(
+                    pill.pin(
+                        Some(cx_b - pill_w_est * 0.5),
+                        Some(cy_b - handle_half),
+                        None,
+                        None,
+                    ),
+                    theme,
+                    node_anim_on,
+                ));
+            }
+        }
+
+        let mut transformed = cam.apply_transform(world_layer, theme);
+        if enter.is_active()
+            && let Some(tw) = enter.progress_tween()
+        {
+            transformed = transformed.live_opacity(tw);
+        }
+
+        let mut canvas = el()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
+            .cursor(Cursor::Grab)
+            .on_layout_any(move |rect, _| {
+                let prev = st_lay
+                    .get::<RelationUiState>(&sc_lay, &k_lay)
+                    .unwrap_or_default()
+                    .vp
+                    .measured_w;
+                if rect[2] > 180.0 && rect[2].is_finite() && (rect[2] - prev).abs() > 2.0 {
+                    st_lay.update(&sc_lay, &k_lay, RelationUiState::default, |u| {
+                        u.vp.measured_w = rect[2];
+                    });
+                }
+            })
+            .on_wheel_handler(WheelHandler::from_erased(move |_, ev: WheelEvent, _| {
+                if !ev.dy.is_finite() || ev.dy.abs() <= 1e-4 {
+                    return false;
+                }
+                let steps = ev
+                    .ticks
+                    .filter(|t| t.is_finite() && t.abs() > 1e-4)
+                    .unwrap_or_else(|| {
+                        if ev.dy.abs() >= 40.0 {
+                            ev.dy / 120.0
+                        } else {
+                            ev.dy / 60.0
+                        }
+                    })
+                    .clamp(-3.0, 3.0);
+                let factor = 1.12_f32.powf(steps);
+                st_wh.update(&sc_wh, &k_wh, RelationUiState::default, |u| {
+                    let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, factor);
+                    u.vp.zoom = nz;
+                    u.vp.pan = np;
+                    u.is_dragging = false;
+                });
+                true
+            }))
+            .on_drag_handler(DragHandler::from_erased(move |_, d: &mut Drag, tx| {
+                match d.phase {
+                    Phase::Down => {
+                        let cur = st_pan
+                            .get::<RelationUiState>(&sc_pan, &k_pan)
+                            .unwrap_or_default()
+                            .vp
+                            .pan;
+                        d.set_data_rect([cur[0], cur[1], 0.0, 0.0]);
+                    }
+                    Phase::Move => {
+                        let [p0x, p0y, _, _] = d.data_rect();
+                        let next_pan = clamp_pan([p0x + d.dx, p0y + d.dy], 2400.0);
+                        st_pan.update(&sc_pan, &k_pan, RelationUiState::default, |u| {
+                            u.vp.pan = next_pan;
+                            u.is_dragging = true;
+                        });
+                        tx.instant();
+                    }
+                    Phase::Up => {
+                        let [p0x, p0y, _, _] = d.data_rect();
+                        let cancelled = d.cancelled();
+                        let next_pan = if cancelled {
+                            [p0x, p0y]
+                        } else {
+                            clamp_pan([p0x + d.dx, p0y + d.dy], 2400.0)
+                        };
+                        st_pan.update(&sc_pan, &k_pan, RelationUiState::default, |u| {
+                            u.vp.pan = next_pan;
+                            u.is_dragging = false;
+                        });
+                        if cancelled {
+                            tx.instant();
+                        }
+                    }
+                }
+            }))
+            .child(transformed);
+
+        // Gliding `.g2-tooltip` pinned in crisp unscaled screen coordinates.
+        let tip_content = ui.hover_id.as_deref().and_then(|hid| {
+            let pn = computed.nodes.iter().find(|p| p.node.id == hid)?;
+            let n = pn.node;
+            let accent = match active_mode {
+                RelationGraphMode::MindMap if self.assign_color_by_branch => pn
+                    .explicit_branch_color
+                    .unwrap_or(palette[pn.branch_idx % palette.len()]),
+                _ => n.color.unwrap_or(palette[pn.depth % palette.len()]),
+            };
+            let mut rows = Vec::new();
+            if let Some(st) = n.status {
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "状态" } else { "Status" },
+                    st.label(is_zh),
+                    Some(st.palette_colors(theme).1),
+                ));
+            }
+            if let Some(ref sub) = n.subtitle {
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "说明" } else { "Role" },
+                    sub.clone(),
+                    Some(accent),
+                ));
+            }
+            if let Some(ref pv) = n.primary_value {
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "指标" } else { "Value" },
+                    pv.clone(),
                     None,
                 ));
             }
+            if let Some(pct) = n.trend_pct {
+                let sign = if pct >= 0.0 { "+" } else { "" };
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "趋势" } else { "Trend" },
+                    format!("{sign}{pct:.1}%"),
+                    None,
+                ));
+            }
+            for (mk, mv) in n.metrics.iter().take(2) {
+                rows.push(ChartTooltipRow::new(mk.clone(), mv.clone(), None));
+            }
+            if pn.hidden_count > 0 {
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "已折叠" } else { "Collapsed" },
+                    format!("+{}", pn.hidden_count),
+                    None,
+                ));
+            }
+            if rows.is_empty() {
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "子节点" } else { "Children" },
+                    n.children.len().to_string(),
+                    Some(accent),
+                ));
+            }
+            let sc = tx_screen([pn.x + pn.w * 0.5, pn.y + pn.h * 0.5]);
+            let tip_w = 198.0_f32;
+            let tip_h = (44.0 + rows.len() as f32 * 20.0).min(148.0);
+            let tx_x = (if sc[0] > canvas_w * 0.58 {
+                sc[0] - tip_w - 14.0
+            } else {
+                sc[0] + 14.0
+            })
+            .clamp(6.0, (canvas_w - tip_w - 6.0).max(6.0));
+            let tx_y = (if sc[1] > canvas_h * 0.62 {
+                sc[1] - tip_h - 10.0
+            } else {
+                sc[1] + 10.0
+            })
+            .clamp(6.0, (canvas_h - tip_h - 6.0).max(6.0));
+            Some((n.title.clone(), rows, [tx_x, tx_y]))
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+            canvas = canvas.child(tip);
         }
 
         // Interactive real-time minimap pinned bottom-right when toggled open.
@@ -1916,7 +2220,12 @@ impl RelationGraph {
             let badge_pair = sel_node
                 .badge
                 .as_deref()
-                .map(|b| (b, sel_node.color.unwrap_or(palette[0])));
+                .map(|b| (b, sel_node.color.unwrap_or(palette[0])))
+                .or_else(|| {
+                    sel_node
+                        .status
+                        .map(|st| (st.label(is_zh), st.palette_colors(theme).1))
+                });
             let detail = build_detail_card(
                 DetailCardSpec {
                     key: &self.key,
@@ -2004,11 +2313,34 @@ impl RelationGraph {
                                     if !ctrl_mind_dir {
                                         st_d.update(&sc_d, &k_d, RelationUiState::default, |u| {
                                             u.mind_dir_override = Some(md);
+                                            u.is_dragging = false;
                                             u.vp.reset_view();
                                         });
                                     }
                                 }),
                             ));
+                        }
+                        if self.show_style_toggle {
+                            for (ms, lbl) in [
+                                (MindMapStyle::Linear, if is_zh { "线性" } else { "Linear" }),
+                                (MindMapStyle::Boxed, if is_zh { "卡片" } else { "Boxed" }),
+                            ] {
+                                let (st_ms, sc_ms, k_ms) = (store.clone(), scope.clone(), self.key.clone());
+                                chips.push(build_chip_button(
+                                    format!("{}/mind-style-{ms:?}", self.key),
+                                    lbl,
+                                    active_mind_style == ms,
+                                    theme,
+                                    TxHandler::from_erased(move |_, _| {
+                                        if !ctrl_mind_style {
+                                            st_ms.update(&sc_ms, &k_ms, RelationUiState::default, |u| {
+                                                u.mind_style_override = Some(ms);
+                                                u.is_dragging = false;
+                                            });
+                                        }
+                                    }),
+                                ));
+                            }
                         }
                     }
                     RelationGraphMode::FlowAnalysisGraph => {
@@ -2061,74 +2393,74 @@ impl RelationGraph {
                     search_match_count: match_ids.len(),
                     search_active_idx: active_match_idx,
                     callbacks: GraphToolbarCallbacks {
-                        on_zoom_in: TxHandler::from_erased(move |_, tx| {
+                        on_zoom_in: TxHandler::from_erased(move |_, _| {
                             st_zi.update(&sc_zi, &k_zi, RelationUiState::default, |u| {
                                 let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, 1.18);
                                 u.vp.zoom = nz;
                                 u.vp.pan = np;
+                                u.is_dragging = false;
                             });
-                            tx.instant();
                         }),
-                        on_zoom_out: TxHandler::from_erased(move |_, tx| {
+                        on_zoom_out: TxHandler::from_erased(move |_, _| {
                             st_zo.update(&sc_zo, &k_zo, RelationUiState::default, |u| {
                                 let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, 1.0 / 1.18);
                                 u.vp.zoom = nz;
                                 u.vp.pan = np;
+                                u.is_dragging = false;
                             });
-                            tx.instant();
                         }),
-                        on_fit_view: TxHandler::from_erased(move |_, tx| {
+                        on_fit_view: TxHandler::from_erased(move |_, _| {
                             st_ft.update(&sc_ft, &k_ft, RelationUiState::default, |u| {
                                 u.vp.reset_view();
+                                u.is_dragging = false;
                             });
-                            tx.instant();
                         }),
-                        on_reset: TxHandler::from_erased(move |_, tx| {
+                        on_reset: TxHandler::from_erased(move |_, _| {
                             st_rs.update(&sc_rs, &k_rs, RelationUiState::default, |u| {
                                 u.vp.reset_view();
                                 u.vp.sync_search_query(String::new());
                                 u.selected_id = None;
                                 u.hover_id = None;
+                                u.is_dragging = false;
                             });
-                            tx.instant();
                         }),
-                        on_expand_all: Some(TxHandler::from_erased(move |_, tx| {
+                        on_expand_all: Some(TxHandler::from_erased(move |_, _| {
                             st_ea.update(&sc_ea, &k_ea, RelationUiState::default, |u| {
                                 u.expand_initialized = true;
                                 u.collapsed_ids.clear();
+                                u.is_dragging = false;
                             });
-                            tx.instant();
                         })),
-                        on_collapse_all: Some(TxHandler::from_erased(move |_, tx| {
+                        on_collapse_all: Some(TxHandler::from_erased(move |_, _| {
                             st_ca.update(&sc_ca, &k_ca, RelationUiState::default, |u| {
                                 u.expand_initialized = true;
                                 u.collapsed_ids = all_internal.clone();
+                                u.is_dragging = false;
                             });
-                            tx.instant();
                         })),
-                        on_toggle_minimap: Some(TxHandler::from_erased(move |_, tx| {
+                        on_toggle_minimap: Some(TxHandler::from_erased(move |_, _| {
                             st_mm.update(&sc_mm, &k_mm, RelationUiState::default, |u| {
                                 u.vp.minimap_open = !u.vp.minimap_open;
                             });
-                            tx.instant();
                         })),
-                        on_search_change: Some(Rc::new(move |q, tx| {
+                        on_search_change: Some(Rc::new(move |q, _| {
                             let ms = collect_match_ids(
                                 tg_sq.iter().map(|(id, t)| (id.as_str(), t.as_str())),
                                 &q,
                             );
                             st_sq.update(&sc_sq, &k_sq, RelationUiState::default, |u| {
                                 u.vp.sync_search_query(q);
+                                u.is_dragging = false;
                                 if let Some(first) = ms.first()
                                     && let Some(&nc) = nc_sq.get(first)
                                 {
                                     u.vp.pan = center_on_node(nc, content_center, eff_z);
                                 }
                             });
-                            tx.instant();
                         })),
-                        on_search_step: Some(Rc::new(move |delta, tx| {
+                        on_search_step: Some(Rc::new(move |delta, _| {
                             st_ss.update(&sc_ss, &k_ss, RelationUiState::default, |u| {
+                                u.is_dragging = false;
                                 let ms = collect_match_ids(
                                     tg_ss.iter().map(|(id, t)| (id.as_str(), t.as_str())),
                                     &u.vp.search_query,
@@ -2140,7 +2472,6 @@ impl RelationGraph {
                                     u.vp.pan = center_on_node(nc, content_center, eff_z);
                                 }
                             });
-                            tx.instant();
                         })),
                     },
                 },
@@ -2172,6 +2503,7 @@ impl RelationGraph {
             let (st_es, sc_es, k_es) = (store, scope, self.key);
             root = root.on_escape_handler(TxHandler::from_erased(move |_, tx| {
                 st_es.update(&sc_es, &k_es, RelationUiState::default, |u| {
+                    u.is_dragging = false;
                     if u.selected_id.is_some() {
                         u.selected_id = None;
                     } else {
@@ -2232,6 +2564,28 @@ impl FlowAnalysisGraph {
 /// multi-metric cards, `LR`/`TB` toggle, and upstream+downstream chain highlighting enabled.
 pub struct FlowDirectionGraph;
 impl FlowDirectionGraph {
+    #[allow(clippy::new_ret_no_self)]
+    pub fn new(
+        key: impl Into<String>,
+        root: RelationNode,
+        edges: Vec<RelationEdge>,
+    ) -> RelationGraph {
+        RelationGraph::new(key, root)
+            .edges(edges)
+            .mode(RelationGraphMode::FlowAnalysisGraph)
+            .default_direction(GraphDirection::LR)
+            .show_direction_toggle(true)
+            .hover_activate_chain(true)
+            .show_mode_toggle(false)
+    }
+}
+
+/// Process/decision workflow graph (`流程图`) built on the shared Dagre-layered
+/// [`RelationGraph`] engine with semantic [`FlowNodeStatus`] badges, `hover_activate_chain`
+/// defaulting to `true`, collapse/expand `+N` badges, `LR`/`TB` toggle, minimap, search,
+/// detail card, finite `250ms EaseOutCubic` transitions, and gliding `.g2-tooltip`.
+pub struct FlowGraph;
+impl FlowGraph {
     #[allow(clippy::new_ret_no_self)]
     pub fn new(
         key: impl Into<String>,
@@ -2440,7 +2794,65 @@ mod tests {
             let _ = FlowDirectionGraph::new("fd", root.clone(), edges.clone())
                 .hover_activate_chain(true)
                 .build(&cx);
+            let flow_root = RelationNode::new("start", "Start")
+                .status(FlowNodeStatus::Success)
+                .children(vec![
+                    RelationNode::new("check", "Review")
+                        .status(FlowNodeStatus::Processing)
+                        .subtitle("Gate A"),
+                    RelationNode::new("err", "Rollback")
+                        .status(FlowNodeStatus::Error)
+                        .subtitle("Fallback"),
+                ]);
+            let flow_edges = vec![
+                RelationEdge::new("start", "check").label("ok"),
+                RelationEdge::new("check", "err").label("fail"),
+            ];
+            let _ = FlowGraph::new("fg", flow_root, flow_edges)
+                .animate(ChartAnimate::graph_tween())
+                .replay_token(1)
+                .build(&cx);
+            let _ = MindMap::new("mm-boxed", root.clone())
+                .style(MindMapStyle::Boxed)
+                .show_style_toggle(true)
+                .build(&cx);
         }
+    }
+
+    #[test]
+    fn mind_map_boxed_and_flow_node_status_work() {
+        let root = sample_org();
+        let none = HashSet::new();
+        let lin = compute_relation_layout_styled(
+            &root,
+            &[],
+            RelationGraphMode::MindMap,
+            GraphDirection::LR,
+            MindMapDirection::Alternate,
+            MindMapStyle::Linear,
+            &none,
+            680.0,
+            380.0,
+        );
+        let box_lay = compute_relation_layout_styled(
+            &root,
+            &[],
+            RelationGraphMode::MindMap,
+            GraphDirection::LR,
+            MindMapDirection::Alternate,
+            MindMapStyle::Boxed,
+            &none,
+            680.0,
+            380.0,
+        );
+        let fe_lin = lin.nodes.iter().find(|n| n.node.id == "fe").unwrap();
+        let fe_box = box_lay.nodes.iter().find(|n| n.node.id == "fe").unwrap();
+        assert_eq!(mind_anchor_y(fe_lin.y, fe_lin.h, fe_lin.depth, MindMapStyle::Linear), fe_lin.y + fe_lin.h - 4.0);
+        assert_eq!(mind_anchor_y(fe_box.y, fe_box.h, fe_box.depth, MindMapStyle::Boxed), fe_box.y + fe_box.h * 0.5);
+
+        let n = RelationNode::new("s", "Step").status(FlowNodeStatus::Warning);
+        assert_eq!(n.status, Some(FlowNodeStatus::Warning));
+        assert_eq!(FlowNodeStatus::default(), FlowNodeStatus::Default);
     }
 
     #[test]
