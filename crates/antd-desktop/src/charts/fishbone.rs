@@ -23,9 +23,10 @@ use rune::{
 use super::common::{ChartTooltipRow, build_tooltip_card, paint_disc};
 use super::graph_chrome::{
     GraphMinimapSpec, GraphToolbarCallbacks, GraphToolbarSpec, GraphViewportState,
-    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, build_graph_minimap,
-    build_graph_toolbar, center_on_node, clamp_pan, collect_match_ids, compute_visible_world_rect,
-    count_descendants, fit_view_transform, sanitize_zoom, zoom_around_center,
+    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, blend_opaque,
+    build_graph_minimap, build_graph_toolbar, center_on_node, clamp_pan, collect_match_ids,
+    compute_visible_world_rect, count_descendants, fit_view_transform, sanitize_zoom,
+    scaled_zoom_metrics, zoom_around_center,
 };
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
@@ -243,7 +244,7 @@ fn compute_fishbone_layout(
         } else {
             let has_leaves = rib.children.iter().any(|c| !c.children.is_empty());
             let base = SUB_TWIG_LEN + 26.0;
-            if has_leaves { base + 56.0 } else { base }
+            if has_leaves { base + 126.0 } else { base }
         };
 
         let anchor_x = if side < 0.0 {
@@ -352,7 +353,7 @@ fn compute_fishbone_layout(
                 for leaf in &sub.children {
                     leaf_step += 1.0;
                     let lx = twig_end_x - 10.0;
-                    let ly = jy + side * (leaf_step * 21.0 - 4.0);
+                    let ly = jy + side * (leaf_step * 24.0 - 4.0);
                     let l_idx = nodes.len();
                     segments.push(BoneSegment {
                         p0: [twig_end_x, jy],
@@ -617,6 +618,7 @@ impl FishboneGraph {
         let spine_color = ensure_chart_aa_contrast(theme.color_text_secondary, rec, theme.dark);
         let layout_draw = Arc::clone(&layout);
         let path_draw = causal_path.clone();
+        let zm_view = scaled_zoom_metrics(eff_z);
 
         let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
@@ -639,9 +641,15 @@ impl FishboneGraph {
                     [tail[0] - 14.0 * dz, tail[1] - 20.0 * dz],
                     [tail[0] - 14.0 * dz, tail[1] + 20.0 * dz],
                 ],
-                spine_color.alpha(0.28),
+                blend_opaque(spine_color, 0.28, rec),
             );
-            sh = sh.segment(tail, head_tip, 3.2, LineCap::Round, spine_color);
+            sh = sh.segment(
+                tail,
+                head_tip,
+                (3.2 * dz).clamp(1.4, 6.0),
+                LineCap::Round,
+                spine_color,
+            );
 
             if let Some(hb) = causal_branch
                 && let Some((_, ax)) = layout_draw.rib_anchors.iter().find(|(b, _)| *b == hb)
@@ -650,14 +658,14 @@ impl FishboneGraph {
                 sh = sh.segment(
                     map([*ax, layout_draw.spine_y]),
                     head_tip,
-                    4.4,
+                    (4.4 * dz).clamp(2.0, 8.0),
                     LineCap::Round,
                     c,
                 );
             }
 
-            let aw = 9.0_f32;
-            let ah = 5.5_f32;
+            let aw = (9.0 * dz).clamp(4.0, 18.0);
+            let ah = (5.5 * dz).clamp(2.5, 11.0);
             sh = sh.fill(
                 vec![
                     head_tip,
@@ -682,38 +690,36 @@ impl FishboneGraph {
                 };
                 let same_branch = causal_branch == Some(seg.branch_idx);
                 let alpha = if path_draw.is_none() {
-                    0.88
+                    0.92
                 } else if on_path {
                     1.0
                 } else if same_branch {
-                    0.34
+                    0.36
                 } else {
-                    0.18
+                    0.2
                 };
-                let width = match seg.depth {
+                let base_w = match seg.depth {
                     1 => {
-                        if on_path { 3.4 } else { 2.3 }
+                        if on_path { 3.4 } else { 2.2 }
                     }
                     2 => {
-                        if on_path { 2.5 } else { 1.4 }
+                        if on_path { 2.4 } else { 1.45 }
                     }
                     _ => {
-                        if on_path { 2.1 } else { 1.15 }
+                        if on_path { 2.0 } else { 1.2 }
                     }
                 };
+                let width = (base_w * dz).clamp(0.85, 6.2);
+                let seg_c = blend_opaque(base_c, alpha, rec);
                 let p0 = map(seg.p0);
                 let p1 = map(seg.p1);
-                sh = sh.segment(p0, p1, width, LineCap::Round, base_c.alpha(alpha));
+                sh = sh.segment(p0, p1, width, LineCap::Round, seg_c);
                 if seg.depth == 1 {
-                    sh = paint_disc(
-                        sh,
-                        p0[0],
-                        p0[1],
-                        if on_path { 4.2 } else { 3.0 },
-                        base_c.alpha(alpha),
-                    );
+                    let dr = (if on_path { 4.2 } else { 3.0 } * dz).clamp(1.6, 8.0);
+                    sh = paint_disc(sh, p0[0], p0[1], dr, seg_c);
                 } else if seg.depth == 2 {
-                    sh = paint_disc(sh, p0[0], p0[1], if on_path { 3.2 } else { 2.2 }, base_c.alpha(alpha));
+                    let dr = (if on_path { 3.2 } else { 2.2 } * dz).clamp(1.2, 6.0);
+                    sh = paint_disc(sh, p0[0], p0[1], dr, seg_c);
                 }
             }
             sh
@@ -726,14 +732,8 @@ impl FishboneGraph {
         let (st_wh, sc_wh, k_wh) = (store.clone(), scope.clone(), self.key.clone());
 
         let mut canvas = el()
-            .key(format!("{}/canvas", self.key))
-            .w_full()
-            .min_w(180.0)
-            .h(canvas_h)
-            .radius(theme.border_radius)
-            .fill(rec)
-            .border(1.0, theme.color_border_secondary)
-            .clip_rounded(theme.border_radius)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .cursor(Cursor::Grab)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
@@ -798,39 +798,48 @@ impl FishboneGraph {
             }))
             .child(canvas_el);
 
-        // Right-side Fish-Head problem card.
+        // Right-side Fish-Head problem card (strict proportional vector zoom).
         let head_tl = tx_pt([layout.head_rect[0], layout.head_rect[1]]);
-        let head_w = (layout.head_rect[2] * eff_z).max(86.0);
-        let head_h = (layout.head_rect[3] * eff_z).max(40.0);
+        let head_w = layout.head_rect[2] * eff_z;
+        let head_h = layout.head_rect[3] * eff_z;
         let head_bg = self.root.color.unwrap_or(theme.error.base);
         let head_ink = best_contrast_ink(head_bg);
-        let head_el = col()
+        let head_rad = (8.0 * eff_z).clamp(2.0, 18.0);
+        let mut head_el = col()
             .key(format!("{}/fish-head", self.key))
             .pin(Some(head_tl[0]), Some(head_tl[1]), None, None)
             .size(head_w, head_h)
-            .px(10.0)
-            .py(6.0)
-            .radius(8.0)
+            .px(zm_view.pad_x)
+            .py(zm_view.pad_y)
+            .radius(head_rad)
             .fill(head_bg)
             .justify_center()
             .items_center()
-            .clip_rounded(8.0)
+            .clip_rounded(head_rad)
             .child(
                 text(self.root.label.clone())
                     .min_w(0.0)
-                    .font(TextStyle::new(11.5, 700.0).lh(14.0))
+                    .font(
+                        TextStyle::new((11.5 * eff_z).clamp(4.2, 28.0), 700.0)
+                            .lh((14.0 * eff_z).clamp(5.2, 34.0)),
+                    )
                     .color(head_ink)
                     .truncate(),
-            )
-            .child(
+            );
+        if zm_view.show_secondary {
+            head_el = head_el.child(
                 text(self.root.detail.clone().unwrap_or_else(|| {
                     if is_zh { "核心问题" } else { "Effect / Problem" }.to_owned()
                 }))
                 .min_w(0.0)
-                .font(TextStyle::new(9.5, 400.0).lh(12.0))
+                .font(
+                    TextStyle::new(zm_view.secondary_font_size, 400.0)
+                        .lh(zm_view.secondary_line_height),
+                )
                 .color(head_ink.alpha(0.9))
                 .truncate(),
             );
+        }
         canvas = canvas.child(
             self.parts
                 .apply_part(FishbonePart::FishHead, head_el, theme),
@@ -849,8 +858,8 @@ impl FishboneGraph {
 
         for pn in &layout.nodes {
             let tl = tx_pt([pn.x, pn.y]);
-            let w = (pn.w * eff_z).max(58.0);
-            let h = (pn.h * eff_z).max(18.0);
+            let w = pn.w * eff_z;
+            let h = pn.h * eff_z;
             let accent = pn
                 .explicit_color
                 .unwrap_or(palette[pn.color_idx % palette.len()]);
@@ -909,18 +918,23 @@ impl FishboneGraph {
                 } else if is_hov || on_path {
                     theme.color_text
                 } else {
-                    accent.alpha(0.35)
+                    blend_opaque(accent, 0.35, accent)
+                };
+                let bw = if is_hov || is_active_match {
+                    (2.0 * eff_z).clamp(1.2, 3.4)
+                } else {
+                    zm_view.border_w
                 };
                 let mut pill = el()
                     .key(format!("{}/cat-{}", self.key, pn.idx))
                     .pin(Some(tl[0]), Some(tl[1]), None, None)
                     .size(w, h)
-                    .px(7.0)
-                    .radius(6.0)
+                    .px((7.0 * eff_z).clamp(1.5, 16.0))
+                    .radius(zm_view.radius)
                     .fill(accent)
-                    .border(if is_hov || is_active_match { 2.0 } else { 1.0 }, border_c)
+                    .border(bw, border_c)
                     .opacity(op)
-                    .clip_rounded(6.0)
+                    .clip_rounded(zm_view.radius)
                     .cursor(if has_ch { Cursor::Pointer } else { Cursor::Default })
                     .center()
                     .on_hover_change_any(move |inside, _| {
@@ -941,7 +955,10 @@ impl FishboneGraph {
                     .child(
                         text(display_lbl)
                             .min_w(0.0)
-                            .font(TextStyle::new(10.5, 600.0).lh(13.0))
+                            .font(
+                                TextStyle::new((10.5 * eff_z).clamp(4.0, 26.0), 600.0)
+                                    .lh((13.0 * eff_z).clamp(5.0, 32.0)),
+                            )
                             .color(ink)
                             .truncate(),
                     );
@@ -967,6 +984,7 @@ impl FishboneGraph {
                 canvas = canvas.child(pill);
             } else {
                 let pill_text = if self.show_weights
+                    && zm_view.show_secondary
                     && let Some(wt) = pn.weight
                 {
                     format!("{} · {}", pn.label, format_chart_number(wt, 0))
@@ -981,20 +999,28 @@ impl FishboneGraph {
                 } else if is_hov || is_sel || on_path {
                     accent
                 } else {
-                    accent.alpha(0.55)
+                    blend_opaque(accent, 0.55, bg)
                 };
+                let pr = (4.0 * eff_z).clamp(1.2, 9.0);
+                let bw = if is_hov || is_sel || is_active_match {
+                    (2.0 * eff_z).clamp(1.2, 3.4)
+                } else {
+                    zm_view.border_w
+                };
+                let fs = (if pn.depth == 2 { 10.0 } else { 9.0 } * eff_z).clamp(3.6, 22.0);
+                let lh = (12.0 * eff_z).clamp(4.6, 26.0);
                 let pill = el()
                     .key(format!("{}/cause-{}", self.key, pn.idx))
                     .role("button")
                     .label(pn.label.clone())
                     .pin(Some(tl[0]), Some(tl[1]), None, None)
                     .size(w, h)
-                    .px(6.0)
-                    .radius(4.0)
+                    .px((6.0 * eff_z).clamp(1.5, 14.0))
+                    .radius(pr)
                     .fill(bg)
-                    .border(if is_hov || is_sel || is_active_match { 2.0 } else { 1.0 }, border_c)
+                    .border(bw, border_c)
                     .opacity(op)
-                    .clip_rounded(4.0)
+                    .clip_rounded(pr)
                     .cursor(Cursor::Pointer)
                     .focusable(true)
                     .keyboard_focus_only()
@@ -1027,10 +1053,7 @@ impl FishboneGraph {
                     .child(
                         text(pill_text)
                             .min_w(0.0)
-                            .font(
-                                TextStyle::new(if pn.depth == 2 { 10.0 } else { 9.0 }, 500.0)
-                                    .lh(12.0),
-                            )
+                            .font(TextStyle::new(fs, 500.0).lh(lh))
                             .color(fg)
                             .truncate(),
                     );
@@ -1155,6 +1178,21 @@ impl FishboneGraph {
             &scope,
         );
 
+        let canvas = el()
+            .key(format!("{}/canvas", self.key))
+            .w_full()
+            .min_w(180.0)
+            .h(canvas_h)
+            .radius(theme.border_radius)
+            .fill(rec)
+            .clip_rounded(theme.border_radius)
+            .child(canvas)
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radius(theme.border_radius)
+                    .border(1.0, theme.color_border_secondary)
+                    .inert(),
+            );
         let canvas = self.parts.apply_part(FishbonePart::Canvas, canvas, theme);
         let mut root = col()
             .key(self.key.clone())
@@ -1404,6 +1442,48 @@ mod tests {
         let db_node = lay.nodes.iter().find(|n| n.id == "db").unwrap();
         assert_eq!(db_node.hidden_count, 2);
         assert!(lay.nodes.iter().all(|n| n.id != "db1" && n.id != "db2"));
+    }
+
+    #[test]
+    fn zero_sibling_overlap_and_text_fit_across_zooms() {
+        let root = sample_fishbone();
+        let lay = compute_fishbone_layout(&root, 60.0, &HashSet::new());
+        for zoom in [0.4_f32, 0.7, 1.0, 1.5, 2.0] {
+            let zm = scaled_zoom_metrics(zoom);
+            let mut boxes: Vec<(&str, [f32; 4])> = lay
+                .nodes
+                .iter()
+                .map(|n| (n.id.as_str(), [n.x * zoom, n.y * zoom, n.w * zoom, n.h * zoom]))
+                .collect();
+            let hr = lay.head_rect;
+            boxes.push(("fish-head", [hr[0] * zoom, hr[1] * zoom, hr[2] * zoom, hr[3] * zoom]));
+
+            for n in &lay.nodes {
+                let lh = (if n.depth == 1 { 13.0 } else { 12.0 } * zoom).clamp(4.6, 32.0);
+                assert!(
+                    lh <= n.h * zoom + 1e-2,
+                    "zoom={zoom} node={} lh={lh:.2} > h={:.2}",
+                    n.id,
+                    n.h * zoom
+                );
+            }
+            let head_text_h = if zm.show_secondary {
+                (14.0 + 12.0) * zoom
+            } else {
+                14.0 * zoom
+            };
+            assert!(head_text_h <= hr[3] * zoom + 1e-2);
+
+            for (i, (ia, a)) in boxes.iter().enumerate() {
+                for (ib, b) in boxes.iter().skip(i + 1) {
+                    let overlap = a[0] < b[0] + b[2] - 0.1
+                        && a[0] + a[2] > b[0] + 0.1
+                        && a[1] < b[1] + b[3] - 0.1
+                        && a[1] + a[3] > b[1] + 0.1;
+                    assert!(!overlap, "zoom={zoom} overlap between '{ia}' and '{ib}'");
+                }
+            }
+        }
     }
 
     #[test]

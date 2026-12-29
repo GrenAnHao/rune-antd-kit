@@ -25,13 +25,15 @@ use rune::{
 use super::common::{ChartTooltipRow, build_chip_button, build_tooltip_card, paint_disc};
 use super::graph_chrome::{
     GraphMinimapSpec, GraphToolbarCallbacks, GraphToolbarSpec, GraphViewportState,
-    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, build_graph_minimap,
-    build_graph_toolbar, center_on_node, clamp_pan, collect_match_ids, compute_visible_world_rect,
-    count_descendants, sanitize_zoom, zoom_around_center,
+    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, blend_opaque,
+    build_graph_minimap, build_graph_toolbar, build_zoom_toggle_pill, center_on_node, clamp_pan,
+    collect_match_ids, compute_visible_world_rect, count_descendants, estimate_label_width,
+    graph_connector_neutral, sample_rounded_polyline, sanitize_zoom, scaled_zoom_metrics,
+    zoom_around_center,
 };
 use super::theme::{
-    best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, compute_nice_bounds,
-    ensure_chart_aa_contrast, format_chart_number,
+    chart_palette_10, chart_recessed, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
+    format_chart_number,
 };
 
 /// Orientation/geometry mode for [`DendrogramGraph`].
@@ -489,6 +491,31 @@ fn distance_scale_ticks(max_height: f64) -> Vec<(f32, f64)> {
     ticks
 }
 
+fn compute_leaf_label_box(vp: &DendroViewport, leaf_count: usize) -> (f32, f32) {
+    let denom = (leaf_count.saturating_sub(1)).max(1) as f32;
+    let [x0, y0, x1, y1] = vp.linear_box;
+    match vp.layout {
+        DendrogramLayout::Horizontal => {
+            let gap_y = ((y1 - y0).max(20.0) * vp.zoom) / denom;
+            let lw = (118.0 * vp.zoom).clamp(32.0, 260.0);
+            let lh = (17.0 * vp.zoom).min((gap_y - 2.0).max(5.0)).clamp(5.0, 34.0);
+            (lw, lh)
+        }
+        DendrogramLayout::Vertical => {
+            let gap_x = ((x1 - x0).max(20.0) * vp.zoom) / denom;
+            let lw = (84.0 * vp.zoom).min((gap_x - 3.0).max(16.0)).clamp(16.0, 180.0);
+            let lh = (17.0 * vp.zoom).clamp(5.0, 34.0);
+            (lw, lh)
+        }
+        DendrogramLayout::Radial => {
+            let arc_gap = TAU * (vp.radial_geom[2] * vp.zoom).max(16.0) / leaf_count.max(1) as f32;
+            let lw = (78.0 * vp.zoom).clamp(24.0, 180.0);
+            let lh = (17.0 * vp.zoom).min((arc_gap - 2.0).max(5.0)).clamp(5.0, 34.0);
+            (lw, lh)
+        }
+    }
+}
+
 fn sample_arc(cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> Vec<[f32; 2]> {
     let span = (a1 - a0).abs();
     let segs = ((span * r / 8.0).ceil() as usize).clamp(4, 48);
@@ -731,9 +758,11 @@ impl DendrogramGraph {
         let comp_draw = Arc::clone(&computed);
         let ticks_draw = ticks.clone();
         let show_ruler = self.show_scale_ruler;
-        let term_guide_color = theme.color_border;
+        let term_guide_color = graph_connector_neutral(theme);
         let warn_c = theme.warning.base;
         let match_ids_draw: HashSet<String> = match_ids.iter().cloned().collect();
+        let zm_view = scaled_zoom_metrics(vp.zoom);
+        let leaf_count = computed.nodes.iter().filter(|n| n.is_leaf).count().max(1);
 
         let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
@@ -744,7 +773,7 @@ impl DendrogramGraph {
             let dash_style = StrokeStyle::new()
                 .with_cap(LineCap::Butt)
                 .with_join(LineJoin::Round)
-                .with_dash_array([4.0, 4.0]);
+                .with_dash_array([(4.0 * dvp.zoom).clamp(2.0, 8.0), (4.0 * dvp.zoom).clamp(2.0, 8.0)]);
 
             // Distance scale ruler / concentric true-circle rings.
             if show_ruler {
@@ -755,10 +784,11 @@ impl DendrogramGraph {
                             .min(ch - 20.0);
                         let ax0 = (x0 - dvp.center[0]) * dvp.zoom + dvp.center[0] + dvp.pan[0];
                         let ax1 = (x1 - dvp.center[0]) * dvp.zoom + dvp.center[0] + dvp.pan[0];
-                        sh = sh.segment([ax0, axis_y], [ax1, axis_y], 1.1, LineCap::Butt, term_guide_color);
+                        let sw = (1.1 * dvp.zoom).clamp(0.8, 2.0);
+                        sh = sh.segment([ax0, axis_y], [ax1, axis_y], sw, LineCap::Butt, term_guide_color);
                         for &(frac, _) in &ticks_draw {
                             let tx = ax0 + frac * (ax1 - ax0);
-                            sh = sh.segment([tx, axis_y], [tx, axis_y + 5.0], 1.1, LineCap::Butt, term_guide_color);
+                            sh = sh.segment([tx, axis_y], [tx, axis_y + 5.0 * dvp.zoom], sw, LineCap::Butt, term_guide_color);
                         }
                     }
                     DendrogramLayout::Vertical => {
@@ -767,10 +797,11 @@ impl DendrogramGraph {
                             .max(36.0);
                         let ay0 = (y0 - dvp.center[1]) * dvp.zoom + dvp.center[1] + dvp.pan[1];
                         let ay1 = (y1 - dvp.center[1]) * dvp.zoom + dvp.center[1] + dvp.pan[1];
-                        sh = sh.segment([axis_x, ay0], [axis_x, ay1], 1.1, LineCap::Butt, term_guide_color);
+                        let sw = (1.1 * dvp.zoom).clamp(0.8, 2.0);
+                        sh = sh.segment([axis_x, ay0], [axis_x, ay1], sw, LineCap::Butt, term_guide_color);
                         for &(frac, _) in &ticks_draw {
                             let ty = ay0 + frac * (ay1 - ay0);
-                            sh = sh.segment([axis_x - 5.0, ty], [axis_x, ty], 1.1, LineCap::Butt, term_guide_color);
+                            sh = sh.segment([axis_x - 5.0 * dvp.zoom, ty], [axis_x, ty], sw, LineCap::Butt, term_guide_color);
                         }
                     }
                     DendrogramLayout::Radial => {
@@ -780,13 +811,13 @@ impl DendrogramGraph {
                             let r = frac * dvp.radial_geom[2] * dvp.zoom;
                             if r > 6.0 {
                                 let ring = sample_arc(cx_r, cy_r, r, 0.0, TAU);
-                                let alpha = if (frac - 1.0).abs() < 1e-3 { 0.55 } else { 0.28 };
+                                let alpha = if (frac - 1.0).abs() < 1e-3 { 0.65 } else { 0.35 };
                                 sh = sh.stroke_styled(
                                     ring,
                                     true,
-                                    1.0,
+                                    (1.0 * dvp.zoom).clamp(0.75, 1.8),
                                     dash_style.clone(),
-                                    term_guide_color.alpha(alpha),
+                                    blend_opaque(term_guide_color, alpha, rec),
                                 );
                             }
                         }
@@ -802,9 +833,9 @@ impl DendrogramGraph {
                     sh = sh.stroke_styled(
                         vec![a, b],
                         false,
-                        1.0,
+                        (1.0 * dvp.zoom).clamp(0.75, 1.8),
                         dash_style,
-                        term_guide_color.alpha(0.55),
+                        blend_opaque(term_guide_color, 0.65, rec),
                     );
                 }
                 DendrogramLayout::Radial => {
@@ -816,9 +847,9 @@ impl DendrogramGraph {
                         sh = sh.stroke_styled(
                             ring,
                             true,
-                            1.0,
+                            (1.0 * dvp.zoom).clamp(0.75, 1.8),
                             dash_style,
-                            term_guide_color.alpha(0.55),
+                            blend_opaque(term_guide_color, 0.65, rec),
                         );
                     }
                 }
@@ -827,6 +858,7 @@ impl DendrogramGraph {
             let ortho_style = StrokeStyle::new()
                 .with_cap(LineCap::Round)
                 .with_join(LineJoin::Round);
+            let corner_r = (5.0 * dvp.zoom).clamp(1.0, 12.0);
             for e in &comp_draw.edges {
                 let p = &comp_draw.nodes[e.parent_idx];
                 let c = &comp_draw.nodes[e.child_idx];
@@ -838,25 +870,31 @@ impl DendrogramGraph {
                     .is_some_and(|set| set.contains(&e.parent_idx) && set.contains(&e.child_idx));
                 let dimmed = lineage_draw.is_some() && !on_lineage;
                 let alpha = if dimmed {
-                    0.2
+                    0.22
                 } else if on_lineage {
                     1.0
                 } else {
-                    0.82
+                    0.88
                 };
-                let stroke_w = if on_lineage { 2.8 } else { 1.65 };
+                let stroke_w = if on_lineage {
+                    (2.6 * dvp.zoom).clamp(1.2, 4.8)
+                } else {
+                    (1.55 * dvp.zoom).clamp(0.85, 3.2)
+                };
+                let edge_c = blend_opaque(base_c, alpha, rec);
 
                 match active_layout {
                     DendrogramLayout::Horizontal | DendrogramLayout::Vertical => {
                         let p_pt = dvp.screen_point(p.depth_frac, p.breadth);
                         let corner = dvp.screen_point(p.depth_frac, c.breadth);
                         let c_pt = dvp.screen_point(c.depth_frac, c.breadth);
+                        let rounded = sample_rounded_polyline(&[p_pt, corner, c_pt], corner_r, 5);
                         sh = sh.stroke_styled(
-                            vec![p_pt, corner, c_pt],
+                            rounded,
                             false,
                             stroke_w,
                             ortho_style.clone(),
-                            base_c.alpha(alpha),
+                            edge_c,
                         );
                     }
                     DendrogramLayout::Radial => {
@@ -870,12 +908,12 @@ impl DendrogramGraph {
                                 false,
                                 stroke_w,
                                 ortho_style.clone(),
-                                base_c.alpha(alpha),
+                                edge_c,
                             );
                         }
                         let start = dvp.screen_point(p.depth_frac, c.breadth);
                         let end = dvp.screen_point(c.depth_frac, c.breadth);
-                        sh = sh.segment(start, end, stroke_w, LineCap::Round, base_c.alpha(alpha));
+                        sh = sh.segment(start, end, stroke_w, LineCap::Round, edge_c);
                     }
                 }
             }
@@ -890,20 +928,26 @@ impl DendrogramGraph {
                     .is_some_and(|set| set.contains(&n.idx));
                 let is_match = match_ids_draw.contains(&n.id);
                 let dimmed = lineage_draw.is_some() && !on_lineage && !is_match;
-                let alpha = if dimmed { 0.25 } else { 1.0 };
-                let r = if n.is_leaf { 4.2 } else { 5.2 };
+                let alpha = if dimmed { 0.28 } else { 1.0 };
+                let r = (if n.is_leaf { 4.2 } else { 5.2 } * dvp.zoom).clamp(1.8, 12.0);
                 if is_match {
-                    sh = paint_disc(sh, pt[0], pt[1], r + 4.0, warn_c.alpha(0.35));
+                    sh = paint_disc(
+                        sh,
+                        pt[0],
+                        pt[1],
+                        r + 4.0 * dvp.zoom,
+                        blend_opaque(warn_c, 0.35, rec),
+                    );
                 }
                 sh = paint_disc(
                     sh,
                     pt[0],
                     pt[1],
-                    r + if on_lineage { 1.2 } else { 0.0 },
-                    c.alpha(alpha),
+                    r + if on_lineage { 1.2 * dvp.zoom } else { 0.0 },
+                    blend_opaque(c, alpha, rec),
                 );
                 if !n.is_leaf && !n.is_collapsed {
-                    sh = paint_disc(sh, pt[0], pt[1], 2.2, bg);
+                    sh = paint_disc(sh, pt[0], pt[1], (2.2 * dvp.zoom).clamp(0.9, 5.2), bg);
                 }
             }
             sh
@@ -916,14 +960,8 @@ impl DendrogramGraph {
         let (st_wh, sc_wh, k_wh) = (store.clone(), scope.clone(), self.key.clone());
 
         let mut canvas = el()
-            .key(format!("{}/canvas", self.key))
-            .w_full()
-            .min_w(180.0)
-            .h(canvas_h)
-            .radius(theme.border_radius)
-            .fill(rec)
-            .border(1.0, theme.color_border_secondary)
-            .clip_rounded(theme.border_radius)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .cursor(Cursor::Grab)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
@@ -988,8 +1026,11 @@ impl DendrogramGraph {
             }))
             .child(canvas_el);
 
-        // Calibrated distance scale labels.
+        // Calibrated distance scale labels (proportionally scaled with zoom).
         if self.show_scale_ruler {
+            let r_fs = (8.5 * vp.zoom).clamp(4.0, 18.0);
+            let r_lh = (10.0 * vp.zoom).clamp(4.8, 22.0);
+            let r_h = (12.0 * vp.zoom).clamp(6.0, 26.0);
             for (ti, &(frac, val)) in ticks.iter().enumerate() {
                 let lbl = format_chart_number(val, if val < 10.0 && val.fract().abs() > 1e-3 { 1 } else { 0 });
                 let (lx, ly) = match active_layout {
@@ -999,7 +1040,7 @@ impl DendrogramGraph {
                         let ax1 = (x1 - vp.center[0]) * vp.zoom + vp.center[0] + vp.pan[0];
                         let axis_y = ((y1 + 22.0 - vp.center[1]) * vp.zoom + vp.center[1] + vp.pan[1])
                             .min(canvas_h - 20.0);
-                        (ax0 + frac * (ax1 - ax0) - 14.0, axis_y + 6.0)
+                        (ax0 + frac * (ax1 - ax0) - 14.0 * vp.zoom, axis_y + 5.0 * vp.zoom)
                     }
                     DendrogramLayout::Vertical => {
                         let [x0, y0, _, y1] = vp.linear_box;
@@ -1007,38 +1048,41 @@ impl DendrogramGraph {
                             .max(36.0);
                         let ay0 = (y0 - vp.center[1]) * vp.zoom + vp.center[1] + vp.pan[1];
                         let ay1 = (y1 - vp.center[1]) * vp.zoom + vp.center[1] + vp.pan[1];
-                        (axis_x - 34.0, ay0 + frac * (ay1 - ay0) - 6.0)
+                        (axis_x - 32.0 * vp.zoom, ay0 + frac * (ay1 - ay0) - r_h * 0.5)
                     }
                     DendrogramLayout::Radial => {
                         let r = frac * vp.radial_geom[2] * vp.zoom;
                         let cx_r = vp.center[0] + vp.pan[0];
                         let cy_r = vp.center[1] + vp.pan[1];
-                        (cx_r + 4.0, cy_r - r - 6.0)
+                        (cx_r + 4.0 * vp.zoom, cy_r - r - r_h * 0.5)
                     }
                 };
-                if active_layout == DendrogramLayout::Radial && frac * vp.radial_geom[2] * vp.zoom < 18.0 {
+                if active_layout == DendrogramLayout::Radial && frac * vp.radial_geom[2] * vp.zoom < 20.0 {
                     continue;
                 }
                 canvas = canvas.child(
                     el().key(format!("{}/ruler-{ti}", self.key))
                         .pin(Some(lx), Some(ly), None, None)
-                        .px(3.0)
-                        .h(12.0)
-                        .radius(2.0)
+                        .px((3.0 * vp.zoom).clamp(1.0, 6.0))
+                        .h(r_h)
+                        .radius((2.0 * vp.zoom).clamp(1.0, 5.0))
                         .fill(rec)
                         .center()
                         .inert()
                         .child(
                             text(lbl)
-                                .font(theme.font_tabular(8.5).lh(10.0))
+                                .font(theme.font_tabular(r_fs).lh(r_lh))
                                 .color(sec_fg),
                         ),
                 );
             }
         }
 
-        // Branch-length labels along internal edges.
-        if self.show_distances {
+        // Branch-length labels along internal edges (hidden below 0.55 zoom).
+        if self.show_distances && zm_view.show_secondary {
+            let d_fs = (9.0 * vp.zoom).clamp(4.2, 18.0);
+            let d_lh = (11.0 * vp.zoom).clamp(5.2, 22.0);
+            let d_h = (15.0 * vp.zoom).clamp(7.0, 30.0);
             for (ei, e) in computed.edges.iter().enumerate() {
                 if let Some(ref lbl) = e.distance_label {
                     let pt = vp.screen_point(e.label_anchor_frac[0], e.label_anchor_frac[1]);
@@ -1052,18 +1096,23 @@ impl DendrogramGraph {
                     };
                     canvas = canvas.child(
                         el().key(format!("{}/dist-{ei}", self.key))
-                            .pin(Some(pt[0] - 16.0), Some(pt[1] - 8.0), None, None)
-                            .px(4.0)
-                            .h(15.0)
-                            .radius(3.0)
+                            .pin(
+                                Some(pt[0] - 16.0 * vp.zoom),
+                                Some(pt[1] - d_h * 0.5),
+                                None,
+                                None,
+                            )
+                            .px((4.0 * vp.zoom).clamp(1.5, 9.0))
+                            .h(d_h)
+                            .radius((3.0 * vp.zoom).clamp(1.0, 7.0))
                             .fill(bg)
-                            .border(1.0, theme.color_border_secondary)
+                            .border(zm_view.border_w, term_guide_color)
                             .opacity(op)
                             .center()
                             .inert()
                             .child(
                                 text(lbl.clone())
-                                    .font(theme.font_tabular(9.0).lh(11.0))
+                                    .font(theme.font_tabular(d_fs).lh(d_lh))
                                     .color(ensure_chart_aa_contrast(
                                         theme.color_text_secondary,
                                         bg,
@@ -1080,6 +1129,9 @@ impl DendrogramGraph {
         let mut min_y = f32::INFINITY;
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
+        let (lbl_base_w, lbl_base_h) = compute_leaf_label_box(&vp, leaf_count);
+        let lbl_fs = ((10.0 * vp.zoom).clamp(3.6, 22.0)).min((lbl_base_h - 1.5).max(3.6));
+        let lbl_lh = ((12.0 * vp.zoom).clamp(4.4, 26.0)).min(lbl_base_h.max(4.4));
 
         for n in &computed.nodes {
             min_x = min_x.min(n.pos[0] - 16.0);
@@ -1124,21 +1176,34 @@ impl DendrogramGraph {
                 } else {
                     "Collapse cluster"
                 };
-                let hit_w = if n.is_collapsed { 26.0 } else { 16.0 };
-                let hit_h = 16.0;
-                let mut hit = el()
-                    .key(format!("{}/node-{}", self.key, n.idx))
-                    .role("button")
-                    .label(format!("{verb} {}", n.label))
-                    .pin(Some(pt[0] - hit_w * 0.5), Some(pt[1] - hit_h * 0.5), None, None)
-                    .size(hit_w, hit_h)
-                    .radius(hit_h * 0.5)
-                    .cursor(Cursor::Pointer)
-                    .focusable(true)
-                    .keyboard_focus_only()
-                    .press_on_return()
+                if n.is_collapsed {
+                    let btn_h = zm_view.badge_r * 2.0;
+                    let txt = format!("+{}", n.hidden_count);
+                    let pill_fs = (9.5 * zm_view.scale).clamp(3.8, 22.0);
+                    let pill_w_est = (estimate_label_width(&txt, pill_fs) + zm_view.pad_x * 0.9)
+                        .max(btn_h * 1.45);
+                    let pill = build_zoom_toggle_pill(
+                        format!("{}/node-{}", self.key, n.idx),
+                        format!("{verb} {}", n.label),
+                        true,
+                        n.hidden_count,
+                        accent,
+                        bg,
+                        term_guide_color,
+                        vp.zoom,
+                        theme,
+                        TxHandler::from_erased(move |_, _| {
+                            st_c.update(&sc_c, &k_c, DendrogramUiState::default, |u| {
+                                u.hover_idx = None;
+                                if u.collapsed_ids.contains(&nid) {
+                                    u.collapsed_ids.remove(&nid);
+                                } else {
+                                    u.collapsed_ids.insert(nid.clone());
+                                }
+                            });
+                        }),
+                    )
                     .opacity(op)
-                    .center()
                     .on_hover_change_any(move |inside, _| {
                         let cur = st_h
                             .get::<DendrogramUiState>(&sc_h, &k_h)
@@ -1154,31 +1219,63 @@ impl DendrogramGraph {
                                 u.hover_idx = None;
                             });
                         }
-                    })
-                    .on_press(TxHandler::from_erased(move |_, _| {
-                        st_c.update(&sc_c, &k_c, DendrogramUiState::default, |u| {
-                            u.hover_idx = None;
-                            if u.collapsed_ids.contains(&nid) {
-                                u.collapsed_ids.remove(&nid);
-                            } else {
-                                u.collapsed_ids.insert(nid.clone());
+                    });
+                    canvas = canvas.child(pill.pin(
+                        Some(pt[0] - pill_w_est * 0.5),
+                        Some(pt[1] - btn_h * 0.5),
+                        None,
+                        None,
+                    ));
+                } else {
+                    let hit_sz = (16.0 * vp.zoom).clamp(7.0, 32.0);
+                    let hit = el()
+                        .key(format!("{}/node-{}", self.key, n.idx))
+                        .role("button")
+                        .label(format!("{verb} {}", n.label))
+                        .pin(Some(pt[0] - hit_sz * 0.5), Some(pt[1] - hit_sz * 0.5), None, None)
+                        .size(hit_sz, hit_sz)
+                        .radius(hit_sz * 0.5)
+                        .cursor(Cursor::Pointer)
+                        .focusable(true)
+                        .keyboard_focus_only()
+                        .press_on_return()
+                        .opacity(op)
+                        .center()
+                        .on_hover_change_any(move |inside, _| {
+                            let cur = st_h
+                                .get::<DendrogramUiState>(&sc_h, &k_h)
+                                .unwrap_or_default();
+                            if inside {
+                                if cur.hover_idx != Some(hov_i) {
+                                    st_h.update(&sc_h, &k_h, DendrogramUiState::default, |u| {
+                                        u.hover_idx = Some(hov_i);
+                                    });
+                                }
+                            } else if cur.hover_idx == Some(hov_i) {
+                                st_h.update(&sc_h, &k_h, DendrogramUiState::default, |u| {
+                                    u.hover_idx = None;
+                                });
                             }
-                        });
-                    }));
-                if n.is_collapsed {
-                    hit = hit.fill(accent).child(
-                        text(format!("+{}", n.hidden_count))
-                            .font(theme.font_tabular(9.0).lh(10.0))
-                            .color(best_contrast_ink(accent)),
-                    );
+                        })
+                        .on_press(TxHandler::from_erased(move |_, _| {
+                            st_c.update(&sc_c, &k_c, DendrogramUiState::default, |u| {
+                                u.hover_idx = None;
+                                if u.collapsed_ids.contains(&nid) {
+                                    u.collapsed_ids.remove(&nid);
+                                } else {
+                                    u.collapsed_ids.insert(nid.clone());
+                                }
+                            });
+                        }));
+                    canvas = canvas.child(hit);
                 }
-                canvas = canvas.child(hit);
             } else {
+                let hit_sz = (16.0 * vp.zoom).clamp(7.0, 32.0);
                 canvas = canvas.child(
                     el().key(format!("{}/leaf-hit-{}", self.key, n.idx))
-                        .pin(Some(pt[0] - 8.0), Some(pt[1] - 8.0), None, None)
-                        .size(16.0, 16.0)
-                        .radius(8.0)
+                        .pin(Some(pt[0] - hit_sz * 0.5), Some(pt[1] - hit_sz * 0.5), None, None)
+                        .size(hit_sz, hit_sz)
+                        .radius(hit_sz * 0.5)
                         .on_hover_change_any(move |inside, _| {
                             let cur = st_h
                                 .get::<DendrogramUiState>(&sc_h, &k_h)
@@ -1217,31 +1314,40 @@ impl DendrogramGraph {
                 );
                 let (lx, ly, lw) = match active_layout {
                     DendrogramLayout::Horizontal => (
-                        pt[0] + if n.is_collapsed { 16.0 } else { 8.0 },
-                        pt[1] - 9.0,
-                        118.0,
+                        pt[0] + if n.is_collapsed { 16.0 * vp.zoom } else { 8.0 * vp.zoom },
+                        pt[1] - lbl_base_h * 0.5,
+                        lbl_base_w,
                     ),
-                    DendrogramLayout::Vertical => (pt[0] - 42.0, pt[1] + 9.0, 84.0),
+                    DendrogramLayout::Vertical => (
+                        pt[0] - lbl_base_w * 0.5,
+                        pt[1] + 9.0 * vp.zoom,
+                        lbl_base_w,
+                    ),
                     DendrogramLayout::Radial => {
                         let on_left = n.breadth.cos() < -0.15;
-                        let x = if on_left { pt[0] - 84.0 } else { pt[0] + 10.0 };
-                        (x, pt[1] - 8.5, 76.0)
+                        let x = if on_left {
+                            pt[0] - lbl_base_w - 8.0 * vp.zoom
+                        } else {
+                            pt[0] + 8.0 * vp.zoom
+                        };
+                        (x, pt[1] - lbl_base_h * 0.5, lbl_base_w)
                     }
                 };
+                let pr = (3.0 * vp.zoom).clamp(1.0, 7.0);
                 let mut pill = el()
                     .key(format!("{}/lbl-{}", self.key, n.idx))
                     .pin(Some(lx), Some(ly), None, None)
                     .w(lw)
-                    .h(17.0)
-                    .px(4.0)
-                    .radius(3.0)
+                    .h(lbl_base_h)
+                    .px((4.0 * vp.zoom).clamp(1.0, 9.0))
+                    .radius(pr)
                     .fill(bg)
                     .border(
-                        if is_match { 1.0 } else { 0.0 },
+                        if is_match { zm_view.border_w } else { 0.0 },
                         if is_match { theme.warning.base } else { Color::TRANSPARENT },
                     )
                     .opacity(op)
-                    .clip_x()
+                    .clip_rounded(pr)
                     .center_y()
                     .inert()
                     .child(
@@ -1249,10 +1355,10 @@ impl DendrogramGraph {
                             .min_w(0.0)
                             .font(
                                 TextStyle::new(
-                                    10.0,
+                                    lbl_fs,
                                     if on_lineage || is_active_match { 600.0 } else { 500.0 },
                                 )
-                                .lh(12.0),
+                                .lh(lbl_lh),
                             )
                             .color(fg)
                             .truncate(),
@@ -1374,6 +1480,21 @@ impl DendrogramGraph {
             &scope,
         );
 
+        let canvas = el()
+            .key(format!("{}/canvas", self.key))
+            .w_full()
+            .min_w(180.0)
+            .h(canvas_h)
+            .radius(theme.border_radius)
+            .fill(rec)
+            .clip_rounded(theme.border_radius)
+            .child(canvas)
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radius(theme.border_radius)
+                    .border(1.0, theme.color_border_secondary)
+                    .inert(),
+            );
         let canvas = self.parts.apply_part(DendrogramPart::Canvas, canvas, theme);
         let mut root = col()
             .key(self.key.clone())
@@ -1689,6 +1810,56 @@ mod tests {
         assert!((ticks.first().unwrap().0 - 1.0).abs() < 1e-4);
         assert!(ticks.iter().all(|&(f, v)| (0.0..=1.0).contains(&f) && v.is_finite()));
         assert_eq!(distance_scale_ticks(f64::NAN).len(), 1);
+    }
+
+    #[test]
+    fn leaf_label_boxes_never_overlap_across_layouts_and_zooms() {
+        let root = sample_dendrogram();
+        let none = HashSet::new();
+        for layout in [
+            DendrogramLayout::Horizontal,
+            DendrogramLayout::Vertical,
+            DendrogramLayout::Radial,
+        ] {
+            let comp = compute_dendrogram_layout(&root, layout, &none, true, 680.0, 390.0);
+            let leaves: Vec<_> = comp.nodes.iter().filter(|n| n.is_leaf).collect();
+            for zoom in [0.4_f32, 0.7, 1.0, 1.5, 2.0] {
+                let vp = DendroViewport::new(layout, 680.0, 390.0, zoom, [0.0, 0.0]);
+                let (lw, lh) = compute_leaf_label_box(&vp, leaves.len());
+                let fs = ((10.0 * zoom).clamp(3.6, 22.0)).min((lh - 1.5).max(3.6));
+                assert!(fs <= lh + 1e-2, "layout={layout:?} zoom={zoom} fs={fs:.2} > lh={lh:.2}");
+                let mut boxes = Vec::with_capacity(leaves.len());
+                for l in &leaves {
+                    let pt = vp.screen_point(l.depth_frac, l.breadth);
+                    let (lx, ly) = match layout {
+                        DendrogramLayout::Horizontal => (pt[0] + 8.0 * zoom, pt[1] - lh * 0.5),
+                        DendrogramLayout::Vertical => (pt[0] - lw * 0.5, pt[1] + 9.0 * zoom),
+                        DendrogramLayout::Radial => {
+                            let on_left = l.breadth.cos() < -0.15;
+                            let x = if on_left {
+                                pt[0] - lw - 8.0 * zoom
+                            } else {
+                                pt[0] + 8.0 * zoom
+                            };
+                            (x, pt[1] - lh * 0.5)
+                        }
+                    };
+                    boxes.push((l.id.as_str(), [lx, ly, lw, lh]));
+                }
+                for (i, (ia, a)) in boxes.iter().enumerate() {
+                    for (ib, b) in boxes.iter().skip(i + 1) {
+                        let overlap = a[0] < b[0] + b[2] - 0.1
+                            && a[0] + a[2] > b[0] + 0.1
+                            && a[1] < b[1] + b[3] - 0.1
+                            && a[1] + a[3] > b[1] + 0.1;
+                        assert!(
+                            !overlap,
+                            "layout={layout:?} zoom={zoom} leaf label overlap between '{ia}' and '{ib}'"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
