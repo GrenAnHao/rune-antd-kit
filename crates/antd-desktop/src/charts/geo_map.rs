@@ -24,7 +24,7 @@ use antd_tokens::theme::AntTheme;
 use antd_tokens::types::{hex, mix};
 use rune::{
     Color, Cursor, Drag, DragHandler, El, Icon, LineCap, Live, LiveShape, LoopSpec, Phase,
-    PointerEvent, PointerHandler, Shape, StateAccess, TextStyle, Tx, TxHandler, WheelEvent,
+    PointerEvent, PointerHandler, Shadow, Shape, StateAccess, TextStyle, Tx, TxHandler, WheelEvent,
     WheelHandler, canvas_live, col, el, row, text,
 };
 
@@ -42,12 +42,12 @@ use crate::locale::{ChartsLocale, DesktopLocale};
 
 const ZOOM_BTN_STEP: f32 = 1.25;
 const LEGEND_BAR_W: f32 = 220.0;
-const CHORO_TIP_W: f32 = 186.0;
-const CHORO_TIP_H: f32 = 86.0;
-const SCATTER_PT_TIP_W: f32 = 176.0;
-const SCATTER_PT_TIP_H: f32 = 72.0;
-const SCATTER_LINE_TIP_W: f32 = 168.0;
-const SCATTER_LINE_TIP_H: f32 = 62.0;
+const CHORO_TIP_W: f32 = 204.0;
+const CHORO_TIP_H: f32 = 98.0;
+const SCATTER_PT_TIP_W: f32 = 196.0;
+const SCATTER_PT_TIP_H: f32 = 82.0;
+const SCATTER_LINE_TIP_W: f32 = 186.0;
+const SCATTER_LINE_TIP_H: f32 = 70.0;
 
 /// Choropleth classification mode aligned with `@ant-design/maps`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -110,9 +110,9 @@ impl GeoColorRamp {
             (Self::AntBlue, false) => ramp5(
                 t,
                 [
-                    hex(0xEBF5FF),
-                    hex(0xBAE0FF),
-                    hex(0x69B1FF),
+                    hex(0xDCEEFF),
+                    hex(0x91CAFF),
+                    hex(0x4096FF),
                     hex(0x1677FF),
                     hex(0x003EB3),
                 ],
@@ -120,11 +120,11 @@ impl GeoColorRamp {
             (Self::AntBlue, true) => ramp5(
                 t,
                 [
-                    hex(0x14263D),
-                    hex(0x16447D),
-                    hex(0x1D68C4),
-                    hex(0x4096FF),
-                    hex(0x91CAFF),
+                    hex(0x152B47),
+                    hex(0x164C8C),
+                    hex(0x1E72D4),
+                    hex(0x459BFF),
+                    hex(0x99CEFF),
                 ],
             ),
             (Self::Viridis, false) => ramp5(
@@ -479,6 +479,8 @@ struct GeoRuntimeMirror {
     pan: [f32; 2],
     baked_zoom: f32,
     baked_pan: [f32; 2],
+    last_live_ratio: f32,
+    last_live_offset: [f32; 2],
     measured_w: f32,
     hover_idx: Option<usize>,
     hover_code: Option<String>,
@@ -496,6 +498,8 @@ impl Default for GeoRuntimeMirror {
             pan: [0.0, 0.0],
             baked_zoom: 1.0,
             baked_pan: [0.0, 0.0],
+            last_live_ratio: 1.0,
+            last_live_offset: [0.0, 0.0],
             measured_w: 640.0,
             hover_idx: None,
             hover_code: None,
@@ -562,40 +566,40 @@ struct MapPalette {
 impl MapPalette {
     fn from_theme(theme: &AntTheme) -> Self {
         if theme.dark {
-            let ocean = hex(0x0E1726);
-            let inset_ocean = hex(0x0B1320);
-            let neutral_land = hex(0x1E2B3E);
+            let ocean = hex(0x0D1520);
+            let inset_ocean = hex(0x0A111B);
+            let neutral_land = hex(0x1D293A);
             Self {
                 ocean,
                 inset_ocean,
-                neatline: hex(0x2A3D58),
-                graticule: opaque_over(hex(0x3A5070).alpha(0.32), ocean),
-                inset_graticule: opaque_over(hex(0x3A5070).alpha(0.32), inset_ocean),
+                neatline: hex(0x283A52),
+                graticule: opaque_over(hex(0x3B5373).alpha(0.28), ocean),
+                inset_graticule: opaque_over(hex(0x3B5373).alpha(0.28), inset_ocean),
                 neutral_land,
-                border: hex(0x0C1422),
-                hover_border: hex(0xF8FAFC),
+                border: ocean,
+                hover_border: hex(0xFAAD14),
                 select_border: opaque_over(theme.primary.hover, neutral_land),
                 dash_line: hex(0xE07A80),
-                island_fill: hex(0x334766),
-                panel_bg: hex(0x172133),
+                island_fill: hex(0x314562),
+                panel_bg: hex(0x172130),
                 fly_halo_bg: mix(neutral_land, ocean, 0.5),
             }
         } else {
-            let ocean = hex(0xE4EEF8);
-            let inset_ocean = hex(0xDCE9F7);
-            let neutral_land = hex(0xE2E8F0);
+            let ocean = hex(0xEFF4F9);
+            let inset_ocean = hex(0xE8F0F7);
+            let neutral_land = hex(0xE6ECF2);
             Self {
                 ocean,
                 inset_ocean,
-                neatline: hex(0xADC3DC),
-                graticule: opaque_over(hex(0x8FA9C7).alpha(0.36), ocean),
-                inset_graticule: opaque_over(hex(0x8FA9C7).alpha(0.36), inset_ocean),
+                neatline: hex(0xB8CBE0),
+                graticule: opaque_over(hex(0x94AEC9).alpha(0.28), ocean),
+                inset_graticule: opaque_over(hex(0x94AEC9).alpha(0.28), inset_ocean),
                 neutral_land,
-                border: opaque_over(hex(0xFFFFFF).alpha(0.92), neutral_land),
-                hover_border: hex(0x0F172A),
+                border: opaque_over(Color::WHITE, neutral_land),
+                hover_border: hex(0x003EB3),
                 select_border: opaque_over(theme.primary.base, neutral_land),
-                dash_line: hex(0xC84B52),
-                island_fill: hex(0xC7D4E4),
+                dash_line: hex(0xCF464E),
+                island_fill: hex(0xCBD7E6),
                 panel_bg: hex(0xFFFFFF),
                 fly_halo_bg: mix(neutral_land, ocean, 0.5),
             }
@@ -1064,8 +1068,16 @@ impl ChoroplethMap {
             let ep = m.pan;
             let ratio = ez / baked_zoom;
             let offset = [ep[0] - baked_pan[0] * ratio, ep[1] - baked_pan[1] * ratio];
-            handles.live_zoom_ratio.set(ratio);
-            handles.live_pan.set(offset);
+            if (m.last_live_ratio - ratio).abs() > 1e-5 {
+                handles.live_zoom_ratio.set(ratio);
+                m.last_live_ratio = ratio;
+            }
+            if (m.last_live_offset[0] - offset[0]).abs() > 1e-4
+                || (m.last_live_offset[1] - offset[1]).abs() > 1e-4
+            {
+                handles.live_pan.set(offset);
+                m.last_live_offset = offset;
+            }
 
             let sync_key = OverlaySyncKey {
                 basemap_key: basemap_key.clone(),
@@ -1458,9 +1470,9 @@ impl ChoroplethMap {
             .radius(theme.border_radius)
             .fill(if cache.globe_outline.is_some() {
                 if theme.dark {
-                    hex(0x0A111D)
+                    hex(0x09101A)
                 } else {
-                    hex(0xF6F9FC)
+                    hex(0xF8FAFC)
                 }
             } else {
                 pal.ocean
@@ -2004,10 +2016,17 @@ impl GeoScatterMap {
             let ez = m.zoom;
             let ep = m.pan;
             let ratio = ez / baked_zoom;
-            handles.live_zoom_ratio.set(ratio);
-            handles
-                .live_pan
-                .set([ep[0] - baked_pan[0] * ratio, ep[1] - baked_pan[1] * ratio]);
+            let offset = [ep[0] - baked_pan[0] * ratio, ep[1] - baked_pan[1] * ratio];
+            if (m.last_live_ratio - ratio).abs() > 1e-5 {
+                handles.live_zoom_ratio.set(ratio);
+                m.last_live_ratio = ratio;
+            }
+            if (m.last_live_offset[0] - offset[0]).abs() > 1e-4
+                || (m.last_live_offset[1] - offset[1]).abs() > 1e-4
+            {
+                handles.live_pan.set(offset);
+                m.last_live_offset = offset;
+            }
 
             let sk = ScatterOverlaySyncKey {
                 scope: active_scope,
@@ -2034,7 +2053,6 @@ impl GeoScatterMap {
                     ep,
                     ui.hover_pt.as_deref(),
                     ui.hover_line,
-                    bg,
                     pal,
                 );
                 handles.live_overlay.set(ov);
@@ -2180,7 +2198,6 @@ impl GeoScatterMap {
                                 np,
                                 hov_pt.as_deref(),
                                 hov_line,
-                                bg,
                                 pal,
                             ));
                             if need_rebake {
@@ -2219,7 +2236,6 @@ impl GeoScatterMap {
                                 [p0x, p0y],
                                 hov_pt.as_deref(),
                                 hov_line,
-                                bg,
                                 pal,
                             ));
                             st_dr.update(&sc_dr, &k_dr, GeoMapUiState::default, |u| {
@@ -2325,7 +2341,6 @@ impl GeoScatterMap {
                         ep,
                         next_pt.as_deref(),
                         next_line,
-                        bg,
                         pal,
                     ));
                     st_mv.update(&sc_mv, &k_mv, GeoMapUiState::default, |u| {
@@ -2358,7 +2373,6 @@ impl GeoScatterMap {
                             ep,
                             None,
                             None,
-                            bg,
                             pal,
                         ));
                         st_ex.update(&sc_ex, &k_ex, GeoMapUiState::default, |u| {
@@ -2396,7 +2410,7 @@ impl GeoScatterMap {
                     continue;
                 }
                 let d = (*r * 2.2).clamp(16.0, 44.0);
-                let ring_color = opaque_over(c.alpha(0.55), pal.ocean);
+                let ring_color = opaque_over(c.alpha(c.a * 0.55), pal.ocean);
                 let ring_sh = paint_ring_stroke(
                     Shape::with_capacity(1),
                     d * 0.5,
@@ -2424,9 +2438,9 @@ impl GeoScatterMap {
             .radius(theme.border_radius)
             .fill(if cache.globe_outline.is_some() {
                 if theme.dark {
-                    hex(0x0A111D)
+                    hex(0x09101A)
                 } else {
-                    hex(0xF6F9FC)
+                    hex(0xF8FAFC)
                 }
             } else {
                 pal.ocean
@@ -2660,7 +2674,7 @@ fn build_choropleth_basemap_shape(
 ) -> Shape {
     let tf = MapViewportTransform::fit(cache.proj_bounds, cw, ch, pad_x, pad_y, baked_zoom, baked_pan);
     let aff = tf.affine();
-    let stroke_w = (0.9 / baked_zoom.sqrt()).clamp(0.45, 1.1);
+    let stroke_w = (1.0 / baked_zoom.sqrt()).clamp(0.55, 1.15);
     let cull_rect = (baked_zoom > 1.15).then(|| tf.visible_canonical_bounds(cw, ch, 0.6));
 
     let mut shape = Shape::with_capacity(cache.features.len() * 3 + 24);
@@ -2668,14 +2682,14 @@ fn build_choropleth_basemap_shape(
         shape = shape.fill_area(&g_area.transformed(aff), pal.ocean);
         for line in &cache.graticule {
             let spts: Vec<[f32; 2]> = line.iter().map(|&p| tf.to_screen(p)).collect();
-            shape = shape.stroke(spts, 0.7, pal.graticule);
+            shape = shape.stroke(spts, 0.65, pal.graticule);
         }
         let out_s: Vec<[f32; 2]> = g_outline.iter().map(|&p| tf.to_screen(p)).collect();
         shape = shape.stroke_with(out_s, true, 1.1, LineCap::Round, pal.neatline);
     } else {
         for line in &cache.graticule {
             let spts: Vec<[f32; 2]> = line.iter().map(|&p| tf.to_screen(p)).collect();
-            shape = shape.stroke(spts, 0.7, pal.graticule);
+            shape = shape.stroke(spts, 0.65, pal.graticule);
         }
     }
 
@@ -2717,8 +2731,8 @@ fn build_choropleth_overlay_shape(
     let tf = MapViewportTransform::fit(cache.proj_bounds, cw, ch, pad_x, pad_y, baked_zoom, baked_pan);
     let aff = tf.affine();
     let inv_r = 1.0 / zoom_ratio.clamp(0.45, 2.5);
-    let sel_w = (2.0 * inv_r).clamp(0.9, 3.0);
-    let hov_w = (1.85 * inv_r).clamp(0.85, 2.8);
+    let sel_w = (2.0 * inv_r).clamp(1.0, 3.0);
+    let hov_w = (2.0 * inv_r).clamp(1.0, 3.0);
 
     let mut shape = Shape::with_capacity(8);
     if let Some(idx) = select_idx
@@ -2757,7 +2771,6 @@ fn build_scatter_overlay_shape(
     pan: [f32; 2],
     hover_pt: Option<&str>,
     hover_line: Option<usize>,
-    bg: Color,
     pal: MapPalette,
 ) -> Shape {
     let tf = MapViewportTransform::fit(cache.proj_bounds, cw, ch, pad_x, pad_y, zoom, pan);
@@ -2765,49 +2778,50 @@ fn build_scatter_overlay_shape(
 
     for (li, &(cp0, cp2, fc)) in fly_canon.iter().enumerate() {
         let is_hov = hover_line == Some(li);
-        let arc_pts = sample_fly_arc(tf.to_screen(cp0), tf.to_screen(cp2), 24);
+        let arc_pts = sample_fly_arc(tf.to_screen(cp0), tf.to_screen(cp2), 28);
         // Pre-blend multi-segment arc strokes to opaque `a = 1.0` for `KIND_SEGMENT` fast path.
-        let halo_c = opaque_over(fc.alpha(if is_hov { 0.30 } else { 0.16 }), pal.fly_halo_bg);
-        let core_c = opaque_over(fc.alpha(if is_hov { 1.0 } else { 0.88 }), pal.ocean);
-        shape = shape.stroke(arc_pts.clone(), if is_hov { 6.0 } else { 4.2 }, halo_c);
-        shape = shape.stroke(arc_pts.clone(), if is_hov { 2.5 } else { 1.55 }, core_c);
-        if let Some(tri) = arc_arrowhead(&arc_pts, if is_hov { 7.2 } else { 5.8 }) {
-            shape = shape.fill(tri, fc);
+        let halo_c = opaque_over(fc.alpha(fc.a * if is_hov { 0.28 } else { 0.14 }), pal.fly_halo_bg);
+        let core_c = opaque_over(fc.alpha(fc.a * if is_hov { 1.0 } else { 0.86 }), pal.ocean);
+        shape = shape.stroke(arc_pts.clone(), if is_hov { 5.8 } else { 3.6 }, halo_c);
+        shape = shape.stroke(arc_pts.clone(), if is_hov { 2.4 } else { 1.45 }, core_c);
+        if let Some(tri) = arc_arrowhead(&arc_pts, if is_hov { 7.0 } else { 5.6 }) {
+            shape = shape.fill(tri, opaque_over(fc, pal.ocean));
         }
     }
 
+    let collar_c = Color::WHITE;
     for (id, _, cpos, r, c, _) in pts_canon {
         let pos = tf.to_screen(*cpos);
         if pos[0] < -24.0 || pos[0] > cw + 24.0 || pos[1] < -24.0 || pos[1] > ch + 24.0 {
             continue;
         }
         let is_hov = hover_pt == Some(id.as_str());
-        // Filled discs hit `Op::Fill` (`KIND_TRIANGLE`, cheap GPU alpha); rings stay opaque `KIND_SEGMENT`.
+        // Glowing concentric borderless discs (no aliased `.border()` circles).
         shape = paint_disc(
             shape,
             pos[0],
             pos[1],
-            *r * 1.45,
-            c.alpha(if is_hov { 0.28 } else { 0.14 }),
+            *r * if is_hov { 1.7 } else { 1.55 },
+            c.alpha(c.a * if is_hov { 0.24 } else { 0.12 }),
         );
         shape = paint_disc(
             shape,
             pos[0],
             pos[1],
-            *r,
-            c.alpha(if is_hov { 0.44 } else { 0.28 }),
+            *r * if is_hov { 1.12 } else { 1.0 },
+            c.alpha(c.a * if is_hov { 0.42 } else { 0.26 }),
         );
-        let ring_c = opaque_over(c.alpha(if is_hov { 0.96 } else { 0.72 }), pal.neutral_land);
+        let ring_c = opaque_over(c.alpha(c.a * if is_hov { 0.96 } else { 0.70 }), pal.neutral_land);
         shape = paint_ring_stroke(
             shape,
             pos[0],
             pos[1],
-            *r,
-            if is_hov { 1.8 } else { 1.0 },
+            *r * if is_hov { 1.12 } else { 1.0 },
+            if is_hov { 1.75 } else { 1.0 },
             ring_c,
         );
-        shape = paint_disc(shape, pos[0], pos[1], 4.6, bg);
-        shape = paint_disc(shape, pos[0], pos[1], 3.4, *c);
+        shape = paint_disc(shape, pos[0], pos[1], if is_hov { 5.6 } else { 4.6 }, collar_c);
+        shape = paint_disc(shape, pos[0], pos[1], if is_hov { 3.8 } else { 3.2 }, opaque_over(*c, collar_c));
     }
 
     shape
@@ -2948,7 +2962,7 @@ fn build_choropleth_legend(
 
     let (bar_segs, tick_labels): (usize, Vec<String>) = match classify {
         GeoClassifyMode::Linear => (
-            24,
+            32,
             vec![
                 format!("{}{unit}", format_chart_number(lo, decimals)),
                 format!("{}{unit}", format_chart_number((lo + hi) * 0.5, decimals)),
@@ -2988,7 +3002,7 @@ fn build_choropleth_legend(
         .h(10.0)
         .radius(5.0)
         .clip_rounded(5.0)
-        .border(1.0, theme.color_border_secondary.alpha(0.65))
+        .border(1.0, theme.color_border_secondary)
         .children((0..bar_segs).map(|i| {
             let t = if bar_segs <= 1 {
                 0.5
@@ -3031,12 +3045,13 @@ fn build_zoom_toolbar(
     cx: &UiCtx,
 ) -> El {
     let fg = ensure_chart_aa_contrast(theme.color_text, pal.panel_bg, theme.dark);
+    let pill_bg = pal.panel_bg.alpha(if theme.dark { 0.86 } else { 0.88 });
     let icon_btn = |id: &str, icon: &'static Icon, label: &str, handler: TxHandler| {
         el().key(format!("{key}/{id}"))
             .role("button")
             .label(label.to_owned())
             .size(24.0, 24.0)
-            .radius(theme.border_radius_xs)
+            .radius(999.0)
             .hover_fill(theme.color_bg_text_hover)
             .cursor(Cursor::Pointer)
             .focusable(true)
@@ -3058,50 +3073,16 @@ fn build_zoom_toolbar(
         .py(2.0)
         .gap(2.0)
         .center_y()
-        .radius(theme.border_radius)
-        .fill(pal.panel_bg)
+        .radius(999.0)
+        .fill(pill_bg)
         .border(1.0, theme.color_border_secondary)
-        .child(icon_btn(
-            "zoom-in",
-            &core_icons::PLUS,
-            &loc.zoom_in,
-            TxHandler::from_erased(move |_, tx| {
-                let (nz, np) = {
-                    let mut m = h_zi.mirror.borrow_mut();
-                    let w = m.measured_w.max(120.0);
-                    let (nz, np) = MapViewportTransform::zoom_around_cursor(
-                        m.zoom,
-                        m.pan,
-                        m.zoom * ZOOM_BTN_STEP,
-                        [w * 0.5, plot_h * 0.5],
-                        w,
-                        plot_h,
-                    );
-                    m.zoom = nz;
-                    m.pan = np;
-                    let ratio = nz / m.baked_zoom.max(1e-4);
-                    h_zi.live_zoom_ratio.set(ratio);
-                    h_zi.live_pan.set([
-                        np[0] - m.baked_pan[0] * ratio,
-                        np[1] - m.baked_pan[1] * ratio,
-                    ]);
-                    m.scatter_overlay_key = None;
-                    (nz, np)
-                };
-                st_zi.update(&sid_zi, &k_zi, GeoMapUiState::default, |u| {
-                    u.zoom = nz;
-                    u.pan_snapshot = np;
-                });
-                tx.instant();
-            }),
-        ))
-        .child(
-            text(format!("{}%", (zoom * 100.0).round() as i32))
-                .key(format!("{key}/zoom-badge"))
-                .font(theme.font_tabular(10.5).lh(13.0))
-                .color(fg)
-                .px(4.0),
-        )
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 3.0,
+            blur: 10.0,
+            color: Color::BLACK.alpha(if theme.dark { 0.38 } else { 0.10 }),
+            ..Shadow::default()
+        })
         .child(icon_btn(
             "zoom-out",
             &core_icons::MINUS,
@@ -3121,15 +3102,56 @@ fn build_zoom_toolbar(
                     m.zoom = nz;
                     m.pan = np;
                     let ratio = nz / m.baked_zoom.max(1e-4);
+                    let off = [np[0] - m.baked_pan[0] * ratio, np[1] - m.baked_pan[1] * ratio];
                     h_zo.live_zoom_ratio.set(ratio);
-                    h_zo.live_pan.set([
-                        np[0] - m.baked_pan[0] * ratio,
-                        np[1] - m.baked_pan[1] * ratio,
-                    ]);
+                    h_zo.live_pan.set(off);
+                    m.last_live_ratio = ratio;
+                    m.last_live_offset = off;
                     m.scatter_overlay_key = None;
                     (nz, np)
                 };
                 st_zo.update(&sid_zo, &k_zo, GeoMapUiState::default, |u| {
+                    u.zoom = nz;
+                    u.pan_snapshot = np;
+                });
+                tx.instant();
+            }),
+        ))
+        .child(
+            text(format!("{}%", (zoom * 100.0).round() as i32))
+                .key(format!("{key}/zoom-badge"))
+                .font(theme.font_tabular(10.5).lh(13.0))
+                .color(fg)
+                .px(5.0),
+        )
+        .child(icon_btn(
+            "zoom-in",
+            &core_icons::PLUS,
+            &loc.zoom_in,
+            TxHandler::from_erased(move |_, tx| {
+                let (nz, np) = {
+                    let mut m = h_zi.mirror.borrow_mut();
+                    let w = m.measured_w.max(120.0);
+                    let (nz, np) = MapViewportTransform::zoom_around_cursor(
+                        m.zoom,
+                        m.pan,
+                        m.zoom * ZOOM_BTN_STEP,
+                        [w * 0.5, plot_h * 0.5],
+                        w,
+                        plot_h,
+                    );
+                    m.zoom = nz;
+                    m.pan = np;
+                    let ratio = nz / m.baked_zoom.max(1e-4);
+                    let off = [np[0] - m.baked_pan[0] * ratio, np[1] - m.baked_pan[1] * ratio];
+                    h_zi.live_zoom_ratio.set(ratio);
+                    h_zi.live_pan.set(off);
+                    m.last_live_ratio = ratio;
+                    m.last_live_offset = off;
+                    m.scatter_overlay_key = None;
+                    (nz, np)
+                };
+                st_zi.update(&sid_zi, &k_zi, GeoMapUiState::default, |u| {
                     u.zoom = nz;
                     u.pan_snapshot = np;
                 });
@@ -3148,6 +3170,8 @@ fn build_zoom_toolbar(
                     m.pan = [0.0, 0.0];
                     m.baked_zoom = 1.0;
                     m.baked_pan = [0.0, 0.0];
+                    m.last_live_ratio = 1.0;
+                    m.last_live_offset = [0.0, 0.0];
                     h_zr.live_zoom_ratio.set(1.0);
                     h_zr.live_pan.set([0.0, 0.0]);
                     m.scatter_overlay_key = None;
@@ -3201,7 +3225,7 @@ fn build_map_header(
                 .truncate(),
         );
     }
-    let mut ctrls = row().w_full().min_w(0.0).gap(4.0).flex_wrap().center_y();
+    let mut ctrls = row().min_w(0.0).gap(4.0).flex_wrap().center_y();
     if show_scope_toggle {
         for (sc, lbl) in [
             (GeoRegionScope::World, loc.map_world.as_str()),
@@ -3390,11 +3414,12 @@ fn build_map_header(
             lbl,
             is_anim,
             theme,
-            TxHandler::from_erased(move |_, _| {
+            TxHandler::from_erased(move |_, tx| {
                 if !ctrl_anim {
                     st_a.update(&sid_a, &k_a, GeoMapUiState::default, |u| {
                         u.animated_override = Some(!is_anim);
                     });
+                    tx.instant();
                 }
             }),
         ));
@@ -3666,9 +3691,9 @@ fn format_bilingual_name(name_zh: &str, name_en: &str, is_zh: bool) -> String {
 
 fn lighten_or_highlight(color: Color, dark: bool) -> Color {
     if dark {
-        mix(Color::WHITE, color, 0.16)
+        mix(Color::WHITE, color, 0.14)
     } else {
-        mix(Color::WHITE, color, 0.22)
+        mix(Color::WHITE, color, 0.18)
     }
 }
 
@@ -3898,5 +3923,29 @@ mod tests {
         let (b0, _) = compute_pan_bucket([10.0, 5.0], 640.0, 400.0, 4.0);
         let (b1, _) = compute_pan_bucket([40.0, -20.0], 640.0, 400.0, 4.0);
         assert_eq!(b0, b1, "small pan deltas stay in the same frustum bucket");
+    }
+
+    #[test]
+    fn cartographic_palette_and_tooltip_clamping_match_spec() {
+        let light = MapPalette::from_theme(&AntTheme::light());
+        let dark = MapPalette::from_theme(&AntTheme::dark());
+        let eq_c = |a: Color, b: Color| {
+            (a.r - b.r).abs() < 1e-3 && (a.g - b.g).abs() < 1e-3 && (a.b - b.b).abs() < 1e-3
+        };
+        assert!(eq_c(light.ocean, hex(0xEFF4F9)), "light ocean must be #EFF4F9");
+        assert!(eq_c(dark.ocean, hex(0x0D1520)), "dark ocean must be #0D1520");
+        assert!(eq_c(dark.hover_border, hex(0xFAAD14)), "dark hover outline must be #FAAD14");
+        assert!(eq_c(light.hover_border, hex(0x003EB3)), "light hover outline must be #003EB3");
+
+        for anchor in [[0.0, 0.0], [639.0, 0.0], [0.0, 399.0], [639.0, 399.0]] {
+            let (tx, ty) = place_clamped_tooltip(anchor, 640.0, 400.0, CHORO_TIP_W, CHORO_TIP_H);
+            assert!(
+                tx >= 8.0 && tx + CHORO_TIP_W <= 632.0 && ty >= 8.0 && ty + CHORO_TIP_H <= 392.0,
+                "tooltip out of bounds for anchor {anchor:?}: ({tx}, {ty})"
+            );
+        }
+
+        let scatter = GeoScatterMap::new("t-scatter", vec![]);
+        assert!(!scatter.default_animated, "GeoScatterMap must default to static 0-FPS idle");
     }
 }

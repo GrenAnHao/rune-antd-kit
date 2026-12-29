@@ -1641,3 +1641,370 @@ fn sprint25_official_parity_maps_plots_graphs_zero_fps_idle() {
     h.assert_no_duplicate_keys();
     h.assert_no_sticky_mouse_focus();
 }
+
+#[test]
+fn sprint28_maps_zero_fps_and_upgraded_charts_light_dark_qa() {
+    // 1. Verify strict 0-FPS idle (not animating, no wake), pulse ON/OFF round-trip,
+    //    and `- 100% +` zoom pill order on GeoScatterMap & ChoroplethMap across Light & Dark.
+    for dark in [false, true] {
+        let mut theme_cfg = antd_rune::ThemeConfig::default();
+        if dark {
+            theme_cfg.algorithms.push(antd_rune::ThemeAlgorithm::Dark);
+        }
+        let mut h = RuneTestHarness::with_config(
+            (),
+            |_, cx| {
+                col()
+                    .w(780.0)
+                    .padding(10.0)
+                    .gap(10.0)
+                    .child(
+                        ChoroplethMap::new("s28-choro")
+                            .default_scope(GeoRegionScope::World)
+                            .world_data(vec![
+                                GeoRegionDatum::new("CN", 96.0),
+                                GeoRegionDatum::new("US", 84.0),
+                                GeoRegionDatum::new("DE", 76.0),
+                            ])
+                            .height(260.0)
+                            .build(cx),
+                    )
+                    .child(
+                        GeoScatterMap::new(
+                            "s28-scatter",
+                            vec![
+                                GeoPointDatum::new("sh", "Shanghai", 121.47, 31.23, 98.0),
+                                GeoPointDatum::new("nyc", "New York", -74.01, 40.71, 90.0),
+                            ],
+                        )
+                        .fly_lines(vec![
+                            GeoFlyLine::new(121.47, 31.23, -74.01, 40.71).label("SH→NYC"),
+                        ])
+                        .default_animated(false)
+                        .show_animation_toggle(true)
+                        .height(240.0)
+                        .build(cx),
+                    )
+            },
+            (820.0, 680.0),
+            theme_cfg,
+            antd_rune::AntLocale::en_us(),
+        );
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        assert!(
+            h.next_wake().is_none() && !h.runtime_mut().animating(),
+            "dark={dark}: maps must default to strict 0-FPS idle with zero looping elements"
+        );
+        // Check `- 100% +` button order inside the frosted zoom pill.
+        let zoom_out = h.find("s28-scatter/zoom-out").expect("zoom-out must exist");
+        let zoom_badge = h.find("s28-scatter/zoom-badge").expect("zoom-badge must exist");
+        let zoom_in = h.find("s28-scatter/zoom-in").expect("zoom-in must exist");
+        assert!(
+            zoom_out.0 < zoom_badge.0 && zoom_badge.0 < zoom_in.0,
+            "dark={dark}: zoom pill order must be `- 100% +`, got out={} badge={} in={}",
+            zoom_out.0,
+            zoom_badge.0,
+            zoom_in.0
+        );
+
+        // Pulse ON activates animation; Pulse OFF immediately returns to strict 0 FPS.
+        h.click_key("s28-scatter/anim-toggle");
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        assert!(
+            h.runtime_mut().animating() || h.next_wake().is_some(),
+            "dark={dark}: toggling pulse ON must activate animation"
+        );
+        h.click_key("s28-scatter/anim-toggle");
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        assert!(
+            h.next_wake().is_none() && !h.runtime_mut().animating(),
+            "dark={dark}: toggling pulse OFF must return to strict 0-FPS idle"
+        );
+
+        h.assert_no_duplicate_keys();
+        h.assert_no_sticky_mouse_focus();
+    }
+
+    // 2. Verify upgraded chart suite renders cleanly across Light/Dark × Density × Locale with
+    //    zero duplicate keys, zero sticky focus, positive bounds, and strict 0-FPS idle.
+    let report = run_matrix_with(
+        MatrixConfig {
+            viewport: (1200.0, 2200.0),
+            ..MatrixConfig::default()
+        },
+        |_| (),
+        |_, cx| {
+            col()
+                .w_full()
+                .padding(10.0)
+                .gap(8.0)
+                .child(
+                    LineAreaChart::new(
+                        "s28-line",
+                        vec!["Jan", "Feb", "Mar", "Apr"].into_iter().map(String::from).collect(),
+                        vec![
+                            LineSeries::new("rev", "Rev", vec![24.0, 38.0, 32.0, 52.0]).area(true),
+                            LineSeries::new("cost", "Cost", vec![18.0, 22.0, 20.0, 28.0]).dashed(true),
+                        ],
+                    )
+                    .data_labels(DataLabelPlacement::None)
+                    .height(140.0)
+                    .build(cx),
+                )
+                .child(
+                    HistogramChart::new("s28-hist", vec![10.0, 14.0, 15.0, 18.0, 21.0, 24.0, 29.0, 33.0])
+                        .data_labels(DataLabelPlacement::None)
+                        .show_curve(true)
+                        .height(140.0)
+                        .build(cx),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                WordCloudChart::new(
+                                    "s28-wc",
+                                    vec![
+                                        WordCloudItem::new("Rust", 90.0),
+                                        WordCloudItem::new("Maps", 72.0),
+                                        WordCloudItem::new("Charts", 64.0),
+                                    ],
+                                )
+                                .default_rotation(WordCloudRotation::Horizontal)
+                                .height(150.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                RadialBarChart::new(
+                                    "s28-rb",
+                                    vec![
+                                        RadialBarItem::new("a", "Rust", 92.0),
+                                        RadialBarItem::new("b", "WGSL", 74.0),
+                                    ],
+                                )
+                                .size(160.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                GaugeChart::new("s28-gauge", 78.0)
+                                    .size(160.0)
+                                    .build(cx),
+                            ),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                SunburstChart::new(
+                                    "s28-sb",
+                                    vec![SunburstNode::group(
+                                        "core",
+                                        "Core",
+                                        vec![
+                                            SunburstNode::leaf("ui", "UI", 50.0),
+                                            SunburstNode::leaf("viz", "Viz", 40.0),
+                                        ],
+                                    )],
+                                )
+                                .height(180.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                VennChart::new(
+                                    "s28-vn",
+                                    vec![VennSet::new("a", "Web", 100.0), VennSet::new("b", "Desk", 80.0)],
+                                    vec![VennIntersection::pair("a", "b", 32.0)],
+                                )
+                                .height(180.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                CirclePackingChart::new(
+                                    "s28-cp",
+                                    vec![CirclePackingNode::group(
+                                        "g",
+                                        "Pkg",
+                                        vec![
+                                            CirclePackingNode::leaf("x", "X", 40.0),
+                                            CirclePackingNode::leaf("y", "Y", 25.0),
+                                        ],
+                                    )],
+                                )
+                                .height(180.0)
+                                .build(cx),
+                            ),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                Heatmap::new(
+                                    "s28-hm",
+                                    vec!["R1", "R2"].into_iter().map(String::from).collect(),
+                                    vec!["C1", "C2", "C3"].into_iter().map(String::from).collect(),
+                                    vec![vec![10.0, 55.0, 95.0], vec![25.0, 70.0, 40.0]],
+                                )
+                                .scale(HeatmapScale::SequentialBlue)
+                                .cell_height(38.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                IndentedTree::new(
+                                    "s28-it",
+                                    IndentedTreeNode::new("root", "Workspace")
+                                        .children(vec![IndentedTreeNode::new("c", "Charts")]),
+                                )
+                                .height(200.0)
+                                .build(cx),
+                            ),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                OrganizationChart::new(
+                                    "s28-org",
+                                    RelationNode::new("r", "Root")
+                                        .children(vec![RelationNode::new("c1", "Core")]),
+                                )
+                                .height(200.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                MindMap::new(
+                                    "s28-mm",
+                                    RelationNode::new("r", "Graphs")
+                                        .children(vec![RelationNode::new("c1", "Mind")]),
+                                )
+                                .height(200.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                NetworkGraph::new(
+                                    "s28-net",
+                                    vec![
+                                        NetworkNode::new("a", "GW"),
+                                        NetworkNode::new("b", "API"),
+                                    ],
+                                    vec![NetworkEdge::new("a", "b")],
+                                )
+                                .height(200.0)
+                                .build(cx),
+                            ),
+                        ),
+                )
+        },
+        |h, variant| {
+            let els = h.elements();
+            for key in [
+                "s28-line",
+                "s28-hist",
+                "s28-wc",
+                "s28-rb",
+                "s28-gauge",
+                "s28-sb",
+                "s28-vn",
+                "s28-cp",
+                "s28-hm",
+                "s28-it",
+                "s28-org",
+                "s28-mm",
+                "s28-net",
+            ] {
+                let found = els
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("{}: missing chart root `{key}`", variant.id()));
+                assert!(
+                    found.rect[2] > 0.0 && found.rect[3] > 0.0,
+                    "{}: chart `{key}` must have positive bounds, got {:?}",
+                    variant.id(),
+                    found.rect
+                );
+            }
+            h.assert_no_duplicate_keys();
+            h.assert_no_sticky_mouse_focus();
+            assert!(
+                h.next_wake().is_none(),
+                "sprint 28 upgraded charts must idle at strict 0 FPS in {}",
+                variant.id()
+            );
+        },
+    );
+    assert_eq!(report.variants.len(), 8);
+
+    // 3. Verify WCAG AA contrast on all Heatmap/ChartColor scales & opaque tooltip text ink in Light & Dark.
+    for dark in [false, true] {
+        let theme = if dark {
+            AntTheme::dark()
+        } else {
+            AntTheme::light()
+        };
+        let tip_surfaces = if dark {
+            [antd_rune::types::hex(0x1F1F1F), antd_rune::types::hex(0x1F2630)]
+        } else {
+            [rune::Color::WHITE, rune::Color::WHITE]
+        };
+        for tip_bg in tip_surfaces {
+            assert!(
+                contrast_ratio(theme.color_text, tip_bg) >= 4.5,
+                "dark={dark}: tooltip title ink must meet WCAG AA"
+            );
+        }
+        for scale in [
+            HeatmapScale::SequentialBlue,
+            HeatmapScale::SequentialGreen,
+            HeatmapScale::SequentialHeat,
+            HeatmapScale::DivergingBlueRed,
+        ] {
+            for step in 0..=10 {
+                let cell_bg = scale.sample(step as f32 / 10.0, dark);
+                let cell_fg = best_contrast_ink(cell_bg);
+                let r = contrast_ratio(cell_fg, cell_bg);
+                assert!(
+                    r >= 4.5,
+                    "dark={dark} heatmap scale={scale:?} t={step}/10 ratio={r:.2} < 4.5"
+                );
+            }
+        }
+        for scale in [
+            antd_rune::charts::ChartColorScale::SequentialPurple,
+            antd_rune::charts::ChartColorScale::DivergingGreenRed,
+        ] {
+            for step in 0..=10 {
+                let cell_bg = scale.sample(step as f32 / 10.0, dark);
+                let cell_fg = best_contrast_ink(cell_bg);
+                let r = contrast_ratio(cell_fg, cell_bg);
+                assert!(
+                    r >= 4.5,
+                    "dark={dark} chart scale={scale:?} t={step}/10 ratio={r:.2} < 4.5"
+                );
+            }
+        }
+    }
+}

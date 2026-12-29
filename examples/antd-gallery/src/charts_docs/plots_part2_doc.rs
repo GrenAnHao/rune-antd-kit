@@ -52,7 +52,7 @@ pub fn render_treemap_sankey(meta: &'static ComponentMeta, s: &GalleryState, cx:
     )
     .title(if is_zh { "Squarified 矩形树图（点击分组下钻 + 面包屑返回）" } else { "Squarified Treemap (Click to Drilldown)" })
     .unit(" KB")
-    .height(260.0)
+    .height(280.0)
     .build(cx);
 
     let sankey = SankeyChart::new(
@@ -83,7 +83,7 @@ pub fn render_treemap_sankey(meta: &'static ComponentMeta, s: &GalleryState, cx:
     .default_align(SankeyAlign::Justify)
     .show_align_toggle(true)
     .unit("k")
-    .height(270.0)
+    .height(290.0)
     .build(cx);
 
     let demos = vec![
@@ -136,7 +136,7 @@ pub fn render_stock(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) 
         .show_ma(true)
         .show_volume(true)
         .show_slider(true)
-        .height(210.0)
+        .height(240.0)
         .build(cx);
 
     let demos = vec![

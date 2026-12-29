@@ -72,7 +72,7 @@ pub fn render_violin_histogram(meta: &'static ComponentMeta, s: &GalleryState, c
             .with_color(theme.warning.base),
     )
     .crosshair(CrosshairMode::XY)
-    .data_labels(DataLabelPlacement::Top)
+    .data_labels(DataLabelPlacement::None)
     .element_select(true)
     .legend_position(ChartLegendPosition::Bottom)
     .unit("ms")
@@ -96,7 +96,7 @@ pub fn render_violin_histogram(meta: &'static ComponentMeta, s: &GalleryState, c
         .default_mode(HistogramMode::Density)
         .show_curve(true)
         .crosshair(CrosshairMode::XY)
-        .data_labels(DataLabelPlacement::Top)
+        .data_labels(DataLabelPlacement::None)
         .element_select(true)
         .annotation(
             ChartAnnotation::line_x_labeled(50.0, if is_zh { "超时阈值" } else { "SLA 50ms" })
@@ -150,9 +150,9 @@ pub fn render_violin_histogram(meta: &'static ComponentMeta, s: &GalleryState, c
                 "HistogramChart Auto-Binning & KDE"
             },
             if is_zh {
-                "支持 Sturges 与 Freedman-Diaconis 自动分箱、频数/概率密度切换、防重叠柱顶标签、平滑 KDE 叠加、阈值竖线与均值虚线。"
+                "支持 Sturges 与 Freedman-Diaconis 自动分箱、频数/概率密度切换、整洁无堆叠柱形（默认隐藏顶部标签）、平滑 KDE 叠加、阈值竖线与均值虚线。"
             } else {
-                "Supports Sturges and Freedman-Diaconis binning, frequency/density toggle, collision-free labels, KDE curve, and threshold line."
+                "Supports Sturges and Freedman-Diaconis binning, frequency/density toggle, uncluttered bars (DataLabelPlacement::None default), KDE curve, and threshold line."
             },
             "HistogramChart::new(\"h\", samples).binning(HistogramBinning::AutoFreedmanDiaconis).show_curve(true).build(cx)",
             hist_fd,
@@ -223,7 +223,7 @@ pub fn render_bidirectional_mix(meta: &'static ComponentMeta, s: &GalleryState, 
             .with_color(theme.primary.base),
     )
     .unit("k")
-    .height(250.0)
+    .height(264.0)
     .build(cx);
 
     let mix_traffic = LineAreaChart::new(
