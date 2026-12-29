@@ -11,9 +11,11 @@ use antd_rune::charts::plot_kit::{
     ChartAnimate, ChartAnnotation, ChartLegendPosition, CrosshairMode, HighlightMode,
 };
 use antd_rune::charts::{
-    BarSeries, ColumnChart, GaugeChart, GaugeRange, LineAreaChart, LineSeries, MixChart, MixLayout,
-    MixView, PieDonutChart, PieLabelMode, PieSlice, RadialBarChart, RadialBarItem, ScatterChart,
-    ScatterPoint, ScatterQuadrant, ScatterSeries, TinyArea, TinyColumn, TinyLine,
+    BarSeries, BrushPoint, ChartWatermark, ColumnChart, FacetPanel, FacetPoint, FacetRectChart,
+    GaugeChart, GaugeRange, IntervalTargetAnnotation, LineAreaChart, LineBadgeAnnotation,
+    LineSeries, MixChart, MixLayout, MixView, PieDonutChart, PieLabelMode, PieSlice,
+    RadialBarChart, RadialBarItem, ScatterChart, ScatterMatrixChart, ScatterPoint, ScatterQuadrant,
+    ScatterSeries, SplomDimension, TinyArea, TinyColumn, TinyLine, ChartBrushRegion,
 };
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::prelude::*;
@@ -492,6 +494,96 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
 
     let anno_and_mix = col().w_full().min_w(0.0).gap(12.0).child(anno_line).child(mix_comp);
 
+    let facet_panels = vec![
+        FacetPanel::new(
+            "north",
+            if is_zh { "华北区" } else { "North" },
+            vec![
+                FacetPoint::new(10.0, 24.0).label("M1"),
+                FacetPoint::new(22.0, 38.0).label("M2"),
+                FacetPoint::new(34.0, 46.0).label("M3"),
+                FacetPoint::new(48.0, 62.0).label("M4"),
+            ],
+        ),
+        FacetPanel::new(
+            "east",
+            if is_zh { "华东区" } else { "East" },
+            vec![
+                FacetPoint::new(12.0, 31.0).label("M1"),
+                FacetPoint::new(26.0, 49.0).label("M2"),
+                FacetPoint::new(38.0, 58.0).label("M3"),
+                FacetPoint::new(52.0, 74.0).label("M4"),
+            ],
+        ),
+        FacetPanel::new(
+            "south",
+            if is_zh { "华南区" } else { "South" },
+            vec![
+                FacetPoint::new(8.0, 18.0).label("M1"),
+                FacetPoint::new(20.0, 34.0).label("M2"),
+                FacetPoint::new(32.0, 42.0).label("M3"),
+                FacetPoint::new(44.0, 55.0).label("M4"),
+            ],
+        ),
+    ];
+    let facet_rect = FacetRectChart::new("doc-facet-rect", facet_panels)
+        .title(if is_zh { "分面小多图（FacetRectChart · 共享坐标）" } else { "FacetRectChart (Shared Scales)" })
+        .cols(3)
+        .shared_scales(true)
+        .panel_height(145.0)
+        .x_label("Load")
+        .y_label("QPS")
+        .build(cx);
+
+    let splom = ScatterMatrixChart::new(
+        "doc-splom",
+        vec![
+            SplomDimension::new("cpu", "CPU", vec![22.0, 34.0, 48.0, 62.0, 74.0, 38.0, 54.0, 68.0]),
+            SplomDimension::new("mem", "MEM", vec![35.0, 42.0, 58.0, 66.0, 81.0, 44.0, 61.0, 72.0]),
+            SplomDimension::new("lat", "LAT", vec![18.0, 21.0, 29.0, 42.0, 56.0, 24.0, 35.0, 48.0]),
+        ],
+    )
+    .title(if is_zh { "散点矩阵（SPLOM · 对角核密度 + 类着色）" } else { "ScatterMatrixChart (SPLOM + Diagonal KDE)" })
+    .classes(vec!["A", "A", "B", "B", "C", "A", "B", "C"].into_iter().map(String::from).collect())
+    .show_kde(true)
+    .height(320.0)
+    .build(cx);
+
+    let facet_and_splom = col().w_full().min_w(0.0).gap(12.0).child(facet_rect).child(splom);
+
+    let brush_pts = vec![
+        BrushPoint::new("p1", 12.0, 28.0).label("GW-01").group("core"),
+        BrushPoint::new("p2", 24.0, 42.0).label("GW-02").group("core"),
+        BrushPoint::new("p3", 38.0, 64.0).label("API-1").group("edge"),
+        BrushPoint::new("p4", 52.0, 58.0).label("API-2").group("edge"),
+        BrushPoint::new("p5", 66.0, 82.0).label("DB-1").group("data"),
+        BrushPoint::new("p6", 78.0, 74.0).label("DB-2").group("data"),
+        BrushPoint::new("p7", 86.0, 48.0).label("JOB-1").group("edge"),
+    ];
+    let brush_widget = ChartBrushRegion::new("doc-brush-region", brush_pts)
+        .title(if is_zh { "二维拖拽刷选过滤与高亮（Esc 回滚 / 一键重置）" } else { "2D Drag-Brush Filter & Highlight (Esc Rollback)" })
+        .x_label("CPU %")
+        .y_label("P95 ms")
+        .height(220.0)
+        .build(cx);
+    let annotated_brush = el()
+        .w_full()
+        .min_w(0.0)
+        .child(brush_widget)
+        .child(ChartWatermark::new("Ant Design Rune").sub_text("0 FPS idle").opacity(0.06).build(theme))
+        .child(
+            IntervalTargetAnnotation::new("doc-int-target", 44.0, 220.0, 68.0)
+                .label(if is_zh { "目标 SLA 区间" } else { "Target SLA" })
+                .dashed(true)
+                .color(theme.warning.base)
+                .build_overlay(theme),
+        )
+        .child(
+            LineBadgeAnnotation::new("doc-line-badge", if is_zh { "刷选可高亮" } else { "Drag to Brush" }, 20.0, 204.0)
+                .color(theme.primary.base)
+                .build(theme),
+        );
+
     let demos = vec![
         CodeBoxSpec::new(
             "chart-inter-link",
@@ -555,6 +647,22 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
             },
             "chart.annotation(ChartAnnotation::region_x_labeled(0.32, 0.60, \"Peak\")).annotation(ChartAnnotation::point(4, 82.0, \"82ms\"))",
             anno_and_mix,
+        )
+        .full_width(true),
+        CodeBoxSpec::new(
+            "chart-facet-matrix",
+            if is_zh { "分面小多图与散点矩阵（FacetRect & SPLOM）" } else { "FacetRectChart & ScatterMatrixChart (SPLOM)" },
+            if is_zh { "多面板共享比例尺联动与 N×N 散点矩阵（对角线直方图 + KDE 曲线，悬停平滑滑翔提示框）。" } else { "Multi-panel shared-scale small multiples and N×N SPLOM with diagonal histogram/KDE and gliding tooltip." },
+            "FacetRectChart::new(\"fr\", panels).shared_scales(true).build(cx)\nScatterMatrixChart::new(\"sm\", dims).show_kde(true).build(cx)",
+            facet_and_splom,
+        )
+        .full_width(true),
+        CodeBoxSpec::new(
+            "chart-brush-filter",
+            if is_zh { "二维刷选过滤与水印/区间目标标注" } else { "2D Brush Region & Watermark / Interval Annotations" },
+            if is_zh { "在画布拖拽框选高亮样本并显示选中计数（Escape 回滚 / Reset 重置），叠加 ChartWatermark、LineBadgeAnnotation 与 IntervalTargetAnnotation。" } else { "Drag to brush-filter scatter points with count badge and Reset (Esc rollback), overlaid with ChartWatermark, LineBadgeAnnotation, and IntervalTargetAnnotation." },
+            "ChartBrushRegion::new(\"br\", pts).build(cx)",
+            annotated_brush,
         )
         .full_width(true),
     ];

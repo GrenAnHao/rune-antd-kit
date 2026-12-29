@@ -2,8 +2,8 @@
 
 use antd_rune::charts::sankey::SankeyAlign;
 use antd_rune::charts::{
-    CandlestickChart, OhlcBar, SankeyChart, SankeyLink, SankeyNode, StockColorScheme, TreemapChart,
-    TreemapNode,
+    CandlestickChart, OhlcBar, SankeyChart, SankeyEdgeColor, SankeyLink, SankeyNode,
+    SankeyNodeSort, StockColorScheme, TreemapChart, TreemapNode,
 };
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::prelude::*;
@@ -79,8 +79,10 @@ pub fn render_treemap_sankey(meta: &'static ComponentMeta, s: &GalleryState, cx:
             SankeyLink::new("dash", "exit", 8.0),
         ],
     )
-    .title(if is_zh { "桑基流向图（对齐切换 / 点击锁定 / 流入流出净额）" } else { "Sankey Flow Diagram (Align / Lock / In-Out-Net)" })
+    .title(if is_zh { "桑基流向图（对齐切换 / 渐变流带 / 点击锁定 / 净额）" } else { "Sankey Flow Diagram (Align / Gradient Ribbons / Lock)" })
     .default_align(SankeyAlign::Justify)
+    .node_sort(SankeyNodeSort::Descending)
+    .edge_color(SankeyEdgeColor::Gradient)
     .show_align_toggle(true)
     .unit("k")
     .height(290.0)
@@ -134,6 +136,9 @@ pub fn render_stock(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) 
         .title(if is_zh { "RUNE / USD 日 K 线（OHLC + MA5/MA10/MA20 + 成交量）" } else { "RUNE / USD Daily Candlestick (MA5/10/20)" })
         .default_scheme(StockColorScheme::RedUpGreenDown)
         .show_ma(true)
+        .show_ma5(true)
+        .show_ma10(true)
+        .show_ma20(true)
         .show_volume(true)
         .show_slider(true)
         .height(240.0)

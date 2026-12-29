@@ -638,7 +638,8 @@ impl DualAxesChart {
             .iter()
             .map(|&(_, s, c)| (s.id.clone(), c, reorder(&s.values)))
             .collect();
-        let draw_left_lines: Vec<(String, Color, f32, bool, bool, LineCurveMode, Vec<f64>)> = left_line_vis
+        type DualLineDrawSpec = (String, Color, f32, bool, bool, LineCurveMode, Vec<f64>);
+        let draw_left_lines: Vec<DualLineDrawSpec> = left_line_vis
             .iter()
             .map(|&(_, s, c)| {
                 (
@@ -652,7 +653,7 @@ impl DualAxesChart {
                 )
             })
             .collect();
-        let draw_lines: Vec<(String, Color, f32, bool, bool, LineCurveMode, Vec<f64>)> = line_vis
+        let draw_lines: Vec<DualLineDrawSpec> = line_vis
             .iter()
             .map(|&(_, s, c)| {
                 (

@@ -126,6 +126,21 @@ pub fn render_violin_histogram(meta: &'static ComponentMeta, s: &GalleryState, c
         .height(215.0)
         .build(cx);
 
+    let violin_polar = ViolinChart::new(
+        "doc-violin-polar",
+        vec![
+            ViolinGroup::new("a", "Cluster A", vec![8.0, 10.0, 12.0, 14.0, 18.0, 22.0, 24.0]),
+            ViolinGroup::new("b", "Cluster B", vec![12.0, 15.0, 16.0, 19.0, 21.0, 26.0, 29.0]),
+            ViolinGroup::new("c", "Cluster C", vec![6.0, 9.0, 11.0, 17.0, 20.0, 23.0, 27.0]),
+            ViolinGroup::new("d", "Cluster D", vec![10.0, 13.0, 15.0, 18.0, 22.0, 25.0, 28.0]),
+        ],
+    )
+    .title(if is_zh { "极坐标小提琴分布图（Polar Violin）" } else { "Polar ViolinChart" })
+    .polar(true)
+    .unit("ms")
+    .height(250.0)
+    .build(cx);
+
     let demos = vec![
         CodeBoxSpec::new(
             "chart-violin-demo",
@@ -141,6 +156,13 @@ pub fn render_violin_histogram(meta: &'static ComponentMeta, s: &GalleryState, c
             },
             "ViolinChart::new(\"v\", groups).crosshair(CrosshairMode::XY).element_select(true).build(cx)",
             violin,
+        ),
+        CodeBoxSpec::new(
+            "chart-violin-polar",
+            if is_zh { "极坐标小提琴图（Polar Violin）" } else { "Polar ViolinChart" },
+            if is_zh { "在极坐标系中放射状展开多组 KDE 核密度轮廓并保留内嵌 IQR 箱线。" } else { "Radial polar KDE density lobes with embedded IQR boxplot overlay." },
+            "ViolinChart::new(\"vp\", groups).polar(true).build(cx)",
+            violin_polar,
         ),
         CodeBoxSpec::new(
             "chart-histogram-fd",

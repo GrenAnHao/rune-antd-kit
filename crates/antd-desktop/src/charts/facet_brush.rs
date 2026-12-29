@@ -1510,7 +1510,7 @@ impl ChartBrushRegion {
             Some(r) => norm_pts
                 .iter()
                 .enumerate()
-                .filter(|(_, &(nx, ny, _))| r.contains(nx, ny))
+                .filter(|&(_, &(nx, ny, _))| r.contains(nx, ny))
                 .map(|(i, _)| i)
                 .collect(),
             None => Vec::new(),
@@ -1608,12 +1608,13 @@ impl ChartBrushRegion {
         let (st_dg, sc_dg, k_dg) = (store.clone(), scope.clone(), self.key.clone());
         let (st_esc, sc_esc, k_esc) = (store.clone(), scope.clone(), self.key.clone());
         let hit_pts = norm_pts.clone();
-        let drag_pts = norm_pts;
+        let drag_pts = norm_pts.clone();
         let on_cb = self.on_brush_change.clone();
         let cur_brush_snap = self.brush.unwrap_or(ui.brush);
 
         let plot_box = el()
             .key(format!("{}/plot", self.key))
+            .label(if is_zh { "二维刷选散点画布" } else { "2D brush scatter plot" })
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .clip_rounded(0.0)
             .cursor(Cursor::Crosshair)
@@ -1731,7 +1732,7 @@ impl ChartBrushRegion {
                                 Some(r) => drag_pts
                                     .iter()
                                     .enumerate()
-                                    .filter(|(_, &(px, py, _))| r.contains(px, py))
+                                    .filter(|&(_, &(px, py, _))| r.contains(px, py))
                                     .map(|(i, _)| i)
                                     .collect(),
                                 None => Vec::new(),

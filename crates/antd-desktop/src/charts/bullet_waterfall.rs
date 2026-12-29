@@ -1162,7 +1162,8 @@ impl WaterfallChart {
             d_min = d_min.min(0.0).min(running);
             d_max = d_max.max(running);
         }
-        let (disp_items, spans): (Vec<WaterfallItem>, Vec<(f64, f64, f64, WaterfallItemKind)>) =
+        type WaterfallSpan = (f64, f64, f64, WaterfallItemKind);
+        let (disp_items, spans): (Vec<WaterfallItem>, Vec<WaterfallSpan>) =
             if self.reverse {
                 let mut rev_items = self.items.clone();
                 rev_items.reverse();

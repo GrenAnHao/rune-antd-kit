@@ -4,7 +4,7 @@ use antd_rune::charts::gauge::GaugePointerStyle;
 use antd_rune::charts::word_cloud::WordCloudRotation;
 use antd_rune::charts::{
     CirclePackingChart, CirclePackingNode, GaugeChart, GaugeRange, GaugeStyle, VennChart,
-    VennIntersection, VennSet, WordCloudChart, WordCloudItem,
+    VennIntersection, VennSet, WordCloudChart, WordCloudItem, WordCloudMask,
 };
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::prelude::*;
@@ -104,6 +104,17 @@ pub fn render_gauge_venn(meta: &'static ComponentMeta, s: &GalleryState, cx: &Ui
     .height(280.0)
     .build(cx);
 
+    let gauge_grad = GaugeChart::new("doc-gauge-gradient", 86.2)
+        .title(if is_zh { "渐变圆弧 + 菱形指针仪表盘" } else { "Gradient Arc & Diamond Pointer Gauge" })
+        .subtitle(if is_zh { "目标达成" } else { "Goal Pace" })
+        .default_style(GaugeStyle::Gradient)
+        .default_pointer_style(GaugePointerStyle::Diamond)
+        .unit("%")
+        .decimals(1)
+        .replay_token(s.charts.gauge_replay)
+        .size(228.0)
+        .build(cx);
+
     let demos = vec![
         CodeBoxSpec::new(
             "chart-gauge-demo",
@@ -117,6 +128,13 @@ pub fn render_gauge_venn(meta: &'static ComponentMeta, s: &GalleryState, cx: &Ui
             gauges,
         )
         .full_width(true),
+        CodeBoxSpec::new(
+            "chart-gauge-gradient",
+            if is_zh { "渐变圆弧与菱形指针仪表盘" } else { "Gradient Arc & Diamond Pointer" },
+            if is_zh { "GaugeStyle::Gradient 平滑渐变弧搭配 GaugePointerStyle::Diamond 菱形指针。" } else { "Smooth multi-stop gradient arc paired with tapered diamond pointer." },
+            "GaugeChart::new(\"g\", 86.2).default_style(GaugeStyle::Gradient).default_pointer_style(GaugePointerStyle::Diamond).build(cx)",
+            gauge_grad,
+        ),
         CodeBoxSpec::new(
             "chart-venn-2-demo",
             if is_zh { "VennChart 双集合重叠" } else { "VennChart (2 Sets)" },
@@ -216,12 +234,21 @@ pub fn render_wordcloud_packing(meta: &'static ComponentMeta, s: &GalleryState, 
         WordCloudItem::new("矢量地图", 22.0).category(if is_zh { "图表" } else { "Chart" }),
     ];
 
-    let word_cloud = WordCloudChart::new("doc-wordcloud", wc_items)
+    let word_cloud = WordCloudChart::new("doc-wordcloud", wc_items.clone())
         .title(if is_zh { "中英混排阿基米德螺线词云（默认水平 / 可切正交 0°/90°）" } else { "Mixed CJK/Latin WordCloud (Horizontal Default / Orthogonal Toggle)" })
         .min_font_size(11.0)
         .max_font_size(30.0)
         .default_rotation(WordCloudRotation::Horizontal)
         .show_rotation_toggle(true)
+        .height(296.0)
+        .build(cx);
+
+    let wc_mask = WordCloudChart::new("doc-wordcloud-mask", wc_items)
+        .title(if is_zh { "轮廓蒙版词云（Circle / Diamond / Heart / Cloud）" } else { "Silhouette Mask WordCloud" })
+        .min_font_size(10.0)
+        .max_font_size(26.0)
+        .default_mask(WordCloudMask::Heart)
+        .show_mask_toggle(true)
         .height(296.0)
         .build(cx);
 
@@ -282,6 +309,14 @@ pub fn render_wordcloud_packing(meta: &'static ComponentMeta, s: &GalleryState, 
             },
             "WordCloudChart::new(\"wc\", items).min_font_size(11.0).max_font_size(30.0).build(cx)",
             word_cloud,
+        )
+        .full_width(true),
+        CodeBoxSpec::new(
+            "chart-wordcloud-mask",
+            if is_zh { "轮廓蒙版词云（心形 / 云朵 / 圆形 / 菱形）" } else { "Silhouette Mask WordCloud" },
+            if is_zh { "纯 Rust SDF 点在轮廓内判断，支持切换 Heart / Cloud / Circle / Diamond 蒙版。" } else { "Pure-Rust SDF silhouette rejection supporting Heart, Cloud, Circle, and Diamond masks." },
+            "WordCloudChart::new(\"wcm\", items).default_mask(WordCloudMask::Heart).show_mask_toggle(true).build(cx)",
+            wc_mask,
         )
         .full_width(true),
         CodeBoxSpec::new(

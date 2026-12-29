@@ -1178,7 +1178,7 @@ impl GaugeChart {
                     .truncate(),
             );
         }
-        let mut chips = row().gap(4.0).flex_wrap().center_y();
+        let mut chips = row().w_full().min_w(0.0).gap(4.0).flex_wrap().center_y();
         if self.show_style_toggle {
             for (st, lbl) in [
                 (GaugeStyle::Standard, if is_zh { "标准" } else { "Standard" }),

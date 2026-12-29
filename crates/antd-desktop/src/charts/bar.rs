@@ -181,6 +181,7 @@ fn partition_stack_groups(
     groups.into_iter().map(|(_, idxs)| idxs).collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_isometric_prism(
     mut shape: Shape,
     bx: f32,

@@ -302,7 +302,7 @@ fn polygon_scanline_spans(y: f32, outline: &[[f32; 2]]) -> Vec<(f32, f32)> {
     }
     xs.sort_by(f32::total_cmp);
     let mut out = Vec::with_capacity(xs.len() / 2);
-    for pair in xs.chunks_exact(2) {
+    for pair in xs.as_chunks::<2>().0 {
         let lx = pair[0] + 2.0;
         let rx = pair[1] - 2.0;
         if rx - lx > 0.5 {

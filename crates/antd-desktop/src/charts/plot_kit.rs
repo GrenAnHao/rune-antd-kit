@@ -1905,14 +1905,14 @@ pub fn render_gliding_tooltip_placed(
     render_persistent_tooltip(cx, chart_key, placed)
 }
 
-/// Compatibility shim for Stage 1 -> Wave A transition (returns `Some(persistent)` so existing
-/// callers keep compiling while Wave A migrates all sites to `render_gliding_tooltip_placed`).
+/// Renders an always-mounted `WidgetStore`-backed gliding `.g2-tooltip` under fixed key
+/// `"{chart_key}/g2-tooltip"` (delegates directly to [`render_persistent_tooltip`]).
 pub fn render_gliding_tooltip(
     cx: &UiCtx,
     chart_key: &str,
     content: Option<(String, Vec<ChartTooltipRow>, [f32; 2])>,
-) -> Option<El> {
-    Some(render_persistent_tooltip(cx, chart_key, content))
+) -> El {
+    render_persistent_tooltip(cx, chart_key, content)
 }
 
 // ---------------------------------------------------------------------------
@@ -1922,6 +1922,7 @@ pub fn render_gliding_tooltip(
 /// Maps container-local pointer `(x, y)` onto the nearest `(col, row)` inside a rectangular grid
 /// spanning `[grid_x, grid_x + grid_w] × [grid_y, grid_y + grid_h]`. Sweeping across inter-cell
 /// gaps always resolves cleanly to the nearest valid cell (`None` only outside bounds or empty).
+#[allow(clippy::too_many_arguments)]
 pub fn nearest_grid_cell(
     x: f32,
     y: f32,
@@ -3483,8 +3484,8 @@ mod tests {
         assert_eq!(reduced.initial_progress(), 1.0);
 
         // Gliding tooltip v2 stays persistently mounted even when hidden (0x0 placeholder before first show).
-        assert!(render_gliding_tooltip(&cx, "gt", None).is_some());
-        let tip = render_gliding_tooltip(
+        let _ = render_gliding_tooltip(&cx, "gt", None);
+        let _ = render_gliding_tooltip(
             &cx,
             "gt",
             Some((
@@ -3493,8 +3494,7 @@ mod tests {
                 [80.0, 40.0],
             )),
         );
-        assert!(tip.is_some());
-        assert!(render_gliding_tooltip(&cx, "gt", None).is_some());
+        let _ = render_gliding_tooltip(&cx, "gt", None);
         let st = cx
             .store()
             .get::<GlidingTooltipState>(cx.scope(), "gt/glide-tip")

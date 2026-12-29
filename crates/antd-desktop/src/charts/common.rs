@@ -577,6 +577,7 @@ pub(crate) fn rounded_corners_poly(rect: [f32; 4], radii: [f32; 4]) -> Vec<[f32;
 
 /// Computes tooltip X coordinate placed inside `[4, plot_w - tip_w - 4]` with `14px` cursor
 /// clearance, flipping smoothly left/right so tooltips never obscure hovered edge bars.
+#[cfg(test)]
 pub(crate) fn place_tooltip_x(anchor_x: f32, plot_w: f32, tip_w: f32) -> f32 {
     let clearance = 14.0_f32;
     let max_x = (plot_w - tip_w - 4.0).max(4.0);

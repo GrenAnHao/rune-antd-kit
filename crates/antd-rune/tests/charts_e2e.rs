@@ -11,25 +11,29 @@ use antd_rune::charts::{
     BidirectionalBarItem, BoxDatum, BoxPlot, BubbleChart, BulletChart, BulletItem, BulletRange,
     CalendarCell, CandlestickChart, ChartAnimate, ChartAnnotation, ChartHoverEvent,
     ChartLegendPosition, ChartLinkGroup, ChartReferenceLine, ChartRegionAnnotation,
-    ChartSelectEvent, ChartSlider, ChartSliderRange, ChordChart, ChordLink, ChordNode,
-    ChoroplethMap, CirclePackingChart, CirclePackingNode, ColumnChart, CrosshairMode,
-    DataLabelPlacement, Dendrogram, DendrogramGraph, DendrogramLayout, DendrogramNode,
-    DotMap, DualAxesChart, Fishbone, FishboneGraph, FishboneNode, FlowDirectionGraph, FlowGraph,
-    FlowNodeStatus, FunnelChart, FunnelShapeMode, FunnelStage, GaugeChart, GaugePointerStyle,
-    GaugeRange, GaugeStyle, GeoClassifyMode, GeoColorRamp, GeoFlyLine, GeoMapData, GeoPointDatum,
-    GeoRegionDatum, GeoRegionScope, GeoScatterMap, GraphDirection, Heatmap, HeatmapMode,
-    HeatmapScale, HighlightMode, HistogramBinning, HistogramChart, HistogramMode,
-    IndentedDirection, IndentedTree, IndentedTreeNode, LineAreaChart, LineAreaMode, LineSeries,
-    LiquidChart, LiquidShape, MapProjection, MindMap, MindMapDirection, MixChart, MixLayout,
-    MixView, NeighborhoodHops, NetworkEdge, NetworkGraph, NetworkLayout, NetworkNode, OhlcBar,
+    BrushPoint, ChartBrushRegion, ChartSelectEvent, ChartSlider, ChartSliderRange, ChartWatermark,
+    ChordChart, ChordLink, ChordNode, ChoroplethMap, CirclePackingChart, CirclePackingNode,
+    ColumnChart, CrosshairMode, DataLabelPlacement, Dendrogram, DendrogramGraph, DendrogramLayout,
+    DendrogramNode, DensityHeatmapChart, DensityPoint, DotMap, DualAxesChart, FacetPanel,
+    FacetPoint, FacetRectChart, Fishbone, FishboneGraph, FishboneNode, FlowDirectionGraph,
+    FlowGraph, FlowNodeStatus, FunnelChart, FunnelShapeMode, FunnelStage, FunnelVariant,
+    GaugeChart, GaugePointerStyle, GaugeRange, GaugeStyle, GeoClassifyMode, GeoColorRamp,
+    GeoFlyLine, GeoMapData, GeoPointDatum, GeoRegionDatum, GeoRegionScope, GeoScatterMap,
+    GraphDirection, Heatmap, HeatmapColorScale, HeatmapMode, HeatmapScale, HeatmapShape,
+    HighlightMode, HistogramBinning, HistogramChart, HistogramMode, IndentedDirection,
+    IndentedTree, IndentedTreeNode, LineAreaChart, LineAreaMode, LineSeries, LiquidChart,
+    LiquidShape, MapProjection, MindMap, MindMapDirection, MixChart, MixLayout, MixView,
+    NeighborhoodHops, NetworkEdge, NetworkGraph, NetworkLayout, NetworkNode, OhlcBar,
     OrganizationChart, OrganizationGraph, PieDonutChart, PieLabelMode, PieSlice, RadarChart,
-    RadarSeries, RadialBarChart, RadialBarItem, RelationEdge, RelationGraph, RelationNode,
-    RingProgress, RoseChart, RoseSeries, SankeyAlign, SankeyChart, SankeyLink, SankeyNode,
-    ScatterChart, ScatterPoint, ScatterQuadrant, ScatterSeries, Sparkline, SparklineKind,
-    StockColorScheme, SunburstChart, SunburstNode, TinyArea, TinyColumn, TinyLine, TinyProgress,
-    TinyRing, TreemapChart, TreemapNode, VennChart, VennIntersection, VennSet, ViolinChart,
-    ViolinGroup, WaterfallChart, WaterfallItem, WordCloudChart, WordCloudItem, WordCloudRotation,
-    best_contrast_ink, chart_palette_10, chart_palette_20, liquid_shader_spec,
+    RadarSeries, RadialBarChart, RadialBarItem, RadialBarMode, RelationEdge, RelationGraph,
+    RelationNode, RingProgress, RoseChart, RoseSeries, SankeyAlign, SankeyChart, SankeyLink,
+    SankeyNode, ScatterChart, ScatterMatrixChart, ScatterPoint, ScatterQuadrant, ScatterSeries,
+    ScatterShape, Sparkline, SparklineKind, SplomDimension, StockColorScheme, SunburstChart,
+    SunburstNode, TinyArea, TinyColumn, TinyLine, TinyProgress, TinyRing, TinyRingProgress,
+    TreemapChart, TreemapNode, VennChart, VennIntersection, VennSet, ViolinChart, ViolinGroup,
+    WaterfallChart, WaterfallItem, WordCloudChart, WordCloudItem, WordCloudMask,
+    WordCloudRotation, best_contrast_ink, chart_palette_10, chart_palette_20,
+    compute_tooltip_rect, liquid_shader_spec,
 };
 use antd_rune::testing::{MatrixConfig, MatrixLocale, RuneTestHarness, run_matrix_with};
 use antd_rune::types::{contrast_ratio, hex};
@@ -245,14 +249,16 @@ fn charts_interactive_toggles_slider_escape_and_hover_cleanup() {
     h.click_key("ln/legend-s2");
     h.pump_rendered_frames(1, 1.0 / 60.0);
 
-    // Hover plot -> tooltip appears; leave -> clears
+    // Hover plot -> persistent g2-tooltip fades in; leave -> fades out to 0 opacity
     let (px, py) = h.find("ln/plot").unwrap();
     h.runtime_mut().pointer_move(px, py);
-    h.pump_rendered_frames(2, 1.0 / 60.0);
-    assert!(h.find("ln/tooltip").is_some(), "expected hover tooltip on LineAreaChart");
+    settle_chart_enter(&mut h);
+    let (_, op_in) = h.presented("ln/g2-tooltip").expect("expected persistent g2-tooltip on LineAreaChart");
+    assert!(op_in > 0.5, "expected visible g2-tooltip on hover, got opacity={op_in}");
     h.runtime_mut().pointer_move(2.0, 2.0);
-    h.pump_rendered_frames(2, 1.0 / 60.0);
-    assert!(h.find("ln/tooltip").is_none(), "tooltip must clear on pointer leave");
+    settle_chart_enter(&mut h);
+    let (_, op_out) = h.presented("ln/g2-tooltip").expect("g2-tooltip must stay mounted on leave");
+    assert!(op_out < 0.05, "tooltip must fade to invisible on pointer leave, got opacity={op_out}");
 
     // ChartSlider drag + Escape rollback
     let (hx, hy) = h.find("ln/slider/handle-start").unwrap();
@@ -558,11 +564,11 @@ fn all_12_new_plots_relation_graph_and_geo_maps_interact_at_zero_fps() {
     // Sankey hover node highlight & leave
     let (sx, sy) = h.find("sk/node-a").unwrap();
     h.runtime_mut().pointer_move(sx, sy);
-    h.pump_rendered_frames(1, 1.0 / 60.0);
-    assert!(h.find("sk/tooltip").is_some(), "expected Sankey tooltip on node hover");
+    settle_chart_enter(&mut h);
+    assert!(h.presented("sk/g2-tooltip").is_some_and(|(_, op)| op > 0.5), "expected visible Sankey g2-tooltip on node hover");
     h.runtime_mut().pointer_move(2.0, 2.0);
-    h.pump_rendered_frames(1, 1.0 / 60.0);
-    assert!(h.find("sk/tooltip").is_none());
+    settle_chart_enter(&mut h);
+    assert!(h.presented("sk/g2-tooltip").is_some_and(|(_, op)| op < 0.05), "expected faded Sankey g2-tooltip on leave");
     // Stock toggles
     h.click_key("stk/ma-toggle");
     h.click_key("stk/scheme-toggle");
@@ -698,10 +704,10 @@ fn geo_maps_zoom_pan_select_inset_and_zero_fps_idle() {
     let bj_sx = plot_rect[0] + plot_rect[2] * 0.5 + (bj[0] - (b[0] + b[1]) * 0.5) * scale;
     let bj_sy = plot_rect[1] + plot_rect[3] * 0.5 + (bj[1] - (b[2] + b[3]) * 0.5) * scale;
 
-    // Hover CN -> tooltip appears; click -> on_select fires with "CN".
+    // Hover CN -> persistent g2-tooltip fades in; click -> on_select fires with "CN".
     h.runtime_mut().pointer_move(bj_sx, bj_sy);
-    h.pump_rendered_frames(2, 1.0 / 60.0);
-    assert!(h.find("gm/tooltip").is_some(), "expected hover tooltip on CN");
+    settle_chart_enter(&mut h);
+    assert!(h.presented("gm/g2-tooltip").is_some_and(|(_, op)| op > 0.5), "expected hover g2-tooltip on CN");
     h.runtime_mut().pointer_down(bj_sx, bj_sy);
     h.pump_rendered_frames(1, 1.0 / 60.0);
     h.runtime_mut().pointer_up(bj_sx, bj_sy);
@@ -2227,19 +2233,19 @@ fn sprint29_gliding_tooltip_moves_smoothly_and_settles_zero_fps() {
     let x0 = h
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some("s29-glide/tooltip"))
-        .expect("tooltip must appear at left slot")
+        .find(|e| !e.exiting && e.key.as_deref() == Some("s29-glide/g2-tooltip"))
+        .expect("g2-tooltip must appear at left slot")
         .rect[0];
 
-    // Move to slot 5 (right) and sample mid-glide (~50ms of 280ms tween).
+    // Move to slot 5 (right) and sample mid-glide (~50ms of 300ms tween).
     h.runtime_mut().pointer_move(x_right, y_mid);
     h.pump_rendered_frames(3, 1.0 / 60.0);
     let mid_animating = h.runtime_mut().animating();
     let x_mid = h
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some("s29-glide/tooltip"))
-        .expect("tooltip must stay visible mid-glide")
+        .find(|e| !e.exiting && e.key.as_deref() == Some("s29-glide/g2-tooltip"))
+        .expect("g2-tooltip must stay visible mid-glide")
         .rect[0];
 
     // Settle glide -> final position reached and strict 0 FPS idle.
@@ -2247,8 +2253,8 @@ fn sprint29_gliding_tooltip_moves_smoothly_and_settles_zero_fps() {
     let x1 = h
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some("s29-glide/tooltip"))
-        .expect("tooltip must remain at right slot")
+        .find(|e| !e.exiting && e.key.as_deref() == Some("s29-glide/g2-tooltip"))
+        .expect("g2-tooltip must remain at right slot")
         .rect[0];
     assert!(x1 > x0 + 40.0, "tooltip must move right from x0={x0} to x1={x1}");
     assert!(
@@ -2260,10 +2266,10 @@ fn sprint29_gliding_tooltip_moves_smoothly_and_settles_zero_fps() {
         "gliding tooltip must settle strictly to 0 FPS idle"
     );
 
-    // Leave plot -> tooltip clears and returns to 0 FPS.
+    // Leave plot -> tooltip stays mounted, fades to 0 opacity, and returns to 0 FPS.
     h.runtime_mut().pointer_move(2.0, 2.0);
     settle_chart_enter(&mut h);
-    assert!(h.find("s29-glide/tooltip").is_none(), "tooltip must clear on leave");
+    assert!(h.presented("s29-glide/g2-tooltip").is_some_and(|(_, op)| op < 0.05), "g2-tooltip must fade out on leave");
     assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
 }
 
@@ -2308,31 +2314,31 @@ fn sprint29_bidirectional_chart_link_group() {
     );
     h.pump_rendered_frames(2, 1.0 / 60.0);
 
-    // 1. Hover Line -> BOTH Line and Column tooltips spawn.
+    // 1. Hover Line -> BOTH Line and Column tooltips fade in.
     let (lx, ly) = h.find("lk-line/plot").expect("lk-line/plot must exist");
     h.runtime_mut().pointer_move(lx, ly);
-    h.pump_rendered_frames(2, 1.0 / 60.0);
-    assert!(h.find("lk-line/tooltip").is_some(), "line tooltip must spawn on line hover");
-    assert!(h.find("lk-col/tooltip").is_some(), "column tooltip must sync from line hover");
+    settle_chart_enter(&mut h);
+    assert!(h.presented("lk-line/g2-tooltip").is_some_and(|(_, op)| op > 0.5), "line g2-tooltip must show on line hover");
+    assert!(h.presented("lk-col/g2-tooltip").is_some_and(|(_, op)| op > 0.5), "column g2-tooltip must sync from line hover");
 
-    // 2. Leave -> BOTH clear.
+    // 2. Leave -> BOTH fade out.
     h.runtime_mut().pointer_move(2.0, 2.0);
     settle_chart_enter(&mut h);
-    assert!(h.find("lk-line/tooltip").is_none(), "line tooltip must clear on leave");
-    assert!(h.find("lk-col/tooltip").is_none(), "column tooltip must clear on leave");
+    assert!(h.presented("lk-line/g2-tooltip").is_some_and(|(_, op)| op < 0.05), "line g2-tooltip must fade out on leave");
+    assert!(h.presented("lk-col/g2-tooltip").is_some_and(|(_, op)| op < 0.05), "column g2-tooltip must fade out on leave");
 
-    // 3. Hover Column -> BOTH Column and Line tooltips spawn.
+    // 3. Hover Column -> BOTH Column and Line tooltips fade in.
     let (cx_p, cy_p) = h.find("lk-col/plot").expect("lk-col/plot must exist");
     h.runtime_mut().pointer_move(cx_p, cy_p);
-    h.pump_rendered_frames(2, 1.0 / 60.0);
-    assert!(h.find("lk-col/tooltip").is_some(), "column tooltip must spawn on column hover");
-    assert!(h.find("lk-line/tooltip").is_some(), "line tooltip must sync from column hover");
+    settle_chart_enter(&mut h);
+    assert!(h.presented("lk-col/g2-tooltip").is_some_and(|(_, op)| op > 0.5), "column g2-tooltip must show on column hover");
+    assert!(h.presented("lk-line/g2-tooltip").is_some_and(|(_, op)| op > 0.5), "line g2-tooltip must sync from column hover");
 
-    // 4. Leave -> BOTH clear and settle to strict 0 FPS.
+    // 4. Leave -> BOTH fade out and settle to strict 0 FPS.
     h.runtime_mut().pointer_move(2.0, 2.0);
     settle_chart_enter(&mut h);
-    assert!(h.find("lk-line/tooltip").is_none());
-    assert!(h.find("lk-col/tooltip").is_none());
+    assert!(h.presented("lk-line/g2-tooltip").is_some_and(|(_, op)| op < 0.05));
+    assert!(h.presented("lk-col/g2-tooltip").is_some_and(|(_, op)| op < 0.05));
     assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
 }
 
@@ -2374,10 +2380,10 @@ fn sprint29_element_select_defaults_and_live_callbacks() {
     );
     h.pump_rendered_frames(2, 1.0 / 60.0);
 
-    // default_tooltip(1) must display tooltip immediately on mount.
+    // default_tooltip(1) must display persistent g2-tooltip immediately on mount.
     assert!(
-        h.find("st-col/tooltip").is_some(),
-        "default_tooltip(1) must render tooltip on initial mount"
+        h.presented("st-col/g2-tooltip").is_some_and(|(_, op)| op > 0.5),
+        "default_tooltip(1) must render visible g2-tooltip on initial mount"
     );
 
     // default_selected("east:1") must dim unselected bars in vslot-0 while keeping east:1 bright.
@@ -2425,7 +2431,7 @@ fn sprint29_element_select_defaults_and_live_callbacks() {
         "leaving plot must emit on_hover(None): {:?}",
         h.state().hovers
     );
-    assert!(h.find("st-col/tooltip").is_none());
+    assert!(h.presented("st-col/g2-tooltip").is_some_and(|(_, op)| op < 0.05));
     assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
 }
 
@@ -2636,4 +2642,302 @@ fn sprint29_sunburst_dark_mode_drilled_center_hole_contrast() {
         );
     }
     assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+}
+
+#[test]
+fn sprint30_heatmap_and_calendar_gap_sweep_zero_flicker() {
+    let cal_data: Vec<CalendarCell> = (0..56)
+        .map(|i| CalendarCell::new(format!("2026-01-{:02}", (i % 28) + 1), (i % 9) as f64))
+        .collect();
+    let mut h = RuneTestHarness::new(
+        (),
+        move |_, cx| {
+            col()
+                .w(680.0)
+                .padding(12.0)
+                .gap(16.0)
+                .child(
+                    Heatmap::new(
+                        "s30-hm",
+                        vec!["R0", "R1", "R2"].into_iter().map(String::from).collect(),
+                        vec!["C0", "C1", "C2", "C3"].into_iter().map(String::from).collect(),
+                        vec![
+                            vec![10.0, 40.0, 70.0, 95.0],
+                            vec![20.0, 50.0, 80.0, 60.0],
+                            vec![30.0, 45.0, 65.0, 88.0],
+                        ],
+                    )
+                    .cell_height(36.0)
+                    .animate(ChartAnimate::disabled())
+                    .build(cx),
+                )
+                .child(
+                    Heatmap::new("s30-cal", Vec::new(), Vec::new(), Vec::new())
+                        .default_mode(HeatmapMode::Calendar)
+                        .calendar_data(cal_data.clone())
+                        .animate(ChartAnimate::disabled())
+                        .build(cx),
+                )
+        },
+        (720.0, 640.0),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+
+    // 1. Matrix Heatmap: sweep cell(0,0) -> exact inter-cell gap -> cell(0,1).
+    let c00 = h.find("s30-hm/cell-0-0").expect("matrix cell-0-0");
+    let c01 = h.find("s30-hm/cell-0-1").expect("matrix cell-0-1");
+    let mid_gap = ((c00.0 + c01.0) * 0.5, c00.1);
+    h.runtime_mut().pointer_move(c00.0, c00.1);
+    settle_chart_enter(&mut h);
+    let (_, op0) = h.presented("s30-hm/g2-tooltip").expect("hm g2-tooltip mounted");
+    assert!(op0 > 0.85, "matrix tooltip must be opaque on cell(0,0), got {op0}");
+
+    for step_x in [mid_gap.0 - 1.5, mid_gap.0, mid_gap.0 + 1.5, c01.0] {
+        h.runtime_mut().pointer_move(step_x, mid_gap.1);
+        h.pump_rendered_frames(1, 1.0 / 60.0);
+        assert!(h.find("s30-hm/g2-tooltip").is_some(), "matrix tooltip unmounted at x={step_x}");
+        let (_, op) = h.presented("s30-hm/g2-tooltip").unwrap();
+        assert!(op > 0.85, "matrix tooltip flickered (op={op}) across gap at x={step_x}");
+    }
+    h.runtime_mut().pointer_move(2.0, 2.0);
+    settle_chart_enter(&mut h);
+    assert!(h.presented("s30-hm/g2-tooltip").is_some_and(|(_, op)| op < 0.05));
+    assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+
+    // 2. Calendar Heatmap: sweep cal-0 -> inter-cell gap -> cal-7 (next week same row).
+    let k0 = h.find("s30-cal/cal-0").expect("cal-0");
+    let k7 = h.find("s30-cal/cal-7").expect("cal-7");
+    let cal_gap = ((k0.0 + k7.0) * 0.5, k0.1);
+    h.runtime_mut().pointer_move(k0.0, k0.1);
+    settle_chart_enter(&mut h);
+    assert!(h.presented("s30-cal/g2-tooltip").is_some_and(|(_, op)| op > 0.85));
+
+    for step_x in [cal_gap.0 - 1.5, cal_gap.0, cal_gap.0 + 1.5, k7.0] {
+        h.runtime_mut().pointer_move(step_x, cal_gap.1);
+        h.pump_rendered_frames(1, 1.0 / 60.0);
+        assert!(h.find("s30-cal/g2-tooltip").is_some(), "calendar tooltip unmounted at x={step_x}");
+        let (_, op) = h.presented("s30-cal/g2-tooltip").unwrap();
+        assert!(op > 0.85, "calendar tooltip flickered (op={op}) across gap at x={step_x}");
+    }
+    h.runtime_mut().pointer_move(2.0, 2.0);
+    settle_chart_enter(&mut h);
+    assert!(h.presented("s30-cal/g2-tooltip").is_some_and(|(_, op)| op < 0.05));
+    assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+}
+
+#[test]
+fn sprint30_bidirectional_bar_and_heatmap_zero_clipping_bounds() {
+    let mut h = RuneTestHarness::with_config(
+        (),
+        |_, cx| {
+            col()
+                .w(640.0)
+                .padding(16.0)
+                .gap(16.0)
+                .child(
+                    BidirectionalBarChart::new(
+                        "s30-bb",
+                        vec![
+                            BidirectionalBarItem::new("18–24", 46.0, 52.0),
+                            BidirectionalBarItem::new("25–34", 128.0, 142.0),
+                            BidirectionalBarItem::new("35–44", 114.0, 106.0),
+                            BidirectionalBarItem::new("45–54", 82.0, 74.0),
+                            BidirectionalBarItem::new("55–64", 54.0, 59.0),
+                            BidirectionalBarItem::new("65+", 28.0, 34.0),
+                        ],
+                    )
+                    .left_label("2025 基期")
+                    .right_label("2026 本期")
+                    .unit("k")
+                    .height(264.0)
+                    .animate(ChartAnimate::disabled())
+                    .build(cx),
+                )
+        },
+        (700.0, 420.0),
+        antd_rune::ThemeConfig::default(),
+        antd_rune::AntLocale::zh_cn(),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+
+    let plot_rect = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("s30-bb/plot"))
+        .expect("s30-bb/plot")
+        .rect;
+
+    // Hover bottom row `65+`.
+    let anchor_x = plot_rect[0] + plot_rect[2] * 0.65;
+    let anchor_y = plot_rect[1] + plot_rect[3] - 16.0;
+    h.runtime_mut().pointer_move(anchor_x, anchor_y);
+    settle_chart_enter(&mut h);
+
+    let (tip_rect, tip_op) = h.presented("s30-bb/g2-tooltip").expect("s30-bb/g2-tooltip");
+    assert!(tip_op > 0.85, "expected visible tooltip on bottom row 65+, got op={tip_op}");
+    assert!(
+        tip_rect[0] >= plot_rect[0] - 2.0
+            && tip_rect[1] >= plot_rect[1] - 2.0
+            && tip_rect[0] + tip_rect[2] <= plot_rect[0] + plot_rect[2] + 4.0
+            && tip_rect[1] + tip_rect[3] <= plot_rect[1] + plot_rect[3] + 4.0,
+        "tooltip clipped! tip={tip_rect:?} plot={plot_rect:?}"
+    );
+    let texts: Vec<String> = h
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.text)
+        .collect();
+    for expected in ["2025 基期", "2026 本期", "差值 (右-左)", "比值 (右/左)"] {
+        assert!(
+            texts.iter().any(|t| t.contains(expected)),
+            "missing unclipped tooltip row {expected:?}: {texts:?}"
+        );
+    }
+
+    // Also assert compute_tooltip_rect flips upward on 4-row CJK tooltip.
+    let cjk_rows = vec![
+        antd_rune::charts::ChartTooltipRow::new("2025 基期", "28k", None),
+        antd_rune::charts::ChartTooltipRow::new("2026 本期", "34k", None),
+        antd_rune::charts::ChartTooltipRow::new("差值 (右-左)", "+6k", None),
+        antd_rune::charts::ChartTooltipRow::new("比值 (右/左)", "1.21×", None),
+    ];
+    let r = compute_tooltip_rect(plot_rect[2] * 0.65, plot_rect[3] - 16.0, plot_rect[2], plot_rect[3], "65+", &cjk_rows);
+    assert!(r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= plot_rect[2] && r.y + r.h <= plot_rect[3]);
+    assert!(r.y < plot_rect[3] - 16.0, "compute_tooltip_rect must flip upward on bottom row");
+    assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+}
+
+#[test]
+fn sprint30_unified_gliding_and_zero_fps_idle_suite() {
+    let mut h = RuneTestHarness::new(
+        (),
+        |_, cx| {
+            col()
+                .w(680.0)
+                .padding(12.0)
+                .gap(12.0)
+                .child(
+                    DualAxesChart::new(
+                        "s30-da",
+                        vec!["Q1", "Q2", "Q3", "Q4"].into_iter().map(String::from).collect(),
+                        vec![BarSeries::new("rev", "Rev", vec![120.0, 150.0, 140.0, 190.0])],
+                        vec![LineSeries::new("m", "Margin", vec![28.0, 32.0, 30.0, 36.0])],
+                    )
+                    .animate(ChartAnimate::disabled())
+                    .height(180.0)
+                    .build(cx),
+                )
+                .child(
+                    DensityHeatmapChart::new(
+                        "s30-kde",
+                        vec![
+                            DensityPoint::new(1.0, 2.0),
+                            DensityPoint::new(2.0, 3.0),
+                            DensityPoint::new(3.0, 2.5),
+                        ],
+                    )
+                    .animate(ChartAnimate::disabled())
+                    .height(160.0)
+                    .build(cx),
+                )
+                .child(
+                    ScatterChart::new(
+                        "s30-sc",
+                        vec![ScatterSeries::new("s", "S", vec![ScatterPoint::new(1.0, 2.0), ScatterPoint::new(5.0, 6.0)])],
+                    )
+                    .animate(ChartAnimate::disabled())
+                    .height(140.0)
+                    .build(cx),
+                )
+                .child(
+                    FunnelChart::new(
+                        "s30-fn",
+                        vec![FunnelStage::new("A", 100.0), FunnelStage::new("B", 50.0)],
+                    )
+                    .animate(ChartAnimate::disabled())
+                    .height(140.0)
+                    .build(cx),
+                )
+        },
+        (740.0, 820.0),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+
+    for k in ["s30-da/g2-tooltip", "s30-kde/g2-tooltip", "s30-sc/g2-tooltip", "s30-fn/g2-tooltip"] {
+        assert!(h.find(k).is_some(), "{k} must stay persistently mounted");
+    }
+
+    // DualAxes smooth glide Q1 -> Q4.
+    let da_plot = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("s30-da/plot"))
+        .expect("s30-da/plot")
+        .rect;
+    h.runtime_mut().pointer_move(da_plot[0] + da_plot[2] * 0.12, da_plot[1] + da_plot[3] * 0.5);
+    settle_chart_enter(&mut h);
+    let x0 = h.presented("s30-da/g2-tooltip").unwrap().0[0];
+    h.runtime_mut().pointer_move(da_plot[0] + da_plot[2] * 0.88, da_plot[1] + da_plot[3] * 0.5);
+    h.pump_rendered_frames(3, 1.0 / 60.0);
+    let mid_anim = h.runtime_mut().animating();
+    let x_mid = h.presented("s30-da/g2-tooltip").unwrap().0[0];
+    settle_chart_enter(&mut h);
+    let x1 = h.presented("s30-da/g2-tooltip").unwrap().0[0];
+    assert!(mid_anim || (x_mid > x0 && x_mid < x1), "DualAxes tooltip must glide smoothly: x0={x0} mid={x_mid} x1={x1}");
+    assert!(!h.runtime_mut().animating() && h.next_wake().is_none(), "must settle to 0 FPS idle");
+}
+
+#[test]
+fn sprint30_all_new_official_variants_smoke_and_zero_fps() {
+    for dark in [false, true] {
+        let mut theme_cfg = antd_rune::ThemeConfig::default();
+        if dark {
+            theme_cfg.algorithms.push(antd_rune::ThemeAlgorithm::Dark);
+        }
+        let mut h = RuneTestHarness::with_config(
+            (),
+            |_, cx| {
+                let rows = vec!["R1", "R2"].into_iter().map(String::from).collect::<Vec<_>>();
+                let cols = vec!["C1", "C2", "C3"].into_iter().map(String::from).collect::<Vec<_>>();
+                let vals = vec![vec![10.0, 50.0, 90.0], vec![30.0, 60.0, 80.0]];
+                col()
+                    .w(900.0)
+                    .padding(10.0)
+                    .gap(8.0)
+                    .child(Heatmap::new("v-hm-c", rows.clone(), cols.clone(), vals.clone()).shape(HeatmapShape::Circle).scale(HeatmapScale::DivergingBlueRed).build(cx))
+                    .child(Heatmap::new("v-hm-r", rows.clone(), cols.clone(), vals.clone()).shape(HeatmapShape::SizeScaledRect).build(cx))
+                    .child(Heatmap::new("v-hm-d", rows, cols, vals).shape(HeatmapShape::Diamond).color_scale(HeatmapColorScale::Spectral).build(cx))
+                    .child(DensityHeatmapChart::new("v-kde", vec![DensityPoint::new(1.0, 1.0), DensityPoint::new(2.0, 3.0)]).show_contours(true).height(140.0).build(cx))
+                    .child(TinyProgress::new("v-tp", 0.65).target(0.8).build(cx))
+                    .child(TinyRingProgress::new("v-trp", 0.72).target(0.85).size(48.0).build(cx))
+                    .child(FunnelChart::new("v-fp", vec![FunnelStage::new("A", 100.0), FunnelStage::new("B", 50.0)]).variant(FunnelVariant::Pyramid).height(120.0).build(cx))
+                    .child(FunnelChart::new("v-fm", vec![FunnelStage::new("A", 100.0), FunnelStage::new("B", 50.0)]).compare_stages(vec![FunnelStage::new("A", 80.0), FunnelStage::new("B", 45.0)]).variant(FunnelVariant::Mirror).height(120.0).build(cx))
+                    .child(LiquidChart::new("v-lp", 0.6).shape(LiquidShape::Pin).size(100.0).build(cx))
+                    .child(LiquidChart::new("v-ls", 0.65).shape(LiquidShape::Star).size(100.0).build(cx))
+                    .child(FacetRectChart::new("v-fr", vec![FacetPanel::new("p1", "P1", vec![FacetPoint::new(1.0, 2.0), FacetPoint::new(2.0, 4.0)])]).cols(1).panel_height(100.0).build(cx))
+                    .child(ScatterMatrixChart::new("v-splom", vec![SplomDimension::new("x", "X", vec![1.0, 2.0, 3.0]), SplomDimension::new("y", "Y", vec![2.0, 1.0, 3.0])]).height(200.0).build(cx))
+                    .child(ChartBrushRegion::new("v-br", vec![BrushPoint::new("a", 1.0, 2.0), BrushPoint::new("b", 3.0, 4.0)]).height(120.0).build(cx))
+                    .child(ChartWatermark::new("WM").build(cx.theme()))
+                    .child(LineAreaChart::new("v-st", vec!["A", "B", "C"].into_iter().map(String::from).collect(), vec![LineSeries::new("s1", "S1", vec![10.0, 20.0, 15.0]).area(true), LineSeries::new("s2", "S2", vec![5.0, 12.0, 18.0]).area(true)]).area_mode(LineAreaMode::Streamgraph).height(120.0).build(cx))
+                    .child(LineAreaChart::new("v-df", vec!["A", "B", "C"].into_iter().map(String::from).collect(), vec![LineSeries::new("s1", "S1", vec![10.0, 20.0, 15.0]), LineSeries::new("s2", "S2", vec![14.0, 16.0, 19.0])]).area_mode(LineAreaMode::Difference).height(120.0).build(cx))
+                    .child(DualAxesChart::new("v-pa", vec!["A", "B", "C"].into_iter().map(String::from).collect(), vec![BarSeries::new("b", "B", vec![40.0, 20.0, 10.0])], Vec::new()).pareto(true).height(120.0).build(cx))
+                    .child(RadialBarChart::new("v-ar", vec![RadialBarItem::new("m", "Move", 80.0), RadialBarItem::new("e", "Ex", 60.0)]).mode(RadialBarMode::ActivityRing).size(120.0).build(cx))
+                    .child(ScatterChart::new("v-sq", vec![ScatterSeries::new("s", "S", vec![ScatterPoint::new(1.0, 2.0), ScatterPoint::new(4.0, 5.0)]).shape(ScatterShape::Triangle)]).quadrant(ScatterQuadrant::new(2.5, 3.5, ["Q2", "Q1", "Q3", "Q4"]).tinted(true)).height(120.0).build(cx))
+                    .child(WordCloudChart::new("v-wc", vec![WordCloudItem::new("Rust", 10.0), WordCloudItem::new("GPU", 8.0)]).mask(WordCloudMask::Heart).height(120.0).build(cx))
+                    .child(PieDonutChart::new("v-ps", vec![PieSlice::new("a", "A", 40.0), PieSlice::new("b", "B", 60.0)]).semi_circle().label_mode(PieLabelMode::None).size(120.0).build(cx))
+                    .child(PieDonutChart::new("v-pq", vec![PieSlice::new("a", "A", 40.0), PieSlice::new("b", "B", 60.0)]).quarter_circle().label_mode(PieLabelMode::None).size(120.0).build(cx))
+                    .child(ViolinChart::new("v-vp", vec![ViolinGroup::new("g", "G", vec![1.0, 2.0, 2.0, 3.0, 4.0])]).polar(true).height(120.0).build(cx))
+                    .child(BoxPlot::new("v-bp", vec![BoxDatum::new("A", 1.0, 2.0, 3.0, 4.0, 5.0).group("g1")]).polar(true).height(120.0).build(cx))
+                    .child(RadarChart::new("v-rs", vec!["A", "B", "C"].into_iter().map(String::from).collect(), vec![RadarSeries::new("s", "S", vec![70.0, 80.0, 90.0])]).alternating_rings(true).smooth(true).size(120.0).build(cx))
+                    .child(GaugeChart::new("v-gg", 72.0).default_style(GaugeStyle::Gradient).default_pointer_style(GaugePointerStyle::Diamond).size(120.0).build(cx))
+            },
+            (960.0, 1400.0),
+            theme_cfg,
+            antd_rune::AntLocale::en_us(),
+        );
+        settle_chart_enter(&mut h);
+        h.assert_no_duplicate_keys();
+        assert!(!h.runtime_mut().animating() && h.next_wake().is_none(), "dark={dark}: new variants must settle to 0 FPS idle");
+    }
 }

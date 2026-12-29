@@ -38,6 +38,7 @@ pub mod circle_packing;
 pub mod common;
 pub mod dendrogram;
 pub mod dual_axes;
+pub mod facet_brush;
 pub mod fishbone;
 pub mod funnel;
 pub mod gauge;
@@ -78,12 +79,13 @@ pub use bidirectional_bar::{
 };
 pub use box_radial::{
     BoxDatum, BoxPlot, BoxPlotPart, BoxPlotSelectEvent, BoxPlotSelectFn, RadialBarChart,
-    RadialBarItem, RadialBarPart, RadialBarSelectEvent, RadialBarSelectFn, RadialCenterMode,
+    RadialBarItem, RadialBarMode, RadialBarPart, RadialBarSelectEvent, RadialBarSelectFn,
+    RadialCenterMode,
 };
 pub use bullet_waterfall::{
-    BulletChart, BulletItem, BulletPart, BulletRange, BulletSelectEvent, BulletSelectFn,
-    WaterfallChart, WaterfallItem, WaterfallItemKind, WaterfallPart, WaterfallSelectEvent,
-    WaterfallSelectFn,
+    BulletChart, BulletItem, BulletOrientation, BulletPart, BulletRange, BulletSelectEvent,
+    BulletSelectFn, WaterfallChart, WaterfallItem, WaterfallItemKind, WaterfallPart,
+    WaterfallSelectEvent, WaterfallSelectFn,
 };
 pub use chord::{ChordChart, ChordLink, ChordNode, ChordPart, ChordSelectEvent, ChordSelectFn};
 pub use circle_packing::{
@@ -94,7 +96,13 @@ pub use common::ChartTooltipRow;
 pub use dendrogram::{
     Dendrogram, DendrogramGraph, DendrogramLayout, DendrogramNode, DendrogramPart,
 };
-pub use dual_axes::{DualAxesChart, DualAxesPart};
+pub use dual_axes::{DualAxesBarMode, DualAxesChart, DualAxesMode, DualAxesPart};
+pub use facet_brush::{
+    BrushChangeFn, BrushPoint, BrushRect, BrushRegionPart, ChartBrushRegion, ChartWatermark,
+    FacetPanel, FacetPart, FacetPoint, FacetRectChart, IntervalTargetAnnotation,
+    LineBadgeAnnotation, ScatterMatrixChart, ScatterMatrixPart, SplomDimension,
+    compute_splom_density,
+};
 pub use fishbone::{Fishbone, FishboneGraph, FishboneNode, FishbonePart};
 pub use funnel::{
     FunnelChart, FunnelOrientation, FunnelPart, FunnelSelectEvent, FunnelSelectFn,
@@ -119,7 +127,10 @@ pub use graph_chrome::{
     graph_icon_button, graph_layout_anim, matches_query, minimap_transform, sanitize_zoom,
     sync_graph_camera_transition, zoom_around_center,
 };
-pub use heatmap::{CalendarCell, Heatmap, HeatmapCellFn, HeatmapMode, HeatmapPart, HeatmapScale};
+pub use heatmap::{
+    CalendarCell, DensityHeatmapChart, DensityHeatmapPart, DensityPoint, Heatmap, HeatmapCellFn,
+    HeatmapMode, HeatmapPart, HeatmapScale,
+};
 pub use histogram::{
     HistogramBin, HistogramBinning, HistogramChart, HistogramMode, HistogramPart,
     compute_histogram_bins,
@@ -168,8 +179,8 @@ pub use relation_graph::{
 };
 pub use rose::{RoseChart, RoseLayoutMode, RosePart, RoseSelectEvent, RoseSelectFn, RoseSeries};
 pub use sankey::{
-    SankeyAlign, SankeyChart, SankeyLink, SankeyNode, SankeyPart, SankeySelectEvent,
-    SankeySelectFn, compute_sankey_layers,
+    SankeyAlign, SankeyChart, SankeyEdgeColor, SankeyLink, SankeyNode, SankeyNodeSort, SankeyPart,
+    SankeySelectEvent, SankeySelectFn, compute_sankey_layers,
 };
 pub use scatter::{
     BubbleChart, ScatterChart, ScatterPart, ScatterPoint, ScatterQuadrant, ScatterSeries,
@@ -178,7 +189,7 @@ pub use scatter::{
 pub use slider::{ChartSlider, ChartSliderChangeFn, ChartSliderPart, ChartSliderRange};
 pub use sparkline::{
     RingProgress, RingProgressPart, Sparkline, SparklineKind, SparklinePart, TinyArea, TinyColumn,
-    TinyLine,
+    TinyLine, TinyRingProgress,
 };
 pub use stock::{
     CandlestickChart, OhlcBar, StockChart, StockColorScheme, StockPart, StockSelectEvent,
@@ -200,9 +211,10 @@ pub use venn::{
 };
 pub use violin::{ViolinChart, ViolinDisplayMode, ViolinGroup, ViolinPart, ViolinStats};
 pub use word_cloud::{
-    WordCloudChart, WordCloudItem, WordCloudPart, WordCloudPlacement, WordCloudRotation,
-    WordCloudSelectEvent, WordCloudSelectFn, compute_word_cloud_layout,
-    compute_word_cloud_layout_with_rotation, estimate_word_box,
+    WordCloudChart, WordCloudItem, WordCloudMask, WordCloudPart, WordCloudPlacement,
+    WordCloudRotation, WordCloudSelectEvent, WordCloudSelectFn, compute_word_cloud_layout,
+    compute_word_cloud_layout_with_mask, compute_word_cloud_layout_with_rotation,
+    estimate_word_box, point_in_word_cloud_mask,
 };
 
 /// Ant Design Charts `Tiny.Ring` alias for [`RingProgress`].
