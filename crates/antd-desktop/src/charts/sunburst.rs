@@ -202,15 +202,23 @@ enum SunburstHit {
     Sector(usize),
 }
 
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
 fn modulate_depth_color(base: Color, depth: usize, bg: Color, dark: bool) -> Color {
     let step = depth.saturating_sub(1).min(4) as f32;
     if step <= 0.0 {
         return base;
     }
     if dark {
-        mix(bg, base, (0.14 * step).min(0.46))
+        mix(bg, base, (0.15 * step).min(0.46))
     } else {
-        mix(Color::WHITE, base, (0.15 * step).min(0.48))
+        mix(Color::WHITE, base, (0.17 * step).min(0.50))
     }
 }
 
@@ -476,31 +484,35 @@ fn hit_test_sunburst(pt: [f32; 2], cw: f32, ch: f32, layout: &SunburstLayout) ->
     SunburstHit::None
 }
 
-fn annular_sector_polygon(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32) -> Vec<[f32; 2]> {
+fn paint_annular_sector_arc(
+    shape: Shape,
+    cx: f32,
+    cy: f32,
+    r0: f32,
+    r1: f32,
+    a0: f32,
+    a1: f32,
+    color: Color,
+) -> Shape {
     let sweep = (a1 - a0).abs();
-    let steps = ((sweep / 0.055).ceil() as usize).clamp(6, 80);
-    let mut pts = Vec::with_capacity(steps * 2 + 2);
-    for i in 0..=steps {
-        let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
-        pts.push([cx + a.cos() * r1, cy + a.sin() * r1]);
-    }
-    for i in (0..=steps).rev() {
-        let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
-        pts.push([cx + a.cos() * r0, cy + a.sin() * r0]);
-    }
-    pts
-}
-
-fn paint_full_annulus(shape: Shape, cx: f32, cy: f32, r0: f32, r1: f32, color: Color) -> Shape {
     let r_mid = (r0 + r1) * 0.5;
     let width = (r1 - r0).max(1.0);
-    let segs = 96usize;
-    let mut ring = Vec::with_capacity(segs);
-    for i in 0..segs {
-        let a = -FRAC_PI_2 + TAU * (i as f32 / segs as f32);
-        ring.push([cx + a.cos() * r_mid, cy + a.sin() * r_mid]);
+    if sweep >= TAU - FULL_RING_EPS {
+        let segs = 96usize;
+        let mut ring = Vec::with_capacity(segs);
+        for i in 0..segs {
+            let a = -FRAC_PI_2 + TAU * (i as f32 / segs as f32);
+            ring.push([cx + a.cos() * r_mid, cy + a.sin() * r_mid]);
+        }
+        return shape.stroke_with(ring, true, width, LineCap::Butt, color);
     }
-    shape.stroke_with(ring, true, width, LineCap::Butt, color)
+    let steps = ((sweep / 0.045).ceil() as usize).clamp(4, 96);
+    let mut arc = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+        arc.push([cx + a.cos() * r_mid, cy + a.sin() * r_mid]);
+    }
+    shape.stroke_with(arc, false, width, LineCap::Butt, color)
 }
 
 fn paint_sector_outline(
@@ -515,8 +527,35 @@ fn paint_sector_outline(
         shape = paint_ring_stroke(shape, center[0], center[1], b.r1 - width * 0.5, width, color);
         paint_ring_stroke(shape, center[0], center[1], b.r0 + width * 0.5, width, color)
     } else {
-        let poly = annular_sector_polygon(center[0], center[1], b.r0, b.r1, b.a0, b.a1);
-        shape.stroke_with(poly, true, width, LineCap::Round, color)
+        let steps = ((sweep / 0.055).ceil() as usize).clamp(6, 72);
+        let outer_arc: Vec<[f32; 2]> = (0..=steps)
+            .map(|i| {
+                let a = b.a0 + (b.a1 - b.a0) * (i as f32 / steps as f32);
+                [center[0] + a.cos() * b.r1, center[1] + a.sin() * b.r1]
+            })
+            .collect();
+        let inner_arc: Vec<[f32; 2]> = (0..=steps)
+            .map(|i| {
+                let a = b.a0 + (b.a1 - b.a0) * (i as f32 / steps as f32);
+                [center[0] + a.cos() * b.r0, center[1] + a.sin() * b.r0]
+            })
+            .collect();
+        shape = shape.stroke_with(outer_arc, false, width, LineCap::Round, color);
+        shape = shape.stroke_with(inner_arc, false, width, LineCap::Round, color);
+        shape = shape.segment(
+            [center[0] + b.a0.cos() * b.r0, center[1] + b.a0.sin() * b.r0],
+            [center[0] + b.a0.cos() * b.r1, center[1] + b.a0.sin() * b.r1],
+            width,
+            LineCap::Round,
+            color,
+        );
+        shape.segment(
+            [center[0] + b.a1.cos() * b.r0, center[1] + b.a1.sin() * b.r0],
+            [center[0] + b.a1.cos() * b.r1, center[1] + b.a1.sin() * b.r1],
+            width,
+            LineCap::Round,
+            color,
+        )
     }
 }
 
@@ -576,33 +615,26 @@ fn box_fits_sector(mid: [f32; 2], size: [f32; 2], b: ArcBounds) -> bool {
 
 fn choose_sector_label(label: &str, b: ArcBounds) -> Option<(String, f32, f32, f32)> {
     let sweep = b.a1 - b.a0;
-    let ring_h = b.r1 - b.r0;
-    if ring_h < LABEL_LINE_H + 5.0 || sweep < 0.14 {
+    let ring_w = b.r1 - b.r0;
+    if ring_w < LABEL_LINE_H + 4.0 || sweep < 0.14 || label.trim().is_empty() {
         return None;
     }
     let full = sweep >= TAU - FULL_RING_EPS;
-    let mid_a = if full { -FRAC_PI_2 } else { (b.a0 + b.a1) * 0.5 };
     let r_mid = (b.r0 + b.r1) * 0.5;
+    let arc_len = r_mid * sweep;
+    let est_w = estimate_label_width(label, LABEL_FONT_SIZE);
+    let est_h = LABEL_LINE_H;
+    // Strictly hide any label that does not cleanly fit its slice arc length & thickness.
+    if arc_len < est_w + 8.0 || ring_w < est_h + 4.0 {
+        return None;
+    }
+    let mid_a = if full { -FRAC_PI_2 } else { (b.a0 + b.a1) * 0.5 };
     let mid = [mid_a.cos() * r_mid, mid_a.sin() * r_mid];
-
-    let full_w = estimate_label_width(label, LABEL_FONT_SIZE);
-    if box_fits_sector(mid, [full_w, LABEL_LINE_H], b) {
-        return Some((label.to_owned(), mid[0], mid[1], full_w));
+    if box_fits_sector(mid, [est_w, est_h], b) {
+        Some((label.to_owned(), mid[0], mid[1], est_w))
+    } else {
+        None
     }
-
-    // Try a clean shortened prefix only when the sector has comfortable breathing room.
-    let chars: Vec<char> = label.chars().collect();
-    if chars.len() > 3 && sweep >= 0.42 && ring_h >= 22.0 {
-        for keep in (2..chars.len().min(8)).rev() {
-            let mut short: String = chars[..keep].iter().collect();
-            short.push('…');
-            let sw = estimate_label_width(&short, LABEL_FONT_SIZE);
-            if box_fits_sector(mid, [sw, LABEL_LINE_H], b) {
-                return Some((short, mid[0], mid[1], sw));
-            }
-        }
-    }
-    None
 }
 
 fn place_clamped_tooltip(
@@ -653,7 +685,7 @@ impl SunburstChart {
             height: 320.0,
             unit: String::new(),
             decimals: 0,
-            inner_ratio: 0.24,
+            inner_ratio: 0.28,
             max_depth: None,
             on_select: None,
             parts: PartModifiers::new(),
@@ -836,7 +868,41 @@ impl SunburstChart {
                     .truncate(),
             );
         }
-        header = header.child(bc);
+        let mut trail_row = row().gap(6.0).flex_wrap().center_y().child(bc);
+        if is_drilled {
+            let st_up = store.clone();
+            let sc_up = scope.clone();
+            let k_up = self.key.clone();
+            trail_row = trail_row.child(
+                el().key(format!("{}/back-btn", self.key))
+                    .role("button")
+                    .label(back_hint)
+                    .px(7.0)
+                    .h(20.0)
+                    .radius(4.0)
+                    .fill(rec)
+                    .border(1.0, theme.primary.border)
+                    .cursor(Cursor::Pointer)
+                    .focusable(true)
+                    .keyboard_focus_only()
+                    .press_on_return()
+                    .center()
+                    .on_press(TxHandler::from_erased(move |_, _| {
+                        st_up.update(&sc_up, &k_up, SunburstUiState::default, |u| {
+                            u.drill_path.pop();
+                            u.hover_path = None;
+                            u.selected_path = None;
+                            u.hover_center = false;
+                        });
+                    }))
+                    .child(
+                        text(if is_zh { "← 返回上级" } else { "← Up" })
+                            .font(TextStyle::new(10.5, 500.0).lh(13.0))
+                            .color(ensure_chart_aa_contrast(theme.primary.text, rec, theme.dark)),
+                    ),
+            );
+        }
+        header = header.child(trail_row);
         let header = self.parts.apply_part(SunburstPart::Header, header, theme);
 
         // Empty state when there are no positive finite values
@@ -866,7 +932,7 @@ impl SunburstChart {
             let draw_max_d = layout.max_ring_depth;
             let draw_in_ratio = layout.inner_ratio;
             let draw_hover = active_hover_path.map(<[String]>::to_vec);
-            let draw_outline_c = theme.color_text;
+            let draw_outline_c = theme.primary.base;
             let draw_drilled_c = layout.drilled_color;
             let draw_bg = bg;
             let draw_center_bg = if is_drilled { rec } else { bg };
@@ -879,32 +945,24 @@ impl SunburstChart {
 
                 let mut shape = Shape::with_capacity(draw_sectors.len() * 2 + draw_max_d + 4);
 
-                // 1. Fill concentric annular sectors with ancestor-to-descendant hover highlight
+                // 1. Fill concentric annular sectors via exact stroke arcs (safe across >180° & 360°)
                 for s in &draw_sectors {
                     let (r0, r1) = sector_radii(outer_r, draw_in_ratio, draw_max_d, s.depth);
                     let related = draw_hover
                         .as_deref()
                         .is_none_or(|hp| is_path_related(&s.path_ids, hp));
-                    let fill = if related { s.color } else { s.color.alpha(0.24) };
-                    let sweep = s.a1 - s.a0;
-                    if sweep >= TAU - FULL_RING_EPS {
-                        shape = paint_full_annulus(shape, cx_p, cy_p, r0, r1, fill);
-                    } else {
-                        shape = shape.fill(
-                            annular_sector_polygon(cx_p, cy_p, r0, r1, s.a0, s.a1),
-                            fill,
-                        );
-                    }
+                    let fill = if related { s.color } else { scale_alpha(s.color, 0.24) };
+                    shape = paint_annular_sector_arc(shape, cx_p, cy_p, r0, r1, s.a0, s.a1, fill);
                 }
 
-                // 2. Crisp 1px background dividers between rings and sibling sectors
+                // 2. Crisp 1.5px background dividers between rings and sibling sectors
                 for d in 0..=draw_max_d {
                     let r = if d == 0 {
                         in_r
                     } else {
                         sector_radii(outer_r, draw_in_ratio, draw_max_d, d).1
                     };
-                    shape = paint_ring_stroke(shape, cx_p, cy_p, r, 1.25, draw_bg);
+                    shape = paint_ring_stroke(shape, cx_p, cy_p, r, 1.5, draw_bg);
                 }
                 for s in &draw_sectors {
                     if s.a1 - s.a0 < TAU - FULL_RING_EPS {
@@ -914,7 +972,7 @@ impl SunburstChart {
                         shape = shape.segment(
                             [cx_p + dx0 * r0, cy_p + dy0 * r0],
                             [cx_p + dx0 * r1, cy_p + dy0 * r1],
-                            1.25,
+                            1.5,
                             LineCap::Butt,
                             draw_bg,
                         );
@@ -930,11 +988,11 @@ impl SunburstChart {
                         cy_p,
                         (in_r - 2.0).max(4.0),
                         1.75,
-                        dc.alpha(0.75),
+                        scale_alpha(dc, 0.78),
                     );
                 }
 
-                // 4. Crisp outline on the exact hovered sector
+                // 4. Crisp brand highlight outline on the exact hovered sector
                 if let Some(hp) = draw_hover.as_deref()
                     && let Some(hs) = draw_sectors.iter().find(|s| s.path_ids.as_slice() == hp)
                 {
@@ -948,7 +1006,7 @@ impl SunburstChart {
                             a0: hs.a0,
                             a1: hs.a1,
                         },
-                        1.8,
+                        2.0,
                         draw_outline_c,
                     );
                 }
@@ -1381,7 +1439,7 @@ mod tests {
             bg,
             dark: false,
             max_depth: None,
-            inner_ratio: 0.24,
+            inner_ratio: 0.28,
         };
         let layout = compute_sunburst_layout(&sample_tree(), &[], "Root", style);
         assert!(!layout.sectors.is_empty());
@@ -1437,7 +1495,7 @@ mod tests {
             bg,
             dark: true,
             max_depth: None,
-            inner_ratio: 0.24,
+            inner_ratio: 0.28,
         };
 
         // Empty tree
@@ -1510,5 +1568,89 @@ mod tests {
             let _ = SunburstChart::new("sb-solo", vec![SunburstNode::leaf("a", "A", 10.0)])
                 .build(&cx);
         }
+    }
+
+    #[test]
+    fn drilldown_normalizes_depth1_to_full_tau_and_hides_overflowing_labels() {
+        let theme = AntTheme::light();
+        let bg = chart_surface(&theme);
+        let pal = chart_palette_10(&theme);
+        let style = SunburstStyle {
+            palette: &pal,
+            bg,
+            dark: false,
+            max_depth: None,
+            inner_ratio: 0.28,
+        };
+        let tree = vec![
+            SunburstNode::group(
+                "multi",
+                "Multi",
+                vec![
+                    SunburstNode::leaf("m1", "Alpha", 18.0),
+                    SunburstNode::leaf("m2", "Beta", 7.0),
+                    SunburstNode::leaf("m3", "Kubernetes", 5.0),
+                ],
+            ),
+            SunburstNode::group(
+                "single",
+                "Single",
+                vec![SunburstNode::group(
+                    "only_child",
+                    "Only Child",
+                    vec![
+                        SunburstNode::leaf("c1", "Sub A", 12.0),
+                        SunburstNode::leaf("c2", "Sub B", 8.0),
+                    ],
+                )],
+            ),
+            SunburstNode::leaf("other", "Other", 50.0),
+        ];
+
+        for drill in [
+            vec!["multi".to_owned()],
+            vec!["single".to_owned()],
+            vec!["single".to_owned(), "only_child".to_owned()],
+        ] {
+            let l = compute_sunburst_layout(&tree, &drill, "Root", style);
+            let sum_d1: f32 = l
+                .sectors
+                .iter()
+                .filter(|s| s.depth == 1)
+                .map(|s| s.a1 - s.a0)
+                .sum();
+            assert!(
+                (sum_d1 - TAU).abs() < 1e-3,
+                "drill={drill:?} depth1 span={sum_d1} expected TAU={TAU}"
+            );
+            assert!(l.drilled_label.is_some());
+        }
+
+        // Long label in a narrow slice must be hidden completely (never truncated with '…').
+        let narrow = ArcBounds {
+            r0: 80.0,
+            r1: 112.0,
+            a0: 0.0,
+            a1: 0.45,
+        };
+        assert_eq!(choose_sector_label("Kubernetes", narrow), None);
+        // Short label in a roomy slice renders intact.
+        let wide = ArcBounds {
+            r0: 70.0,
+            r1: 120.0,
+            a0: 0.0,
+            a1: 1.8,
+        };
+        let shown = choose_sector_label("Core", wide).expect("short label must fit wide sector");
+        assert_eq!(shown.0, "Core");
+        assert!(!shown.0.contains('…'));
+        // Thin ring hides label even for wide angular sweep.
+        let thin = ArcBounds {
+            r0: 100.0,
+            r1: 114.0,
+            a0: 0.0,
+            a1: 2.5,
+        };
+        assert_eq!(choose_sector_label("API", thin), None);
     }
 }

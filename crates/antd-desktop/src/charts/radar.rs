@@ -16,7 +16,7 @@ use rune::{
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, build_tooltip_card,
-    paint_dashed_segment, paint_disc, paint_ring_stroke,
+    paint_dashed_segment, paint_disc, paint_ring_stroke, place_tooltip_x,
 };
 use super::plot_kit::{
     ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent, ChartSelectFn,
@@ -68,12 +68,21 @@ impl RadarSeries {
     }
 }
 
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct RadarUiState {
     legend: LegendFilterState,
     selected_keys: HashSet<String>,
     grid_override: Option<RadarGridShape>,
     hover_axis: Option<usize>,
+    hover_pos: [f32; 2],
 }
 
 /// Semantic sub-parts exposed by [`RadarChart`].
@@ -266,40 +275,44 @@ impl RadarChart {
             if m <= 0.0 { 100.0 } else { m * 1.1 }
         });
 
-        let pad = 42.0_f32;
-        let canvas_sz = self.size + pad * 2.0;
-        let center = canvas_sz * 0.5;
-        let outer_r = self.size * 0.44;
+        let pad_x = 64.0_f32;
+        let pad_y = 26.0_f32;
+        let canvas_w = self.size + pad_x * 2.0;
+        let canvas_h = self.size + pad_y * 2.0;
+        let cx_p = canvas_w * 0.5;
+        let cy_p = canvas_h * 0.5;
+        let outer_r = (canvas_h * 0.41).max(52.0);
         let angle_at = |i: usize| -FRAC_PI_2 + TAU * (i as f32 / n_axes as f32);
 
-        let mut shape = Shape::with_capacity(28).view_box(canvas_sz, canvas_sz);
-        // 5 concentric grid rings
+        let mut shape = Shape::with_capacity(32).view_box(canvas_w, canvas_h);
+        // 5 concentric grid rings with subtle translucent web fill (avoids theme alpha replace trap).
         let rings = 5usize;
+        let web_band_fill = if theme.dark {
+            Color::WHITE.alpha(0.035)
+        } else {
+            Color::BLACK.alpha(0.025)
+        };
         for ring_i in (1..=rings).rev() {
             let r = outer_r * (ring_i as f32 / rings as f32);
-            let ring_fill = if ring_i % 2 == 0 {
-                theme.color_fill_tertiary.alpha(0.38)
-            } else {
-                Color::TRANSPARENT
-            };
+            let fill_band = ring_i % 2 == 0;
             match active_grid {
                 RadarGridShape::Polygon => {
                     let pts: Vec<[f32; 2]> = (0..n_axes)
                         .map(|i| {
                             let a = angle_at(i);
-                            [center + a.cos() * r, center + a.sin() * r]
+                            [cx_p + a.cos() * r, cy_p + a.sin() * r]
                         })
                         .collect();
-                    if ring_fill.a > 0.01 {
-                        shape = shape.fill(pts.clone(), ring_fill);
+                    if fill_band {
+                        shape = shape.fill(pts.clone(), web_band_fill);
                     }
                     shape = shape.stroke_with(pts, true, 1.0, LineCap::Butt, theme.color_split);
                 }
                 RadarGridShape::Circle => {
-                    if ring_fill.a > 0.01 {
-                        shape = paint_disc(shape, center, center, r, ring_fill);
+                    if fill_band {
+                        shape = paint_disc(shape, cx_p, cy_p, r, web_band_fill);
                     }
-                    shape = paint_ring_stroke(shape, center, center, r, 1.0, theme.color_split);
+                    shape = paint_ring_stroke(shape, cx_p, cy_p, r, 1.0, theme.color_split);
                 }
             }
         }
@@ -310,12 +323,12 @@ impl RadarChart {
             let a = angle_at(i);
             let is_hov = hover_axis == Some(i);
             shape = shape.segment(
-                [center, center],
-                [center + a.cos() * outer_r, center + a.sin() * outer_r],
+                [cx_p, cy_p],
+                [cx_p + a.cos() * outer_r, cy_p + a.sin() * outer_r],
                 if is_hov { 1.5 } else { 1.0 },
                 LineCap::Butt,
                 if is_hov {
-                    theme.primary.base.alpha(0.75)
+                    scale_alpha(theme.primary.base, 0.78)
                 } else {
                     theme.color_split
                 },
@@ -340,7 +353,7 @@ impl RadarChart {
                 let pts: Vec<[f32; 2]> = (0..=segs)
                     .map(|k| {
                         let a = -FRAC_PI_2 + TAU * (k as f32 / segs as f32);
-                        [center + a.cos() * r, center + a.sin() * r]
+                        [cx_p + a.cos() * r, cy_p + a.sin() * r]
                     })
                     .collect();
                 if *dashed {
@@ -353,12 +366,12 @@ impl RadarChart {
                 if let Some(lbl) = label
                     && !lbl.is_empty()
                 {
-                    ring_badges.push((center - r - 8.0, lbl.clone(), rc));
+                    ring_badges.push((cy_p - r - 8.0, lbl.clone(), rc));
                 }
             }
         }
 
-        // Series polygons + dots
+        // Series polygons + crisp white-centered vertex hover halos
         for &(_, s, c) in &vis_series {
             let is_foc = focused == Some(s.id.as_str());
             let is_sel_series = ui.selected_keys.iter().any(|k| k.starts_with(&format!("{}:", s.id)));
@@ -375,26 +388,30 @@ impl RadarChart {
                     let v = s.values.get(i).copied().unwrap_or(0.0).max(0.0);
                     let r = outer_r * (v / max_v).clamp(0.0, 1.0) as f32;
                     let a = angle_at(i);
-                    [center + a.cos() * r, center + a.sin() * r]
+                    [cx_p + a.cos() * r, cy_p + a.sin() * r]
                 })
                 .collect();
             if self.show_area {
-                let fa = if is_foc || is_sel_series { 0.30 } else { 0.18 };
-                shape = shape.fill(pts.clone(), c.alpha(fa * op));
+                let fa = if is_foc || is_sel_series { 0.30 } else { 0.16 };
+                shape = shape.fill(pts.clone(), scale_alpha(c, fa * op));
             }
             shape = shape.stroke_with(
                 pts.clone(),
                 true,
                 2.0 + vs.stroke_boost(),
                 LineCap::Round,
-                c.alpha(op),
+                scale_alpha(c, op),
             );
             for (i, &[px, py]) in pts.iter().enumerate() {
                 let skey = format!("{}:{i}", s.id);
                 let pt_sel = ui.selected_keys.contains(&skey);
-                let dr = if pt_sel { 5.2 } else if hover_axis == Some(i) { 4.5 } else { 2.8 };
-                shape = paint_disc(shape, px, py, dr, c.alpha(if pt_sel { 1.0 } else { op }));
-                shape = paint_disc(shape, px, py, (dr - 1.6).max(1.0), bg);
+                let is_axis_hov = hover_axis == Some(i);
+                let dr = if pt_sel { 5.0 } else if is_axis_hov { 4.4 } else { 2.9 };
+                if pt_sel || is_axis_hov {
+                    shape = paint_disc(shape, px, py, dr + 3.8, scale_alpha(c, 0.22));
+                }
+                shape = paint_disc(shape, px, py, dr, scale_alpha(c, if pt_sel { 1.0 } else { op }));
+                shape = paint_disc(shape, px, py, (dr - 1.6).max(1.1), bg);
             }
         }
 
@@ -412,7 +429,7 @@ impl RadarChart {
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
-            .size(canvas_sz, canvas_sz)
+            .size(canvas_w, canvas_h)
             .shrink_by(0.0)
             .role("img")
             .label(self.title.clone().unwrap_or_else(|| self.key.clone()))
@@ -433,11 +450,14 @@ impl RadarChart {
                     };
                     let cur = st_mv
                         .get::<RadarUiState>(&sc_mv, &k_mv)
-                        .unwrap_or_default()
-                        .hover_axis;
-                    if cur != next {
+                        .unwrap_or_default();
+                    let moved = next.is_some()
+                        && ((ev.x - cur.hover_pos[0]).abs() > 2.0
+                            || (ev.y - cur.hover_pos[1]).abs() > 2.0);
+                    if cur.hover_axis != next || moved {
                         st_mv.update(&sc_mv, &k_mv, RadarUiState::default, |u| {
                             u.hover_axis = next;
+                            u.hover_pos = [ev.x, ev.y];
                         });
                     }
                 },
@@ -500,16 +520,43 @@ impl RadarChart {
                     .shape(shape),
             );
 
+        // Clean radial value ring labels along the top spoke.
+        for ring_i in 1..=rings {
+            let r = outer_r * (ring_i as f32 / rings as f32);
+            let val = max_v * (ring_i as f64 / rings as f64);
+            let dec = if max_v <= 10.0 { 1 } else { 0 };
+            plot = plot.child(
+                el().key(format!("{}/tick-{ring_i}", self.key))
+                    .pin(
+                        Some(cx_p + 4.0),
+                        Some((cy_p - r - 6.0).clamp(2.0, (canvas_h - 14.0).max(2.0))),
+                        None,
+                        None,
+                    )
+                    .px(3.0)
+                    .h(12.0)
+                    .radius(2.0)
+                    .fill(scale_alpha(bg, 0.85))
+                    .inert()
+                    .center_y()
+                    .child(
+                        text(format_chart_number(val, dec))
+                            .font(theme.font_tabular(8.5).lh(10.5))
+                            .color(sec_fg),
+                    ),
+            );
+        }
+
         for (ri, (ry, rlbl, rc)) in ring_badges.into_iter().enumerate() {
             let fg = ensure_chart_aa_contrast(rc, bg, theme.dark);
             plot = plot.child(
                 el().key(format!("{}/th-{ri}", self.key))
-                    .pin(Some(center + 4.0), Some(ry.clamp(4.0, (canvas_sz - 20.0).max(4.0))), None, None)
+                    .pin(Some(cx_p + 28.0), Some(ry.clamp(4.0, (canvas_h - 20.0).max(4.0))), None, None)
                     .px(4.0)
                     .h(14.0)
                     .radius(3.0)
                     .fill(bg)
-                    .border(1.0, rc.alpha(0.55))
+                    .border(1.0, scale_alpha(rc, 0.55))
                     .inert()
                     .center()
                     .child(text(rlbl).font(theme.font_tabular(9.0).lh(11.0)).color(fg)),
@@ -519,13 +566,13 @@ impl RadarChart {
         // Perimeter indicator labels
         for (i, lbl) in self.indicators.iter().enumerate() {
             let a = angle_at(i);
-            let lx = center + a.cos() * (outer_r + 20.0) - 34.0;
-            let ly = center + a.sin() * (outer_r + 20.0) - 8.0;
+            let lx = cx_p + a.cos() * (outer_r + 18.0) - 34.0;
+            let ly = cy_p + a.sin() * (outer_r + 18.0) - 8.0;
             let is_hov = hover_axis == Some(i);
             plot = plot.child(
                 el().pin(
-                    Some(lx.clamp(2.0, (canvas_sz - 70.0).max(2.0))),
-                    Some(ly.clamp(2.0, (canvas_sz - 18.0).max(2.0))),
+                    Some(lx.clamp(2.0, (canvas_w - 70.0).max(2.0))),
+                    Some(ly.clamp(2.0, (canvas_h - 18.0).max(2.0))),
                     None,
                     None,
                 )
@@ -566,7 +613,13 @@ impl RadarChart {
                 .collect();
             let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme);
             let tip = self.parts.apply_part(RadarPart::Tooltip, tip, theme);
-            plot = plot.child(tip.pin(Some(8.0), Some(8.0), None, None));
+            let tx_px = place_tooltip_x(ui.hover_pos[0], canvas_w, 152.0);
+            let ty_px = if ui.hover_pos[1] > canvas_h * 0.58 {
+                (ui.hover_pos[1] - 78.0).max(4.0)
+            } else {
+                (ui.hover_pos[1] + 12.0).min((canvas_h - 78.0).max(4.0))
+            };
+            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
         }
 
         let plot = self.parts.apply_part(RadarPart::Plot, plot, theme);

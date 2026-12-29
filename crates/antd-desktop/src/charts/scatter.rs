@@ -153,6 +153,14 @@ pub fn compute_linear_regression(points: &[(f64, f64)]) -> Option<(f64, f64, f64
     }
 }
 
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct ScatterUiState {
     legend: LegendFilterState,
@@ -560,7 +568,7 @@ impl ScatterChart {
                     [px_of(x_hi), py_of(y1)],
                     1.6,
                     [7.0, 4.0],
-                    draw_theme.primary.base.alpha(0.85),
+                    scale_alpha(draw_theme.primary.base, 0.85),
                 );
             }
 
@@ -605,17 +613,22 @@ impl ScatterChart {
                     } else {
                         0.58 * vs.opacity_multiplier()
                     };
-                    shape = paint_disc(shape, px, py, r, c.alpha(fill_a));
+                    if is_hov || is_sel {
+                        shape = paint_disc(shape, px, py, r + 4.5, scale_alpha(*c, 0.22));
+                    }
+                    shape = paint_disc(shape, px, py, r, scale_alpha(*c, fill_a));
                     shape = paint_ring_stroke(
                         shape,
                         px,
                         py,
                         r,
                         if is_sel { 2.4 } else if is_hov { 2.0 } else { 1.1 },
-                        if is_sel || is_hov {
-                            draw_theme.color_text
+                        if is_sel {
+                            draw_theme.primary.base
+                        } else if is_hov {
+                            Color::WHITE
                         } else {
-                            c.alpha(0.95 * vs.opacity_multiplier())
+                            scale_alpha(*c, 0.95 * vs.opacity_multiplier())
                         },
                     );
                 }
@@ -748,7 +761,7 @@ impl ScatterChart {
                         .px(4.0)
                         .h(16.0)
                         .radius(3.0)
-                        .fill(bg.alpha(0.90))
+                        .fill(scale_alpha(bg, 0.90))
                         .inert()
                         .center_y()
                         .child(text(ql.clone()).font(TextStyle::new(9.5, 500.0).lh(12.0)).color(sec_fg)),
@@ -803,9 +816,15 @@ impl ScatterChart {
                 ));
             }
             let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme);
+            let py_pt = pad + inner_h * (1.0 - ((p.y - y_lo) / y_span).clamp(0.0, 1.0) as f32);
             let tx_px = place_tooltip_x(to_x(p.x), plot_w, 148.0);
+            let ty_px = if py_pt > plot_h * 0.58 {
+                (py_pt - 76.0).max(6.0)
+            } else {
+                (py_pt + 12.0).min((plot_h - 76.0).max(6.0))
+            };
             let tip = self.parts.apply_part(ScatterPart::Tooltip, tip, theme);
-            plot_box = plot_box.child(tip.pin(Some(tx_px), Some(8.0), None, None));
+            plot_box = plot_box.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
         }
 
         let plot_box = self.parts.apply_part(ScatterPart::Plot, plot_box, theme);

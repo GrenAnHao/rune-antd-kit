@@ -104,6 +104,14 @@ pub struct ChordSelectEvent {
 /// Type-erased selection handler for [`ChordChart`].
 pub type ChordSelectFn = Rc<dyn Fn(StateAccess<'_>, ChordSelectEvent, &mut Tx)>;
 
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ChordUiState {
     hover: Option<ChordHoverTarget>,
@@ -939,7 +947,7 @@ impl ChordChart {
             self.parts.apply_part(ChordPart::Plot, empty_plot, theme)
         } else {
             let draw_layout = layout.clone();
-            let draw_outline_c = theme.color_text;
+            let draw_outline_c = theme.primary.base;
             let draw_tick_c = theme.color_border;
             let draw_active_ribbon = active_ribbon_idx;
             let draw_active_node = active_node_idx;
@@ -982,14 +990,14 @@ impl ChordChart {
                         REST_RIBBON_ALPHA
                     };
                     if let Some(poly) = build_ribbon_polygon(rb, g, draw_layout.directed) {
-                        shape = shape.fill(poly.clone(), rb.color.alpha(alpha));
+                        shape = shape.fill(poly.clone(), scale_alpha(rb.color, alpha));
                         if is_active {
                             shape = shape.stroke_with(
                                 poly,
                                 true,
                                 0.85,
                                 LineCap::Round,
-                                rb.color.alpha(0.95),
+                                scale_alpha(rb.color, 0.95),
                             );
                         }
                     } else if rb.src == rb.dst {
@@ -1022,9 +1030,9 @@ impl ChordChart {
                     let arc_c = if is_primary || !has_focus {
                         n.color
                     } else if connected {
-                        n.color.alpha(0.84)
+                        scale_alpha(n.color, 0.84)
                     } else {
-                        n.color.alpha(DIM_ARC_ALPHA)
+                        scale_alpha(n.color, DIM_ARC_ALPHA)
                     };
                     let sweep = n.a1 - n.a0;
                     if sweep >= TAU - FULL_RING_EPS {
@@ -1081,7 +1089,7 @@ impl ChordChart {
                     let tc = if is_connected {
                         draw_tick_c
                     } else {
-                        draw_tick_c.alpha(0.32)
+                        scale_alpha(draw_tick_c, 0.32)
                     };
                     shape = shape.stroke_with(
                         vec![pl.tick_start, pl.tick_elbow, pl.tick_end],

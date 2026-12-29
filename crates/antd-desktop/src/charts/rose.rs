@@ -16,7 +16,8 @@ use rune::{
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button,
-    build_interactive_legend, build_tooltip_card, paint_ring_stroke, update_hover_series,
+    build_interactive_legend, build_tooltip_card, paint_ring_stroke, place_tooltip_x,
+    update_hover_series,
 };
 use super::theme::{
     chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number,
@@ -70,6 +71,14 @@ pub struct RoseSelectEvent {
 /// Type-erased selection handler for [`RoseChart`].
 pub type RoseSelectFn = Rc<dyn Fn(StateAccess<'_>, RoseSelectEvent, &mut Tx)>;
 
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct RoseUiState {
     hidden_ids: HashSet<String>,
@@ -77,6 +86,7 @@ struct RoseUiState {
     mode_override: Option<RoseLayoutMode>,
     hover_cat: Option<usize>,
     selected_cat: Option<usize>,
+    hover_pos: [f32; 2],
 }
 
 /// Semantic sub-parts exposed by [`RoseChart`].
@@ -117,7 +127,7 @@ fn hit_rose_category(x: f32, y: f32, w: f32, h: f32, inner_ratio: f32, n_cats: u
     }
     let dx = x - w * 0.5;
     let dy = y - h * 0.5;
-    let outer_r = (w.min(h) - 64.0).max(40.0) * 0.46;
+    let outer_r = w.min(h).max(80.0) * 0.41;
     let inner_r = outer_r * inner_ratio;
     let r = dx.hypot(dy);
     if r >= inner_r && r <= outer_r + 14.0 {
@@ -274,10 +284,9 @@ impl RoseChart {
                 .max(1.0),
         };
 
-        let pad = 32.0_f32;
-        let canvas_sz = self.size + pad * 2.0;
+        let canvas_sz = self.size + 48.0;
         let center = canvas_sz * 0.5;
-        let outer_r = self.size * 0.46;
+        let outer_r = canvas_sz * 0.41;
         let inner_r_ratio = self.inner_ratio;
         let cat_sweep = TAU / n_cats as f32;
         let hover_cat = ui.hover_cat.filter(|&i| i < n_cats);
@@ -286,7 +295,7 @@ impl RoseChart {
 
         let draw_series = vis_series.clone();
         let split_c = theme.color_split;
-        let sel_outline_c = theme.color_text;
+        let sel_outline_c = theme.primary.base;
         let focus_owned = ui.hovered_series_id.clone();
 
         let rose_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
@@ -294,7 +303,7 @@ impl RoseChart {
             let ch = sz[1].max(1.0);
             let cx_p = cw * 0.5;
             let cy_p = ch * 0.5;
-            let r_out = (cw.min(ch) - pad * 2.0).max(40.0) * 0.46;
+            let r_out = cw.min(ch).max(80.0) * 0.41;
             let r_in = r_out * inner_r_ratio;
 
             let mut shape = Shape::with_capacity(28 + draw_series.len() * n_cats * 2);
@@ -321,11 +330,11 @@ impl RoseChart {
                             let sa0 = a0 + si as f32 * sub_sweep;
                             let sa1 = sa0 + sub_sweep;
                             let poly = sector_polygon(cx_p, cy_p, r_in, r1, sa0, sa1);
-                            shape = shape.fill(poly.clone(), c.alpha(alpha));
+                            shape = shape.fill(poly.clone(), scale_alpha(c, alpha));
                             shape = shape.stroke_with(
                                 poly,
                                 true,
-                                if is_sel_cat { 1.6 } else { 1.0 },
+                                if is_sel_cat { 2.0 } else { 1.5 },
                                 LineCap::Butt,
                                 if is_sel_cat { sel_outline_c } else { bg },
                             );
@@ -346,11 +355,11 @@ impl RoseChart {
                             let s_dim = focus_owned.as_deref().is_some_and(|fid| fid != s.id);
                             let alpha = if cat_dim || s_dim { 0.30 } else { 0.92 };
                             let poly = sector_polygon(cx_p, cy_p, r0, r1, a0, a0 + cat_sweep);
-                            shape = shape.fill(poly.clone(), c.alpha(alpha));
+                            shape = shape.fill(poly.clone(), scale_alpha(c, alpha));
                             shape = shape.stroke_with(
                                 poly,
                                 true,
-                                if is_sel_cat { 1.6 } else { 1.0 },
+                                if is_sel_cat { 2.0 } else { 1.5 },
                                 LineCap::Butt,
                                 if is_sel_cat { sel_outline_c } else { bg },
                             );
@@ -382,11 +391,14 @@ impl RoseChart {
                     let next = hit_rose_category(ev.x, ev.y, ev.w, ev.h, inner_r_ratio, n_cats);
                     let cur = st_mv
                         .get::<RoseUiState>(&sc_mv, &k_mv)
-                        .unwrap_or_default()
-                        .hover_cat;
-                    if cur != next {
+                        .unwrap_or_default();
+                    let moved = next.is_some()
+                        && ((ev.x - cur.hover_pos[0]).abs() > 2.0
+                            || (ev.y - cur.hover_pos[1]).abs() > 2.0);
+                    if cur.hover_cat != next || moved {
                         st_mv.update(&sc_mv, &k_mv, RoseUiState::default, |u| {
                             u.hover_cat = next;
+                            u.hover_pos = [ev.x, ev.y];
                         });
                     }
                 },
@@ -478,7 +490,13 @@ impl RoseChart {
                 .collect();
             let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme);
             let tip = self.parts.apply_part(RosePart::Tooltip, tip, theme);
-            plot = plot.child(tip.pin(Some(6.0), Some(6.0), None, None));
+            let tx_px = place_tooltip_x(ui.hover_pos[0], canvas_sz, 148.0);
+            let ty_px = if ui.hover_pos[1] > canvas_sz * 0.58 {
+                (ui.hover_pos[1] - 74.0).max(4.0)
+            } else {
+                (ui.hover_pos[1] + 12.0).min((canvas_sz - 74.0).max(4.0))
+            };
+            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
         }
 
         let plot = self.parts.apply_part(RosePart::Plot, plot, theme);

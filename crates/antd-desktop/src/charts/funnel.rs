@@ -13,7 +13,7 @@ use rune::{
     StateAccess, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_chip_button, build_tooltip_card};
+use super::common::{ChartTooltipRow, build_chip_button, build_tooltip_card, place_tooltip_x};
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
     format_chart_number,
@@ -77,12 +77,35 @@ pub struct FunnelSelectEvent {
 /// Type-erased selection handler for [`FunnelChart`].
 pub type FunnelSelectFn = Rc<dyn Fn(StateAccess<'_>, FunnelSelectEvent, &mut Tx)>;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 struct FunnelUiState {
     orient_override: Option<FunnelOrientation>,
     shape_override: Option<FunnelShapeMode>,
     hover_idx: Option<usize>,
     selected_idx: Option<usize>,
+    hover_pos: [f32; 2],
+    measured_w: f32,
+}
+
+impl Default for FunnelUiState {
+    fn default() -> Self {
+        Self {
+            orient_override: None,
+            shape_override: None,
+            hover_idx: None,
+            selected_idx: None,
+            hover_pos: [0.0, 0.0],
+            measured_w: 520.0,
+        }
+    }
 }
 
 /// Semantic sub-parts exposed by [`FunnelChart`].
@@ -329,8 +352,8 @@ impl FunnelChart {
         let draw_colors = colors.clone();
         let draw_values = values.clone();
         let show_conv = self.show_conversion;
-        let outline_c = theme.color_text;
-        let arrow_c = theme.color_text_tertiary.alpha(0.75);
+        let outline_c = theme.primary.base;
+        let arrow_c = scale_alpha(theme.color_text_tertiary, 0.75);
 
         let funnel_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
@@ -367,7 +390,7 @@ impl FunnelChart {
                                 [cx_p - w1 * 0.5, y1],
                             ]
                         };
-                        sh = sh.fill(poly.clone(), c.alpha(alpha));
+                        sh = sh.fill(poly.clone(), scale_alpha(c, alpha));
                         if selected_idx == Some(i) {
                             sh = sh.stroke_with(poly, true, 1.8, LineCap::Round, outline_c);
                         }
@@ -407,7 +430,7 @@ impl FunnelChart {
                                 [x0, center_y + h0 * 0.5],
                             ]
                         };
-                        sh = sh.fill(poly.clone(), c.alpha(alpha));
+                        sh = sh.fill(poly.clone(), scale_alpha(c, alpha));
                         if selected_idx == Some(i) {
                             sh = sh.stroke_with(poly, true, 1.8, LineCap::Round, outline_c);
                         }
@@ -563,6 +586,7 @@ impl FunnelChart {
             0.0
         };
 
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
         let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
         let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
@@ -570,6 +594,7 @@ impl FunnelChart {
         let dn_vals = values;
         let dn_stages = self.stages.clone();
         let on_sel_cb = self.on_select;
+        let plot_w = ui.measured_w.max(180.0);
 
         let mut plot_box = el()
             .key(format!("{}/plot", self.key))
@@ -579,6 +604,17 @@ impl FunnelChart {
             .clip_x()
             .clip_y()
             .cursor(Cursor::Pointer)
+            .on_layout_any(move |rect, _| {
+                let prev = st_lay
+                    .get::<FunnelUiState>(&sc_lay, &k_lay)
+                    .unwrap_or_default()
+                    .measured_w;
+                if rect[2] > 120.0 && (rect[2] - prev).abs() > 1.5 {
+                    st_lay.update(&sc_lay, &k_lay, FunnelUiState::default, |u| {
+                        u.measured_w = rect[2];
+                    });
+                }
+            })
             .on_pointer_move_local_handler(PointerHandler::from_erased(
                 move |_, ev: PointerEvent, _tx| {
                     if n == 0 {
@@ -592,11 +628,14 @@ impl FunnelChart {
                     let idx = hit_stage_along(pos, &traps);
                     let cur = st_mv
                         .get::<FunnelUiState>(&sc_mv, &k_mv)
-                        .unwrap_or_default()
-                        .hover_idx;
-                    if cur != idx {
+                        .unwrap_or_default();
+                    let moved = idx.is_some()
+                        && ((ev.x - cur.hover_pos[0]).abs() > 2.0
+                            || (ev.y - cur.hover_pos[1]).abs() > 2.0);
+                    if cur.hover_idx != idx || moved {
                         st_mv.update(&sc_mv, &k_mv, FunnelUiState::default, |u| {
                             u.hover_idx = idx;
+                            u.hover_pos = [ev.x, ev.y];
                         });
                     }
                 },
@@ -682,7 +721,21 @@ impl FunnelChart {
             }
             let tip = build_tooltip_card(format!("{}/tooltip", self.key), s.label.clone(), rows, theme);
             let tip = self.parts.apply_part(FunnelPart::Tooltip, tip, theme);
-            plot_box = plot_box.child(tip.pin(Some(8.0), Some(8.0), None, None));
+            let tx_px = if hover_idx.is_some() {
+                place_tooltip_x(ui.hover_pos[0], plot_w, 160.0)
+            } else {
+                8.0
+            };
+            let ty_px = if hover_idx.is_some() {
+                if ui.hover_pos[1] > plot_h * 0.58 {
+                    (ui.hover_pos[1] - 84.0).max(6.0)
+                } else {
+                    (ui.hover_pos[1] + 12.0).min((plot_h - 84.0).max(6.0))
+                }
+            } else {
+                8.0
+            };
+            plot_box = plot_box.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
         }
 
         let plot_box = self.parts.apply_part(FunnelPart::Plot, plot_box, theme);
