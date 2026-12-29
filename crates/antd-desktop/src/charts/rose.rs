@@ -16,8 +16,8 @@ use rune::{
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button,
-    build_interactive_legend, build_tooltip_card, paint_ring_stroke, place_tooltip_x,
-    update_hover_series,
+    build_interactive_legend, build_tooltip_card, paint_annular_sector, paint_ring_stroke,
+    place_tooltip_x, update_hover_series,
 };
 use super::theme::{
     chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number,
@@ -100,7 +100,7 @@ pub enum RosePart {
 }
 
 fn sector_polygon(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32) -> Vec<[f32; 2]> {
-    let steps = (((a1 - a0).abs() / 0.12).ceil() as usize).clamp(4, 24);
+    let steps = (((a1 - a0).abs() / 0.06).ceil() as usize).clamp(4, 96);
     let mut pts = Vec::with_capacity(if r0 > 0.5 { steps * 2 + 2 } else { steps + 2 });
     if r0 <= 0.5 {
         pts.push([cx, cy]);
@@ -119,6 +119,29 @@ fn sector_polygon(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32) -> Vec<[
         }
     }
     pts
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_rose_wedge(
+    mut shape: Shape,
+    center: [f32; 2],
+    r0: f32,
+    r1: f32,
+    a0: f32,
+    a1: f32,
+    fill: Color,
+    stroke_w: f32,
+    stroke_c: Color,
+) -> Shape {
+    if (a1 - a0).abs() >= TAU - 1e-3 && r0 > 0.5 {
+        shape = paint_annular_sector(shape, center, r0, r1, a0, a1, fill);
+        shape = paint_ring_stroke(shape, center[0], center[1], r1, stroke_w, stroke_c);
+        paint_ring_stroke(shape, center[0], center[1], r0, stroke_w, stroke_c)
+    } else {
+        let poly = sector_polygon(center[0], center[1], r0, r1, a0, a1);
+        shape = shape.fill(poly.clone(), fill);
+        shape.stroke_with(poly, true, stroke_w, LineCap::Round, stroke_c)
+    }
 }
 
 fn hit_rose_category(x: f32, y: f32, w: f32, h: f32, inner_ratio: f32, n_cats: usize) -> Option<usize> {
@@ -329,13 +352,15 @@ impl RoseChart {
                             let alpha = if cat_dim || s_dim { 0.30 } else { 0.92 };
                             let sa0 = a0 + si as f32 * sub_sweep;
                             let sa1 = sa0 + sub_sweep;
-                            let poly = sector_polygon(cx_p, cy_p, r_in, r1, sa0, sa1);
-                            shape = shape.fill(poly.clone(), scale_alpha(c, alpha));
-                            shape = shape.stroke_with(
-                                poly,
-                                true,
+                            shape = paint_rose_wedge(
+                                shape,
+                                [cx_p, cy_p],
+                                r_in,
+                                r1,
+                                sa0,
+                                sa1,
+                                scale_alpha(c, alpha),
                                 if is_sel_cat { 2.0 } else { 1.5 },
-                                LineCap::Butt,
                                 if is_sel_cat { sel_outline_c } else { bg },
                             );
                         }
@@ -354,13 +379,15 @@ impl RoseChart {
                             let c = if single_series { palette[ci % palette.len()] } else { *sc };
                             let s_dim = focus_owned.as_deref().is_some_and(|fid| fid != s.id);
                             let alpha = if cat_dim || s_dim { 0.30 } else { 0.92 };
-                            let poly = sector_polygon(cx_p, cy_p, r0, r1, a0, a0 + cat_sweep);
-                            shape = shape.fill(poly.clone(), scale_alpha(c, alpha));
-                            shape = shape.stroke_with(
-                                poly,
-                                true,
+                            shape = paint_rose_wedge(
+                                shape,
+                                [cx_p, cy_p],
+                                r0,
+                                r1,
+                                a0,
+                                a0 + cat_sweep,
+                                scale_alpha(c, alpha),
                                 if is_sel_cat { 2.0 } else { 1.5 },
-                                LineCap::Butt,
                                 if is_sel_cat { sel_outline_c } else { bg },
                             );
                         }

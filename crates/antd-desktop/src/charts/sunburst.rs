@@ -17,7 +17,9 @@ use rune::{
     StateAccess, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_tooltip_card, paint_disc, paint_ring_stroke};
+use super::common::{
+    ChartTooltipRow, build_tooltip_card, paint_annular_sector, paint_disc, paint_ring_stroke,
+};
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
     format_chart_number,
@@ -490,27 +492,7 @@ fn paint_annular_sector_arc(
     arc: ArcBounds,
     color: Color,
 ) -> Shape {
-    let [cx, cy] = center;
-    let ArcBounds { r0, r1, a0, a1 } = arc;
-    let sweep = (a1 - a0).abs();
-    let r_mid = (r0 + r1) * 0.5;
-    let width = (r1 - r0).max(1.0);
-    if sweep >= TAU - FULL_RING_EPS {
-        let segs = 96usize;
-        let mut ring = Vec::with_capacity(segs);
-        for i in 0..segs {
-            let a = -FRAC_PI_2 + TAU * (i as f32 / segs as f32);
-            ring.push([cx + a.cos() * r_mid, cy + a.sin() * r_mid]);
-        }
-        return shape.stroke_with(ring, true, width, LineCap::Butt, color);
-    }
-    let steps = ((sweep / 0.045).ceil() as usize).clamp(4, 96);
-    let mut arc = Vec::with_capacity(steps + 1);
-    for i in 0..=steps {
-        let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
-        arc.push([cx + a.cos() * r_mid, cy + a.sin() * r_mid]);
-    }
-    shape.stroke_with(arc, false, width, LineCap::Butt, color)
+    paint_annular_sector(shape, center, arc.r0, arc.r1, arc.a0, arc.a1, color)
 }
 
 fn paint_sector_outline(
@@ -943,7 +925,7 @@ impl SunburstChart {
 
                 let mut shape = Shape::with_capacity(draw_sectors.len() * 2 + draw_max_d + 4);
 
-                // 1. Fill concentric annular sectors via exact stroke arcs (safe across >180° & 360°)
+                // 1. Fill concentric annular sectors via single-primitive seamless polygons / compound rings
                 for s in &draw_sectors {
                     let (r0, r1) = sector_radii(outer_r, draw_in_ratio, draw_max_d, s.depth);
                     let related = draw_hover
@@ -972,6 +954,10 @@ impl SunburstChart {
                     };
                     shape = paint_ring_stroke(shape, cx_p, cy_p, r, 1.5, draw_bg);
                 }
+                let angles_match = |a: f32, b: f32| {
+                    let d = (a - b).rem_euclid(TAU);
+                    d < 1e-3 || d > TAU - 1e-3
+                };
                 for s in &draw_sectors {
                     if s.a1 - s.a0 < TAU - FULL_RING_EPS {
                         let (r0, r1) = sector_radii(outer_r, draw_in_ratio, draw_max_d, s.depth);
@@ -984,6 +970,20 @@ impl SunburstChart {
                             LineCap::Butt,
                             draw_bg,
                         );
+                        let has_adjacent_next = draw_sectors
+                            .iter()
+                            .any(|other| other.depth == s.depth && angles_match(other.a0, s.a1));
+                        if !has_adjacent_next {
+                            let dx1 = s.a1.cos();
+                            let dy1 = s.a1.sin();
+                            shape = shape.segment(
+                                [cx_p + dx1 * r0, cy_p + dy1 * r0],
+                                [cx_p + dx1 * r1, cy_p + dy1 * r1],
+                                1.5,
+                                LineCap::Butt,
+                                draw_bg,
+                            );
+                        }
                     }
                 }
 
@@ -1660,5 +1660,143 @@ mod tests {
             a1: 2.5,
         };
         assert_eq!(choose_sector_label("API", thin), None);
+    }
+
+    #[test]
+    fn sunburst_large_sectors_render_seamlessly_without_radial_striping() {
+        use rune::render::{KIND_SEGMENT, KIND_TRIANGLE, cpu_boot};
+        use rune::{Cx, Env, Runtime, canvas};
+
+        let center = [160.0_f32, 160.0_f32];
+        let r0 = 40.0_f32;
+        let r1 = 142.0_f32;
+        let a0 = -FRAC_PI_2;
+        let a_240 = a0 + TAU * (2.0 / 3.0);
+        let a_360 = a0 + TAU;
+        let sector_color = antd_tokens::types::hex(0x1677FF);
+        let dimmed_color = scale_alpha(sector_color, 0.24);
+
+        let shape_240 = paint_annular_sector_arc(
+            Shape::new(),
+            center,
+            ArcBounds { r0, r1, a0, a1: a_240 },
+            sector_color,
+        );
+        assert_eq!(shape_240.ops.len(), 1);
+        assert!(
+            format!("{:?}", shape_240.ops[0]).starts_with("Fill {"),
+            "240deg sector must use single Fill op, got {:?}",
+            shape_240.ops[0]
+        );
+
+        let shape_240_dim = paint_annular_sector_arc(
+            Shape::new(),
+            center,
+            ArcBounds { r0, r1, a0, a1: a_240 },
+            dimmed_color,
+        );
+        assert_eq!(shape_240_dim.ops.len(), 1);
+        assert!(format!("{:?}", shape_240_dim.ops[0]).starts_with("Fill {"));
+
+        let shape_360 = paint_annular_sector_arc(
+            Shape::new(),
+            center,
+            ArcBounds { r0, r1, a0, a1: a_360 },
+            sector_color,
+        );
+        assert_eq!(shape_360.ops.len(), 1);
+        assert!(
+            format!("{:?}", shape_360.ops[0]).starts_with("FillCompound {"),
+            "360deg ring must use single FillCompound op, got {:?}",
+            shape_360.ops[0]
+        );
+
+        let px_at = |buf: &[u8], x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * 320 + x) * 4) as usize;
+            [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+        };
+
+        let render_and_check = |shape: Shape, start_a: f32, end_a: f32, is_full: bool, tag: &str| {
+            let mut rt = Runtime::new(
+                shape,
+                |sh: &Shape, _: &mut Cx<Shape>| {
+                    el().size(320.0, 320.0)
+                        .fill(Color::WHITE)
+                        .child(canvas(sh.clone()).size(320.0, 320.0))
+                },
+                (320.0, 320.0),
+                Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+
+            let seg_count = rt
+                .instances
+                .iter()
+                .filter(|inst| inst.params[1] == KIND_SEGMENT)
+                .count();
+            let tri_count = rt
+                .instances
+                .iter()
+                .filter(|inst| inst.params[1] == KIND_TRIANGLE)
+                .count();
+            assert_eq!(seg_count, 0, "{tag}: must emit zero KIND_SEGMENT quads");
+            assert!(tri_count > 0, "{tag}: must emit KIND_TRIANGLE mesh instances");
+
+            let scene = cpu_boot::Scene::new(
+                &rt.instances,
+                &rt.text.atlas,
+                &rt.images,
+                (320, 320),
+                [0.0; 4],
+            );
+            let mut buf = vec![0u8; 320 * 320 * 4];
+            cpu_boot::paint(&scene, &mut cpu_boot::Target::new(&mut buf, 320, 320), 1)
+                .expect("cpu_boot paints seamless annular sector");
+
+            let radii = [48.0_f32, 72.0, 96.0, 118.0, 134.0];
+            let (deg_start, deg_end) = if is_full {
+                (0usize, 720usize)
+            } else {
+                let sweep_deg = (end_a - start_a).to_degrees();
+                let s = 6usize; // +3.0 deg in 0.5 deg steps
+                let e = ((sweep_deg - 3.0) * 2.0).floor() as usize;
+                (s, e)
+            };
+            let mut expected: Option<[u8; 4]> = None;
+            for step in deg_start..=deg_end {
+                let ang = start_a + (step as f32 * 0.5).to_radians();
+                for &rad in &radii {
+                    let x = (center[0] + ang.cos() * rad).round() as u32;
+                    let y = (center[1] + ang.sin() * rad).round() as u32;
+                    let sample = px_at(&buf, x, y);
+                    match expected {
+                        None => {
+                            assert_ne!(
+                                sample,
+                                [255, 255, 255, 255],
+                                "{tag}: interior pixel must not match white backdrop"
+                            );
+                            expected = Some(sample);
+                        }
+                        Some(exp) => assert_eq!(
+                            sample, exp,
+                            "{tag}: radial striping or seam at deg={} r={rad} ({x},{y}): {sample:?} != {exp:?}",
+                            step as f32 * 0.5
+                        ),
+                    }
+                }
+            }
+            if is_full {
+                assert_eq!(
+                    px_at(&buf, 160, 160),
+                    [255, 255, 255, 255],
+                    "{tag}: center hole must stay pure white backdrop"
+                );
+            }
+        };
+
+        render_and_check(shape_240, a0, a_240, false, "opaque-240deg");
+        render_and_check(shape_240_dim, a0, a_240, false, "dimmed-24pct-240deg");
+        render_and_check(shape_360, a0, a_360, true, "opaque-360deg");
     }
 }

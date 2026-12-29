@@ -18,7 +18,8 @@ use rune::{
 };
 
 use super::common::{
-    ChartTooltipRow, build_chip_button, build_tooltip_card, paint_disc, paint_ring_stroke,
+    ChartTooltipRow, build_chip_button, build_tooltip_card, paint_annular_sector, paint_disc,
+    paint_ring_stroke,
 };
 use super::theme::{chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast, format_chart_number};
 
@@ -502,7 +503,7 @@ fn build_ribbon_polygon(r: &RibbonGeom, g: RingGeom, directed: bool) -> Option<V
 
 fn annular_sector_polygon(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32) -> Vec<[f32; 2]> {
     let sweep = (a1 - a0).abs();
-    let steps = ((sweep / 0.06).ceil() as usize).clamp(4, 64);
+    let steps = ((sweep / 0.045).ceil() as usize).clamp(6, 120);
     let mut pts = Vec::with_capacity(steps * 2 + 2);
     for i in 0..=steps {
         let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
@@ -516,15 +517,7 @@ fn annular_sector_polygon(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32) 
 }
 
 fn paint_full_annulus(shape: Shape, cx: f32, cy: f32, r0: f32, r1: f32, color: Color) -> Shape {
-    let r_mid = (r0 + r1) * 0.5;
-    let width = (r1 - r0).max(1.0);
-    let segs = 96usize;
-    let mut ring = Vec::with_capacity(segs);
-    for i in 0..segs {
-        let a = -FRAC_PI_2 + TAU * (i as f32 / segs as f32);
-        ring.push(polar(cx, cy, r_mid, a));
-    }
-    shape.stroke_with(ring, true, width, LineCap::Butt, color)
+    paint_annular_sector(shape, [cx, cy], r0, r1, -FRAC_PI_2, -FRAC_PI_2 + TAU, color)
 }
 
 fn point_in_polygon(pt: [f32; 2], poly: &[[f32; 2]]) -> bool {
@@ -1617,6 +1610,13 @@ mod tests {
         assert_eq!(single.pad_rad, 0.0);
         // Full-circle self-loop returns None for polygon and renders inset disc safely
         assert!(build_ribbon_polygon(&single.ribbons[0], ring_geom(400.0, 320.0), true).is_none());
+        let ring_shape = paint_full_annulus(Shape::new(), 200.0, 160.0, 110.0, 128.0, Color::WHITE);
+        assert_eq!(ring_shape.ops.len(), 1);
+        assert!(
+            format!("{:?}", ring_shape.ops[0]).starts_with("FillCompound {"),
+            "full chord ring must use FillCompound op, got {:?}",
+            ring_shape.ops[0]
+        );
     }
 
     #[test]

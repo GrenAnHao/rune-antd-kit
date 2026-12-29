@@ -9,8 +9,8 @@ use antd_primitives::store::WidgetStore;
 use antd_tokens::theme::AntTheme;
 use antd_tokens::types::hex;
 use rune::{
-    Color, Cursor, El, LineCap, LineJoin, Shadow, Shape, StrokeStyle, TextStyle, Tx, TxHandler,
-    col, el, row, text,
+    Color, Cursor, El, FillRule, LineCap, LineJoin, Path, Shadow, Shape, StrokeStyle, TextStyle,
+    Tx, TxHandler, col, el, row, text,
 };
 
 use super::theme::{chart_recessed, chart_tooltip_surface, ensure_chart_aa_contrast};
@@ -365,13 +365,87 @@ pub(crate) fn paint_ring_stroke(
     width: f32,
     color: Color,
 ) -> Shape {
-    let segs = if r >= 60.0 { 48usize } else { 28usize };
+    let segs = if r >= 60.0 {
+        96usize
+    } else if r >= 24.0 {
+        48usize
+    } else {
+        28usize
+    };
     let mut poly = Vec::with_capacity(segs);
     for k in 0..segs {
         let a = TAU * (k as f32 / segs as f32);
         poly.push([cx + a.cos() * r, cy + a.sin() * r]);
     }
     shape.stroke_with(poly, true, width, LineCap::Round, color)
+}
+
+/// Draws a seamless filled annular sector (or full 360° compound ring with transparent hole)
+/// as a single `Op::Fill` / `Op::FillCompound` primitive with zero interior radial seams.
+pub(crate) fn paint_annular_sector(
+    shape: Shape,
+    center: [f32; 2],
+    r0: f32,
+    r1: f32,
+    a0: f32,
+    a1: f32,
+    color: Color,
+) -> Shape {
+    if !center[0].is_finite()
+        || !center[1].is_finite()
+        || !r0.is_finite()
+        || !r1.is_finite()
+        || !a0.is_finite()
+        || !a1.is_finite()
+        || r1 <= r0
+        || r1 <= 0.0
+    {
+        return shape;
+    }
+    let sweep = (a1 - a0).abs();
+    if sweep <= 1e-5 {
+        return shape;
+    }
+    let [cx, cy] = center;
+    if sweep >= TAU - 1e-3 {
+        let segs = 120usize;
+        let mut outer = Vec::with_capacity(segs);
+        for i in 0..segs {
+            let a = -FRAC_PI_2 + TAU * (i as f32 / segs as f32);
+            outer.push([cx + a.cos() * r1, cy + a.sin() * r1]);
+        }
+        if r0 <= 0.5 {
+            return shape.fill(outer, color);
+        }
+        let mut inner = Vec::with_capacity(segs);
+        for i in (0..segs).rev() {
+            let a = -FRAC_PI_2 + TAU * (i as f32 / segs as f32);
+            inner.push([cx + a.cos() * r0, cy + a.sin() * r0]);
+        }
+        let path = Path::new().polygon(outer).polygon(inner);
+        return shape.fill_path_with(&path, FillRule::EvenOdd, color);
+    }
+    let steps = ((sweep / 0.04).ceil() as usize).clamp(6, 120);
+    if r0 <= 0.5 {
+        let mut pts = Vec::with_capacity(steps + 2);
+        pts.push([cx, cy]);
+        for i in 0..=steps {
+            let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+            pts.push([cx + a.cos() * r1, cy + a.sin() * r1]);
+        }
+        shape.fill(pts, color)
+    } else {
+        let mut pts = Vec::with_capacity((steps + 1) * 2);
+        for i in 0..=steps {
+            let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+            pts.push([cx + a.cos() * r1, cy + a.sin() * r1]);
+        }
+        for i in (0..=steps).rev() {
+            let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+            pts.push([cx + a.cos() * r0, cy + a.sin() * r0]);
+        }
+        shape.fill(pts, color)
+    }
 }
 
 /// Samples a cubic Bezier curve `p0..p3` into `steps + 1` points.
