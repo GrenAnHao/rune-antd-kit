@@ -207,8 +207,8 @@ pub fn notify_rows_changed(cx: &UiCtx, grid_key: &str, tx: &mut Tx) {
 }
 
 pub(crate) fn monotonic_now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    rune::time::system_now()
+        .duration_since(rune::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }
 

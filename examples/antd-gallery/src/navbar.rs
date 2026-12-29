@@ -1,6 +1,6 @@
 //! Official Ant Design v6 Top Navbar (`64px`, Diamond Logo, Search, `设计 | 组件`, Version, Theme Controls).
 
-use antd_rune::desktop::{TitleBar, WindowChromePart};
+use antd_rune::desktop::{CaptionStyle, TitleBar, TitleBarDragMode, WindowChromePart};
 use antd_rune::icons;
 use antd_rune::prelude::*;
 use rune::{Cursor, El, col, el, row, text};
@@ -35,7 +35,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
     let wc = cx.window_chrome();
     let insets = wc.map(|w| w.insets).unwrap_or_default();
     let focused = wc.is_none_or(|w| w.focused);
-    let soft_ctrl_w = if wc.is_some_and(|w| w.has_native_controls()) {
+    let soft_ctrl_w = if cfg!(target_arch = "wasm32") || wc.is_some_and(|w| w.has_native_controls()) {
         0.0
     } else if theme.density == DensityProfile::IdeDense {
         114.0
@@ -650,7 +650,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
     }
     right_controls = right_controls.child(dark_ctrl);
 
-    TitleBar::new("gal-titlebar")
+    let title_bar = TitleBar::new("gal-titlebar")
         .height(crate::GAL_TITLEBAR_H)
         .leading(brand_left)
         .trailing(right_controls)
@@ -663,8 +663,15 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                 color: rune::Color::BLACK.alpha(if t.dark { 0.24 } else { 0.04 }),
                 ..rune::Shadow::default()
             })
-        })
-        .build(cx)
+        });
+    let title_bar = if cfg!(target_arch = "wasm32") {
+        title_bar
+            .caption_style(CaptionStyle::None)
+            .drag_mode(TitleBarDragMode::Disabled)
+    } else {
+        title_bar
+    };
+    title_bar.build(cx)
 }
 
 /// Compact search + theme controls embedded at the top of the mobile navigation `Drawer` (`< 768px`).

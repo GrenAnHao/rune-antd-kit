@@ -7,9 +7,9 @@
   <sub>Native WGPU-rendered Ant Design v6 Component Suite in Pure Safe Rust — Full 3-Tier Design Tokens, Vector Icons &amp; Interactive Parity</sub>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+<p align="center"><a href="README.md">English</a> · <strong>简体中文</strong> · <a href="https://grenanhao.github.io/rune-antd-kit/"><strong>在线 Web Demo (WASM / WebGPU)</strong></a></p>
 
-<p align="center"><a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.0%20Stable-52C41A?style=flat-square" alt="v1.0.0 Stable" /></a> <a href="#-核心特性"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-应用与主题实机预览"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-71-个组件全览快照"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-分类组件矩阵v100"><img src="https://img.shields.io/badge/路由总数-142%20组件%20%2B%203%20框架%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
+<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1677FF?style=flat-square&logo=github" alt="Live Web Demo" /></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.0%20Stable-52C41A?style=flat-square" alt="v1.0.0 Stable" /></a> <a href="#-核心特性"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-应用与主题实机预览"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-71-个组件全览快照"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-分类组件矩阵v100"><img src="https://img.shields.io/badge/路由总数-142%20组件%20%2B%203%20框架%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
 
 <p align="center">
   <a href="#-核心特性">核心特性</a> ·
@@ -1545,7 +1545,11 @@ cargo run -p antd-gallery
 # 2. 启动 Ant Design Pro 企业级控制台示例（集成 ProToolbar / CrudToolbar / SchemaForm）
 cargo run -p antd-pro
 
-# 3. 校验模块化 Feature 裁剪矩阵（0 警告）并运行测试与性能压测
+# 3. 本地构建并预览 Web (WASM / WebGPU) 端
+python tools/build_web.py --dev --serve
+python tools/build_web.py --release --opt --serve
+
+# 4. 校验模块化 Feature 裁剪矩阵（0 警告）并运行测试与性能压测
 cargo check -p antd-rune --no-default-features
 cargo check -p antd-rune --all-features
 cargo check -p antd-rune --no-default-features --features desktop,charts
@@ -1559,12 +1563,12 @@ cargo check -p antd-pro
 cargo test --workspace
 cargo test --profile test-quick -p antd-gallery --test perf_bench -- --ignored --nocapture --test-threads=1
 
-# 4. 一键重新渲染并优化 README 展示图（8）、七大支柱旗舰图（56）、71 张组件与 16 张桌面原生套件 DX12 快照
+# 5. 一键重新渲染并优化 README 展示图（8）、七大支柱旗舰图（56）、71 张组件与 16 张桌面原生套件 DX12 快照
 cargo build --profile test-quick -p antd-gallery --features dev-knobs
 cargo build --profile test-quick -p antd-pro
 uv run --project tools/parity python tools/capture_readme_snaps.py
 
-# 5. 启动单组件热开发并排对照 & 运行官方一致性校验
+# 6. 启动单组件热开发并排对照 & 运行官方一致性校验
 ./tools/dev_watch.ps1 -Component menu -OfficialDemo menu/horizontal -Knobs
 uv run --project tools/parity parity check
 ```

@@ -25,6 +25,7 @@ dependencies = [
  "rune-headless",
  "rune-knobs",
  "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

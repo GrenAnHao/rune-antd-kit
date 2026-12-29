@@ -5,12 +5,21 @@ edition.workspace = true
 license.workspace = true
 description = "Ant Design Kitchen Sink Explorer for antd-rune"
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
-antd-rune = { workspace = true, features = ["native-host"] }
+antd-rune = { workspace = true }
 rune.workspace = true
 rune-headless.workspace = true
 rune-knobs = { workspace = true, optional = true }
 serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+antd-rune = { workspace = true, features = ["native-host"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
 
 [dev-dependencies]
 antd-rune = { workspace = true, features = ["testing"] }

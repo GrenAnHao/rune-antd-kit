@@ -8,7 +8,9 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use rune::time::Instant;
 
 use rune::{
     Anim, Color, Cursor, Curve, Direction, Drag, Easing, El, Live, Phase, ScrollPos, Spring, Tx,
@@ -494,7 +496,7 @@ impl OverlayScrollBarHandles {
                 pt.set(0);
                 op_live.set(1.0);
             } else {
-                pw.set(Some(Instant::now()));
+                pw.set(Some(rune::time::now()));
                 pt.set(0);
                 op_live.pulse(1.0, 0.0, AUTO_HIDE_HOLD);
             }
@@ -511,7 +513,7 @@ impl OverlayScrollBarHandles {
             && !drag_cell.get()
         {
             op_cache.set(None);
-            pw.set(Some(Instant::now()));
+            pw.set(Some(rune::time::now()));
             pt.set(0);
             op_live.pulse(1.0, 0.0, AUTO_HIDE_HOLD);
         }
@@ -754,7 +756,7 @@ impl OverlayScrollBarHandles {
                     };
                     if due {
                         cache.set(None);
-                        pulse_wall.set(Some(Instant::now()));
+                        pulse_wall.set(Some(rune::time::now()));
                         pulse_ticks.set(0);
                         op.pulse(1.0, 0.0, AUTO_HIDE_HOLD);
                     } else {

@@ -27,7 +27,7 @@ pub enum PlatformTarget {
 }
 
 impl PlatformTarget {
-    pub const fn current() -> Self {
+    pub fn current() -> Self {
         match KeyPlatform::current() {
             KeyPlatform::Mac => Self::Mac,
             KeyPlatform::Windows => Self::Windows,

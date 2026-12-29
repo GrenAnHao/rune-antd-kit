@@ -7,7 +7,9 @@
 //! Active wave generations are tracked per window/app instance inside [`WidgetStore`] (zero
 //! `thread_local!`) and expire automatically after [`WAVE_TTL`] or frame-epoch garbage collection.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use rune::time::Instant;
 
 use rune::{Color, Easing, El, Shadow, ShadowBeat, ShadowSequence, el};
 
@@ -30,7 +32,7 @@ pub fn trigger(store: &WidgetStore, wave_key: &str) {
 
 /// Triggers a fresh Ant Design wave pulse for `(scope, wave_key)` inside `store`.
 pub fn trigger_scoped(store: &WidgetStore, scope: &str, wave_key: &str) {
-    trigger_at(store, scope, wave_key, Instant::now());
+    trigger_at(store, scope, wave_key, rune::time::now());
 }
 
 /// Triggers a fresh Ant Design wave pulse for `wave_key` in `cx.scope()` of `cx.store()`.
@@ -211,7 +213,7 @@ mod tests {
         );
 
         // Expired entries past WAVE_TTL are evicted cleanly.
-        if let Some(stale) = Instant::now().checked_sub(WAVE_TTL + Duration::from_millis(50)) {
+        if let Some(stale) = rune::time::now().checked_sub(WAVE_TTL + Duration::from_millis(50)) {
             trigger_at(cx_a.store(), "stale-scope", "btn-stale", stale);
             let cx_stale = cx_a.with_scope("stale-scope");
             assert!(

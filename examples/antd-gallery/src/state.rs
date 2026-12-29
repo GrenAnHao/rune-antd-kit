@@ -131,6 +131,101 @@ pub enum TopNavMode {
     Components,
 }
 
+/// Minimal browser [`DesktopHost`] backed by Rune's async clipboard transaction and `ImageCache`.
+#[cfg(target_arch = "wasm32")]
+pub struct WebGalleryHost {
+    waker: std::cell::RefCell<Option<rune::Waker>>,
+    image_cache: std::cell::RefCell<Option<rune::ImageCache>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Default for WebGalleryHost {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl WebGalleryHost {
+    pub fn new() -> Self {
+        Self {
+            waker: std::cell::RefCell::new(None),
+            image_cache: std::cell::RefCell::new(None),
+        }
+    }
+
+    pub fn set_waker(&self, waker: rune::Waker) {
+        *self.waker.borrow_mut() = Some(waker.clone());
+        *self.image_cache.borrow_mut() = Some(rune::ImageCache::new(waker));
+    }
+
+    fn with_cache<R>(&self, f: impl FnOnce(&rune::ImageCache) -> R) -> R {
+        let mut slot = self.image_cache.borrow_mut();
+        let cache = slot.get_or_insert_with(|| {
+            let wake = self
+                .waker
+                .borrow()
+                .clone()
+                .unwrap_or_else(|| std::sync::Arc::new(|| {}));
+            rune::ImageCache::new(wake)
+        });
+        f(cache)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl FileDialogProvider for WebGalleryHost {
+    fn pick_files(&self, _options: &FileDialogOptions) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
+    fn pick_folder(&self, _options: &FileDialogOptions) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn load_image_bytes(&self, bytes: &[u8]) -> Option<rune::Pixels> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let img = self.with_cache(|c| c.load(bytes.to_vec()));
+        Some(img.pixels().clone())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl ClipboardProvider for WebGalleryHost {
+    fn read_clipboard_text(&self) -> Option<String> {
+        None
+    }
+
+    fn write_clipboard_text(&self, _text: &str) -> bool {
+        false
+    }
+
+    fn request_write_clipboard(&self, text: &str, tx: &mut rune::Tx) -> bool {
+        tx.copy(text.to_owned());
+        true
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl WindowControlProvider for WebGalleryHost {
+    fn window_action(&self, _action: WindowAction) {}
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
+export function galleryQuery(name) {
+    if (typeof window === 'undefined' || !window.location) return undefined;
+    const v = new URLSearchParams(window.location.search).get(name);
+    return v === null ? undefined : v;
+}
+")]
+extern "C" {
+    #[wasm_bindgen(js_name = galleryQuery)]
+    fn js_gallery_query(name: &str) -> Option<String>;
+}
+
 /// Full reactive state owned by the Ant Design v6 Documentation & Component Overview site.
 pub struct GalleryState {
     // Global ConfigProvider & Navbar controls
@@ -140,7 +235,10 @@ pub struct GalleryState {
     pub locale: AntLocale,
     pub store: WidgetStore,
     pub host: Rc<dyn DesktopHost>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub host_handle: Rc<antd_rune::RuneNativeHost<GalleryState>>,
+    #[cfg(target_arch = "wasm32")]
+    pub host_handle: Rc<WebGalleryHost>,
     pub preset: PresetColor,
     pub size: ComponentSize,
     pub border_radius: f32,
@@ -417,7 +515,10 @@ impl GalleryState {
 }
 
 pub fn base_state() -> GalleryState {
+    #[cfg(not(target_arch = "wasm32"))]
     let host_handle = Rc::new(antd_rune::RuneNativeHost::<GalleryState>::new());
+    #[cfg(target_arch = "wasm32")]
+    let host_handle = Rc::new(WebGalleryHost::new());
     GalleryState {
         dark: false,
         compact: false,
@@ -658,6 +759,45 @@ pub fn init_state() -> GalleryState {
             _ => {}
         }
         i += 1;
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let truthy = |val: &str| {
+            !matches!(
+                val.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "off"
+            )
+        };
+        if let Some(val) = js_gallery_query("demo").filter(|v| !v.is_empty()) {
+            demo_arg = Some(val);
+        }
+        if let Some(val) = js_gallery_query("component").filter(|v| !v.is_empty()) {
+            comp_arg = Some(val);
+        }
+        if let Some(val) = js_gallery_query("page").filter(|v| !v.is_empty()) {
+            page_arg = Some(val);
+        }
+        if let Some(val) = js_gallery_query("locale").filter(|v| !v.is_empty()) {
+            locale_arg = Some(val);
+        }
+        if let Some(val) = js_gallery_query("dark")
+            && truthy(&val)
+        {
+            s.dark = true;
+        }
+        if let Some(val) = js_gallery_query("compact")
+            && truthy(&val)
+        {
+            s.compact = true;
+            s.density = DensityProfile::Compact;
+        }
+        if let Some(val) = js_gallery_query("ide-dense")
+            && truthy(&val)
+        {
+            s.compact = true;
+            s.density = DensityProfile::IdeDense;
+        }
     }
 
     if let Some(loc) = locale_arg {

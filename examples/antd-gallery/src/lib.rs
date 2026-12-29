@@ -108,6 +108,7 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
     )
     .with_window_key_opt(cx.window_key())
     .with_rune_shader_statuses(cx, builtin_shaders_slice());
+    #[cfg(not(target_arch = "wasm32"))]
     let ui_ctx = if s.isolate_demo.is_none() {
         ui_ctx.with_rune_window_titlebar_height(cx, GAL_TITLEBAR_H)
     } else {
@@ -612,16 +613,20 @@ fn builtin_shaders_slice() -> &'static [rune::ShaderSpec] {
 pub fn build_app() -> rune::App<GalleryState> {
     rune::text::set_language(Some("zh-CN"));
     antd_rune::desktop::sync_rune_caption_labels(&AntLocale::zh_cn());
+    #[cfg(not(target_arch = "wasm32"))]
     let mut is_isolate_cli = false;
-    let mut cli_args = std::env::args().skip(1);
-    while let Some(arg) = cli_args.next() {
-        if arg == "--demo" || arg.starts_with("--demo=") || arg == "--scene=isolate" {
-            is_isolate_cli = true;
-            break;
-        }
-        if arg == "--scene" && cli_args.next().as_deref() == Some("isolate") {
-            is_isolate_cli = true;
-            break;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut cli_args = std::env::args().skip(1);
+        while let Some(arg) = cli_args.next() {
+            if arg == "--demo" || arg.starts_with("--demo=") || arg == "--scene=isolate" {
+                is_isolate_cli = true;
+                break;
+            }
+            if arg == "--scene" && cli_args.next().as_deref() == Some("isolate") {
+                is_isolate_cli = true;
+                break;
+            }
         }
     }
     let app = rune::App::new(AppSpec {
@@ -842,25 +847,33 @@ pub fn build_app() -> rune::App<GalleryState> {
             view,
         )
     });
+    #[cfg(not(target_arch = "wasm32"))]
     let app_handle = app.handle();
     let app = app
         .on_window_event(handle_gallery_window_event)
         .init(move || {
             let mut s = init_state();
+            #[cfg(not(target_arch = "wasm32"))]
             s.feedback
                 .notification
                 .attach_desktop_host(DesktopNotificationHost::from_app_handle(app_handle));
+            #[cfg(target_arch = "wasm32")]
+            s.feedback
+                .notification
+                .attach_desktop_host(DesktopNotificationHost::headless());
             s
         })
         .prewarm_shaders(antd_rune::builtin_shaders())
         .ambient_fps(165.0)
         .font_smoothing(default_font_smoothing())
         .script_fallback(*b"Hani", "Microsoft YaHei, PingFang SC, Noto Sans CJK SC");
-    if is_isolate_cli {
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = if is_isolate_cli {
         app
     } else {
         app.titlebar(rune::Titlebar::new(GAL_TITLEBAR_H))
-    }
+    };
+    app
 }
 
 fn handle_gallery_window_event(
@@ -886,4 +899,19 @@ fn handle_gallery_window_event(
         }
         _ => false,
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    if let Err(error) = build_app().try_run() {
+        log_web_error(&format!("{error}"));
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = console, js_name = error)]
+    fn log_web_error(message: &str);
 }
