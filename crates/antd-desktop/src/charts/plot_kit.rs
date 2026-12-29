@@ -15,7 +15,7 @@ use std::time::Duration;
 use antd_primitives::context::UiCtx;
 use antd_primitives::store::WidgetStore;
 use antd_tokens::theme::AntTheme;
-use antd_tokens::types::{hex, linear_to_srgb};
+use antd_tokens::types::{hex, linear_to_srgb, mix};
 use rune::{
     Anim, Color, Cursor, Curve, Drag, DragHandler, Easing, El, ElementShader, LineCap, Live,
     LiveRev, Phase, ShaderSpec, ShaderStatus, ShaderUniforms, Shadow, Shape, StateAccess,
@@ -1525,25 +1525,131 @@ pub fn sync_chart_live_vec2(
 }
 
 // ---------------------------------------------------------------------------
-// 2c. Gliding `.g2-tooltip` & Cross-Chart Link Group
+// 2c. Gliding `.g2-tooltip` v2 (Always-Mounted Persistent) & Cross-Chart Link Group
 // ---------------------------------------------------------------------------
+
+/// Computed bounding rectangle for a floating chart tooltip card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TooltipRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+#[inline]
+fn estimate_tip_text_width(s: &str) -> f32 {
+    let mut w = 0.0_f32;
+    for ch in s.chars() {
+        if ch.is_ascii() {
+            w += 7.5;
+        } else {
+            w += 13.0;
+        }
+    }
+    w
+}
+
+/// Estimates tooltip card `(width, height)` accurately for mixed ASCII/CJK text with generous
+/// bottom padding so borders and drop shadows never clip.
+pub fn estimate_tooltip_size(title: &str, rows: &[ChartTooltipRow]) -> (f32, f32) {
+    let mut max_line_w = estimate_tip_text_width(title);
+    for item in rows {
+        let dot_w = if item.color.is_some() { 12.0 } else { 0.0 };
+        let line_w = dot_w + estimate_tip_text_width(&item.label) + 18.0 + estimate_tip_text_width(&item.value);
+        if line_w > max_line_w {
+            max_line_w = line_w;
+        }
+    }
+    let est_w = (max_line_w + 28.0).clamp(148.0, 320.0);
+    let has_title = !title.trim().is_empty();
+    let est_h = (if has_title { 28.0 } else { 10.0 }) + rows.len() as f32 * 22.0 + 26.0;
+    (est_w, est_h)
+}
+
+/// Computes an unclipped tooltip rectangle inside `[0, bounds_w] × [0, bounds_h]` with smart
+/// horizontal left-flip and vertical upward-flip when near bottom/right edges.
+pub fn compute_tooltip_rect(
+    anchor_x: f32,
+    anchor_y: f32,
+    bounds_w: f32,
+    bounds_h: f32,
+    title: &str,
+    rows: &[ChartTooltipRow],
+) -> TooltipRect {
+    let ax = if anchor_x.is_finite() { anchor_x } else { 0.0 };
+    let ay = if anchor_y.is_finite() { anchor_y } else { 0.0 };
+    let bw = if bounds_w.is_finite() && bounds_w > 8.0 {
+        bounds_w
+    } else {
+        320.0
+    };
+    let bh = if bounds_h.is_finite() && bounds_h > 8.0 {
+        bounds_h
+    } else {
+        240.0
+    };
+    let (est_w, est_h) = estimate_tooltip_size(title, rows);
+    let raw_x = if ax + 14.0 + est_w <= bw - 6.0 {
+        ax + 14.0
+    } else {
+        ax - est_w - 14.0
+    };
+    let raw_y = if ay + 10.0 + est_h <= bh - 6.0 {
+        ay + 10.0
+    } else {
+        ay - est_h - 10.0
+    };
+    let max_x = (bw - est_w - 4.0).max(4.0);
+    let max_y = (bh - est_h - 4.0).max(4.0);
+    TooltipRect {
+        x: raw_x.clamp(4.0, max_x),
+        y: raw_y.clamp(4.0, max_y),
+        w: est_w,
+        h: est_h,
+    }
+}
 
 #[derive(Clone)]
 struct GlidingTooltipState {
     pos: Live<[f32; 2]>,
+    opacity: Live<f32>,
     last_target: [f32; 2],
-    was_visible: bool,
+    last_title: String,
+    last_rows: Vec<ChartTooltipRow>,
+    is_visible: bool,
+    has_shown: bool,
 }
 
-/// Builds a `.g2-tooltip` card matching live `ant-design-charts.antgroup.com` styling:
-/// `rgba(255,255,255,0.96)` (dark `#1F1F1F`), `0 6px 12px rgba(0,0,0,0.12)`, `4px` radius,
-/// `10-12px` padding, `min-width: 120px`, `12px` text, `pointer-events: none` (`.inert()`),
-/// bound to `pos` for smooth finite ease-out glide settling to `0 FPS` idle.
-pub fn build_gliding_tooltip_card(
-    key: String,
-    title: impl Into<String>,
-    rows: Vec<ChartTooltipRow>,
+#[inline]
+fn apply_persistent_tooltip_motion(
+    tip: El,
     pos: &Live<[f32; 2]>,
+    opacity: &Live<f32>,
+    theme: &AntTheme,
+) -> El {
+    let tip = if theme.motion {
+        tip.live_offset(pos.smooth_with(Curve::tween_proportional(
+            0.30,
+            ChartEasing::EaseOutQuint.to_rune_easing(),
+        )))
+        .live_opacity(opacity.smooth_with(Curve::tween_proportional(
+            0.18,
+            ChartEasing::EaseOutQuint.to_rune_easing(),
+        )))
+    } else {
+        tip.live_offset(pos).live_opacity(opacity)
+    };
+    tip.transition(Transition::none())
+        .transition_motion(Anim::INSTANT, Anim::INSTANT)
+        .frame_motion(Anim::INSTANT)
+}
+
+#[inline]
+fn style_g2_tooltip_card(
+    key: String,
+    title: &str,
+    rows: &[ChartTooltipRow],
     theme: &AntTheme,
 ) -> El {
     let tip_bg = if theme.dark {
@@ -1577,19 +1683,21 @@ pub fn build_gliding_tooltip_card(
             color: Color::BLACK.alpha(if theme.dark { 0.44 } else { 0.12 }),
             ..Shadow::default()
         })
-        .inert()
-        .child(
-            text(title.into())
+        .inert();
+    if !title.trim().is_empty() {
+        tip = tip.child(
+            text(title.to_owned())
                 .font(TextStyle::new(12.0, 600.0).lh(16.0))
                 .color(title_fg),
         );
+    }
     for item in rows {
         let mut left = row().gap(6.0).center_y().shrink_by(0.0);
         if let Some(c) = item.color {
             left = left.child(el().size(6.0, 6.0).radius(3.0).shrink_by(0.0).fill(c));
         }
         left = left.child(
-            text(item.label)
+            text(item.label.clone())
                 .font(TextStyle::new(12.0, 400.0).lh(16.0))
                 .color(lbl_fg),
         );
@@ -1601,88 +1709,451 @@ pub fn build_gliding_tooltip_card(
             .gap(16.0)
             .center_y()
             .child(left)
-            .child(text(item.value).font(val_font).color(title_fg).shrink_by(0.0));
+            .child(
+                text(item.value.clone())
+                    .font(val_font)
+                    .color(title_fg)
+                    .shrink_by(0.0),
+            );
         tip = tip.child(r);
     }
+    tip
+}
+
+/// Builds a `.g2-tooltip` card matching live `ant-design-charts.antgroup.com` styling:
+/// `rgba(255,255,255,0.96)` (dark `#1F1F1F`), `0 6px 12px rgba(0,0,0,0.12)`, `4px` radius,
+/// `10-12px` padding, `min-width: 120px`, `12px` text, `pointer-events: none` (`.inert()`),
+/// bound to `pos` for smooth finite ease-out glide settling to `0 FPS` idle.
+pub fn build_gliding_tooltip_card(
+    key: String,
+    title: impl Into<String>,
+    rows: Vec<ChartTooltipRow>,
+    pos: &Live<[f32; 2]>,
+    theme: &AntTheme,
+) -> El {
+    let title = title.into();
+    let tip = style_g2_tooltip_card(key, &title, &rows, theme);
     if theme.motion {
         tip.live_offset(pos.smooth_with(Curve::tween_proportional(
-            0.28,
+            0.30,
             ChartEasing::EaseOutQuint.to_rune_easing(),
         )))
-        .transition(Transition::asymmetric(
-            Transition::opacity(),
-            Transition::none(),
-        ))
-        .transition_motion(
-            Curve::tween(0.20, ChartEasing::EaseOutQuint.to_rune_easing()),
-            Anim::INSTANT,
-        )
+        .transition(Transition::none())
+        .transition_motion(Anim::INSTANT, Anim::INSTANT)
+        .frame_motion(Anim::INSTANT)
     } else {
         tip.live_offset(pos)
             .transition(Transition::none())
             .transition_motion(Anim::INSTANT, Anim::INSTANT)
+            .frame_motion(Anim::INSTANT)
     }
 }
 
-/// Renders a `WidgetStore`-backed gliding `.g2-tooltip` under key `"{chart_key}/tooltip"`.
-/// Returns `None` immediately when `content` is `None` (zero lingering exits, strict `0 FPS` idle).
+/// Builds an always-mounted persistent `.g2-tooltip` card under key `"{chart_key}/g2-tooltip"`
+/// bound to caller-owned `pos` and `opacity` `Live` handles (used by zero-rebuild `tx.live_only()`
+/// maps such as `geo_map.rs`). Keeps a `0×0` inert placeholder when `content` is `None`.
+pub fn build_persistent_live_tooltip_card(
+    chart_key: &str,
+    content: Option<(String, Vec<ChartTooltipRow>)>,
+    pos: &Live<[f32; 2]>,
+    opacity: &Live<f32>,
+    theme: &AntTheme,
+) -> El {
+    let key = format!("{chart_key}/g2-tooltip");
+    let base = match content {
+        Some((title, rows)) if !title.trim().is_empty() || !rows.is_empty() => {
+            style_g2_tooltip_card(key, &title, &rows, theme)
+        }
+        _ => el()
+            .key(key)
+            .pin(Some(0.0), Some(0.0), None, None)
+            .size(0.0, 0.0)
+            .inert(),
+    };
+    apply_persistent_tooltip_motion(base, pos, opacity, theme)
+}
+
+/// Renders an always-mounted `WidgetStore`-backed gliding `.g2-tooltip` under fixed key
+/// `"{chart_key}/g2-tooltip"`.
+///
+/// - When transitioning `hidden -> visible`, snaps `(x, y)` directly to the initial target so it
+///   fades in smoothly in place (never flies in from `(0, 0)`).
+/// - When transitioning `Some(A) -> Some(B)` while visible, keeps `opacity = 1.0` and smoothly
+///   glides `(x, y)` from `A` to `B` (`cubic-bezier(0.23, 1.0, 0.32, 1.0)`, `300ms`).
+/// - When transitioning `visible -> hidden`, retains `last_title`/`last_rows` during the `180ms`
+///   fade-out so text never blanks mid-fade, then settles cleanly to **`0 FPS` idle**.
+/// - Before first hover (`!has_shown`), renders a `0×0` inert placeholder bound to the same
+///   `Live` handles to avoid overflow warnings on tiny widgets while preserving binding identity.
+pub fn render_persistent_tooltip(
+    cx: &UiCtx,
+    chart_key: &str,
+    content: Option<(String, Vec<ChartTooltipRow>, [f32; 2])>,
+) -> El {
+    let store = cx.store();
+    let scope = cx.scope();
+    let tip_key = format!("{chart_key}/glide-tip");
+    let theme = cx.theme();
+    let sanitize = |p: [f32; 2]| {
+        [
+            if p[0].is_finite() { p[0] } else { 0.0 },
+            if p[1].is_finite() { p[1] } else { 0.0 },
+        ]
+    };
+
+    let state = match (store.get::<GlidingTooltipState>(scope, &tip_key), content) {
+        (Some(mut st), Some((title, rows, raw_pos))) => {
+            let target = sanitize(raw_pos);
+            if !st.is_visible {
+                // Hidden -> visible: snap position to entry target, fade opacity in smoothly.
+                st.pos.snap(target);
+                if theme.motion {
+                    st.opacity.set(1.0);
+                } else {
+                    st.opacity.snap(1.0);
+                }
+            } else {
+                // Visible A -> B: keep opacity at 1.0 and smoothly glide position.
+                if (st.last_target[0] - target[0]).abs() > 0.25
+                    || (st.last_target[1] - target[1]).abs() > 0.25
+                {
+                    if theme.motion {
+                        st.pos.set(target);
+                    } else {
+                        st.pos.snap(target);
+                    }
+                }
+                if st.opacity.get() < 0.999 {
+                    if theme.motion {
+                        st.opacity.set(1.0);
+                    } else {
+                        st.opacity.snap(1.0);
+                    }
+                }
+            }
+            st.last_target = target;
+            st.last_title = title;
+            st.last_rows = rows;
+            st.is_visible = true;
+            st.has_shown = true;
+            store.set_silent(scope, &tip_key, st.clone());
+            st
+        }
+        (Some(mut st), None) => {
+            if st.is_visible {
+                if theme.motion {
+                    st.opacity.set(0.0);
+                } else {
+                    st.opacity.snap(0.0);
+                }
+                st.is_visible = false;
+                store.set_silent(scope, &tip_key, st.clone());
+            }
+            st
+        }
+        (None, Some((title, rows, raw_pos))) => {
+            let target = sanitize(raw_pos);
+            let st = GlidingTooltipState {
+                pos: Live::new(target),
+                opacity: Live::new(1.0),
+                last_target: target,
+                last_title: title,
+                last_rows: rows,
+                is_visible: true,
+                has_shown: true,
+            };
+            store.set_silent(scope, &tip_key, st.clone());
+            st
+        }
+        (None, None) => {
+            let st = GlidingTooltipState {
+                pos: Live::new([0.0, 0.0]),
+                opacity: Live::new(0.0),
+                last_target: [0.0, 0.0],
+                last_title: String::new(),
+                last_rows: Vec::new(),
+                is_visible: false,
+                has_shown: false,
+            };
+            store.set_silent(scope, &tip_key, st.clone());
+            st
+        }
+    };
+
+    let card_content = if state.has_shown
+        && (!state.last_title.trim().is_empty() || !state.last_rows.is_empty())
+    {
+        Some((state.last_title, state.last_rows))
+    } else {
+        None
+    };
+    build_persistent_live_tooltip_card(chart_key, card_content, &state.pos, &state.opacity, theme)
+}
+
+/// Computes an unclipped auto-flipped [`TooltipRect`] inside `bounds = [bounds_w, bounds_h]` for
+/// `content = Some((title, rows, [anchor_x, anchor_y]))` and renders an always-mounted
+/// persistent gliding `.g2-tooltip` under `"{chart_key}/g2-tooltip"`.
+pub fn render_gliding_tooltip_placed(
+    cx: &UiCtx,
+    chart_key: &str,
+    content: Option<(String, Vec<ChartTooltipRow>, [f32; 2])>,
+    bounds: [f32; 2],
+) -> El {
+    let placed = content.map(|(title, rows, anchor)| {
+        let rect = compute_tooltip_rect(anchor[0], anchor[1], bounds[0], bounds[1], &title, &rows);
+        (title, rows, [rect.x, rect.y])
+    });
+    render_persistent_tooltip(cx, chart_key, placed)
+}
+
+/// Compatibility shim for Stage 1 -> Wave A transition (returns `Some(persistent)` so existing
+/// callers keep compiling while Wave A migrates all sites to `render_gliding_tooltip_placed`).
 pub fn render_gliding_tooltip(
     cx: &UiCtx,
     chart_key: &str,
     content: Option<(String, Vec<ChartTooltipRow>, [f32; 2])>,
 ) -> Option<El> {
-    let store = cx.store();
-    let scope = cx.scope();
-    let tip_key = format!("{chart_key}/glide-tip");
-    let theme = cx.theme();
-    let Some((title, rows, raw_pos)) = content else {
-        if let Some(mut st) = store.get::<GlidingTooltipState>(scope, &tip_key)
-            && st.was_visible
-        {
-            st.was_visible = false;
-            store.set_silent(scope, &tip_key, st);
-        }
+    Some(render_persistent_tooltip(cx, chart_key, content))
+}
+
+// ---------------------------------------------------------------------------
+// 2d. Container-Level Gap-Bridging Hover Helpers
+// ---------------------------------------------------------------------------
+
+/// Maps container-local pointer `(x, y)` onto the nearest `(col, row)` inside a rectangular grid
+/// spanning `[grid_x, grid_x + grid_w] × [grid_y, grid_y + grid_h]`. Sweeping across inter-cell
+/// gaps always resolves cleanly to the nearest valid cell (`None` only outside bounds or empty).
+pub fn nearest_grid_cell(
+    x: f32,
+    y: f32,
+    cols: usize,
+    rows: usize,
+    grid_x: f32,
+    grid_y: f32,
+    grid_w: f32,
+    grid_h: f32,
+) -> Option<(usize, usize)> {
+    if cols == 0
+        || rows == 0
+        || !x.is_finite()
+        || !y.is_finite()
+        || !grid_x.is_finite()
+        || !grid_y.is_finite()
+        || !grid_w.is_finite()
+        || !grid_h.is_finite()
+        || grid_w <= 0.0
+        || grid_h <= 0.0
+    {
         return None;
-    };
-    let target = [
-        if raw_pos[0].is_finite() { raw_pos[0] } else { 0.0 },
-        if raw_pos[1].is_finite() { raw_pos[1] } else { 0.0 },
-    ];
-    let pos_live = match store.get::<GlidingTooltipState>(scope, &tip_key) {
-        Some(mut st) => {
-            if !st.was_visible || !theme.motion {
-                st.pos.snap(target);
-            } else if (st.last_target[0] - target[0]).abs() > 0.25
-                || (st.last_target[1] - target[1]).abs() > 0.25
-            {
-                st.pos.set(target);
+    }
+    if x < grid_x || x > grid_x + grid_w || y < grid_y || y > grid_y + grid_h {
+        return None;
+    }
+    let col = (((x - grid_x) / grid_w) * cols as f32)
+        .floor()
+        .clamp(0.0, (cols - 1) as f32) as usize;
+    let row = (((y - grid_y) / grid_h) * rows as f32)
+        .floor()
+        .clamp(0.0, (rows - 1) as f32) as usize;
+    Some((col, row))
+}
+
+/// Maps a 1D coordinate `pos` inside `[start, start + span]` onto the nearest band index
+/// `0..count`, eliminating `None` flicker across gaps between discrete bars or rows.
+pub fn nearest_band_index(pos: f32, count: usize, start: f32, span: f32) -> Option<usize> {
+    if count == 0
+        || !pos.is_finite()
+        || !start.is_finite()
+        || !span.is_finite()
+        || span <= 0.0
+    {
+        return None;
+    }
+    if pos < start || pos > start + span {
+        return None;
+    }
+    let idx = (((pos - start) / span) * count as f32)
+        .floor()
+        .clamp(0.0, (count - 1) as f32) as usize;
+    Some(idx)
+}
+
+/// Maps container-local pointer `(x, y)` onto the nearest valid calendar day index `week * days + day`
+/// (`< total_cells`), bridging gaps between calendar cells without emitting `None`.
+#[allow(clippy::too_many_arguments)]
+pub fn nearest_calendar_cell(
+    x: f32,
+    y: f32,
+    weeks: usize,
+    days: usize,
+    cell_pitch: f32,
+    grid_x: f32,
+    grid_y: f32,
+    total_cells: usize,
+) -> Option<usize> {
+    if weeks == 0
+        || days == 0
+        || total_cells == 0
+        || !x.is_finite()
+        || !y.is_finite()
+        || !cell_pitch.is_finite()
+        || !grid_x.is_finite()
+        || !grid_y.is_finite()
+        || cell_pitch <= 0.0
+    {
+        return None;
+    }
+    let grid_w = weeks as f32 * cell_pitch;
+    let grid_h = days as f32 * cell_pitch;
+    if x < grid_x || x > grid_x + grid_w || y < grid_y || y > grid_y + grid_h {
+        return None;
+    }
+    let week = (((x - grid_x) / cell_pitch).floor()).clamp(0.0, (weeks - 1) as f32) as usize;
+    let day = (((y - grid_y) / cell_pitch).floor()).clamp(0.0, (days - 1) as f32) as usize;
+    let idx = week * days + day;
+    if idx < total_cells {
+        Some(idx)
+    } else {
+        Some(total_cells - 1)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2e. Shared Sprint 30 Official Sub-Variant Config Enums
+// ---------------------------------------------------------------------------
+
+/// Cell glyph shape rendered by matrix `Heatmap` variants.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HeatmapShape {
+    #[default]
+    Square,
+    Circle,
+    SizeScaledRect,
+    Diamond,
+}
+
+/// Extended color ramp presets shared by Matrix, Calendar, and Continuous Density heatmaps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HeatmapColorScale {
+    #[default]
+    SequentialBlue,
+    SequentialGreen,
+    SequentialHeat,
+    DivergingBlueRed,
+    /// Smooth 6-stop spectral ramp (`blue → cyan → green → yellow → orange → red`).
+    Spectral,
+}
+
+impl HeatmapColorScale {
+    /// Maps normalized value `t_raw` in `0.0..=1.0` to a calibrated Light/Dark sRGB color.
+    pub fn sample(self, t_raw: f32, dark: bool) -> Color {
+        let t = if t_raw.is_finite() {
+            t_raw.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        match self {
+            Self::SequentialBlue => {
+                super::theme::ChartColorScale::SequentialBlue.sample(t, dark)
             }
-            st.last_target = target;
-            st.was_visible = true;
-            store.set_silent(scope, &tip_key, st.clone());
-            st.pos
+            Self::SequentialGreen => {
+                super::theme::ChartColorScale::SequentialGreen.sample(t, dark)
+            }
+            Self::SequentialHeat => {
+                super::theme::ChartColorScale::SequentialHeat.sample(t, dark)
+            }
+            Self::DivergingBlueRed => {
+                super::theme::ChartColorScale::DivergingBlueRed.sample(t, dark)
+            }
+            Self::Spectral => {
+                let stops = [
+                    hex(0x1D4ED8), // blue
+                    hex(0x06B6D4), // cyan
+                    hex(0x22C55E), // green
+                    hex(0xFACC15), // yellow
+                    hex(0xF97316), // orange
+                    hex(0xDC2626), // red
+                ];
+                let seg = (t * 5.0).min(4.9999);
+                let idx = seg.floor() as usize;
+                let local_t = seg - idx as f32;
+                mix(stops[idx + 1], stops[idx], local_t)
+            }
         }
-        None => {
-            let live = Live::new(target);
-            store.set_silent(
-                scope,
-                &tip_key,
-                GlidingTooltipState {
-                    pos: live.clone(),
-                    last_target: target,
-                    was_visible: true,
-                },
-            );
-            live
+    }
+}
+
+/// Configuration for continuous 2D Gaussian KDE `DensityHeatmapChart`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DensityHeatmapConfig {
+    pub grid_cols: usize,
+    pub grid_rows: usize,
+    pub bandwidth: Option<f64>,
+    pub color_scale: HeatmapColorScale,
+    pub show_contours: bool,
+    pub show_axes: bool,
+}
+
+impl Default for DensityHeatmapConfig {
+    fn default() -> Self {
+        Self {
+            grid_cols: 64,
+            grid_rows: 44,
+            bandwidth: None,
+            color_scale: HeatmapColorScale::Spectral,
+            show_contours: false,
+            show_axes: true,
         }
-    };
-    Some(build_gliding_tooltip_card(
-        format!("{chart_key}/tooltip"),
-        title,
-        rows,
-        &pos_live,
-        theme,
-    ))
+    }
+}
+
+impl DensityHeatmapConfig {
+    pub fn grid_size(mut self, cols: usize, rows: usize) -> Self {
+        self.grid_cols = cols.clamp(8, 128);
+        self.grid_rows = rows.clamp(8, 96);
+        self
+    }
+
+    pub fn bandwidth(mut self, bandwidth: f64) -> Self {
+        self.bandwidth = (bandwidth.is_finite() && bandwidth > 0.0).then_some(bandwidth);
+        self
+    }
+
+    pub fn color_scale(mut self, scale: HeatmapColorScale) -> Self {
+        self.color_scale = scale;
+        self
+    }
+
+    pub fn show_contours(mut self, show: bool) -> Self {
+        self.show_contours = show;
+        self
+    }
+
+    pub fn show_axes(mut self, show: bool) -> Self {
+        self.show_axes = show;
+        self
+    }
+}
+
+/// Official `Funnel` layout variant shared across funnel builders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FunnelVariant {
+    #[default]
+    Standard,
+    Pyramid,
+    DynamicHeight,
+    Mirror,
+}
+
+/// Point marker silhouette for `ScatterChart` / `BubbleChart`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ScatterShape {
+    #[default]
+    Circle,
+    Square,
+    Triangle,
+    Diamond,
+    Plus,
+    Cross,
 }
 
 /// Shared focus datum broadcast through a [`ChartLinkGroup`].
@@ -1938,7 +2409,8 @@ pub fn paint_axis_crosshair(
             let py = (by + bh - 18.0).max(by + 2.0);
             x_cap_rect = Some([px, py, pill_w, 16.0]);
             badges.push(
-                el().pin(Some(px), Some(py), None, None)
+                el().key("crosshair-x")
+                    .pin(Some(px), Some(py), None, None)
                     .px(5.0)
                     .h(16.0)
                     .radius(4.0)
@@ -1983,7 +2455,8 @@ pub fn paint_axis_crosshair(
                 badge_y = (xr[1] - 19.0).max(by + 2.0);
             }
             badges.push(
-                el().pin(Some(px), Some(badge_y), None, None)
+                el().key("crosshair-y-left")
+                    .pin(Some(px), Some(badge_y), None, None)
                     .px(5.0)
                     .h(16.0)
                     .radius(4.0)
@@ -2013,7 +2486,8 @@ pub fn paint_axis_crosshair(
                 ry = (xr[1] - 19.0).max(by + 2.0);
             }
             badges.push(
-                el().pin(Some(px), Some(ry), None, None)
+                el().key("crosshair-y-right")
+                    .pin(Some(px), Some(ry), None, None)
                     .px(5.0)
                     .h(16.0)
                     .radius(4.0)
@@ -3008,8 +3482,8 @@ mod tests {
         assert!(!reduced.is_active());
         assert_eq!(reduced.initial_progress(), 1.0);
 
-        // Gliding tooltip shows and clears cleanly.
-        assert!(render_gliding_tooltip(&cx, "gt", None).is_none());
+        // Gliding tooltip v2 stays persistently mounted even when hidden (0x0 placeholder before first show).
+        assert!(render_gliding_tooltip(&cx, "gt", None).is_some());
         let tip = render_gliding_tooltip(
             &cx,
             "gt",
@@ -3020,7 +3494,13 @@ mod tests {
             )),
         );
         assert!(tip.is_some());
-        assert!(render_gliding_tooltip(&cx, "gt", None).is_none());
+        assert!(render_gliding_tooltip(&cx, "gt", None).is_some());
+        let st = cx
+            .store()
+            .get::<GlidingTooltipState>(cx.scope(), "gt/glide-tip")
+            .unwrap();
+        assert!(!st.is_visible && st.has_shown && st.last_title == "Jan" && st.last_rows.len() == 1);
+        assert_eq!(st.opacity.get(), 0.0);
 
         // ChartLinkGroup bidirectional sync & clear_from isolation.
         let link = ChartLinkGroup::new("sync");
@@ -3039,5 +3519,67 @@ mod tests {
         assert!(link.get().is_some());
         assert!(link.clear_from("line"));
         assert!(link.get().is_none());
+    }
+
+    #[test]
+    fn tooltip_bounds_cjk_flip_gap_bridging_and_spectral_scale() {
+        let rows = vec![
+            ChartTooltipRow::new("2025 基期", "28k", Some(hex(0x5B8FF9))),
+            ChartTooltipRow::new("2026 本期", "34k", Some(hex(0x5AD8A6))),
+            ChartTooltipRow::new("差值 (右-左)", "+6k", None),
+            ChartTooltipRow::new("比值 (右/左)", "1.21×", None),
+        ];
+        let (ew, eh) = estimate_tooltip_size("65+", &rows);
+        assert!((148.0..=320.0).contains(&ew));
+        assert!((eh - (28.0 + 4.0 * 22.0 + 26.0)).abs() < 1e-3);
+
+        // Bottom row `65+` flips upward cleanly and stays strictly inside bounds.
+        let rect = compute_tooltip_rect(420.0, 245.0, 540.0, 264.0, "65+", &rows);
+        assert!(rect.x >= 4.0 && rect.x + rect.w <= 540.0 - 4.0 + 1e-3);
+        assert!(rect.y >= 4.0 && rect.y + rect.h <= 264.0 - 4.0 + 1e-3);
+        assert!(rect.y < 245.0, "bottom row tooltip must flip upward above anchor");
+
+        // Top-left anchor stays below-right with clearance.
+        let tl = compute_tooltip_rect(20.0, 20.0, 540.0, 264.0, "18-24", &rows);
+        assert!((tl.x - 34.0).abs() < 1e-3);
+        assert!((tl.y - 30.0).abs() < 1e-3);
+
+        // Non-finite inputs clamp cleanly.
+        let bad = compute_tooltip_rect(f32::NAN, f32::INFINITY, 200.0, 120.0, "T", &[]);
+        assert!(bad.x.is_finite() && bad.y.is_finite() && bad.x >= 4.0 && bad.y >= 4.0);
+
+        // Container-level gap-bridging helpers never emit None inside bounds.
+        assert_eq!(nearest_grid_cell(10.0, 10.0, 4, 3, 10.0, 10.0, 200.0, 120.0), Some((0, 0)));
+        assert_eq!(nearest_grid_cell(59.9, 50.0, 4, 3, 10.0, 10.0, 200.0, 120.0), Some((0, 1)));
+        assert_eq!(nearest_grid_cell(60.1, 50.0, 4, 3, 10.0, 10.0, 200.0, 120.0), Some((1, 1)));
+        assert_eq!(nearest_grid_cell(9.9, 50.0, 4, 3, 10.0, 10.0, 200.0, 120.0), None);
+        assert_eq!(nearest_grid_cell(210.1, 50.0, 4, 3, 10.0, 10.0, 200.0, 120.0), None);
+        assert_eq!(nearest_grid_cell(50.0, 50.0, 0, 3, 0.0, 0.0, 100.0, 100.0), None);
+
+        assert_eq!(nearest_band_index(0.0, 6, 0.0, 240.0), Some(0));
+        assert_eq!(nearest_band_index(40.0, 6, 0.0, 240.0), Some(1));
+        assert_eq!(nearest_band_index(240.0, 6, 0.0, 240.0), Some(5));
+        assert_eq!(nearest_band_index(-1.0, 6, 0.0, 240.0), None);
+
+        assert_eq!(nearest_calendar_cell(18.0, 18.0, 10, 7, 18.0, 0.0, 0.0, 68), Some(8));
+        assert_eq!(nearest_calendar_cell(179.0, 125.0, 10, 7, 18.0, 0.0, 0.0, 68), Some(67));
+        assert_eq!(nearest_calendar_cell(-0.5, 10.0, 10, 7, 18.0, 0.0, 0.0, 68), None);
+
+        // Spectral ramp spans blue -> cyan -> green -> yellow -> orange -> red.
+        let c0 = HeatmapColorScale::Spectral.sample(0.0, false);
+        let c5 = HeatmapColorScale::Spectral.sample(0.5, false);
+        let c1 = HeatmapColorScale::Spectral.sample(1.0, false);
+        assert!(c0.b > c0.r, "t=0.0 should be bluish: {c0:?}");
+        assert!(c5.g > 0.3, "t=0.5 should be greenish/yellowish: {c5:?}");
+        assert!(c1.r > c1.b, "t=1.0 should be reddish: {c1:?}");
+
+        let cfg = DensityHeatmapConfig::default()
+            .grid_size(48, 32)
+            .bandwidth(1.2)
+            .color_scale(HeatmapColorScale::Spectral)
+            .show_contours(true);
+        assert_eq!((cfg.grid_cols, cfg.grid_rows), (48, 32));
+        assert_eq!(cfg.bandwidth, Some(1.2));
+        assert!(cfg.show_contours && cfg.show_axes);
     }
 }

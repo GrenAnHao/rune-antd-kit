@@ -444,8 +444,7 @@ impl ChartSlider {
             .radius(theme.border_radius_sm)
             .fill(rec)
             .border(1.0, theme.color_border_secondary)
-            .clip_x()
-            .clip_y()
+            .clip_rounded(theme.border_radius_sm)
             .on_layout_any(move |rect, _tx| {
                 let prev = st_lay
                     .get::<ChartSliderUiState>(&sc_lay, &k_lay)
