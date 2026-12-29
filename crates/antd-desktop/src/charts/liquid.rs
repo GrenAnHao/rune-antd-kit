@@ -19,6 +19,7 @@ use rune::{
 };
 
 use super::common::build_chip_button;
+use super::plot_kit::{ChartAnimate, chart_enter_progress};
 use super::theme::{chart_surface, ensure_chart_aa_contrast};
 use crate::locale::DesktopLocale;
 
@@ -367,6 +368,8 @@ pub struct LiquidChart {
     default_animated: bool,
     show_wave_toggle: bool,
     show_shape_toggle: bool,
+    animate: ChartAnimate,
+    replay_token: u64,
     parts: PartModifiers<LiquidPart>,
 }
 
@@ -392,6 +395,8 @@ impl LiquidChart {
             default_animated: false,
             show_wave_toggle: false,
             show_shape_toggle: false,
+            animate: ChartAnimate::fade_in(),
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -446,6 +451,16 @@ impl LiquidChart {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn parts(mut self, parts: PartModifiers<LiquidPart>) -> Self {
         self.parts = parts;
         self
@@ -460,6 +475,7 @@ impl LiquidChart {
         let ui = store
             .get::<LiquidUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let ctrl_anim = self.animated.is_some();
         let ctrl_shape = self.shape.is_some();
@@ -544,9 +560,15 @@ impl LiquidChart {
 
         let vessel = el()
             .size(sz, sz)
-            .center()
-            .child(vessel_el.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-            .child(center_pill);
+            .shrink_by(0.0)
+            .child(enter.wrap_plot(
+                &self.key,
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .center()
+                    .inert()
+                    .child(vessel_el.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+                    .child(center_pill),
+            ));
         let vessel = self.parts.apply_part(LiquidPart::Vessel, vessel, theme);
 
         let mut header = row()

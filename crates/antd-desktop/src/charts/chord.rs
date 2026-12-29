@@ -18,16 +18,16 @@ use rune::{
 };
 
 use super::common::{
-    ChartTooltipRow, build_chip_button, build_tooltip_card, paint_annular_sector, paint_disc,
-    paint_ring_stroke,
+    ChartTooltipRow, build_chip_button, paint_annular_sector, paint_disc, paint_ring_stroke,
 };
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
 use super::theme::{chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast, format_chart_number};
 
 const FULL_RING_EPS: f32 = 1e-3;
-const DIM_RIBBON_ALPHA: f32 = 0.12;
+const DIM_RIBBON_ALPHA: f32 = 0.14;
 const REST_RIBBON_ALPHA: f32 = 0.42;
 const ACTIVE_RIBBON_ALPHA: f32 = 0.78;
-const DIM_ARC_ALPHA: f32 = 0.24;
+const DIM_ARC_ALPHA: f32 = 0.32;
 const LABEL_FONT_SIZE: f32 = 10.5;
 const LABEL_LINE_H: f32 = 15.0;
 
@@ -725,6 +725,8 @@ pub struct ChordChart {
     decimals: usize,
     directed: bool,
     pad_angle: f32,
+    animate: ChartAnimate,
+    replay_token: u64,
     on_select: Option<ChordSelectFn>,
     parts: PartModifiers<ChordPart>,
 }
@@ -741,6 +743,8 @@ impl ChordChart {
             decimals: 0,
             directed: true,
             pad_angle: 0.045,
+            animate: ChartAnimate::sector_in(),
+            replay_token: 0,
             on_select: None,
             parts: PartModifiers::new(),
         }
@@ -782,6 +786,16 @@ impl ChordChart {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn on_select<S: 'static>(
         mut self,
         f: impl Fn(&mut S, ChordSelectEvent, &mut Tx) + 'static,
@@ -814,6 +828,7 @@ impl ChordChart {
         let ui = store
             .get::<ChordUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let bg = chart_surface(theme);
         let rec = chart_recessed(theme);
@@ -1128,7 +1143,7 @@ impl ChordChart {
                 .keyboard_focus_only()
                 .clip_x()
                 .clip_y()
-                .cursor(if matches!(hover_target, Some(ChordHoverTarget::Node(_))) {
+                .cursor(if hover_target.is_some() {
                     Cursor::Pointer
                 } else {
                     Cursor::Default
@@ -1249,7 +1264,11 @@ impl ChordChart {
                             }
                         }
                     })
-                })
+                });
+            let mut visual_layer = el()
+                .key(format!("{}/visual", self.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert()
                 .child(chord_canvas);
 
             // Non-overlapping clamped outer radial node labels
@@ -1289,7 +1308,7 @@ impl ChordChart {
                 } else {
                     lbl_el.justify_start()
                 };
-                plot = plot.child(
+                visual_layer = visual_layer.child(
                     lbl_el.child(
                         text(n.label.clone())
                             .font(TextStyle::new(
@@ -1302,8 +1321,18 @@ impl ChordChart {
                 );
             }
 
-            // Opaque tooltip card for hovered ribbon or hovered/locked node
-            if let Some(ri) = active_ribbon_idx {
+            plot = plot.child(enter.wrap_sector_plot(
+                cx,
+                &self.key,
+                visual_layer,
+                bg,
+                -FRAC_PI_2,
+                TAU,
+            ));
+
+            // Gliding opaque tooltip card for hovered ribbon or hovered/locked node
+            let tip_max_w = 230.0_f32.min((plot_w - 8.0).max(120.0));
+            let tip_content = if let Some(ri) = active_ribbon_idx {
                 let rb = &layout.ribbons[ri];
                 let src = &layout.nodes[rb.src];
                 let dst = &layout.nodes[rb.dst];
@@ -1336,128 +1365,120 @@ impl ChordChart {
                 let tip_w = 224.0_f32.min((plot_w - 8.0).max(120.0));
                 let tip_h = 34.0 + rows.len() as f32 * 18.0;
                 let (tx, ty) = place_clamped_tooltip(ui.hover_pos, plot_w, plot_h, tip_w, tip_h);
-                let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme)
-                    .max_w(tip_w)
-                    .clip_x();
-                let tip = self.parts.apply_part(ChordPart::Tooltip, tip, theme);
-                plot = plot.child(tip.pin(Some(tx), Some(ty), None, None));
-            } else if let Some(ni) = active_node_idx {
-                let n = &layout.nodes[ni];
-                let locked = selected_idx == Some(ni) && hover_target.is_none();
-                let title = if locked {
-                    if is_zh {
-                        format!("{} (已锁定)", n.label)
-                    } else {
-                        format!("{} (Locked)", n.label)
-                    }
-                } else {
-                    n.label.clone()
-                };
-                let mut rows = vec![ChartTooltipRow::new(
-                    if is_zh { "总流量" } else { "Total Flow" },
-                    format!("{}{}", format_chart_number(n.arc_total, self.decimals), self.unit),
-                    Some(n.color),
-                )];
-                if layout.directed {
-                    let net = n.out_total - n.in_total;
-                    rows.push(ChartTooltipRow::new(
-                        if is_zh { "总流出 / 流入" } else { "Out / In" },
-                        format!(
-                            "{}{} / {}{}",
-                            format_chart_number(n.out_total, self.decimals),
-                            self.unit,
-                            format_chart_number(n.in_total, self.decimals),
-                            self.unit
-                        ),
-                        None,
-                    ));
-                    rows.push(ChartTooltipRow::new(
-                        if is_zh { "净流量" } else { "Net" },
-                        format!(
-                            "{}{}",
-                            format_chart_number(net, self.decimals),
-                            self.unit
-                        ),
-                        None,
-                    ));
-                }
-
-                // Top outflows (or symmetric neighbors)
-                let mut outflows: Vec<(usize, f64)> = layout
-                    .ribbons
-                    .iter()
-                    .filter_map(|rb| {
-                        if rb.src == ni && rb.dst != ni {
-                            Some((rb.dst, rb.value))
-                        } else if !layout.directed && rb.dst == ni && rb.src != ni {
-                            Some((rb.src, rb.value))
+                Some((title, rows, [tx, ty]))
+            } else {
+                active_node_idx.map(|ni| {
+                    let n = &layout.nodes[ni];
+                    let locked = selected_idx == Some(ni) && hover_target.is_none();
+                    let title = if locked {
+                        if is_zh {
+                            format!("{} (已锁定)", n.label)
                         } else {
-                            None
+                            format!("{} (Locked)", n.label)
                         }
-                    })
-                    .collect();
-                outflows.sort_by(|a, b| b.1.total_cmp(&a.1));
-                let arrow_out = if layout.directed { "→" } else { "↔" };
-                for (peer, val) in outflows.into_iter().take(4) {
-                    rows.push(ChartTooltipRow::new(
-                        format!("{arrow_out} {}", layout.nodes[peer].label),
-                        format!("{}{}", format_chart_number(val, self.decimals), self.unit),
-                        Some(layout.nodes[peer].color),
-                    ));
-                }
+                    } else {
+                        n.label.clone()
+                    };
+                    let mut rows = vec![ChartTooltipRow::new(
+                        if is_zh { "总流量" } else { "Total Flow" },
+                        format!("{}{}", format_chart_number(n.arc_total, self.decimals), self.unit),
+                        Some(n.color),
+                    )];
+                    if layout.directed {
+                        let net = n.out_total - n.in_total;
+                        rows.push(ChartTooltipRow::new(
+                            if is_zh { "总流出 / 流入" } else { "Out / In" },
+                            format!(
+                                "{}{} / {}{}",
+                                format_chart_number(n.out_total, self.decimals),
+                                self.unit,
+                                format_chart_number(n.in_total, self.decimals),
+                                self.unit
+                            ),
+                            None,
+                        ));
+                        rows.push(ChartTooltipRow::new(
+                            if is_zh { "净流量" } else { "Net" },
+                            format!(
+                                "{}{}",
+                                format_chart_number(net, self.decimals),
+                                self.unit
+                            ),
+                            None,
+                        ));
+                    }
 
-                // Top inflows (directed mode)
-                if layout.directed {
-                    let mut inflows: Vec<(usize, f64)> = layout
+                    let mut outflows: Vec<(usize, f64)> = layout
                         .ribbons
                         .iter()
                         .filter_map(|rb| {
-                            if rb.dst == ni && rb.src != ni {
+                            if rb.src == ni && rb.dst != ni {
+                                Some((rb.dst, rb.value))
+                            } else if !layout.directed && rb.dst == ni && rb.src != ni {
                                 Some((rb.src, rb.value))
                             } else {
                                 None
                             }
                         })
                         .collect();
-                    inflows.sort_by(|a, b| b.1.total_cmp(&a.1));
-                    for (peer, val) in inflows.into_iter().take(4) {
+                    outflows.sort_by(|a, b| b.1.total_cmp(&a.1));
+                    let arrow_out = if layout.directed { "→" } else { "↔" };
+                    for (peer, val) in outflows.into_iter().take(4) {
                         rows.push(ChartTooltipRow::new(
-                            format!("← {}", layout.nodes[peer].label),
+                            format!("{arrow_out} {}", layout.nodes[peer].label),
                             format!("{}{}", format_chart_number(val, self.decimals), self.unit),
                             Some(layout.nodes[peer].color),
                         ));
                     }
-                }
 
-                if n.self_total > 0.0 {
-                    rows.push(ChartTooltipRow::new(
-                        format!("↻ {}", n.label),
-                        format!(
-                            "{}{}",
-                            format_chart_number(n.self_total, self.decimals),
-                            self.unit
-                        ),
-                        Some(n.color),
-                    ));
-                }
+                    if layout.directed {
+                        let mut inflows: Vec<(usize, f64)> = layout
+                            .ribbons
+                            .iter()
+                            .filter_map(|rb| {
+                                if rb.dst == ni && rb.src != ni {
+                                    Some((rb.src, rb.value))
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
+                        inflows.sort_by(|a, b| b.1.total_cmp(&a.1));
+                        for (peer, val) in inflows.into_iter().take(4) {
+                            rows.push(ChartTooltipRow::new(
+                                format!("← {}", layout.nodes[peer].label),
+                                format!("{}{}", format_chart_number(val, self.decimals), self.unit),
+                                Some(layout.nodes[peer].color),
+                            ));
+                        }
+                    }
 
-                let anchor = if locked {
-                    [10.0, 10.0]
-                } else {
-                    ui.hover_pos
-                };
-                let tip_w = 230.0_f32.min((plot_w - 8.0).max(120.0));
-                let tip_h = 34.0 + rows.len() as f32 * 18.0;
-                let (tx, ty) = if locked {
-                    (8.0, 8.0)
-                } else {
-                    place_clamped_tooltip(anchor, plot_w, plot_h, tip_w, tip_h)
-                };
-                let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme)
-                    .max_w(tip_w)
-                    .clip_x();
-                let tip = self.parts.apply_part(ChordPart::Tooltip, tip, theme);
-                plot = plot.child(tip.pin(Some(tx), Some(ty), None, None));
+                    if n.self_total > 0.0 {
+                        rows.push(ChartTooltipRow::new(
+                            format!("↻ {}", n.label),
+                            format!(
+                                "{}{}",
+                                format_chart_number(n.self_total, self.decimals),
+                                self.unit
+                            ),
+                            Some(n.color),
+                        ));
+                    }
+
+                    let tip_h = 34.0 + rows.len() as f32 * 18.0;
+                    let (tx, ty) = if locked {
+                        (8.0, 8.0)
+                    } else {
+                        place_clamped_tooltip(ui.hover_pos, plot_w, plot_h, tip_max_w, tip_h)
+                    };
+                    (title, rows, [tx, ty])
+                })
+            };
+            if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+                let tip = self
+                    .parts
+                    .apply_part(ChordPart::Tooltip, tip.max_w(tip_max_w).clip_x(), theme);
+                plot = plot.child(tip);
             }
 
             self.parts.apply_part(ChordPart::Plot, plot, theme)

@@ -16,7 +16,10 @@ use rune::{
     StateAccess, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_chip_button, build_tooltip_card, place_tooltip_x};
+use super::common::{ChartTooltipRow, build_chip_button, place_tooltip_x};
+use super::plot_kit::{
+    ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress, render_gliding_tooltip,
+};
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
     format_chart_number,
@@ -606,6 +609,9 @@ pub struct CirclePackingChart {
     height: f32,
     unit: String,
     decimals: usize,
+    interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
     on_select: Option<CirclePackingSelectFn>,
     parts: PartModifiers<CirclePackingPart>,
 }
@@ -619,6 +625,9 @@ impl CirclePackingChart {
             height: 300.0,
             unit: String::new(),
             decimals: 0,
+            interaction: ChartInteraction::default().element_select(true),
+            animate: ChartAnimate::zoom_in(),
+            replay_token: 0,
             on_select: None,
             parts: PartModifiers::new(),
         }
@@ -641,6 +650,36 @@ impl CirclePackingChart {
 
     pub fn decimals(mut self, decimals: usize) -> Self {
         self.decimals = decimals.min(2);
+        self
+    }
+
+    pub fn interaction(mut self, interaction: ChartInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
         self
     }
 
@@ -668,6 +707,8 @@ impl CirclePackingChart {
         let ui = store
             .get::<PackingUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let enable_select = self.interaction.element_select;
 
         let bg = chart_surface(theme);
         let rec = chart_recessed(theme);
@@ -939,6 +980,9 @@ impl CirclePackingChart {
             .on_drag_handler({
                 let on_sel_cb = self.on_select.clone();
                 DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                    if !enable_select {
+                        return;
+                    }
                     if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 {
                         let list = compute_circle_packing(&dn_nodes, d.w.max(1.0), d.h.max(1.0));
                         if let Some(i) = hit_test_deepest(&list, d.x, d.y) {
@@ -984,7 +1028,11 @@ impl CirclePackingChart {
                         }
                     }
                 })
-            })
+            });
+        let mut visual_layer = el()
+            .key(format!("{}/visual", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
             .child(canvas_el);
 
         // Adaptive centered labels ONLY inside circles with sufficient inner diameter & zero collisions.
@@ -1040,7 +1088,7 @@ impl CirclePackingChart {
                             .color(fg),
                     );
                 }
-                plot = plot.child(inner.pin(Some(lx), Some(ly), None, None));
+                visual_layer = visual_layer.child(inner.pin(Some(lx), Some(ly), None, None));
             } else if c.is_group && c.depth == 0 && c.r >= 52.0 {
                 let grp_lbl = format!("{} ▸", c.label);
                 let est_pw = estimate_label_width(&grp_lbl, 9.5) + 12.0;
@@ -1059,7 +1107,7 @@ impl CirclePackingChart {
                 }
                 placed_lbl_boxes.push(box_r);
                 let fg = ensure_chart_aa_contrast(theme.color_text, bg, theme.dark);
-                plot = plot.child(
+                visual_layer = visual_layer.child(
                     el().key(format!("{}/glbl-{i}", self.key))
                         .w(pill_w)
                         .h(16.0)
@@ -1079,64 +1127,69 @@ impl CirclePackingChart {
             }
         }
 
-        // Opaque tooltip card for deepest hovered circle.
+        plot = plot.child(enter.wrap_plot(&self.key, visual_layer));
+
+        // Gliding opaque tooltip card for deepest hovered circle.
         let slice_total: f64 = cur_slice
             .iter()
             .map(CirclePackingNode::total_value)
             .sum::<f64>()
             .max(1e-9);
-        if let Some(hp) = active_path_opt.as_deref()
-            && let Some(c) = packed.iter().find(|x| x.path.as_slice() == hp)
-        {
-            let pal_c = c
-                .color
-                .unwrap_or(palette[root_color_index(&packed, c) % palette.len()]);
-            let rows = vec![
-                ChartTooltipRow::new(
-                    if is_zh { "数值" } else { "Value" },
-                    format!("{}{}", format_chart_number(c.value, self.decimals), self.unit),
-                    Some(pal_c),
-                ),
-                ChartTooltipRow::new(
-                    if is_zh { "占比" } else { "Share" },
-                    format!("{:.1}%", (c.value / slice_total * 100.0).clamp(0.0, 100.0)),
-                    None,
-                ),
-                ChartTooltipRow::new(
-                    if is_zh { "子项数" } else { "Children" },
-                    if c.is_group {
-                        if is_zh {
-                            format!("{} 项（点击下钻）", c.child_count)
+        let tip_content = active_path_opt
+            .as_deref()
+            .and_then(|hp| packed.iter().find(|x| x.path.as_slice() == hp))
+            .map(|c| {
+                let pal_c = c
+                    .color
+                    .unwrap_or(palette[root_color_index(&packed, c) % palette.len()]);
+                let rows = vec![
+                    ChartTooltipRow::new(
+                        if is_zh { "数值" } else { "Value" },
+                        format!("{}{}", format_chart_number(c.value, self.decimals), self.unit),
+                        Some(pal_c),
+                    ),
+                    ChartTooltipRow::new(
+                        if is_zh { "占比" } else { "Share" },
+                        format!("{:.1}%", (c.value / slice_total * 100.0).clamp(0.0, 100.0)),
+                        None,
+                    ),
+                    ChartTooltipRow::new(
+                        if is_zh { "子项数" } else { "Children" },
+                        if c.is_group {
+                            if is_zh {
+                                format!("{} 项（点击下钻）", c.child_count)
+                            } else {
+                                format!("{} (click to drill)", c.child_count)
+                            }
+                        } else if is_zh {
+                            "叶子节点".into()
                         } else {
-                            format!("{} (click to drill)", c.child_count)
-                        }
-                    } else if is_zh {
-                        "叶子节点".into()
-                    } else {
-                        "Leaf".into()
-                    },
-                    None,
-                ),
-            ];
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), c.label.clone(), rows, theme);
+                            "Leaf".into()
+                        },
+                        None,
+                    ),
+                ];
+                let tip_w = 186.0_f32;
+                let tx_px = if ui.hover_pos[0] >= plot_w * 0.5 {
+                    (ui.hover_pos[0] - tip_w - 18.0).max(4.0)
+                } else {
+                    (ui.hover_pos[0] + 18.0).min((plot_w - tip_w - 4.0).max(4.0))
+                };
+                let tx_px = if (tx_px + tip_w * 0.5 - plot_w * 0.5).abs() < 60.0 {
+                    place_tooltip_x(plot_w * 0.5 + 1.0, plot_w, tip_w)
+                } else {
+                    tx_px
+                };
+                let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
+                    (ui.hover_pos[1] - 88.0).max(4.0)
+                } else {
+                    (ui.hover_pos[1] + 14.0).min((plot_h - 86.0).max(4.0))
+                };
+                (c.label.clone(), rows, [tx_px, ty_px])
+            });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
             let tip = self.parts.apply_part(CirclePackingPart::Tooltip, tip, theme);
-            let tip_w = 186.0_f32;
-            let tx_px = if ui.hover_pos[0] >= plot_w * 0.5 {
-                (ui.hover_pos[0] - tip_w - 18.0).max(4.0)
-            } else {
-                (ui.hover_pos[0] + 18.0).min((plot_w - tip_w - 4.0).max(4.0))
-            };
-            let tx_px = if (tx_px + tip_w * 0.5 - plot_w * 0.5).abs() < 60.0 {
-                place_tooltip_x(plot_w * 0.5 + 1.0, plot_w, tip_w)
-            } else {
-                tx_px
-            };
-            let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
-                (ui.hover_pos[1] - 88.0).max(4.0)
-            } else {
-                (ui.hover_pos[1] + 14.0).min((plot_h - 86.0).max(4.0))
-            };
-            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(CirclePackingPart::Plot, plot, theme);

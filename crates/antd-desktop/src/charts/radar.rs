@@ -10,18 +10,19 @@ use std::rc::Rc;
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use rune::{
-    Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape, Tx,
+    Color, Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape, Tx,
     TxHandler, col, el, row, text,
 };
 
 use super::common::{
-    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, build_tooltip_card,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button,
     paint_dashed_segment, paint_disc, paint_ring_stroke, place_tooltip_x,
 };
 use super::plot_kit::{
-    ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent, ChartSelectFn,
-    LegendFilterState, build_positioned_legend, chart_select_cb, resolve_element_state,
-    toggle_selection_key, wrap_chart_with_legend,
+    ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn, ChartInteraction,
+    ChartLegendPosition, ChartSelectEvent, ChartSelectFn, HighlightMode, LegendFilterState,
+    build_positioned_legend, chart_enter_progress, chart_hover_cb, chart_select_cb,
+    render_gliding_tooltip, resolve_state_token, toggle_selection_key, wrap_chart_with_legend,
 };
 use super::theme::{
     chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number,
@@ -109,11 +110,14 @@ pub struct RadarChart {
     default_grid_shape: RadarGridShape,
     legend_position: ChartLegendPosition,
     interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
     show_grid_toggle: bool,
     show_area: bool,
     show_legend: bool,
     decimals: usize,
     on_select: Option<ChartSelectFn>,
+    on_hover: Option<ChartHoverFn>,
     parts: PartModifiers<RadarPart>,
 }
 
@@ -131,11 +135,14 @@ impl RadarChart {
             default_grid_shape: RadarGridShape::Polygon,
             legend_position: ChartLegendPosition::Bottom,
             interaction: ChartInteraction::default(),
+            animate: ChartAnimate::zoom_in(),
+            replay_token: 0,
             show_grid_toggle: false,
             show_area: true,
             show_legend: true,
             decimals: 0,
             on_select: None,
+            on_hover: None,
             parts: PartModifiers::new(),
         }
     }
@@ -167,6 +174,39 @@ impl RadarChart {
 
     pub fn element_select(mut self, enabled: bool) -> Self {
         self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn on_hover<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_hover = Some(chart_hover_cb(f));
+        self
+    }
+
+    pub fn on_hover_rc(mut self, cb: ChartHoverFn) -> Self {
+        self.on_hover = Some(cb);
         self
     }
 
@@ -240,6 +280,9 @@ impl RadarChart {
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let hl_mode = self.interaction.effective_highlight();
+        let state_style = self.interaction.state_style;
         let ctrl_grid = self.grid_shape.is_some();
         let active_grid = self
             .grid_shape
@@ -371,18 +414,30 @@ impl RadarChart {
             }
         }
 
-        // Series polygons + crisp white-centered vertex hover halos
+        // Series polygons + crisp white-centered vertex hover halos (`r = 7.5px` halo + `4.5px` dot + `2px` ring)
         for &(_, s, c) in &vis_series {
             let is_foc = focused == Some(s.id.as_str());
             let is_sel_series = ui.selected_keys.iter().any(|k| k.starts_with(&format!("{}:", s.id)));
-            let vs = resolve_element_state(
+            let effective_hl = if focused.is_some() {
+                HighlightMode::ByColor
+            } else {
+                hl_mode
+            };
+            let tok = resolve_state_token(
                 is_sel_series,
                 has_sel,
                 is_foc,
                 focused.is_some(),
-                self.interaction.element_highlight,
+                effective_hl,
             );
-            let op = vs.opacity_multiplier();
+            let op = tok.opacity(&state_style);
+            let stroke_boost = if is_sel_series {
+                1.4
+            } else if is_foc {
+                state_style.active_stroke_boost
+            } else {
+                0.0
+            };
             let pts: Vec<[f32; 2]> = (0..n_axes)
                 .map(|i| {
                     let v = s.values.get(i).copied().unwrap_or(0.0).max(0.0);
@@ -398,7 +453,7 @@ impl RadarChart {
             shape = shape.stroke_with(
                 pts.clone(),
                 true,
-                2.0 + vs.stroke_boost(),
+                2.0 + stroke_boost,
                 LineCap::Round,
                 scale_alpha(c, op),
             );
@@ -406,12 +461,15 @@ impl RadarChart {
                 let skey = format!("{}:{i}", s.id);
                 let pt_sel = ui.selected_keys.contains(&skey);
                 let is_axis_hov = hover_axis == Some(i);
-                let dr = if pt_sel { 5.0 } else if is_axis_hov { 4.4 } else { 2.9 };
                 if pt_sel || is_axis_hov {
-                    shape = paint_disc(shape, px, py, dr + 3.8, scale_alpha(c, 0.22));
+                    let dot_r = if pt_sel { 5.0 } else { 4.5 };
+                    shape = paint_disc(shape, px, py, 7.5_f32.max(dot_r + 3.0), scale_alpha(c, 0.22));
+                    shape = paint_disc(shape, px, py, dot_r + 2.0, bg);
+                    shape = paint_disc(shape, px, py, dot_r, scale_alpha(c, if pt_sel { 1.0 } else { op }));
+                } else {
+                    shape = paint_disc(shape, px, py, 2.9, scale_alpha(c, op));
+                    shape = paint_disc(shape, px, py, 1.3, bg);
                 }
-                shape = paint_disc(shape, px, py, dr, scale_alpha(c, if pt_sel { 1.0 } else { op }));
-                shape = paint_disc(shape, px, py, (dr - 1.6).max(1.1), bg);
             }
         }
 
@@ -421,11 +479,96 @@ impl RadarChart {
         let enable_select = self.interaction.element_select;
         let multi = self.interaction.multi_select;
         let on_sel = self.on_select.clone();
+        let on_hov_mv = self.on_hover.clone();
         let pick_ind = self.indicators.clone();
+        let pick_ind_mv = self.indicators.clone();
         let pick_series: Vec<(String, Vec<f64>)> = vis_series
             .iter()
             .map(|&(_, s, _)| (s.id.clone(), s.values.clone()))
             .collect();
+
+        let mut visual_layer = el()
+            .key(format!("{}/visual", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .inert()
+                    .shape(shape),
+            );
+
+        // Clean radial value ring labels along the top spoke.
+        for ring_i in 1..=rings {
+            let r = outer_r * (ring_i as f32 / rings as f32);
+            let val = max_v * (ring_i as f64 / rings as f64);
+            let dec = if max_v <= 10.0 { 1 } else { 0 };
+            visual_layer = visual_layer.child(
+                el().key(format!("{}/tick-{ring_i}", self.key))
+                    .pin(
+                        Some(cx_p + 4.0),
+                        Some((cy_p - r - 6.0).clamp(2.0, (canvas_h - 14.0).max(2.0))),
+                        None,
+                        None,
+                    )
+                    .px(3.0)
+                    .h(12.0)
+                    .radius(2.0)
+                    .fill(scale_alpha(bg, 0.85))
+                    .inert()
+                    .center_y()
+                    .child(
+                        text(format_chart_number(val, dec))
+                            .font(theme.font_tabular(8.5).lh(10.5))
+                            .color(sec_fg),
+                    ),
+            );
+        }
+
+        for (ri, (ry, rlbl, rc)) in ring_badges.into_iter().enumerate() {
+            let fg = ensure_chart_aa_contrast(rc, bg, theme.dark);
+            visual_layer = visual_layer.child(
+                el().key(format!("{}/th-{ri}", self.key))
+                    .pin(Some(cx_p + 28.0), Some(ry.clamp(4.0, (canvas_h - 20.0).max(4.0))), None, None)
+                    .px(4.0)
+                    .h(14.0)
+                    .radius(3.0)
+                    .fill(bg)
+                    .border(1.0, scale_alpha(rc, 0.55))
+                    .inert()
+                    .center()
+                    .child(text(rlbl).font(theme.font_tabular(9.0).lh(11.0)).color(fg)),
+            );
+        }
+
+        // Perimeter indicator labels
+        for (i, lbl) in self.indicators.iter().enumerate() {
+            let a = angle_at(i);
+            let lx = cx_p + a.cos() * (outer_r + 18.0) - 34.0;
+            let ly = cy_p + a.sin() * (outer_r + 18.0) - 8.0;
+            let is_hov = hover_axis == Some(i);
+            visual_layer = visual_layer.child(
+                el().pin(
+                    Some(lx.clamp(2.0, (canvas_w - 70.0).max(2.0))),
+                    Some(ly.clamp(2.0, (canvas_h - 18.0).max(2.0))),
+                    None,
+                    None,
+                )
+                .w(68.0)
+                .h(16.0)
+                .center()
+                .inert()
+                .child(
+                    text(lbl.clone())
+                        .font(theme.font_tabular(10.5).lh(13.0))
+                        .color(if is_hov {
+                            ensure_chart_aa_contrast(theme.primary.text, bg, theme.dark)
+                        } else {
+                            sec_fg
+                        })
+                        .truncate(),
+                ),
+            );
+        }
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
@@ -433,8 +576,9 @@ impl RadarChart {
             .shrink_by(0.0)
             .role("img")
             .label(self.title.clone().unwrap_or_else(|| self.key.clone()))
+            .cursor(Cursor::Pointer)
             .on_pointer_move_local_handler(PointerHandler::from_erased(
-                move |_, ev: PointerEvent, _tx| {
+                move |sa, ev: PointerEvent, tx| {
                     let dx = ev.x - ev.w * 0.5;
                     let dy = ev.y - ev.h * 0.5;
                     let dist = (dx * dx + dy * dy).sqrt();
@@ -451,14 +595,25 @@ impl RadarChart {
                     let cur = st_mv
                         .get::<RadarUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
+                    let changed = cur.hover_axis != next;
                     let moved = next.is_some()
                         && ((ev.x - cur.hover_pos[0]).abs() > 2.0
                             || (ev.y - cur.hover_pos[1]).abs() > 2.0);
-                    if cur.hover_axis != next || moved {
+                    if changed || moved {
                         st_mv.update(&sc_mv, &k_mv, RadarUiState::default, |u| {
                             u.hover_axis = next;
                             u.hover_pos = [ev.x, ev.y];
                         });
+                        if changed && let Some(ref cb) = on_hov_mv {
+                            let ev_out = next.map(|ax| ChartHoverEvent {
+                                chart_key: k_mv.clone(),
+                                series_id: None,
+                                category: pick_ind_mv.get(ax).cloned().unwrap_or_default(),
+                                index: ax,
+                                value: None,
+                            });
+                            cb(sa, ev_out, tx);
+                        }
                     }
                 },
             ))
@@ -514,86 +669,9 @@ impl RadarChart {
                     }
                 }
             })
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .inert()
-                    .shape(shape),
-            );
+            .child(enter.wrap_plot(&self.key, visual_layer));
 
-        // Clean radial value ring labels along the top spoke.
-        for ring_i in 1..=rings {
-            let r = outer_r * (ring_i as f32 / rings as f32);
-            let val = max_v * (ring_i as f64 / rings as f64);
-            let dec = if max_v <= 10.0 { 1 } else { 0 };
-            plot = plot.child(
-                el().key(format!("{}/tick-{ring_i}", self.key))
-                    .pin(
-                        Some(cx_p + 4.0),
-                        Some((cy_p - r - 6.0).clamp(2.0, (canvas_h - 14.0).max(2.0))),
-                        None,
-                        None,
-                    )
-                    .px(3.0)
-                    .h(12.0)
-                    .radius(2.0)
-                    .fill(scale_alpha(bg, 0.85))
-                    .inert()
-                    .center_y()
-                    .child(
-                        text(format_chart_number(val, dec))
-                            .font(theme.font_tabular(8.5).lh(10.5))
-                            .color(sec_fg),
-                    ),
-            );
-        }
-
-        for (ri, (ry, rlbl, rc)) in ring_badges.into_iter().enumerate() {
-            let fg = ensure_chart_aa_contrast(rc, bg, theme.dark);
-            plot = plot.child(
-                el().key(format!("{}/th-{ri}", self.key))
-                    .pin(Some(cx_p + 28.0), Some(ry.clamp(4.0, (canvas_h - 20.0).max(4.0))), None, None)
-                    .px(4.0)
-                    .h(14.0)
-                    .radius(3.0)
-                    .fill(bg)
-                    .border(1.0, scale_alpha(rc, 0.55))
-                    .inert()
-                    .center()
-                    .child(text(rlbl).font(theme.font_tabular(9.0).lh(11.0)).color(fg)),
-            );
-        }
-
-        // Perimeter indicator labels
-        for (i, lbl) in self.indicators.iter().enumerate() {
-            let a = angle_at(i);
-            let lx = cx_p + a.cos() * (outer_r + 18.0) - 34.0;
-            let ly = cy_p + a.sin() * (outer_r + 18.0) - 8.0;
-            let is_hov = hover_axis == Some(i);
-            plot = plot.child(
-                el().pin(
-                    Some(lx.clamp(2.0, (canvas_w - 70.0).max(2.0))),
-                    Some(ly.clamp(2.0, (canvas_h - 18.0).max(2.0))),
-                    None,
-                    None,
-                )
-                .w(68.0)
-                .h(16.0)
-                .center()
-                .inert()
-                .child(
-                    text(lbl.clone())
-                        .font(theme.font_tabular(10.5).lh(13.0))
-                        .color(if is_hov {
-                            ensure_chart_aa_contrast(theme.primary.text, bg, theme.dark)
-                        } else {
-                            sec_fg
-                        })
-                        .truncate(),
-                ),
-            );
-        }
-
-        if let Some(hi) = hover_axis {
+        let tip_content = hover_axis.map(|hi| {
             let title = self
                 .indicators
                 .get(hi)
@@ -611,15 +689,17 @@ impl RadarChart {
                     })
                 })
                 .collect();
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme);
-            let tip = self.parts.apply_part(RadarPart::Tooltip, tip, theme);
             let tx_px = place_tooltip_x(ui.hover_pos[0], canvas_w, 152.0);
             let ty_px = if ui.hover_pos[1] > canvas_h * 0.58 {
                 (ui.hover_pos[1] - 78.0).max(4.0)
             } else {
                 (ui.hover_pos[1] + 12.0).min((canvas_h - 78.0).max(4.0))
             };
-            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+            (title, rows, [tx_px, ty_px])
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+            let tip = self.parts.apply_part(RadarPart::Tooltip, tip, theme);
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(RadarPart::Plot, plot, theme);

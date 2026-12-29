@@ -16,7 +16,11 @@ use rune::{
     el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_chip_button, build_tooltip_card, place_tooltip_x};
+use super::common::{ChartTooltipRow, build_chip_button, place_tooltip_x};
+use super::plot_kit::{
+    AnimateType, ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress,
+    render_gliding_tooltip, resolve_state_token,
+};
 use super::theme::{chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number};
 
 const DEFAULT_MIN_FONT: f32 = 11.0;
@@ -369,6 +373,9 @@ pub struct WordCloudChart {
     show_rotation_toggle: bool,
     unit: String,
     decimals: usize,
+    interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
     on_select: Option<WordCloudSelectFn>,
     parts: PartModifiers<WordCloudPart>,
 }
@@ -387,6 +394,9 @@ impl WordCloudChart {
             show_rotation_toggle: false,
             unit: String::new(),
             decimals: 0,
+            interaction: ChartInteraction::default().element_select(true),
+            animate: ChartAnimate::zoom_in(),
+            replay_token: 0,
             on_select: None,
             parts: PartModifiers::new(),
         }
@@ -437,6 +447,36 @@ impl WordCloudChart {
         self
     }
 
+    pub fn interaction(mut self, interaction: ChartInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn on_select<S: 'static>(
         mut self,
         f: impl Fn(&mut S, WordCloudSelectEvent, &mut Tx) + 'static,
@@ -461,6 +501,10 @@ impl WordCloudChart {
         let ui = store
             .get::<WordCloudUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let hl_mode = self.interaction.effective_highlight();
+        let state_style = self.interaction.state_style;
+        let enable_select = self.interaction.element_select;
 
         let ctrl_rot = self.rotation.is_some();
         let active_rot = self
@@ -644,13 +688,25 @@ impl WordCloudChart {
                         u.measured_w = rect[2];
                     });
                 }
-            })
+            });
+        let mut words_stage = el()
+            .key(format!("{}/words-stage", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .child(bg_canvas);
 
         for p in &placements {
             let idx = p.index;
-            let is_active = active_idx == Some(idx);
-            let is_dim = active_idx.is_some() && !is_active;
+            let is_hov = ui.hovered_idx == Some(idx);
+            let is_sel = ui.selected_idx == Some(idx);
+            let is_active = is_hov || is_sel;
+            let tok = resolve_state_token(
+                is_sel,
+                ui.selected_idx.is_some(),
+                is_hov,
+                ui.hovered_idx.is_some(),
+                hl_mode,
+            );
+            let word_op = tok.opacity(&state_style);
             let (st_h, sc_h, k_h) = (store.clone(), scope.clone(), self.key.clone());
             let (st_p, sc_p, k_p) = (store.clone(), scope.clone(), self.key.clone());
             let on_sel_cb = self.on_select.clone();
@@ -703,7 +759,7 @@ impl WordCloudChart {
                 .focusable(true)
                 .keyboard_focus_only()
                 .press_on_return()
-                .opacity(if is_dim { 0.30 } else { 1.0 })
+                .opacity(word_op)
                 .on_hover_change_any(move |inside, _| {
                     let cur = st_h
                         .get::<WordCloudUiState>(&sc_h, &k_h)
@@ -720,6 +776,9 @@ impl WordCloudChart {
                     }
                 })
                 .on_press(TxHandler::from_erased(move |sa, tx| {
+                    if !enable_select {
+                        return;
+                    }
                     st_p.update(&sc_p, &k_p, WordCloudUiState::default, |u| {
                         u.selected_idx = if u.selected_idx == Some(idx) {
                             None
@@ -742,46 +801,68 @@ impl WordCloudChart {
                     }
                 }))
                 .child(label_el);
-            plot = plot.child(word_el);
+            words_stage = words_stage.child(word_el);
         }
 
-        if let Some(aidx) = active_idx
-            && let Some(p) = placements.iter().find(|x| x.index == aidx)
+        // Apply finite enter animation WITHOUT `.inert()` so word buttons remain fully clickable.
+        if enter.is_active()
+            && let Some(tw) = enter.progress_tween()
         {
-            let share = (p.weight / total_weight * 100.0).clamp(0.0, 100.0);
-            let mut rows = vec![
-                ChartTooltipRow::new(
-                    if is_zh { "权重" } else { "Weight" },
-                    format!("{}{}", format_chart_number(p.weight, self.decimals), self.unit),
-                    Some(p.color),
-                ),
-                ChartTooltipRow::new(
-                    if is_zh { "占比" } else { "Share" },
-                    format!("{share:.1}%"),
-                    None,
-                ),
-                ChartTooltipRow::new(
-                    if is_zh { "排名" } else { "Rank" },
-                    format!("#{}", p.rank),
-                    None,
-                ),
-            ];
-            if let Some(cat) = self.items.get(p.index).and_then(|i| i.category.as_ref()) {
-                rows.push(ChartTooltipRow::new(
-                    if is_zh { "分类" } else { "Category" },
-                    cat.clone(),
-                    None,
-                ));
-            }
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), p.text.clone(), rows, theme);
-            let tip = self.parts.apply_part(WordCloudPart::Tooltip, tip, theme);
-            let tx_px = place_tooltip_x(p.x + p.w * 0.5, plot_w, 168.0);
-            let ty_px = if p.y > plot_h * 0.58 {
-                (p.y - 84.0).max(4.0)
-            } else {
-                (p.y + p.h + 6.0).min((plot_h - 84.0).max(4.0))
+            words_stage = match enter.enter_type() {
+                AnimateType::ZoomIn | AnimateType::SectorIn | AnimateType::WaveIn => {
+                    if let Some(stw) =
+                        enter.sync_rotation_tween(cx, &format!("{}/enter-scale", self.key), 0.84, 1.0)
+                    {
+                        words_stage.origin(0.5, 0.5).live_scale(&stw).live_opacity(tw)
+                    } else {
+                        words_stage.live_opacity(tw)
+                    }
+                }
+                AnimateType::None => words_stage,
+                _ => words_stage.live_opacity(tw),
             };
-            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+        }
+        plot = plot.child(words_stage);
+
+        let tip_content = active_idx
+            .and_then(|aidx| placements.iter().find(|x| x.index == aidx))
+            .map(|p| {
+                let share = (p.weight / total_weight * 100.0).clamp(0.0, 100.0);
+                let mut rows = vec![
+                    ChartTooltipRow::new(
+                        if is_zh { "权重" } else { "Weight" },
+                        format!("{}{}", format_chart_number(p.weight, self.decimals), self.unit),
+                        Some(p.color),
+                    ),
+                    ChartTooltipRow::new(
+                        if is_zh { "占比" } else { "Share" },
+                        format!("{share:.1}%"),
+                        None,
+                    ),
+                    ChartTooltipRow::new(
+                        if is_zh { "排名" } else { "Rank" },
+                        format!("#{}", p.rank),
+                        None,
+                    ),
+                ];
+                if let Some(cat) = self.items.get(p.index).and_then(|i| i.category.as_ref()) {
+                    rows.push(ChartTooltipRow::new(
+                        if is_zh { "分类" } else { "Category" },
+                        cat.clone(),
+                        None,
+                    ));
+                }
+                let tx_px = place_tooltip_x(p.x + p.w * 0.5, plot_w, 168.0);
+                let ty_px = if p.y > plot_h * 0.58 {
+                    (p.y - 84.0).max(4.0)
+                } else {
+                    (p.y + p.h + 6.0).min((plot_h - 84.0).max(4.0))
+                };
+                (p.text.clone(), rows, [tx_px, ty_px])
+            });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+            let tip = self.parts.apply_part(WordCloudPart::Tooltip, tip, theme);
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(WordCloudPart::Plot, plot, theme);

@@ -16,7 +16,11 @@ use rune::{
     el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_tooltip_card, place_tooltip_x};
+use super::common::{ChartTooltipRow, place_tooltip_x};
+use super::plot_kit::{
+    AnimateType, ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress,
+    render_gliding_tooltip, resolve_state_token,
+};
 use super::theme::{
     chart_palette_10, best_contrast_ink, chart_recessed, chart_surface, ensure_chart_aa_contrast,
     format_chart_number,
@@ -136,6 +140,10 @@ struct TileBuildCtx<'a> {
     scope: &'a str,
     hover_id: Option<&'a str>,
     selected_id: Option<&'a str>,
+    highlight_mode: HighlightMode,
+    unselected_opacity: f32,
+    inactive_opacity: f32,
+    enable_select: bool,
     active_drill: &'a [String],
     unit: &'a str,
     decimals: usize,
@@ -148,9 +156,20 @@ fn build_tile(ctx: &TileBuildCtx<'_>, idx: usize, grow_weight: f32, vertical_str
     let ink = best_contrast_ink(tile_c);
     let is_hov = ctx.hover_id == Some(node.id.as_str());
     let is_sel = ctx.selected_id == Some(node.id.as_str());
-    let has_focus = ctx.hover_id.is_some() || ctx.selected_id.is_some();
-    let is_dim = has_focus && !is_hov && !is_sel;
+    let tok = resolve_state_token(
+        is_sel,
+        ctx.selected_id.is_some(),
+        is_hov,
+        ctx.hover_id.is_some(),
+        ctx.highlight_mode,
+    );
+    let tile_op = match tok {
+        super::plot_kit::ElementStateToken::Unselected => ctx.unselected_opacity,
+        super::plot_kit::ElementStateToken::Inactive => ctx.inactive_opacity,
+        _ => 1.0,
+    };
     let has_children = !node.children.is_empty();
+    let enable_select = ctx.enable_select;
     let nid = node.id.clone();
     let nid_h = node.id.clone();
     let nid_p = node.id.clone();
@@ -189,7 +208,7 @@ fn build_tile(ctx: &TileBuildCtx<'_>, idx: usize, grow_weight: f32, vertical_str
     let fill_c = if is_hov && !is_sel {
         mix(Color::WHITE, tile_c, 0.14)
     } else {
-        scale_alpha(tile_c, if is_dim { 0.44 } else { 1.0 })
+        scale_alpha(tile_c, tile_op)
     };
     let mut tile = tile
         .padding(8.0)
@@ -235,7 +254,7 @@ fn build_tile(ctx: &TileBuildCtx<'_>, idx: usize, grow_weight: f32, vertical_str
                     u.hover_id = None;
                     u.selected_id = None;
                 });
-            } else {
+            } else if enable_select {
                 st_p.update(&sc_p, &k_p, TreemapUiState::default, |u| {
                     u.selected_id = if u.selected_id.as_deref() == Some(nid_p.as_str()) {
                         None
@@ -404,6 +423,9 @@ pub struct TreemapChart {
     height: f32,
     unit: String,
     decimals: usize,
+    interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
     on_select: Option<TreemapSelectFn>,
     parts: PartModifiers<TreemapPart>,
 }
@@ -417,6 +439,9 @@ impl TreemapChart {
             height: 250.0,
             unit: String::new(),
             decimals: 0,
+            interaction: ChartInteraction::default().element_select(true),
+            animate: ChartAnimate::fade_in(),
+            replay_token: 0,
             on_select: None,
             parts: PartModifiers::new(),
         }
@@ -439,6 +464,36 @@ impl TreemapChart {
 
     pub fn decimals(mut self, decimals: usize) -> Self {
         self.decimals = decimals.min(2);
+        self
+    }
+
+    pub fn interaction(mut self, interaction: ChartInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
         self
     }
 
@@ -467,6 +522,7 @@ impl TreemapChart {
         let ui = store
             .get::<TreemapUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let bg = chart_surface(theme);
         let rec = chart_recessed(theme);
@@ -517,13 +573,35 @@ impl TreemapChart {
             scope: &scope,
             hover_id: ui.hover_id.as_deref(),
             selected_id: valid_sel_id,
+            highlight_mode: self.interaction.effective_highlight(),
+            unselected_opacity: self.interaction.state_style.unselected_opacity,
+            inactive_opacity: self.interaction.state_style.inactive_opacity,
+            enable_select: self.interaction.element_select,
             active_drill: &active_drill,
             unit: &self.unit,
             decimals: self.decimals,
             on_select: self.on_select.as_ref(),
         };
         let plot_w = ui.measured_w.max(180.0);
-        let tree_body = build_squarified_flex(&indexed, plot_w as f64, plot_h as f64, &ctx);
+        let mut tree_body = build_squarified_flex(&indexed, plot_w as f64, plot_h as f64, &ctx);
+        // Apply finite enter animation WITHOUT `.inert()` so tiles stay clickable.
+        if enter.is_active()
+            && let Some(tw) = enter.progress_tween()
+        {
+            tree_body = match enter.enter_type() {
+                AnimateType::ZoomIn | AnimateType::SectorIn | AnimateType::WaveIn => {
+                    if let Some(stw) =
+                        enter.sync_rotation_tween(cx, &format!("{}/enter-scale", self.key), 0.84, 1.0)
+                    {
+                        tree_body.origin(0.5, 0.5).live_scale(&stw).live_opacity(tw)
+                    } else {
+                        tree_body.live_opacity(tw)
+                    }
+                }
+                AnimateType::None => tree_body,
+                _ => tree_body.live_opacity(tw),
+            };
+        }
 
         let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
@@ -562,44 +640,41 @@ impl TreemapChart {
             ))
             .child(tree_body);
 
-        if let Some(hid) = active_tip_id
-            && let Some((idx, node)) = cur_slice.iter().enumerate().find(|(_, n)| n.id == hid)
-        {
-            let val = values[idx];
-            let c = node.color.unwrap_or(palette[idx % palette.len()]);
-            let mut full_path: Vec<&str> = crumbs.iter().map(|(_, l)| l.as_str()).collect();
-            full_path.push(node.label.as_str());
-            let tip_rows = vec![
-                ChartTooltipRow::new(
-                    loc.actual.clone(),
-                    format!("{}{}", format_chart_number(val, self.decimals), self.unit),
-                    Some(c),
-                ),
-                ChartTooltipRow::new(
-                    loc.total.clone(),
-                    format!("{:.1}%", (val / total_v) * 100.0),
-                    None,
-                ),
-                ChartTooltipRow::new(
-                    if is_zh { "路径" } else { "Path" },
-                    full_path.join(" / "),
-                    None,
-                ),
-            ];
-            let tip = build_tooltip_card(
-                format!("{}/tooltip", self.key),
-                node.label.clone(),
-                tip_rows,
-                theme,
-            );
+        let tip_content = active_tip_id
+            .and_then(|hid| cur_slice.iter().enumerate().find(|(_, n)| n.id == hid))
+            .map(|(idx, node)| {
+                let val = values[idx];
+                let c = node.color.unwrap_or(palette[idx % palette.len()]);
+                let mut full_path: Vec<&str> = crumbs.iter().map(|(_, l)| l.as_str()).collect();
+                full_path.push(node.label.as_str());
+                let tip_rows = vec![
+                    ChartTooltipRow::new(
+                        loc.actual.clone(),
+                        format!("{}{}", format_chart_number(val, self.decimals), self.unit),
+                        Some(c),
+                    ),
+                    ChartTooltipRow::new(
+                        loc.total.clone(),
+                        format!("{:.1}%", (val / total_v) * 100.0),
+                        None,
+                    ),
+                    ChartTooltipRow::new(
+                        if is_zh { "路径" } else { "Path" },
+                        full_path.join(" / "),
+                        None,
+                    ),
+                ];
+                let tx_px = place_tooltip_x(ui.hover_pos[0], plot_w, 186.0);
+                let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
+                    (ui.hover_pos[1] - 88.0).max(6.0)
+                } else {
+                    (ui.hover_pos[1] + 12.0).min((plot_h - 86.0).max(6.0))
+                };
+                (node.label.clone(), tip_rows, [tx_px, ty_px])
+            });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
             let tip = self.parts.apply_part(TreemapPart::Tooltip, tip, theme);
-            let tx_px = place_tooltip_x(ui.hover_pos[0], plot_w, 186.0);
-            let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
-                (ui.hover_pos[1] - 88.0).max(6.0)
-            } else {
-                (ui.hover_pos[1] + 12.0).min((plot_h - 86.0).max(6.0))
-            };
-            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(TreemapPart::Plot, plot, theme);
