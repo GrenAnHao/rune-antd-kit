@@ -106,6 +106,14 @@ impl Default for GaugeUiState {
     }
 }
 
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
 /// True circular geometry computed identically for canvas drawing and overlay positioning.
 #[derive(Clone, Copy, Debug)]
 struct GaugeGeometry {
@@ -113,19 +121,31 @@ struct GaugeGeometry {
     cy: f32,
     outer_r: f32,
     inner_band_r: f32,
+    tick_outer_r: f32,
+    tick_inner_major_r: f32,
+    num_r: f32,
 }
 
 fn gauge_geometry(cw: f32, ch: f32) -> GaugeGeometry {
     let w = cw.max(1.0);
     let h = ch.max(1.0);
-    let outer_r = ((w - 52.0) * 0.5).min((h - 40.0) / 1.72).clamp(36.0, 172.0);
-    let top = ((h - outer_r * 1.72) * 0.5 + 4.0).max(8.0);
-    let band_w = (outer_r * 0.145).clamp(7.0, 18.0);
+    let outer_r = ((w - 28.0) * 0.5).min((h - 18.0) / 1.72).clamp(40.0, 178.0);
+    let top = ((h - outer_r * 1.66) * 0.5 + 4.0).max(8.0);
+    let band_w = (outer_r * 0.115).clamp(8.0, 14.0);
+    let inner_band_r = (outer_r - band_w).max(20.0);
+    let tick_gap = (outer_r * 0.055).clamp(5.0, 8.0);
+    let tick_outer_r = (inner_band_r - tick_gap).max(14.0);
+    let major_len = (outer_r * 0.09).clamp(5.5, 9.5);
+    let tick_inner_major_r = (tick_outer_r - major_len).max(10.0);
+    let num_r = (tick_inner_major_r - 11.5).max(8.0);
     GaugeGeometry {
         cx: w * 0.5,
         cy: top + outer_r,
         outer_r,
-        inner_band_r: (outer_r - band_w).max(16.0),
+        inner_band_r,
+        tick_outer_r,
+        tick_inner_major_r,
+        num_r,
     }
 }
 
@@ -270,76 +290,99 @@ struct GaugeDrawSpec {
     hub_dot: Color,
 }
 
+fn stroke_arc_rounded(
+    shape: Shape,
+    cx: f32,
+    cy: f32,
+    r_mid: f32,
+    width: f32,
+    a0: f32,
+    a1: f32,
+    color: Color,
+) -> Shape {
+    let sweep = (a1 - a0).abs();
+    if sweep <= 1e-4 {
+        return shape;
+    }
+    let steps = ((sweep / 0.05).ceil() as usize).clamp(4, 72);
+    let pts: Vec<[f32; 2]> = (0..=steps)
+        .map(|i| {
+            let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+            [cx + a.cos() * r_mid, cy + a.sin() * r_mid]
+        })
+        .collect();
+    shape.stroke_with(pts, false, width, LineCap::Round, color)
+}
+
 fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> Shape {
     let span = (spec.hi - spec.lo).max(1e-9);
     let val_angle = START_RAD + SWEEP_RAD * spec.frac.clamp(0.0, 1.0);
-
-    // Subtle outer track halo for crisp framing on both Light & Dark cards.
-    let track_poly = annular_sector_poly(
-        geom.cx,
-        geom.cy,
-        geom.inner_band_r,
-        geom.outer_r,
-        START_RAD,
-        START_RAD + SWEEP_RAD,
-    );
-    shape = shape.fill(track_poly, spec.track_bg);
+    let band_w = (geom.outer_r - geom.inner_band_r).max(6.0);
+    let r_mid = (geom.outer_r + geom.inner_band_r) * 0.5;
 
     match spec.style {
         GaugeStyle::Standard => {
-            for b in &spec.bands {
-                let f0 = ((b.from - spec.lo) / span).clamp(0.0, 1.0) as f32;
-                let f1 = ((b.to - spec.lo) / span).clamp(0.0, 1.0) as f32;
-                if f1 - f0 <= 1e-4 {
-                    continue;
+            // Sleek rounded-cap recessed progress track.
+            shape = stroke_arc_rounded(
+                shape,
+                geom.cx,
+                geom.cy,
+                r_mid,
+                band_w,
+                START_RAD,
+                START_RAD + SWEEP_RAD,
+                spec.track_bg,
+            );
+            // Smooth multi-stop semantic/gradient rounded-cap active progress arc.
+            if spec.frac > 0.004 {
+                let segs = ((spec.frac * 24.0).ceil() as usize).clamp(2, 24);
+                let step_a = (val_angle - START_RAD) / segs as f32;
+                let start_c = spec.bands.first().map_or(spec.active_color, |b| b.color);
+                for s in 0..segs {
+                    let f_mid = (s as f32 + 0.5) / segs as f32;
+                    let c = if spec.bands.len() >= 2 {
+                        let band_c = band_color_at_frac(
+                            &spec.bands,
+                            spec.lo,
+                            span,
+                            f_mid * spec.frac,
+                        );
+                        mix(band_c, start_c, 0.28 + 0.72 * f_mid)
+                    } else {
+                        spec.active_color
+                    };
+                    let sa0 = START_RAD + s as f32 * step_a;
+                    let sa1 = sa0 + step_a + 0.015;
+                    shape = stroke_arc_rounded(
+                        shape,
+                        geom.cx,
+                        geom.cy,
+                        r_mid,
+                        band_w,
+                        sa0,
+                        sa1.min(val_angle),
+                        c,
+                    );
                 }
-                let a0 = START_RAD + SWEEP_RAD * f0;
-                let a1 = START_RAD + SWEEP_RAD * f1;
-                let seg = annular_sector_poly(
-                    geom.cx,
-                    geom.cy,
-                    geom.inner_band_r,
-                    geom.outer_r,
-                    a0,
-                    a1,
-                );
-                shape = shape.fill(seg, b.color.alpha(0.92));
             }
-            // Crisp 1.6px background-colored band separators.
+            // Subtle outer qualitative range ring ticks showing threshold boundaries cleanly.
             for b in spec.bands.iter().skip(1) {
                 let f = ((b.from - spec.lo) / span).clamp(0.0, 1.0) as f32;
                 let a = START_RAD + SWEEP_RAD * f;
                 let p0 = [
-                    geom.cx + a.cos() * (geom.inner_band_r - 0.5),
-                    geom.cy + a.sin() * (geom.inner_band_r - 0.5),
+                    geom.cx + a.cos() * (geom.outer_r - 1.5),
+                    geom.cy + a.sin() * (geom.outer_r - 1.5),
                 ];
                 let p1 = [
-                    geom.cx + a.cos() * (geom.outer_r + 0.5),
-                    geom.cy + a.sin() * (geom.outer_r + 0.5),
+                    geom.cx + a.cos() * (geom.outer_r + 2.0),
+                    geom.cy + a.sin() * (geom.outer_r + 2.0),
                 ];
-                shape = shape.segment(p0, p1, 1.8, LineCap::Butt, spec.bg);
-            }
-            // Inner progress indicator arc echoing active KPI fraction.
-            let prog_r1 = geom.inner_band_r - 3.5;
-            let prog_r0 = (prog_r1 - 3.0).max(8.0);
-            let full_prog = annular_sector_poly(
-                geom.cx,
-                geom.cy,
-                prog_r0,
-                prog_r1,
-                START_RAD,
-                START_RAD + SWEEP_RAD,
-            );
-            shape = shape.fill(full_prog, spec.track_bg);
-            if spec.frac > 0.004 {
-                let fill_prog =
-                    annular_sector_poly(geom.cx, geom.cy, prog_r0, prog_r1, START_RAD, val_angle);
-                shape = shape.fill(fill_prog, spec.active_color.alpha(0.88));
+                shape = shape.segment(p0, p1, 1.6, LineCap::Round, spec.bg);
             }
         }
         GaugeStyle::Meter => {
             let slot = SWEEP_RAD / METER_SEGMENTS as f32;
-            let gap = slot * 0.24;
+            let gap = slot * 0.26;
             for i in 0..METER_SEGMENTS {
                 let f0 = i as f32 / METER_SEGMENTS as f32;
                 let f1 = (i + 1) as f32 / METER_SEGMENTS as f32;
@@ -356,27 +399,24 @@ fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> S
                     a0,
                     a1,
                 );
-                shape = shape.fill(seg, c.alpha(if is_lit { 0.96 } else { 0.22 }));
+                shape = shape.fill(seg, if is_lit { c } else { spec.track_bg });
             }
         }
     }
 
-    // Major (5) and minor (16) radial ticks inside the band.
+    // Major (5) and minor (16) radial ticks neatly INSIDE the arc with clear radial margin.
     if spec.show_ticks {
         let major_count = 4usize;
         let minor_per = 4usize;
         let total = major_count * minor_per;
-        let tick_outer = (geom.inner_band_r - 9.0).max(10.0);
+        let tick_outer = geom.tick_outer_r;
+        let major_len = (tick_outer - geom.tick_inner_major_r).max(4.0);
         for i in 0..=total {
             let f = i as f32 / total as f32;
             let a = START_RAD + SWEEP_RAD * f;
             let is_major = i % minor_per == 0;
-            let len = if is_major {
-                (geom.outer_r * 0.10).clamp(6.0, 11.0)
-            } else {
-                (geom.outer_r * 0.055).clamp(3.0, 6.0)
-            };
-            let tick_inner = (tick_outer - len).max(6.0);
+            let len = if is_major { major_len } else { major_len * 0.52 };
+            let tick_inner = (tick_outer - len).max(8.0);
             let p0 = [geom.cx + a.cos() * tick_inner, geom.cy + a.sin() * tick_inner];
             let p1 = [geom.cx + a.cos() * tick_outer, geom.cy + a.sin() * tick_outer];
             shape = shape.segment(
@@ -393,38 +433,38 @@ fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> S
         }
     }
 
-    // Active value indicator styled according to `spec.pointer_style`.
+    // Active value indicator reaching ~78% of inner arc radius with layered concentric hub cap.
     let dir = [val_angle.cos(), val_angle.sin()];
     let perp = [-dir[1], dir[0]];
     match spec.pointer_style {
         GaugePointerStyle::ClassicNeedle => {
-            let tip_len = (geom.inner_band_r - 13.0).max(18.0);
-            let tail_len = (geom.outer_r * 0.16).clamp(8.0, 18.0);
-            let base_hw = (geom.outer_r * 0.036).clamp(2.4, 4.4);
-            let tip_hw = 0.7_f32;
+            let tip_len = (geom.inner_band_r * 0.78).max(20.0);
+            let tail_len = (geom.outer_r * 0.14).clamp(7.0, 14.0);
+            let base_hw = (geom.outer_r * 0.036).clamp(2.4, 4.2);
+            let tip_hw = 0.65_f32;
             let tip = [geom.cx + dir[0] * tip_len, geom.cy + dir[1] * tip_len];
             let tail = [geom.cx - dir[0] * tail_len, geom.cy - dir[1] * tail_len];
             let needle_poly = vec![
                 [tip[0] + perp[0] * tip_hw, tip[1] + perp[1] * tip_hw],
                 [geom.cx + perp[0] * base_hw, geom.cy + perp[1] * base_hw],
-                [tail[0] + perp[0] * (base_hw * 0.65), tail[1] + perp[1] * (base_hw * 0.65)],
-                [tail[0] - perp[0] * (base_hw * 0.65), tail[1] - perp[1] * (base_hw * 0.65)],
+                [tail[0] + perp[0] * (base_hw * 0.62), tail[1] + perp[1] * (base_hw * 0.62)],
+                [tail[0] - perp[0] * (base_hw * 0.62), tail[1] - perp[1] * (base_hw * 0.62)],
                 [geom.cx - perp[0] * base_hw, geom.cy - perp[1] * base_hw],
                 [tip[0] - perp[0] * tip_hw, tip[1] - perp[1] * tip_hw],
             ];
             shape = shape.fill(needle_poly, spec.needle_ink);
 
             // Even-parity concentric borderless disks for the pivot hub (zero `.border(...)` circles).
-            let hub_r = (geom.outer_r * 0.095).clamp(7.0, 11.0);
-            shape = paint_disc(shape, geom.cx, geom.cy, hub_r + 2.0, spec.bg);
+            let hub_r = (geom.outer_r * 0.095).clamp(7.0, 10.5);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r + 2.2, spec.bg);
             shape = paint_disc(shape, geom.cx, geom.cy, hub_r, spec.active_color);
-            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.54, spec.bg);
-            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.25, spec.hub_dot);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.56, spec.bg);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.28, spec.hub_dot);
         }
         GaugePointerStyle::ModernTriangle => {
-            let tri_tip_r = (geom.inner_band_r - 1.5).max(16.0);
-            let tri_len = (geom.outer_r * 0.14).clamp(9.0, 16.0);
-            let tri_hw = tri_len * 0.56;
+            let tri_tip_r = (geom.inner_band_r * 0.78).max(20.0);
+            let tri_len = (geom.outer_r * 0.20).clamp(12.0, 22.0);
+            let tri_hw = tri_len * 0.42;
             let base_r = (tri_tip_r - tri_len).max(6.0);
             let apex = [geom.cx + dir[0] * tri_tip_r, geom.cy + dir[1] * tri_tip_r];
             let bl = [
@@ -435,16 +475,19 @@ fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> S
                 geom.cx + dir[0] * base_r - perp[0] * tri_hw,
                 geom.cy + dir[1] * base_r - perp[1] * tri_hw,
             ];
-            shape = shape.fill(vec![apex, bl, br], spec.needle_ink);
+            shape = shape.fill(vec![apex, bl, br], spec.active_color);
+            let hub_r = (geom.outer_r * 0.075).clamp(5.5, 8.5);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r + 1.8, spec.bg);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r, spec.needle_ink);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.42, spec.bg);
         }
         GaugePointerStyle::MinimalDot => {
-            let mid_r = (geom.inner_band_r + geom.outer_r) * 0.5;
-            let mx = geom.cx + dir[0] * mid_r;
-            let my = geom.cy + dir[1] * mid_r;
-            let dot_r = ((geom.outer_r - geom.inner_band_r) * 0.55).clamp(5.0, 10.0);
+            let mx = geom.cx + dir[0] * r_mid;
+            let my = geom.cy + dir[1] * r_mid;
+            let dot_r = (band_w * 0.62).clamp(5.5, 9.5);
             shape = paint_disc(shape, mx, my, dot_r + 2.5, spec.bg);
             shape = paint_disc(shape, mx, my, dot_r, spec.active_color);
-            shape = paint_disc(shape, mx, my, dot_r * 0.44, spec.bg);
+            shape = paint_disc(shape, mx, my, dot_r * 0.46, spec.bg);
         }
     }
     shape
@@ -639,8 +682,8 @@ impl GaugeChart {
             show_ticks: self.show_ticks,
             bg,
             track_bg,
-            tick_major: sec_fg.alpha(0.75),
-            tick_minor: sec_fg.alpha(0.38),
+            tick_major: scale_alpha(sec_fg, 0.78),
+            tick_minor: scale_alpha(sec_fg, 0.40),
             needle_ink: text_fg,
             active_color,
             hub_dot: text_fg,
@@ -708,7 +751,8 @@ impl GaugeChart {
         }
         let center_col = self.parts.apply_part(GaugePart::Center, center_col, theme);
         let center_w = (geom.outer_r * 1.15).max(96.0);
-        let center_top = (geom.cy + geom.outer_r * 0.14).min((plot_h - 70.0).max(8.0));
+        let hub_r = (geom.outer_r * 0.095).clamp(7.0, 10.5);
+        let center_top = (geom.cy + hub_r + 12.0).min((plot_h - 68.0).max(8.0));
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
@@ -769,9 +813,9 @@ impl GaugeChart {
                     .child(center_col.w(center_w)),
             );
 
-        // Major tick numeric labels positioned on the exact same circle.
+        // Major tick numeric labels positioned neatly INSIDE the tick ring.
         if self.show_ticks {
-            let lbl_r = (geom.outer_r + 14.0).max(20.0);
+            let lbl_r = geom.num_r;
             let tick_dec = if span <= 2.0 {
                 2
             } else if span <= 10.0 {
@@ -783,7 +827,7 @@ impl GaugeChart {
                 let f = i as f32 / 4.0;
                 let a = START_RAD + SWEEP_RAD * f;
                 let v = lo + span * f64::from(f);
-                let lw = 36.0_f32;
+                let lw = 34.0_f32;
                 let lx = (geom.cx + a.cos() * lbl_r - lw * 0.5).clamp(2.0, (plot_w - lw - 2.0).max(2.0));
                 let ly = (geom.cy + a.sin() * lbl_r - 7.0).clamp(2.0, (plot_h - 16.0).max(2.0));
                 plot = plot.child(

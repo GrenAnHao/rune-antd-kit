@@ -174,12 +174,20 @@ fn circle_overlap_area(r1: f64, r2: f64, d: f64) -> f64 {
     r1_sq * c1.acos() + r2_sq * c2.acos() - 0.5 * part.max(0.0).sqrt()
 }
 
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
 /// Solves center distance `d` matching target intersection area `overlap` with visual legibility.
 fn solve_pair_distance(r1: f64, r2: f64, overlap: f64) -> f64 {
     let min_r = r1.min(r2);
     let min_a = PI * min_r * min_r;
     if overlap <= 1e-9 || min_a <= 1e-9 {
-        return r1 + r2 + min_r * 0.14;
+        return r1 + r2 + min_r * 0.16;
     }
     let target = overlap.clamp(0.0, min_a);
     let mut lo = (r1 - r2).abs();
@@ -193,9 +201,9 @@ fn solve_pair_distance(r1: f64, r2: f64, overlap: f64) -> f64 {
         }
     }
     let solved = (lo + hi) * 0.5;
-    // Keep partial intersections clearly readable instead of collapsing to a sliver.
-    let min_vis = (r1 - r2).abs() + min_r * 0.18;
-    let max_vis = r1 + r2 - min_r * 0.22;
+    // Keep partial intersections clearly readable with generous exclusive & overlap regions.
+    let min_vis = (r1 - r2).abs() + min_r * 0.28;
+    let max_vis = r1 + r2 - min_r * 0.42;
     if target < min_a * 0.99 && max_vis > min_vis {
         solved.clamp(min_vis, max_vis)
     } else {
@@ -458,9 +466,63 @@ fn intersection_lens_polygon(circles: &[CircleGeom], mask: u8) -> Option<Vec<[f3
     (poly.len() >= 6).then_some(poly)
 }
 
-/// Computes label anchor roughly centered inside the exclusive region of circle `idx` (pushed
-/// gently away from overlapping sibling centers so labels don't sit on top of lenses).
+/// Computes the pole-of-inaccessibility centroid strictly inside every circle in `include_mask`
+/// and strictly outside every circle NOT in `include_mask`.
+fn find_exact_region_centroid(circles: &[CircleGeom], include_mask: u8) -> Option<[f32; 2]> {
+    if include_mask == 0 || circles.is_empty() {
+        return None;
+    }
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for (i, c) in circles.iter().enumerate() {
+        if (include_mask & (1u8 << i)) != 0 {
+            min_x = min_x.min(c.cx - c.r);
+            max_x = max_x.max(c.cx + c.r);
+            min_y = min_y.min(c.cy - c.r);
+            max_y = max_y.max(c.cy + c.r);
+        }
+    }
+    if !min_x.is_finite() {
+        return None;
+    }
+    let steps = 28usize;
+    let mut best: Option<([f32; 2], f32)> = None;
+    for iy in 1..steps {
+        let py = min_y + (max_y - min_y) * (iy as f32 / steps as f32);
+        for ix in 1..steps {
+            let px = min_x + (max_x - min_x) * (ix as f32 / steps as f32);
+            let mut min_clearance = f32::INFINITY;
+            let mut ok = true;
+            for (i, c) in circles.iter().enumerate() {
+                let d = (px - c.cx).hypot(py - c.cy);
+                let clearance = if (include_mask & (1u8 << i)) != 0 {
+                    c.r - d
+                } else {
+                    d - c.r
+                };
+                if clearance <= 0.0 {
+                    ok = false;
+                    break;
+                }
+                min_clearance = min_clearance.min(clearance);
+            }
+            if ok && best.is_none_or(|(_, bc)| min_clearance > bc) {
+                best = Some(([px, py], min_clearance));
+            }
+        }
+    }
+    best.map(|(p, _)| p)
+}
+
+/// Computes non-overlapping exclusive region centroids strictly inside each set's exclusive
+/// region (maximizing clearance from all circle strokes).
 fn exclusive_label_anchor(circles: &[CircleGeom], idx: usize) -> [f32; 2] {
+    let bit = 1u8 << idx;
+    if let Some(pt) = find_exact_region_centroid(circles, bit) {
+        return pt;
+    }
     let c = &circles[idx];
     if circles.len() == 1 {
         return [c.cx, c.cy];
@@ -481,8 +543,41 @@ fn exclusive_label_anchor(circles: &[CircleGeom], idx: usize) -> [f32; 2] {
     if rl < 1e-3 {
         return [c.cx, c.cy];
     }
-    let shift = c.r * 0.34;
+    let shift = c.r * 0.44;
     [c.cx + (rx / rl) * shift, c.cy + (ry / rl) * shift]
+}
+
+fn separate_label_anchors(anchors: &mut [(u8, [f32; 2])], min_sep: f32) {
+    let n = anchors.len();
+    for _ in 0..16 {
+        let mut moved = false;
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let dx = anchors[j].1[0] - anchors[i].1[0];
+                let dy = anchors[j].1[1] - anchors[i].1[1];
+                let d = dx.hypot(dy);
+                if d < min_sep {
+                    let push = (min_sep - d) * 0.5 + 0.25;
+                    let (ux, uy) = if d > 1e-4 {
+                        (dx / d, dy / d)
+                    } else {
+                        (1.0, 0.0)
+                    };
+                    // Move single-set exclusive labels preferentially so intersection badges stay centered.
+                    let w_i = if anchors[i].0.count_ones() == 1 { 0.7 } else { 0.3 };
+                    let w_j = 1.0 - w_i;
+                    anchors[i].1[0] -= ux * push * w_i * 2.0 * 0.5;
+                    anchors[i].1[1] -= uy * push * w_i * 2.0 * 0.5;
+                    anchors[j].1[0] += ux * push * w_j * 2.0 * 0.5;
+                    anchors[j].1[1] += uy * push * w_j * 2.0 * 0.5;
+                    moved = true;
+                }
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
 }
 
 fn hit_test_mask(circles: &[CircleGeom], px: f32, py: f32) -> u8 {
@@ -713,6 +808,7 @@ impl VennChart {
         let draw_sets: Vec<(VennSet, Color)> =
             visible_sets.iter().map(|(s, c)| ((*s).clone(), *c)).collect();
         let draw_inters = self.intersections.clone();
+        let draw_outline_c = theme.primary.base;
         let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
             let ch = sz[1].max(1.0);
@@ -724,15 +820,15 @@ impl VennChart {
                 let bit = 1u8 << i;
                 let is_in_active = (active_mask & bit) != 0;
                 let fill_alpha = if active_mask == 0 {
-                    0.34
+                    0.28
                 } else if focus_single && is_in_active {
-                    0.50
+                    0.44
                 } else if is_in_active {
-                    0.30
+                    0.26
                 } else {
-                    0.10
+                    0.08
                 };
-                shape = paint_disc(shape, c.cx, c.cy, c.r, c.color.alpha(fill_alpha));
+                shape = paint_disc(shape, c.cx, c.cy, c.r, scale_alpha(c.color, fill_alpha));
             }
             if active_mask.count_ones() >= 2
                 && let Some(poly) = intersection_lens_polygon(&cs, active_mask)
@@ -749,24 +845,24 @@ impl VennChart {
                         };
                     }
                 }
-                shape = shape.fill(poly.clone(), blend.alpha(0.56));
-                shape = shape.stroke_with(poly, true, 2.2, LineCap::Round, text_fg);
+                shape = shape.fill(poly.clone(), scale_alpha(blend, 0.52));
+                shape = shape.stroke_with(poly, true, 2.0, LineCap::Round, draw_outline_c);
             }
             for (i, c) in cs.iter().enumerate() {
                 let bit = 1u8 << i;
                 let is_active = focus_single && (active_mask & bit) != 0;
                 let stroke_a = if active_mask == 0 || (active_mask & bit) != 0 {
-                    0.94
+                    0.90
                 } else {
-                    0.28
+                    0.26
                 };
                 shape = paint_ring_stroke(
                     shape,
                     c.cx,
                     c.cy,
                     c.r,
-                    if is_active { 2.8 } else { 1.8 },
-                    c.color.alpha(stroke_a),
+                    if is_active { 2.6 } else { 1.6 },
+                    scale_alpha(c.color, stroke_a),
                 );
             }
             shape
@@ -899,45 +995,13 @@ impl VennChart {
             })
             .child(canvas_el);
 
-        // Set exclusive region labels + values.
-        for (i, c) in circles.iter().enumerate() {
-            let [lx, ly] = exclusive_label_anchor(&circles, i);
-            let tinted_bg = Color {
-                a: 1.0,
-                ..alpha_over(c.color.alpha(0.32), bg)
-            };
-            let fg = ensure_chart_aa_contrast(theme.color_text, tinted_bg, theme.dark);
-            let lw = (c.r * 1.15).clamp(52.0, 118.0);
-            plot = plot.child(
-                col()
-                    .key(format!("{}/lbl-{i}", self.key))
-                    .w(lw)
-                    .items_center()
-                    .gap(1.0)
-                    .pin(
-                        Some((lx - lw * 0.5).clamp(2.0, (plot_w - lw - 2.0).max(2.0))),
-                        Some((ly - 15.0).clamp(2.0, (plot_h - 32.0).max(2.0))),
-                        None,
-                        None,
-                    )
-                    .inert()
-                    .child(
-                        text(c.label.clone())
-                            .font(TextStyle::new(11.0, 600.0).lh(14.0))
-                            .color(fg)
-                            .truncate(),
-                    )
-                    .child(
-                        text(format!("{}{}", format_chart_number(c.size, self.decimals), self.unit))
-                            .font(theme.font_tabular(10.5).lh(13.0))
-                            .color(fg)
-                            .truncate(),
-                    ),
-            );
+        // Compute exact non-overlapping anchors for all exclusive regions and intersections.
+        let mut all_anchors: Vec<(u8, [f32; 2])> = Vec::new();
+        for i in 0..circles.len() {
+            all_anchors.push((1u8 << i, exclusive_label_anchor(&circles, i)));
         }
-
-        // Intersection centroid badges.
         let max_mask = (1u8 << circles.len()) - 1;
+        let mut inter_badges: Vec<(u8, String)> = Vec::new();
         for m in 1u8..=max_mask {
             if m.count_ones() < 2 {
                 continue;
@@ -948,23 +1012,75 @@ impl VennChart {
             if !inter.size.is_finite() || inter.size <= 0.0 {
                 continue;
             }
-            if let Some([ix, iy]) = find_region_seed(&circles, m) {
+            if let Some(pt) = find_exact_region_centroid(&circles, m)
+                .or_else(|| find_region_seed(&circles, m))
+            {
                 let badge = inter.label.clone().unwrap_or_else(|| {
                     format!("{}{}", format_chart_number(inter.size, self.decimals), self.unit)
                 });
+                all_anchors.push((m, pt));
+                inter_badges.push((m, badge));
+            }
+        }
+        separate_label_anchors(&mut all_anchors, 30.0);
+
+        // Set exclusive region labels + values.
+        for (i, c) in circles.iter().enumerate() {
+            let [lx, ly] = all_anchors
+                .iter()
+                .find(|(m, _)| *m == (1u8 << i))
+                .map_or_else(|| exclusive_label_anchor(&circles, i), |(_, p)| *p);
+            let tinted_bg = Color {
+                a: 1.0,
+                ..alpha_over(scale_alpha(c.color, 0.28), bg)
+            };
+            let fg = ensure_chart_aa_contrast(theme.color_text, tinted_bg, theme.dark);
+            let lw = (c.r * 0.96).clamp(46.0, 96.0);
+            plot = plot.child(
+                col()
+                    .key(format!("{}/lbl-{i}", self.key))
+                    .w(lw)
+                    .items_center()
+                    .gap(1.0)
+                    .pin(
+                        Some((lx - lw * 0.5).clamp(2.0, (plot_w - lw - 2.0).max(2.0))),
+                        Some((ly - 14.0).clamp(2.0, (plot_h - 30.0).max(2.0))),
+                        None,
+                        None,
+                    )
+                    .inert()
+                    .child(
+                        text(c.label.clone())
+                            .font(TextStyle::new(10.5, 600.0).lh(13.0))
+                            .color(fg)
+                            .truncate(),
+                    )
+                    .child(
+                        text(format!("{}{}", format_chart_number(c.size, self.decimals), self.unit))
+                            .font(theme.font_tabular(10.0).lh(12.5))
+                            .color(fg)
+                            .truncate(),
+                    ),
+            );
+        }
+
+        // Intersection centroid badges.
+        for (m, badge) in inter_badges {
+            if let Some((_, [ix, iy])) = all_anchors.iter().find(|(am, _)| *am == m) {
                 let pill_bg = bg;
                 let pill_fg = ensure_chart_aa_contrast(theme.color_text, pill_bg, theme.dark);
+                let bw = (badge.chars().count() as f32 * 6.5 + 10.0).max(28.0);
                 plot = plot.child(
                     el().key(format!("{}/inter-{m}", self.key))
-                        .px(5.0)
-                        .h(18.0)
-                        .radius(9.0)
+                        .w(bw)
+                        .h(17.0)
+                        .radius(8.5)
                         .fill(pill_bg)
                         .border(1.0, theme.color_border_secondary)
                         .center()
                         .pin(
-                            Some((ix - 18.0).clamp(2.0, (plot_w - 42.0).max(2.0))),
-                            Some((iy - 9.0).clamp(2.0, (plot_h - 20.0).max(2.0))),
+                            Some((ix - bw * 0.5).clamp(2.0, (plot_w - bw - 2.0).max(2.0))),
+                            Some((iy - 8.5).clamp(2.0, (plot_h - 19.0).max(2.0))),
                             None,
                             None,
                         )
@@ -1029,10 +1145,16 @@ impl VennChart {
             let anchor = if ui.hover_mask != 0 {
                 ui.hover_pos
             } else {
-                find_region_seed(&circles, active_mask).unwrap_or([plot_w * 0.5, 24.0])
+                find_exact_region_centroid(&circles, active_mask)
+                    .or_else(|| find_region_seed(&circles, active_mask))
+                    .unwrap_or([plot_w * 0.5, 24.0])
             };
             let tx_px = place_tooltip_x(anchor[0], plot_w, 184.0);
-            let ty_px = (anchor[1] - 12.0).clamp(4.0, (plot_h - 92.0).max(4.0));
+            let ty_px = if anchor[1] > plot_h * 0.58 {
+                (anchor[1] - 96.0).max(4.0)
+            } else {
+                (anchor[1] + 14.0).min((plot_h - 94.0).max(4.0))
+            };
             plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
         }
 
@@ -1197,6 +1319,72 @@ mod tests {
             assert!(c.cy - c.r >= 0.0 && c.cy + c.r <= 260.0);
         }
         assert!(intersection_lens_polygon(&cs, 0b111).is_some());
+    }
+
+    #[test]
+    fn exclusive_region_centroids_are_distinct_inside_and_separated() {
+        let theme = AntTheme::light();
+        let pal = chart_palette_10(&theme);
+
+        // 2-set Venn
+        let sets2 = [
+            VennSet::new("a", "Web", 120.0),
+            VennSet::new("b", "Mobile", 100.0),
+        ];
+        let inters2 = vec![VennIntersection::pair("a", "b", 32.0)];
+        let refs2: Vec<(&VennSet, Color)> = sets2.iter().enumerate().map(|(i, s)| (s, pal[i])).collect();
+        let cs2 = compute_circle_layout(&refs2, &inters2, 420.0, 260.0);
+        let mut anchors2 = vec![
+            (0b01u8, exclusive_label_anchor(&cs2, 0)),
+            (0b10u8, exclusive_label_anchor(&cs2, 1)),
+            (0b11u8, find_exact_region_centroid(&cs2, 0b11).expect("2-set intersection")),
+        ];
+        for &(mask, pt) in &anchors2 {
+            assert_eq!(
+                hit_test_mask(&cs2, pt[0], pt[1]),
+                mask,
+                "2-set centroid {pt:?} must lie strictly inside mask {mask:#b}"
+            );
+        }
+        separate_label_anchors(&mut anchors2, 30.0);
+        for i in 0..anchors2.len() {
+            for j in (i + 1)..anchors2.len() {
+                let d = (anchors2[i].1[0] - anchors2[j].1[0]).hypot(anchors2[i].1[1] - anchors2[j].1[1]);
+                assert!(d >= 29.5, "2-set labels collide: dist={d}");
+            }
+        }
+
+        // 3-set Venn
+        let sets3 = [
+            VennSet::new("a", "Organic", 860.0),
+            VennSet::new("b", "Direct", 720.0),
+            VennSet::new("c", "Referral", 540.0),
+        ];
+        let inters3 = vec![
+            VennIntersection::pair("a", "b", 240.0),
+            VennIntersection::pair("a", "c", 180.0),
+            VennIntersection::pair("b", "c", 150.0),
+            VennIntersection::triple("a", "b", "c", 95.0),
+        ];
+        let refs3: Vec<(&VennSet, Color)> = sets3.iter().enumerate().map(|(i, s)| (s, pal[i])).collect();
+        let cs3 = compute_circle_layout(&refs3, &inters3, 440.0, 264.0);
+        let mut anchors3 = Vec::new();
+        for m in 1u8..=0b111 {
+            let pt = find_exact_region_centroid(&cs3, m).expect("every 3-set region must have centroid");
+            assert_eq!(
+                hit_test_mask(&cs3, pt[0], pt[1]),
+                m,
+                "3-set centroid {pt:?} must lie strictly inside exclusive mask {m:#b}"
+            );
+            anchors3.push((m, pt));
+        }
+        separate_label_anchors(&mut anchors3, 30.0);
+        for i in 0..anchors3.len() {
+            for j in (i + 1)..anchors3.len() {
+                let d = (anchors3[i].1[0] - anchors3[j].1[0]).hypot(anchors3[i].1[1] - anchors3[j].1[1]);
+                assert!(d >= 29.5, "3-set labels {i}/{j} collide: dist={d}");
+            }
+        }
     }
 
     #[test]

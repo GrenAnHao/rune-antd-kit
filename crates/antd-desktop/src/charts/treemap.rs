@@ -10,9 +10,13 @@ use antd_primitives::primitives::PartModifiers;
 use antd_primitives::store::WidgetStore;
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::theme::AntTheme;
-use rune::{Color, Cursor, El, StateAccess, TextStyle, Tx, TxHandler, col, el, row, text};
+use antd_tokens::types::mix;
+use rune::{
+    Color, Cursor, El, PointerEvent, PointerHandler, StateAccess, TextStyle, Tx, TxHandler, col,
+    el, row, text,
+};
 
-use super::common::{ChartTooltipRow, build_tooltip_card};
+use super::common::{ChartTooltipRow, build_tooltip_card, place_tooltip_x};
 use super::theme::{
     chart_palette_10, best_contrast_ink, chart_recessed, chart_surface, ensure_chart_aa_contrast,
     format_chart_number,
@@ -82,11 +86,33 @@ pub struct TreemapSelectEvent {
 /// Type-erased selection handler for [`TreemapChart`].
 pub type TreemapSelectFn = Rc<dyn Fn(StateAccess<'_>, TreemapSelectEvent, &mut Tx)>;
 
-#[derive(Clone, Debug, Default)]
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
+#[derive(Clone, Debug)]
 struct TreemapUiState {
     drill_path: Vec<String>,
     hover_id: Option<String>,
     selected_id: Option<String>,
+    hover_pos: [f32; 2],
+    measured_w: f32,
+}
+
+impl Default for TreemapUiState {
+    fn default() -> Self {
+        Self {
+            drill_path: Vec::new(),
+            hover_id: None,
+            selected_id: None,
+            hover_pos: [0.0, 0.0],
+            measured_w: 640.0,
+        }
+    }
 }
 
 /// Semantic sub-parts exposed by [`TreemapChart`].
@@ -160,14 +186,21 @@ fn build_tile(ctx: &TileBuildCtx<'_>, idx: usize, grow_weight: f32, vertical_str
     } else {
         tile.h_full().w(0.0)
     };
+    let fill_c = if is_hov && !is_sel {
+        mix(Color::WHITE, tile_c, 0.14)
+    } else {
+        scale_alpha(tile_c, if is_dim { 0.44 } else { 1.0 })
+    };
     let mut tile = tile
         .padding(8.0)
-        .radius(4.0)
-        .fill(tile_c.alpha(if is_dim { 0.42 } else { 1.0 }))
+        .radius(3.0)
+        .fill(fill_c)
         .border(
-            if is_hov || is_sel { 2.0 } else { 0.0 },
-            if is_hov || is_sel {
-                ctx.theme.color_text
+            if is_sel { 2.0 } else if is_hov { 1.5 } else { 0.0 },
+            if is_sel {
+                ctx.theme.primary.base
+            } else if is_hov {
+                Color::WHITE
             } else {
                 Color::TRANSPARENT
             },
@@ -264,7 +297,7 @@ fn build_squarified_flex(
     aspect_h: f64,
     ctx: &TileBuildCtx<'_>,
 ) -> El {
-    let gap = 3.0_f32;
+    let gap = 2.0_f32;
     if items.is_empty() {
         return el().grow(1.0).min_w(0.0).min_h(0.0);
     }
@@ -489,8 +522,11 @@ impl TreemapChart {
             decimals: self.decimals,
             on_select: self.on_select.as_ref(),
         };
-        let tree_body = build_squarified_flex(&indexed, 640.0, plot_h as f64, &ctx);
+        let plot_w = ui.measured_w.max(180.0);
+        let tree_body = build_squarified_flex(&indexed, plot_w as f64, plot_h as f64, &ctx);
 
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
         let mut plot = el()
             .key(format!("{}/plot", self.key))
             .w_full()
@@ -498,6 +534,32 @@ impl TreemapChart {
             .h(plot_h)
             .clip_x()
             .clip_y()
+            .on_layout_any(move |rect, _| {
+                let prev = st_lay
+                    .get::<TreemapUiState>(&sc_lay, &k_lay)
+                    .unwrap_or_default()
+                    .measured_w;
+                if rect[2] > 120.0 && (rect[2] - prev).abs() > 1.5 {
+                    st_lay.update(&sc_lay, &k_lay, TreemapUiState::default, |u| {
+                        u.measured_w = rect[2];
+                    });
+                }
+            })
+            .on_pointer_move_local_handler(PointerHandler::from_erased(
+                move |_, ev: PointerEvent, _| {
+                    let cur = st_mv
+                        .get::<TreemapUiState>(&sc_mv, &k_mv)
+                        .unwrap_or_default();
+                    if cur.hover_id.is_some()
+                        && ((ev.x - cur.hover_pos[0]).abs() > 2.0
+                            || (ev.y - cur.hover_pos[1]).abs() > 2.0)
+                    {
+                        st_mv.update(&sc_mv, &k_mv, TreemapUiState::default, |u| {
+                            u.hover_pos = [ev.x, ev.y];
+                        });
+                    }
+                },
+            ))
             .child(tree_body);
 
         if let Some(hid) = active_tip_id
@@ -531,7 +593,13 @@ impl TreemapChart {
                 theme,
             );
             let tip = self.parts.apply_part(TreemapPart::Tooltip, tip, theme);
-            plot = plot.child(tip.pin(Some(8.0), Some(8.0), None, None));
+            let tx_px = place_tooltip_x(ui.hover_pos[0], plot_w, 186.0);
+            let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
+                (ui.hover_pos[1] - 88.0).max(6.0)
+            } else {
+                (ui.hover_pos[1] + 12.0).min((plot_h - 86.0).max(6.0))
+            };
+            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
         }
 
         let plot = self.parts.apply_part(TreemapPart::Plot, plot, theme);

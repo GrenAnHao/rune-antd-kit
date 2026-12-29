@@ -221,6 +221,65 @@ fn encloses_center_and_radius(placed: &[(f64, f64, f64)]) -> (f64, f64, f64) {
     (cx, cy, r)
 }
 
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
+fn estimate_label_width(label: &str, font_size: f32) -> f32 {
+    label
+        .chars()
+        .map(|c| {
+            if c > '\u{2E7F}' {
+                font_size * 1.04
+            } else if matches!(c, 'W' | 'M' | 'm' | 'w') {
+                font_size * 0.72
+            } else {
+                font_size * 0.58
+            }
+        })
+        .sum::<f32>()
+        + 2.0
+}
+
+fn resolve_sibling_overlaps(placed: &mut [(f64, f64, f64)], radii: &[f64], order: &[usize], pad: f64) {
+    let n = placed.len();
+    if n < 2 {
+        return;
+    }
+    for _iter in 0..32 {
+        let mut moved = false;
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let min_d = radii[order[i]] + radii[order[j]] + pad;
+                let dx = placed[j].0 - placed[i].0;
+                let dy = placed[j].1 - placed[i].1;
+                let dist = dx.hypot(dy);
+                if dist < min_d {
+                    let push = (min_d - dist) * 0.5 + 1e-6;
+                    let (ux, uy) = if dist > 1e-9 {
+                        (dx / dist, dy / dist)
+                    } else {
+                        let a = (i as f64 + 1.0) * 1.618_033_988;
+                        (a.cos(), a.sin())
+                    };
+                    placed[i].0 -= ux * push;
+                    placed[i].1 -= uy * push;
+                    placed[j].0 += ux * push;
+                    placed[j].1 += uy * push;
+                    moved = true;
+                }
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+}
+
 /// Deterministically packs sibling radii `(r_i)` with clearance `pad`, returning centered `(x, y)`
 /// offsets and a strictly enclosing radius `R`.
 fn pack_siblings(radii: &[f64], pad: f64) -> (Vec<(f64, f64)>, f64) {
@@ -237,11 +296,12 @@ fn pack_siblings(radii: &[f64], pad: f64) -> (Vec<(f64, f64)>, f64) {
     if n == 2 {
         let r0 = radii[order[0]];
         let r1 = radii[order[1]];
-        let enclosing = r0 + r1 + pad * 0.5;
+        let d = r0 + r1 + pad;
+        let enclosing = (r0 + r1 + d) * 0.5;
         let mut out = vec![(0.0, 0.0); 2];
         out[order[0]] = (-enclosing + r0, 0.0);
         out[order[1]] = (enclosing - r1, 0.0);
-        return (out, enclosing + pad);
+        return (out, enclosing + pad * 0.6);
     }
 
     let mut placed: Vec<(f64, f64, f64)> = Vec::with_capacity(n); // (x, y, r_eff)
@@ -301,6 +361,9 @@ fn pack_siblings(radii: &[f64], pad: f64) -> (Vec<(f64, f64)>, f64) {
         placed.push((px, py, ri));
     }
 
+    // Deterministic separation pass guarantees strict dist(i, j) >= r_i + r_j + pad.
+    resolve_sibling_overlaps(&mut placed, radii, &order, pad);
+
     let orig_disks: Vec<(f64, f64, f64)> = placed
         .iter()
         .enumerate()
@@ -311,7 +374,7 @@ fn pack_siblings(radii: &[f64], pad: f64) -> (Vec<(f64, f64)>, f64) {
     for (k, &orig_idx) in order.iter().enumerate() {
         out[orig_idx] = (placed[k].0 - ecx, placed[k].1 - ecy);
     }
-    (out, enclosing + pad)
+    (out, enclosing + pad * 0.65)
 }
 
 fn build_local_node(node: &CirclePackingNode) -> Option<LocalCircle> {
@@ -339,7 +402,7 @@ fn build_local_node(node: &CirclePackingNode) -> Option<LocalCircle> {
     }
     let radii: Vec<f64> = kids.iter().map(|c| c.r).collect();
     let max_r = radii.iter().copied().fold(0.0_f64, f64::max).max(1e-6);
-    let pad = max_r * 0.14;
+    let pad = max_r * 0.12;
     let (offsets, enclosing_r) = pack_siblings(&radii, pad);
     for (kid, (ox, oy)) in kids.iter_mut().zip(offsets) {
         kid.x += ox;
@@ -420,13 +483,13 @@ pub fn compute_circle_packing(
     }
     let radii: Vec<f64> = top_kids.iter().map(|c| c.r).collect();
     let max_r = radii.iter().copied().fold(0.0_f64, f64::max).max(1e-6);
-    let pad = max_r * 0.14;
+    let pad = max_r * 0.12;
     let (offsets, enclosing_r) = pack_siblings(&radii, pad);
     for (kid, (ox, oy)) in top_kids.iter_mut().zip(offsets) {
         kid.x += ox;
         kid.y += oy;
     }
-    let fit_r = (f64::from(width.min(height)) * 0.5 - 10.0).max(12.0);
+    let fit_r = (f64::from(width.min(height)) * 0.45).max(12.0);
     let scale = fit_r / enclosing_r.max(1e-9);
     let cx = f64::from(width) * 0.5;
     let cy = f64::from(height) * 0.5;
@@ -763,13 +826,13 @@ impl CirclePackingChart {
                     .is_none_or(|hp| is_path_related(&c.path, hp));
                 let dim_mul = if is_related { 1.0 } else { 0.24 };
                 let fill = if c.is_group {
-                    let t = (0.14 + (c.depth as f32 * 0.05)).clamp(0.14, 0.30);
-                    Color {
-                        a: dim_mul,
-                        ..mix(pal_c, bg, if is_exact { (t + 0.12).min(0.48) } else { t })
-                    }
+                    let base_a = (0.12 + (c.depth as f32 * 0.045)).clamp(0.12, 0.26);
+                    scale_alpha(
+                        pal_c,
+                        if is_exact { (base_a + 0.09).min(0.40) } else { base_a } * dim_mul,
+                    )
                 } else {
-                    let t = if is_exact { 0.88 } else { 0.76 };
+                    let t = if is_exact { 0.88 } else { 0.72 };
                     Color {
                         a: dim_mul,
                         ..mix(pal_c, bg, t)
@@ -777,11 +840,11 @@ impl CirclePackingChart {
                 };
                 shape = paint_smooth_circle(shape, c.x, c.y, c.r, fill);
                 let ring_c = if is_exact {
-                    text_fg
+                    scale_alpha(pal_c, 0.98)
                 } else if !is_related {
-                    pal_c.alpha(0.20)
+                    scale_alpha(pal_c, 0.18)
                 } else if c.is_group {
-                    pal_c.alpha(0.76)
+                    scale_alpha(pal_c, 0.62)
                 } else {
                     bg
                 };
@@ -790,7 +853,7 @@ impl CirclePackingChart {
                     c.x,
                     c.y,
                     c.r,
-                    if is_exact { 2.2 } else { 1.3 },
+                    if is_exact { 2.2 } else { 1.4 },
                     ring_c,
                 );
             }
@@ -924,18 +987,42 @@ impl CirclePackingChart {
             })
             .child(canvas_el);
 
-        // Adaptive centered labels ONLY on circles large enough to read cleanly without clipping.
+        // Adaptive centered labels ONLY inside circles with sufficient inner diameter & zero collisions.
+        let mut placed_lbl_boxes: Vec<[f32; 4]> = Vec::new();
         for (i, c) in packed.iter().enumerate() {
             let pal_c = c
                 .color
                 .unwrap_or(palette[root_color_index(&packed, c) % palette.len()]);
-            if !c.is_group && c.r >= 22.0 {
+            if !c.is_group && c.r >= 14.0 {
+                let fs = (c.r * 0.28).clamp(9.0, 14.0);
+                let text_w = estimate_label_width(&c.label, fs);
+                if 2.0 * c.r < text_w + 10.0 {
+                    continue;
+                }
+                let val_str = format!("{}{}", format_chart_number(c.value, self.decimals), self.unit);
+                let val_w = estimate_label_width(&val_str, (fs * 0.85).max(8.5));
+                let show_val = c.r >= 28.0 && 2.0 * c.r >= val_w + 14.0;
+                let lw = (text_w.max(if show_val { val_w } else { 0.0 }) + 4.0)
+                    .min(c.r * 1.82);
+                let lh = if show_val { fs * 1.2 + 13.0 } else { fs * 1.25 };
+                let lx = (c.x - lw * 0.5).clamp(2.0, (plot_w - lw - 2.0).max(2.0));
+                let ly = (c.y - lh * 0.5).clamp(2.0, (plot_h - lh - 2.0).max(2.0));
+                let box_r = [lx, ly, lw, lh];
+                let collides = placed_lbl_boxes.iter().any(|b| {
+                    box_r[0] < b[0] + b[2] + 3.0
+                        && box_r[0] + box_r[2] + 3.0 > b[0]
+                        && box_r[1] < b[1] + b[3] + 3.0
+                        && box_r[1] + box_r[3] + 3.0 > b[1]
+                });
+                if collides {
+                    continue;
+                }
+                placed_lbl_boxes.push(box_r);
                 let leaf_bg = Color {
                     a: 1.0,
-                    ..mix(pal_c, bg, 0.76)
+                    ..mix(pal_c, bg, 0.72)
                 };
                 let fg = best_contrast_ink(leaf_bg);
-                let lw = (c.r * 1.56).clamp(32.0, 120.0);
                 let mut inner = col()
                     .w(lw)
                     .items_center()
@@ -943,46 +1030,47 @@ impl CirclePackingChart {
                     .inert()
                     .child(
                         text(c.label.clone())
-                            .font(TextStyle::new(if c.r >= 38.0 { 11.0 } else { 9.5 }, 600.0).lh(12.0))
-                            .color(fg)
-                            .truncate(),
+                            .font(TextStyle::new(fs, 600.0).lh((fs * 1.15).ceil()))
+                            .color(fg),
                     );
-                if c.r >= 34.0 {
+                if show_val {
                     inner = inner.child(
-                        text(format!("{}{}", format_chart_number(c.value, self.decimals), self.unit))
-                            .font(theme.font_tabular(9.5).lh(11.0))
-                            .color(fg)
-                            .truncate(),
+                        text(val_str)
+                            .font(theme.font_tabular((fs * 0.85).max(8.5)).lh(11.5))
+                            .color(fg),
                     );
                 }
-                let lh = if c.r >= 34.0 { 24.0 } else { 13.0 };
-                plot = plot.child(inner.pin(
-                    Some((c.x - lw * 0.5).clamp(2.0, (plot_w - lw - 2.0).max(2.0))),
-                    Some((c.y - lh * 0.5).clamp(2.0, (plot_h - lh - 2.0).max(2.0))),
-                    None,
-                    None,
-                ));
+                plot = plot.child(inner.pin(Some(lx), Some(ly), None, None));
             } else if c.is_group && c.depth == 0 && c.r >= 52.0 {
-                let grp_bg = bg;
-                let fg = ensure_chart_aa_contrast(theme.color_text, grp_bg, theme.dark);
-                let pill_w = (c.r * 1.15).clamp(48.0, 108.0);
+                let grp_lbl = format!("{} ▸", c.label);
+                let est_pw = estimate_label_width(&grp_lbl, 9.5) + 12.0;
+                let pill_w = est_pw.min(c.r * 1.25).max(44.0);
+                let lx = (c.x - pill_w * 0.5).clamp(2.0, (plot_w - pill_w - 2.0).max(2.0));
+                let ly = (c.y - c.r + 4.0).clamp(2.0, (plot_h - 18.0).max(2.0));
+                let box_r = [lx, ly, pill_w, 16.0];
+                let collides = placed_lbl_boxes.iter().any(|b| {
+                    box_r[0] < b[0] + b[2] + 3.0
+                        && box_r[0] + box_r[2] + 3.0 > b[0]
+                        && box_r[1] < b[1] + b[3] + 3.0
+                        && box_r[1] + box_r[3] + 3.0 > b[1]
+                });
+                if collides {
+                    continue;
+                }
+                placed_lbl_boxes.push(box_r);
+                let fg = ensure_chart_aa_contrast(theme.color_text, bg, theme.dark);
                 plot = plot.child(
                     el().key(format!("{}/glbl-{i}", self.key))
                         .w(pill_w)
                         .h(16.0)
                         .radius(8.0)
                         .fill(bg)
-                        .border(1.0, pal_c.alpha(0.65))
+                        .border(1.0, scale_alpha(pal_c, 0.65))
                         .center()
-                        .pin(
-                            Some((c.x - pill_w * 0.5).clamp(2.0, (plot_w - pill_w - 2.0).max(2.0))),
-                            Some((c.y - c.r + 3.0).clamp(2.0, (plot_h - 18.0).max(2.0))),
-                            None,
-                            None,
-                        )
+                        .pin(Some(lx), Some(ly), None, None)
                         .inert()
                         .child(
-                            text(format!("{} ▸", c.label))
+                            text(grp_lbl)
                                 .font(TextStyle::new(9.5, 600.0).lh(12.0))
                                 .color(fg)
                                 .truncate(),
@@ -1032,8 +1120,22 @@ impl CirclePackingChart {
             ];
             let tip = build_tooltip_card(format!("{}/tooltip", self.key), c.label.clone(), rows, theme);
             let tip = self.parts.apply_part(CirclePackingPart::Tooltip, tip, theme);
-            let tx_px = place_tooltip_x(ui.hover_pos[0], plot_w, 186.0);
-            let ty_px = (ui.hover_pos[1] - 80.0).clamp(4.0, (plot_h - 80.0).max(4.0));
+            let tip_w = 186.0_f32;
+            let tx_px = if ui.hover_pos[0] >= plot_w * 0.5 {
+                (ui.hover_pos[0] - tip_w - 18.0).max(4.0)
+            } else {
+                (ui.hover_pos[0] + 18.0).min((plot_w - tip_w - 4.0).max(4.0))
+            };
+            let tx_px = if (tx_px + tip_w * 0.5 - plot_w * 0.5).abs() < 60.0 {
+                place_tooltip_x(plot_w * 0.5 + 1.0, plot_w, tip_w)
+            } else {
+                tx_px
+            };
+            let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
+                (ui.hover_pos[1] - 88.0).max(4.0)
+            } else {
+                (ui.hover_pos[1] + 14.0).min((plot_h - 86.0).max(4.0))
+            };
             plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
         }
 
@@ -1120,16 +1222,19 @@ mod tests {
             }
         }
 
-        // Check every pair of siblings with identical parent_id.
+        // Check every pair of siblings with identical parent_id has strict positive clearance.
+        let mut min_gap = f32::INFINITY;
         for i in 0..packed.len() {
             for j in (i + 1)..packed.len() {
                 if packed[i].parent_id == packed[j].parent_id {
                     let a = &packed[i];
                     let b = &packed[j];
                     let dist = (a.x - b.x).hypot(a.y - b.y);
+                    let gap = dist - (a.r + b.r);
+                    min_gap = min_gap.min(gap);
                     assert!(
-                        dist >= a.r + b.r - 0.05,
-                        "siblings '{}' and '{}' overlap: dist={} r_sum={}",
+                        gap > 0.0,
+                        "siblings '{}' and '{}' overlap/touch: dist={} r_sum={}",
                         a.id,
                         b.id,
                         dist,
@@ -1138,6 +1243,20 @@ mod tests {
                 }
             }
         }
+        assert!(min_gap > 0.5, "expected positive sibling padding, got min_gap={min_gap}");
+
+        // Verify outer root circles fill >= 84% of plot height.
+        let top_disks: Vec<(f64, f64, f64)> = packed
+            .iter()
+            .filter(|c| c.depth == 0)
+            .map(|c| (f64::from(c.x), f64::from(c.y), f64::from(c.r)))
+            .collect();
+        let (_, _, root_r) = encloses_center_and_radius(&top_disks);
+        let fill_ratio = (2.0 * root_r) / 300.0;
+        assert!(
+            fill_ratio >= 0.84,
+            "root fill ratio {fill_ratio:.3} must be >= 0.84"
+        );
     }
 
     #[test]

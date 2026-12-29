@@ -10,12 +10,12 @@ use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
 use rune::{
-    Color, Cursor, Drag, DragHandler, El, Phase, Shape, StateAccess, TextStyle, Tx, TxHandler,
-    canvas_with, col, el, row, text,
+    Color, Cursor, Drag, DragHandler, El, Phase, PointerEvent, PointerHandler, Shape, StateAccess,
+    TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
 use super::common::{
-    ChartTooltipRow, build_chip_button, build_tooltip_card, sample_cubic_points,
+    ChartTooltipRow, build_chip_button, build_tooltip_card, place_tooltip_x, sample_cubic_points,
 };
 use super::theme::{chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number};
 use crate::locale::DesktopLocale;
@@ -85,12 +85,31 @@ pub struct SankeySelectEvent {
 /// Type-erased selection handler for [`SankeyChart`].
 pub type SankeySelectFn = Rc<dyn Fn(StateAccess<'_>, SankeySelectEvent, &mut Tx)>;
 
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
+fn estimate_sankey_label_w(label: &str, val_str: &str) -> f32 {
+    let char_w = |s: &str| -> f32 {
+        s.chars()
+            .map(|c| if c > '\u{2E7F}' { 10.6 } else { 6.0 })
+            .sum()
+    };
+    (char_w(label) + char_w(val_str) + 18.0).clamp(62.0, 132.0)
+}
+
 #[derive(Clone, Debug)]
 struct SankeyUiState {
     hover_node: Option<String>,
+    hover_link: Option<(String, String)>,
     locked_node: Option<String>,
     locked_link: Option<(String, String)>,
     align_override: Option<SankeyAlign>,
+    hover_pos: [f32; 2],
     measured_w: f32,
 }
 
@@ -98,9 +117,11 @@ impl Default for SankeyUiState {
     fn default() -> Self {
         Self {
             hover_node: None,
+            hover_link: None,
             locked_node: None,
             locked_link: None,
             align_override: None,
+            hover_pos: [0.0, 0.0],
             measured_w: 580.0,
         }
     }
@@ -351,16 +372,55 @@ impl SankeyChart {
         };
         let plot_h = self.height;
         let node_w = 14.0_f32;
-        let pad_x = 12.0_f32;
         let pad_y = 14.0_f32;
         let node_gap = 12.0_f32;
         let inner_h = (plot_h - pad_y * 2.0).max(60.0);
 
+        // Reserve dedicated left & right label gutters so sink labels (e.g., "转化成功 420")
+        // render cleanly OUTSIDE the rightmost bar column with zero clipping or bar overlap.
+        let left_gutter = if max_layer > 0 && plot_w >= 280.0 {
+            columns
+                .first()
+                .map(|c| {
+                    c.iter()
+                        .map(|&i| {
+                            estimate_sankey_label_w(
+                                &self.nodes[i].label,
+                                &format_chart_number(node_val[i], self.decimals),
+                            )
+                        })
+                        .fold(68.0_f32, f32::max)
+                })
+                .unwrap_or(68.0)
+                .min(plot_w * 0.24)
+        } else {
+            14.0
+        };
+        let right_gutter = if max_layer > 0 && plot_w >= 280.0 {
+            columns
+                .last()
+                .map(|c| {
+                    c.iter()
+                        .map(|&i| {
+                            estimate_sankey_label_w(
+                                &self.nodes[i].label,
+                                &format_chart_number(node_val[i], self.decimals),
+                            )
+                        })
+                        .fold(76.0_f32, f32::max)
+                })
+                .unwrap_or(76.0)
+                .min(plot_w * 0.26)
+        } else {
+            14.0
+        };
+        let bars_span = (plot_w - left_gutter - right_gutter - node_w).max(60.0);
+
         let col_x = |l: usize| -> f32 {
             if max_layer == 0 {
-                pad_x
+                left_gutter
             } else {
-                pad_x + (plot_w - pad_x * 2.0 - node_w) * (l as f32 / max_layer as f32)
+                left_gutter + bars_span * (l as f32 / max_layer as f32)
             }
         };
 
@@ -406,12 +466,21 @@ impl SankeyChart {
                 self.nodes[s].id == *ls && self.nodes[t].id == *lt
             })
         });
-        let active_node_idx = hover_node_idx.or(if locked_link_idx.is_none() {
+        let active_link_idx = ui
+            .hover_link
+            .as_ref()
+            .and_then(|(hs, ht)| {
+                valid_links.iter().position(|&(s, t, _)| {
+                    self.nodes[s].id == *hs && self.nodes[t].id == *ht
+                })
+            })
+            .or(locked_link_idx);
+        let active_node_idx = hover_node_idx.or(if active_link_idx.is_none() {
             locked_node_idx
         } else {
             None
         });
-        let has_focus = active_node_idx.is_some() || locked_link_idx.is_some();
+        let has_focus = active_node_idx.is_some() || active_link_idx.is_some();
 
         let mut related_nodes: HashSet<usize> = HashSet::new();
         if let Some(hi) = active_node_idx {
@@ -422,7 +491,7 @@ impl SankeyChart {
                     related_nodes.insert(t);
                 }
             }
-        } else if let Some(li) = locked_link_idx {
+        } else if let Some(li) = active_link_idx {
             let (s, t, _) = valid_links[li];
             related_nodes.insert(s);
             related_nodes.insert(t);
@@ -463,13 +532,13 @@ impl SankeyChart {
             let mut shape = Shape::with_capacity(draw_polys.len());
             for (li, (s, t, _, poly, sc)) in draw_polys.iter().enumerate() {
                 let alpha = if let Some(hi) = active_node_idx {
-                    if *s == hi || *t == hi { 0.72 } else { 0.10 }
-                } else if let Some(sel_li) = locked_link_idx {
-                    if li == sel_li { 0.80 } else { 0.10 }
+                    if *s == hi || *t == hi { 0.72 } else { 0.08 }
+                } else if let Some(sel_li) = active_link_idx {
+                    if li == sel_li { 0.78 } else { 0.08 }
                 } else {
-                    0.36
+                    0.38
                 };
-                shape = shape.fill(poly.clone(), sc.alpha(alpha));
+                shape = shape.fill(poly.clone(), scale_alpha(*sc, alpha));
             }
             shape
         })
@@ -477,7 +546,11 @@ impl SankeyChart {
         .inert();
 
         let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
         let (st_rclick, sc_rclick, k_rclick) = (store.clone(), scope.clone(), self.key.clone());
+        let mv_polys = ribbon_polys.clone();
+        let mv_node_ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
         let hit_polys = ribbon_polys;
         let hit_node_ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
         let on_sel_link = self.on_select.clone();
@@ -486,6 +559,45 @@ impl SankeyChart {
             .key(format!("{}/stage", self.key))
             .size(plot_w, plot_h)
             .shrink_by(0.0)
+            .on_pointer_move_local_handler(PointerHandler::from_erased(
+                move |_, ev: PointerEvent, _| {
+                    let pt = [ev.x, ev.y];
+                    let next_link = mv_polys
+                        .iter()
+                        .rev()
+                        .find(|(_, _, _, poly, _)| point_in_polygon(pt, poly))
+                        .map(|&(s, t, _, _, _)| (mv_node_ids[s].clone(), mv_node_ids[t].clone()));
+                    let cur = st_mv
+                        .get::<SankeyUiState>(&sc_mv, &k_mv)
+                        .unwrap_or_default();
+                    let next_l = if cur.hover_node.is_some() {
+                        None
+                    } else {
+                        next_link
+                    };
+                    let moved = (ev.x - cur.hover_pos[0]).abs() > 2.0
+                        || (ev.y - cur.hover_pos[1]).abs() > 2.0;
+                    if cur.hover_link != next_l || moved {
+                        st_mv.update(&sc_mv, &k_mv, SankeyUiState::default, |u| {
+                            u.hover_link = next_l;
+                            u.hover_pos = pt;
+                        });
+                    }
+                },
+            ))
+            .on_hover_change_any(move |inside, _| {
+                if !inside {
+                    let cur = st_ex
+                        .get::<SankeyUiState>(&sc_ex, &k_ex)
+                        .unwrap_or_default();
+                    if cur.hover_link.is_some() || cur.hover_node.is_some() {
+                        st_ex.update(&sc_ex, &k_ex, SankeyUiState::default, |u| {
+                            u.hover_link = None;
+                            u.hover_node = None;
+                        });
+                    }
+                }
+            })
             .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
                 if d.phase != Phase::Up || d.cancelled() || d.dx.hypot(d.dy) > 4.0 {
                     return;
@@ -553,10 +665,10 @@ impl SankeyChart {
                     .pin(Some(nx), Some(ny), None, None)
                     .size(nw, nh)
                     .radius(3.0)
-                    .fill(nc.alpha(if dimmed { 0.30 } else { 1.0 }))
+                    .fill(scale_alpha(nc, if dimmed { 0.28 } else { 1.0 }))
                     .border(
                         if is_active { 2.0 } else { 0.0 },
-                        if is_active { theme.color_text } else { Color::TRANSPARENT },
+                        if is_active { theme.primary.base } else { Color::TRANSPARENT },
                     )
                     .cursor(Cursor::Pointer)
                     .focusable(true)
@@ -601,18 +713,28 @@ impl SankeyChart {
                     })),
             );
 
-            let put_left = layer[i] == max_layer && max_layer > 0;
-            let lbl_w = 84.0_f32;
-            let lx = if put_left {
-                (nx - lbl_w - 4.0).max(2.0)
+            // Place source labels in the left gutter, sink labels in the right gutter, and
+            // intermediate labels cleanly beside their bar with an opaque backdrop pill.
+            let is_first_col = layer[i] == 0 && max_layer > 0;
+            let is_last_col = layer[i] == max_layer && max_layer > 0;
+            let put_left = is_first_col;
+            let lbl_w = if is_first_col {
+                (left_gutter - 8.0).max(48.0)
+            } else if is_last_col {
+                (right_gutter - 8.0).max(52.0)
             } else {
-                (nx + nw + 4.0).min((plot_w - lbl_w - 2.0).max(2.0))
+                92.0_f32
+            };
+            let lx = if put_left {
+                (nx - lbl_w - 6.0).max(2.0)
+            } else {
+                (nx + nw + 6.0).min((plot_w - lbl_w - 2.0).max(2.0))
             };
             let pill = el()
                 .px(4.0)
                 .h(18.0)
                 .radius(3.0)
-                .fill(bg.alpha(0.92))
+                .fill(scale_alpha(bg, 0.92))
                 .center_y()
                 .child(
                     text(format!("{} {}", n.label, format_chart_number(nv, self.decimals)))
@@ -720,8 +842,24 @@ impl SankeyChart {
             }
             let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme);
             let tip = self.parts.apply_part(SankeyPart::Tooltip, tip, theme);
-            plot = plot.child(tip.pin(Some(8.0), Some(8.0), None, None));
-        } else if let Some(li) = locked_link_idx {
+            let anchor_x = if hover_node_idx.is_some() {
+                ui.hover_pos[0]
+            } else {
+                node_rect[hi][0] + node_rect[hi][2] * 0.5
+            };
+            let anchor_y = if hover_node_idx.is_some() {
+                ui.hover_pos[1]
+            } else {
+                node_rect[hi][1]
+            };
+            let tx_px = place_tooltip_x(anchor_x, plot_w, 196.0);
+            let ty_px = if anchor_y > plot_h * 0.58 {
+                (anchor_y - 110.0).max(6.0)
+            } else {
+                (anchor_y + 12.0).min((plot_h - 110.0).max(6.0))
+            };
+            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+        } else if let Some(li) = active_link_idx {
             let (s, t, val) = valid_links[li];
             let rows = vec![
                 ChartTooltipRow::new(
@@ -747,7 +885,13 @@ impl SankeyChart {
                 theme,
             );
             let tip = self.parts.apply_part(SankeyPart::Tooltip, tip, theme);
-            plot = plot.child(tip.pin(Some(8.0), Some(8.0), None, None));
+            let tx_px = place_tooltip_x(ui.hover_pos[0], plot_w, 196.0);
+            let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
+                (ui.hover_pos[1] - 88.0).max(6.0)
+            } else {
+                (ui.hover_pos[1] + 12.0).min((plot_h - 88.0).max(6.0))
+            };
+            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
         }
 
         let plot = self.parts.apply_part(SankeyPart::Plot, plot, theme);

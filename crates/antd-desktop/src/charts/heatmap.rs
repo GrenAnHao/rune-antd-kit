@@ -9,9 +9,12 @@ use std::rc::Rc;
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
-use rune::{Color, Cursor, El, Shape, StateAccess, TextStyle, Tx, TxHandler, col, el, row, text};
+use rune::{
+    Color, Cursor, El, PointerEvent, PointerHandler, Shape, StateAccess, TextStyle, Tx, TxHandler,
+    col, el, row, text,
+};
 
-use super::common::build_chip_button;
+use super::common::{ChartTooltipRow, build_chip_button, build_tooltip_card, place_tooltip_x};
 use super::plot_kit::{
     AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
     ChartSelectFn, chart_select_cb, paint_annotations, render_annotation_badges,
@@ -69,16 +72,41 @@ impl CalendarCell {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
+#[derive(Clone, Debug)]
 struct HeatmapUiState {
     hovered: Option<(usize, usize)>,
     hovered_cal: Option<usize>,
+    hover_pos: [f32; 2],
+    measured_w: f32,
     mode_override: Option<HeatmapMode>,
     show_values_override: Option<bool>,
     /// Bitmask of active scale filter bands: bit 0 = low (`[0, 1/3)`), bit 1 = mid (`[1/3, 2/3)`),
     /// bit 2 = high (`[2/3, 1]`). `0` means no filter (all bands active).
     scale_band_mask: u8,
     selected_keys: HashSet<String>,
+}
+
+impl Default for HeatmapUiState {
+    fn default() -> Self {
+        Self {
+            hovered: None,
+            hovered_cal: None,
+            hover_pos: [0.0, 0.0],
+            measured_w: 560.0,
+            mode_override: None,
+            show_values_override: None,
+            scale_band_mask: 0,
+            selected_keys: HashSet::new(),
+        }
+    }
 }
 
 impl HeatmapUiState {
@@ -520,12 +548,18 @@ impl Heatmap {
                             .grow(1.0)
                             .min_w(24.0)
                             .h(self.cell_height)
-                            .radius(4.0)
+                            .radius(3.0)
                             .fill(cell_bg)
                             .opacity(cell_op)
                             .border(
                                 if is_hov || is_sel { 2.0 } else { 0.0 },
-                                if is_hov || is_sel { theme.color_text } else { Color::TRANSPARENT },
+                                if is_sel {
+                                    theme.primary.base
+                                } else if is_hov {
+                                    Color::WHITE
+                                } else {
+                                    Color::TRANSPARENT
+                                },
                             )
                             .cursor(Cursor::Pointer)
                             .focusable(true)
@@ -566,7 +600,11 @@ impl Heatmap {
                         if show_vals && matched {
                             cell = cell.child(
                                 text(format_chart_number(v, self.decimals))
-                                    .font(theme.font_tabular(10.5).lh(13.0))
+                                    .font(
+                                        theme
+                                            .font_tabular(if is_hov { 11.0 } else { 10.5 })
+                                            .lh(13.0),
+                                    )
                                     .color(cell_fg),
                             );
                         }
@@ -605,29 +643,128 @@ impl Heatmap {
                 } else {
                     g = g.child(rows_wrap);
                 }
-                g
+                let grid_w = ui.measured_w.max(220.0);
+                let grid_h = (row_count as f32 * (self.cell_height + 3.0) + 22.0).max(60.0);
+                let (st_l, sc_l, k_l) = (store.clone(), scope.clone(), self.key.clone());
+                let (st_m, sc_m, k_m) = (store.clone(), scope.clone(), self.key.clone());
+                let mut wrap = el()
+                    .w_full()
+                    .min_w(0.0)
+                    .on_layout_any(move |rect, _| {
+                        let prev = st_l
+                            .get::<HeatmapUiState>(&sc_l, &k_l)
+                            .unwrap_or_default()
+                            .measured_w;
+                        if rect[2] > 120.0 && (rect[2] - prev).abs() > 1.5 {
+                            st_l.update(&sc_l, &k_l, HeatmapUiState::default, |u| {
+                                u.measured_w = rect[2];
+                            });
+                        }
+                    })
+                    .on_pointer_move_local_handler(PointerHandler::from_erased(
+                        move |_, ev: PointerEvent, _| {
+                            let cur = st_m
+                                .get::<HeatmapUiState>(&sc_m, &k_m)
+                                .unwrap_or_default();
+                            if cur.hovered.is_some()
+                                && ((ev.x - cur.hover_pos[0]).abs() > 2.0
+                                    || (ev.y - cur.hover_pos[1]).abs() > 2.0)
+                            {
+                                st_m.update(&sc_m, &k_m, HeatmapUiState::default, |u| {
+                                    u.hover_pos = [ev.x, ev.y];
+                                });
+                            }
+                        },
+                    ))
+                    .child(g);
+                if let Some((hr, hc)) = ui.hovered {
+                    let rlbl = self.row_labels.get(hr).map_or("", String::as_str);
+                    let clbl = self.col_labels.get(hc).map_or("", String::as_str);
+                    let val = self
+                        .values
+                        .get(hr)
+                        .and_then(|rv| rv.get(hc))
+                        .copied()
+                        .unwrap_or(f64::NAN);
+                    let t = ((val - lo) / span).clamp(0.0, 1.0) as f32;
+                    let tip = build_tooltip_card(
+                        format!("{}/tooltip", self.key),
+                        format!("{rlbl} · {clbl}"),
+                        vec![ChartTooltipRow::new(
+                            if is_zh { "数值" } else { "Value" },
+                            format_chart_number(val, self.decimals),
+                            Some(self.scale.sample(t, theme.dark)),
+                        )],
+                        theme,
+                    );
+                    let tx_px = place_tooltip_x(ui.hover_pos[0], grid_w, 136.0);
+                    let ty_px = if ui.hover_pos[1] > grid_h * 0.58 {
+                        (ui.hover_pos[1] - 58.0).max(4.0)
+                    } else {
+                        (ui.hover_pos[1] + 12.0).min((grid_h - 58.0).max(4.0))
+                    };
+                    wrap = wrap.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+                }
+                wrap
             }
             HeatmapMode::Calendar => {
                 let weeks = self
                     .calendar_weeks
                     .unwrap_or_else(|| effective_cal.len().div_ceil(7).max(4));
-                let day_names = ["", "Mon", "", "Wed", "", "Fri", ""];
-                let day_col = col().w(30.0).gap(3.0).shrink_by(0.0).children(
-                    day_names.into_iter().map(|d| {
-                        el().h(13.0).justify_end().center_y().pr(4.0).child(
+                let cell_sz = 15.0_f32;
+                let cell_gap = 3.0_f32;
+                let day_names = if is_zh {
+                    ["", "一", "", "三", "", "五", ""]
+                } else {
+                    ["", "Mon", "", "Wed", "", "Fri", ""]
+                };
+                let day_col = col()
+                    .w(28.0)
+                    .pt(16.0)
+                    .gap(cell_gap)
+                    .shrink_by(0.0)
+                    .children(day_names.into_iter().map(|d| {
+                        el().h(cell_sz).justify_end().center_y().pr(4.0).child(
                             text(d)
                                 .font(TextStyle::new(9.5, 500.0).lh(12.0))
                                 .color(sec_fg),
                         )
-                    }),
-                );
+                    }));
+                let subtle_border = if theme.dark {
+                    Color::WHITE.alpha(0.08)
+                } else {
+                    Color::BLACK.alpha(0.08)
+                };
                 let mut wk_cols = Vec::with_capacity(weeks);
                 for w in 0..weeks {
-                    let mut day_els = Vec::with_capacity(7);
+                    // Compact month / week header aligned cleanly above every 4th week column.
+                    let hdr_lbl = if w % 4 == 0 {
+                        if let Some(first) = effective_cal.get(w * 7) {
+                            if first.date.len() >= 7 && first.date.as_bytes()[4] == b'-'
+                                && first.date.as_bytes()[5].is_ascii_digit()
+                            {
+                                first.date[..7].to_owned()
+                            } else {
+                                format!("W{:02}", w + 1)
+                            }
+                        } else {
+                            String::new()
+                        }
+                    } else {
+                        String::new()
+                    };
+                    let mut day_els = Vec::with_capacity(8);
+                    day_els.push(
+                        el().h(13.0).w(cell_sz).clip_x().items_start().child(
+                            text(hdr_lbl)
+                                .font(theme.font_tabular(9.0).lh(11.0))
+                                .color(sec_fg),
+                        ),
+                    );
                     for d in 0..7 {
                         let idx = w * 7 + d;
                         let Some(entry) = effective_cal.get(idx) else {
-                            day_els.push(el().size(13.0, 13.0));
+                            day_els.push(el().size(cell_sz, cell_sz));
                             continue;
                         };
                         let t = ((entry.value - lo) / span).clamp(0.0, 1.0) as f32;
@@ -653,16 +790,18 @@ impl Heatmap {
                             el().key(format!("{}/cal-{idx}", self.key))
                                 .role("button")
                                 .label(format!("{}: {}", entry.date, format_chart_number(entry.value, self.decimals)))
-                                .size(13.0, 13.0)
+                                .size(cell_sz, cell_sz)
                                 .radius(3.0)
                                 .fill(bucket_bg)
                                 .opacity(if matched { 1.0 } else { 0.22 })
                                 .border(
-                                    if is_hov || is_sel { 1.5 } else { 1.0 },
-                                    if is_hov || is_sel {
-                                        theme.color_text
+                                    if is_hov || is_sel { 1.8 } else { 1.0 },
+                                    if is_sel {
+                                        theme.primary.base
+                                    } else if is_hov {
+                                        if theme.dark { Color::WHITE } else { theme.primary.base }
                                     } else {
-                                        theme.color_border_secondary.alpha(0.35)
+                                        subtle_border
                                     },
                                 )
                                 .cursor(Cursor::Pointer)
@@ -701,18 +840,82 @@ impl Heatmap {
                                 })),
                         );
                     }
-                    wk_cols.push(col().gap(3.0).shrink_by(0.0).children(day_els));
+                    wk_cols.push(col().gap(cell_gap).shrink_by(0.0).children(day_els));
                 }
-                col().w_full().min_w(0.0).gap(4.0).child(
-                    row()
-                        .w_full()
-                        .min_w(0.0)
-                        .gap(4.0)
-                        .items_start()
-                        .clip_x()
-                        .child(day_col)
-                        .child(row().gap(3.0).flex_wrap().children(wk_cols)),
-                )
+                let cal_h = 16.0 + 7.0 * (cell_sz + cell_gap);
+                let grid_w = ui.measured_w.max(240.0);
+                let (st_l, sc_l, k_l) = (store.clone(), scope.clone(), self.key.clone());
+                let (st_m, sc_m, k_m) = (store.clone(), scope.clone(), self.key.clone());
+                let mut cal_wrap = el()
+                    .w_full()
+                    .min_w(0.0)
+                    .py(6.0)
+                    .on_layout_any(move |rect, _| {
+                        let prev = st_l
+                            .get::<HeatmapUiState>(&sc_l, &k_l)
+                            .unwrap_or_default()
+                            .measured_w;
+                        if rect[2] > 120.0 && (rect[2] - prev).abs() > 1.5 {
+                            st_l.update(&sc_l, &k_l, HeatmapUiState::default, |u| {
+                                u.measured_w = rect[2];
+                            });
+                        }
+                    })
+                    .on_pointer_move_local_handler(PointerHandler::from_erased(
+                        move |_, ev: PointerEvent, _| {
+                            let cur = st_m
+                                .get::<HeatmapUiState>(&sc_m, &k_m)
+                                .unwrap_or_default();
+                            if cur.hovered_cal.is_some()
+                                && ((ev.x - cur.hover_pos[0]).abs() > 2.0
+                                    || (ev.y - cur.hover_pos[1]).abs() > 2.0)
+                            {
+                                st_m.update(&sc_m, &k_m, HeatmapUiState::default, |u| {
+                                    u.hover_pos = [ev.x, ev.y];
+                                });
+                            }
+                        },
+                    ))
+                    .child(
+                        row()
+                            .w_full()
+                            .min_w(0.0)
+                            .center()
+                            .gap(6.0)
+                            .items_start()
+                            .clip_x()
+                            .child(day_col)
+                            .child(row().gap(cell_gap).flex_wrap().children(wk_cols)),
+                    );
+                if let Some(ci) = ui.hovered_cal
+                    && let Some(entry) = effective_cal.get(ci)
+                {
+                    let t = ((entry.value - lo) / span).clamp(0.0, 1.0) as f32;
+                    let swatch_c = if entry.value <= 0.0 || t < 0.01 {
+                        rec
+                    } else {
+                        let qt = (t * 4.0).ceil().clamp(1.0, 4.0) / 4.0;
+                        self.scale.sample(qt, theme.dark)
+                    };
+                    let tip = build_tooltip_card(
+                        format!("{}/tooltip", self.key),
+                        entry.date.clone(),
+                        vec![ChartTooltipRow::new(
+                            if is_zh { "计数" } else { "Count" },
+                            format_chart_number(entry.value, self.decimals),
+                            Some(swatch_c),
+                        )],
+                        theme,
+                    );
+                    let tx_px = place_tooltip_x(ui.hover_pos[0], grid_w, 136.0);
+                    let ty_px = if ui.hover_pos[1] > cal_h * 0.58 {
+                        (ui.hover_pos[1] - 58.0).max(4.0)
+                    } else {
+                        (ui.hover_pos[1] + 12.0).min((cal_h - 48.0).max(4.0))
+                    };
+                    cal_wrap = cal_wrap.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+                }
+                cal_wrap
             }
         };
         let grid = self.parts.apply_part(HeatmapPart::Grid, grid, theme);
@@ -725,7 +928,7 @@ impl Heatmap {
                 let op = if ui.band_matches(t) { 1.0 } else { 0.22 };
                 el().grow(1.0)
                     .h_full()
-                    .fill(self.scale.sample(t, theme.dark).alpha(op))
+                    .fill(scale_alpha(self.scale.sample(t, theme.dark), op))
             }),
         );
         let mut legend = row()

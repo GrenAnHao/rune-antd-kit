@@ -22,7 +22,7 @@ use super::theme::{chart_palette_10, chart_surface, ensure_chart_aa_contrast, fo
 const DEFAULT_MIN_FONT: f32 = 11.0;
 const DEFAULT_MAX_FONT: f32 = 32.0;
 const OUTER_PAD: f32 = 8.0;
-const BOX_GAP: f32 = 4.0;
+const BOX_GAP: f32 = 5.0;
 
 /// Word orientation mode for [`WordCloudChart`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -139,6 +139,21 @@ fn is_cjk_wide(ch: char) -> bool {
     )
 }
 
+#[inline]
+fn is_pure_cjk_word(word: &str) -> bool {
+    let mut seen = false;
+    for ch in word.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if !is_cjk_wide(ch) {
+            return false;
+        }
+        seen = true;
+    }
+    seen
+}
+
 /// Estimates word box `(width, height)` accurately for mixed CJK (~1.0em) and Latin (~0.58em)
 /// strings so Chinese and English words never collide when rendered.
 pub fn estimate_word_box(word: &str, font_size: f32) -> (f32, f32) {
@@ -243,16 +258,17 @@ pub fn compute_word_cloud_layout_with_rotation(
 
     let cx = width * 0.5;
     let cy = height * 0.5;
-    let aspect_x = (width / height.max(1.0)).clamp(0.85, 2.4);
-    let max_r = (width.min(height) * 0.52).max(16.0);
+    let rx_max = (width * 0.5 - OUTER_PAD).max(16.0);
+    let ry_max = (height * 0.5 - OUTER_PAD).max(16.0);
 
-    let mut placed: Vec<WordCloudPlacement> = Vec::with_capacity(valid.len());
+    let total_valid = valid.len();
+    let mut placed: Vec<WordCloudPlacement> = Vec::with_capacity(total_valid);
     for (rank, (orig_idx, item)) in valid.into_iter().enumerate() {
         let base_fs = if w_span.abs() < 1e-9 {
             (min_f + max_f) * 0.55
         } else {
             let t = ((item.weight - min_w) / w_span).clamp(0.0, 1.0) as f32;
-            let eased = 0.35 * t + 0.65 * t.sqrt();
+            let eased = 0.25 * t + 0.75 * t.sqrt();
             min_f + (max_f - min_f) * eased
         };
 
@@ -266,10 +282,13 @@ pub fn compute_word_cloud_layout_with_rotation(
         let color = ensure_chart_aa_contrast(raw_color, bg, dark);
 
         let char_count = item.text.chars().filter(|c| !c.is_whitespace()).count();
+        // NEVER stack Latin/ASCII/numeric/mixed words vertically; only pure CJK words may stack
+        // when `Orthogonal` orientation is explicitly enabled.
         let prefer_vertical = matches!(rotation, WordCloudRotation::Orthogonal)
             && rank > 0
             && rank % 3 == 2
-            && (2..=9).contains(&char_count);
+            && is_pure_cjk_word(&item.text)
+            && (2..=5).contains(&char_count);
 
         let orient_order: &[bool] = if prefer_vertical {
             &[true, false]
@@ -293,15 +312,16 @@ pub fn compute_word_cloud_layout_with_rotation(
                     continue;
                 }
                 let phase = (rank as f32) * 2.399_963;
-                let b_spiral = (2.1_f32 * (min_f / 11.0)).max(1.6);
+                // Normalized elliptical Archimedean spiral matching the card's exact width/height ratio.
                 let mut theta = 0.0_f32;
-                for _step in 0..1400usize {
-                    let r = b_spiral * theta;
-                    if r > max_r * 1.45 {
+                for _step in 0..1800usize {
+                    let frac = theta / 48.0;
+                    if frac > 1.05 {
                         break;
                     }
-                    let px = cx + r * (theta + phase).cos() * aspect_x - bw * 0.5;
-                    let py = cy + r * (theta + phase).sin() - bh * 0.5;
+                    let ang = theta + phase;
+                    let px = cx + frac * rx_max * ang.cos() - bw * 0.5;
+                    let py = cy + frac * ry_max * ang.sin() - bh * 0.5;
                     if px >= OUTER_PAD
                         && py >= OUTER_PAD
                         && px + bw <= width - OUTER_PAD
@@ -327,7 +347,7 @@ pub fn compute_word_cloud_layout_with_rotation(
                             break 'try_place;
                         }
                     }
-                    let dt = (4.5 / (r + 12.0)).clamp(0.08, 0.42);
+                    let dt = (0.28 / (frac * 3.0 + 0.65)).clamp(0.055, 0.34);
                     theta += dt;
                 }
             }
@@ -638,7 +658,13 @@ impl WordCloudChart {
             let ev_weight = p.weight;
             let ev_rank = p.rank;
             let ev_vert = p.is_vertical;
-            let weight_num = if is_active || p.rank <= 3 { 700.0 } else { 500.0 };
+            let weight_num = if is_active || p.rank <= 3 {
+                700.0
+            } else if p.rank <= (placements.len() / 2).max(4) {
+                600.0
+            } else {
+                500.0
+            };
 
             let label_el = if p.is_vertical {
                 let glyph_h = (p.font_size * 1.02).ceil();
@@ -839,6 +865,7 @@ mod tests {
             WordCloudItem::new("词云", 40.0),
             WordCloudItem::new("Gauge", 36.0),
             WordCloudItem::new("Venn", 30.0),
+            WordCloudItem::new("0-FPS 静止", 26.0),
             WordCloudItem::new("图表", 24.0),
         ];
         let theme = AntTheme::light();
@@ -865,8 +892,17 @@ mod tests {
             false,
         );
         assert_eq!(p1.len(), p2.len());
-        assert!(p1.iter().any(|p| p.is_vertical), "Orthogonal must place >= 1 vertical word");
+        assert!(p1.iter().any(|p| p.is_vertical), "Orthogonal must place >= 1 pure CJK vertical word");
         assert!(p1.iter().any(|p| !p.is_vertical), "Orthogonal must keep horizontal hero words");
+        for p in &p1 {
+            if p.is_vertical {
+                assert!(
+                    is_pure_cjk_word(&p.text),
+                    "Latin/mixed word '{}' must NEVER stack vertically",
+                    p.text
+                );
+            }
+        }
         assert_strictly_valid(&p1, 560.0, 320.0);
     }
 

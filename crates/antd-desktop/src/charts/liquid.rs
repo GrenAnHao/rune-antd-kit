@@ -165,6 +165,14 @@ pub fn shader_spec() -> ShaderSpec {
         .clone()
 }
 
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct LiquidUiState {
     wave_override: Option<bool>,
@@ -516,7 +524,7 @@ impl LiquidChart {
             .py(4.0)
             .radius(theme.border_radius_sm)
             .fill(pill_bg)
-            .border(1.0, theme.color_border_secondary.alpha(0.6))
+            .border(1.0, scale_alpha(theme.color_border_secondary, 0.6))
             .center()
             .inert()
             .child(
@@ -556,7 +564,7 @@ impl LiquidChart {
                     .truncate(),
             );
         }
-        let mut ctrls = row().w_full().min_w(0.0).gap(4.0).flex_wrap().center_y();
+        let mut ctrls = row().min_w(0.0).gap(4.0).flex_wrap().center_y();
         if self.show_shape_toggle {
             for (sh, lbl) in [
                 (LiquidShape::Circle, loc.shape_circle.as_str()),

@@ -91,6 +91,14 @@ pub struct BulletSelectEvent {
 /// Type-erased selection handler for [`BulletChart`].
 pub type BulletSelectFn = Rc<dyn Fn(StateAccess<'_>, BulletSelectEvent, &mut Tx)>;
 
+#[inline]
+fn scale_alpha(c: Color, mul: f32) -> Color {
+    Color {
+        a: (c.a * mul).clamp(0.0, 1.0),
+        ..c
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct BulletUiState {
     hover_idx: Option<usize>,
@@ -184,9 +192,17 @@ impl BulletChart {
         let active_idx = ui.hover_idx.filter(|&i| i < self.items.len()).or(sel_idx);
 
         let default_band_colors = if theme.dark {
-            [theme.error.base.alpha(0.32), theme.warning.base.alpha(0.30), theme.success.base.alpha(0.28)]
+            [
+                scale_alpha(theme.error.base, 0.30),
+                scale_alpha(theme.warning.base, 0.28),
+                scale_alpha(theme.success.base, 0.26),
+            ]
         } else {
-            [theme.error.base.alpha(0.18), theme.warning.base.alpha(0.20), theme.success.base.alpha(0.18)]
+            [
+                scale_alpha(theme.error.base, 0.16),
+                scale_alpha(theme.warning.base, 0.18),
+                scale_alpha(theme.success.base, 0.16),
+            ]
         };
 
         let mut rows_col = col().w_full().min_w(0.0).gap(10.0);
@@ -229,11 +245,11 @@ impl BulletChart {
                         .unwrap_or(default_band_colors[bi % default_band_colors.len()]);
                     sh = sh.fill(
                         vec![[x0, 2.0], [x1, 2.0], [x1, ch - 2.0], [x0, ch - 2.0]],
-                        bc.alpha(alpha),
+                        scale_alpha(bc, alpha),
                     );
                 }
                 let act_w = (act_v / max_v).clamp(0.0, 1.0) as f32 * cw;
-                sh = sh.rounded_rect([0.0, ch * 0.28, act_w, ch * 0.44], 2.0, act_c.alpha(alpha));
+                sh = sh.rounded_rect([0.0, ch * 0.28, act_w, ch * 0.44], 2.0, scale_alpha(act_c, alpha));
                 let tgt_x = (tgt_v / max_v).clamp(0.0, 1.0) as f32 * cw;
                 sh.segment([tgt_x, 3.0], [tgt_x, ch - 3.0], 2.2, LineCap::Butt, tgt_c)
             })
@@ -468,6 +484,7 @@ pub type WaterfallSelectFn = Rc<dyn Fn(StateAccess<'_>, WaterfallSelectEvent, &m
 struct WaterfallUiState {
     hover_idx: Option<usize>,
     selected_idx: Option<usize>,
+    hover_pos: [f32; 2],
     measured_w: f32,
 }
 
@@ -476,6 +493,7 @@ impl Default for WaterfallUiState {
         Self {
             hover_idx: None,
             selected_idx: None,
+            hover_pos: [0.0, 0.0],
             measured_w: 520.0,
         }
     }
@@ -605,10 +623,15 @@ impl WaterfallChart {
         let draw_spans = spans.clone();
         let split_c = theme.color_split;
         let border_c = theme.color_border;
-        let conn_c = theme.color_text_tertiary.alpha(0.75);
+        let conn_c = scale_alpha(theme.color_text_tertiary, 0.75);
         let succ_c = theme.success.base;
         let err_c = theme.error.base;
-        let text_c = theme.color_text;
+        let sel_c = theme.primary.base;
+        let hover_band_c = if theme.dark {
+            Color::WHITE.alpha(0.06)
+        } else {
+            Color::BLACK.alpha(0.04)
+        };
         let pri_c = palette[0];
 
         let wf_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
@@ -635,6 +658,14 @@ impl WaterfallChart {
                 guard += 1;
             }
 
+            if let Some(hi) = hover_idx {
+                shape = shape.rounded_rect(
+                    [hi as f32 * slot_w + 4.0, pad_top, (slot_w - 8.0).max(4.0), inner_h],
+                    4.0,
+                    hover_band_c,
+                );
+            }
+
             for (i, &(v0, v1, val, kind)) in draw_spans.iter().enumerate() {
                 let bx = i as f32 * slot_w + (slot_w - bar_w) * 0.5;
                 let py0 = to_y(v0);
@@ -652,14 +683,14 @@ impl WaterfallChart {
                 } else {
                     0.92
                 };
-                shape = shape.rounded_rect([bx, top, bar_w, bh], 3.0_f32.min(bh * 0.5), color.alpha(alpha));
+                shape = shape.rounded_rect([bx, top, bar_w, bh], 3.0_f32.min(bh * 0.5), scale_alpha(color, alpha));
                 if selected_idx == Some(i) {
                     shape = shape.stroke_with(
                         vec![[bx, top], [bx + bar_w, top], [bx + bar_w, top + bh], [bx, top + bh]],
                         true,
                         1.8,
                         LineCap::Butt,
-                        text_c,
+                        sel_c,
                     );
                 }
                 if i + 1 < draw_spans.len() {
@@ -759,11 +790,13 @@ impl WaterfallChart {
                         .clamp(0.0, (items_len - 1) as f32) as usize;
                     let cur = st_mv
                         .get::<WaterfallUiState>(&sc_mv, &k_mv)
-                        .unwrap_or_default()
-                        .hover_idx;
-                    if cur != Some(idx) {
+                        .unwrap_or_default();
+                    let moved = (ev.x - cur.hover_pos[0]).abs() > 2.0
+                        || (ev.y - cur.hover_pos[1]).abs() > 2.0;
+                    if cur.hover_idx != Some(idx) || moved {
                         st_mv.update(&sc_mv, &k_mv, WaterfallUiState::default, |u| {
                             u.hover_idx = Some(idx);
+                            u.hover_pos = [ev.x, ev.y];
                         });
                     }
                 },
@@ -844,8 +877,13 @@ impl WaterfallChart {
             );
             let slot_w = plot_w / n as f32;
             let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 148.0);
+            let ty_px = if hover_idx.is_some() {
+                (ui.hover_pos[1] - 58.0).clamp(6.0, (plot_h - 70.0).max(6.0))
+            } else {
+                8.0
+            };
             let tip = self.parts.apply_part(WaterfallPart::Tooltip, tip, theme);
-            plot_box = plot_box.child(tip.pin(Some(tx_px), Some(8.0), None, None));
+            plot_box = plot_box.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
         }
 
         let plot_box = self.parts.apply_part(WaterfallPart::Plot, plot_box, theme);
