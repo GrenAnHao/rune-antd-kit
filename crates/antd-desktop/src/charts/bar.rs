@@ -10,26 +10,28 @@ use std::rc::Rc;
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
+use antd_tokens::types::mix;
 use rune::{
-    Color, El, LineCap, PointerEvent, PointerHandler, Shape, StateAccess, TextStyle, Tx, TxHandler,
-    col, el, row, text,
+    Color, El, LineCap, PointerEvent, PointerHandler, Shadow, Shape, StateAccess, TextStyle, Tx,
+    TxHandler, col, el, row, text,
 };
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, build_tooltip_card,
+    place_tooltip_x, rounded_corners_poly,
 };
 use super::plot_kit::{
-    AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
-    ChartSelectFn, DataLabelPlacement, LabelCandidate, LegendFilterState, attach_brush_x,
-    build_brush_x_overlay, build_positioned_legend, chart_select_cb, estimate_label_size,
-    paint_annotations, paint_brush_band, place_non_overlapping_labels, read_brush_x,
-    render_annotation_badges, render_placed_labels, resolve_element_state, toggle_selection_key,
-    wrap_chart_with_legend, write_brush_x,
+    AnnotationLayout, ChartAnnotation, ChartElementVisualState, ChartInteraction,
+    ChartLegendPosition, ChartSelectEvent, ChartSelectFn, DataLabelPlacement, LabelCandidate,
+    LegendFilterState, attach_brush_x, build_brush_x_overlay, build_positioned_legend,
+    chart_select_cb, estimate_label_size, paint_annotations, paint_brush_band,
+    place_non_overlapping_labels, read_brush_x, render_annotation_badges, render_placed_labels,
+    resolve_element_state, toggle_selection_key, wrap_chart_with_legend, write_brush_x,
 };
 use super::slider::ChartSliderRange;
 use super::theme::{
-    chart_palette_10, chart_recessed, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
-    format_chart_number,
+    chart_hover_band, chart_palette_10, chart_recessed, chart_surface, compute_nice_bounds,
+    ensure_chart_aa_contrast, format_chart_number,
 };
 use crate::locale::DesktopLocale;
 
@@ -136,6 +138,7 @@ struct BarChartUiState {
     orient_override: Option<BarOrientation>,
     sort_override: Option<BarSortOrder>,
     hover_cat: Option<usize>,
+    hover_x: Option<f32>,
     measured_w: f32,
 }
 
@@ -205,7 +208,7 @@ impl BarChart {
             height: 240.0,
             unit: String::new(),
             decimals: 0,
-            bar_radius: 4.0,
+            bar_radius: 3.0,
             show_values: false,
             show_background_track: false,
             show_legend: true,
@@ -391,6 +394,12 @@ impl BarChart {
 
         let bg = chart_surface(theme);
         let track_bg = chart_recessed(theme);
+        let hover_band = chart_hover_band(theme);
+        let sel_ring_c = if theme.dark {
+            Color::WHITE.alpha(0.75)
+        } else {
+            bg
+        };
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
         let ctrl_mode = self.mode.is_some();
         let ctrl_orient = self.orientation.is_some();
@@ -592,7 +601,7 @@ impl BarChart {
                             .justify_center()
                             .inert();
                         if slot_is_hov {
-                            slot = slot.fill(theme.color_fill_tertiary);
+                            slot = slot.fill(hover_band);
                         }
                         match active_mode {
                             BarLayoutMode::Grouped => {
@@ -619,9 +628,16 @@ impl BarChart {
                                         self.interaction.element_highlight,
                                     );
                                     let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
-                                        0.22
+                                        0.55
+                                    } else if matches!(vs, ChartElementVisualState::Dimmed) {
+                                        0.58
                                     } else {
-                                        vs.opacity_multiplier()
+                                        1.0
+                                    };
+                                    let fill_c = if slot_is_hov || is_sel {
+                                        mix(Color::WHITE, c, 0.10)
+                                    } else {
+                                        c
                                     };
                                     let mut bar_col = col()
                                         .grow(1.0)
@@ -647,9 +663,16 @@ impl BarChart {
                                             .w_full()
                                             .h(bh)
                                             .corners([r, r, 0.0, 0.0])
-                                            .fill(c.alpha(s_alpha));
+                                            .fill(fill_c.alpha(s_alpha));
                                         if is_sel {
-                                            bar = bar.border(1.5, theme.color_text);
+                                            bar = bar.border(1.5, sel_ring_c).box_shadow(Shadow {
+                                                x: 0.0,
+                                                y: 0.0,
+                                                blur: 4.0,
+                                                spread: 1.0,
+                                                color: c.alpha(0.45),
+                                                ..Shadow::default()
+                                            });
                                         }
                                         bar_col = bar_col.child(bar);
                                         if self.data_labels != DataLabelPlacement::None {
@@ -705,14 +728,27 @@ impl BarChart {
                                         self.interaction.element_highlight,
                                     );
                                     let rad = self.bar_radius.min(bw * 0.5).min(bh * 0.5);
-                                    shape = shape.rounded_rect([bx, by, bw, bh], rad, c.alpha(vs.opacity_multiplier()));
+                                    let r_alpha = if matches!(vs, ChartElementVisualState::Dimmed) {
+                                        0.58
+                                    } else {
+                                        1.0
+                                    };
+                                    let poly = rounded_corners_poly([bx, by, bw, bh], [rad, rad, rad, rad]);
+                                    shape = shape.fill(poly.clone(), c.alpha(r_alpha));
                                     if is_sel {
                                         shape = shape.stroke_with(
-                                            vec![[bx, by], [bx + bw, by], [bx + bw, by + bh], [bx, by + bh]],
+                                            poly.clone(),
                                             true,
-                                            1.6,
-                                            LineCap::Butt,
-                                            theme.color_text,
+                                            3.0,
+                                            LineCap::Round,
+                                            c.alpha(0.30),
+                                        );
+                                        shape = shape.stroke_with(
+                                            poly,
+                                            true,
+                                            1.5,
+                                            LineCap::Round,
+                                            sel_ring_c,
                                         );
                                     }
                                     if show_vals {
@@ -770,9 +806,16 @@ impl BarChart {
                                         self.interaction.element_highlight,
                                     );
                                     let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
-                                        0.22
+                                        0.55
+                                    } else if matches!(vs, ChartElementVisualState::Dimmed) {
+                                        0.58
                                     } else {
-                                        vs.opacity_multiplier()
+                                        1.0
+                                    };
+                                    let fill_c = if slot_is_hov || is_sel {
+                                        mix(Color::WHITE, c, 0.10)
+                                    } else {
+                                        c
                                     };
                                     let r = if si == 0 {
                                         self.bar_radius.min(10.0).min(bh * 0.5)
@@ -783,9 +826,16 @@ impl BarChart {
                                         .w_full()
                                         .h(bh)
                                         .corners([r, r, 0.0, 0.0])
-                                        .fill(c.alpha(s_alpha));
+                                        .fill(fill_c.alpha(s_alpha));
                                     if is_sel {
-                                        seg = seg.border(1.5, theme.color_text);
+                                        seg = seg.border(1.5, sel_ring_c).box_shadow(Shadow {
+                                            x: 0.0,
+                                            y: 0.0,
+                                            blur: 4.0,
+                                            spread: 1.0,
+                                            color: c.alpha(0.45),
+                                            ..Shadow::default()
+                                        });
                                     }
                                     segs.push(seg);
                                 }
@@ -846,7 +896,7 @@ impl BarChart {
                             .justify_center()
                             .inert();
                         if slot_is_hov {
-                            slot = slot.fill(theme.color_fill_tertiary);
+                            slot = slot.fill(hover_band);
                         }
                         match active_mode {
                             BarLayoutMode::Grouped => {
@@ -866,9 +916,16 @@ impl BarChart {
                                         self.interaction.element_highlight,
                                     );
                                     let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
-                                        0.22
+                                        0.55
+                                    } else if matches!(vs, ChartElementVisualState::Dimmed) {
+                                        0.58
                                     } else {
-                                        vs.opacity_multiplier()
+                                        1.0
+                                    };
+                                    let fill_c = if slot_is_hov || is_sel {
+                                        mix(Color::WHITE, c, 0.10)
+                                    } else {
+                                        c
                                     };
                                     let mut bar_row = row().w_full().h(bh).center_y().gap(4.0);
                                     if self.show_background_track {
@@ -879,9 +936,16 @@ impl BarChart {
                                             .grow(frac)
                                             .h_full()
                                             .corners([0.0, r, r, 0.0])
-                                            .fill(c.alpha(s_alpha));
+                                            .fill(fill_c.alpha(s_alpha));
                                         if is_sel {
-                                            bar = bar.border(1.5, theme.color_text);
+                                            bar = bar.border(1.5, sel_ring_c).box_shadow(Shadow {
+                                                x: 0.0,
+                                                y: 0.0,
+                                                blur: 4.0,
+                                                spread: 1.0,
+                                                color: c.alpha(0.45),
+                                                ..Shadow::default()
+                                            });
                                         }
                                         bar_row = bar_row.child(bar);
                                     }
@@ -923,14 +987,27 @@ impl BarChart {
                                         self.interaction.element_highlight,
                                     );
                                     let r = self.bar_radius.min(bh * 0.5).min(bw * 0.5);
-                                    shape = shape.rounded_rect([bx, by, bw, bh], r, c.alpha(vs.opacity_multiplier()));
+                                    let r_alpha = if matches!(vs, ChartElementVisualState::Dimmed) {
+                                        0.58
+                                    } else {
+                                        1.0
+                                    };
+                                    let poly = rounded_corners_poly([bx, by, bw, bh], [r, r, r, r]);
+                                    shape = shape.fill(poly.clone(), c.alpha(r_alpha));
                                     if is_sel {
                                         shape = shape.stroke_with(
-                                            vec![[bx, by], [bx + bw, by], [bx + bw, by + bh], [bx, by + bh]],
+                                            poly.clone(),
                                             true,
-                                            1.6,
-                                            LineCap::Butt,
-                                            theme.color_text,
+                                            3.0,
+                                            LineCap::Round,
+                                            c.alpha(0.30),
+                                        );
+                                        shape = shape.stroke_with(
+                                            poly,
+                                            true,
+                                            1.5,
+                                            LineCap::Round,
+                                            sel_ring_c,
                                         );
                                     }
                                     if show_vals {
@@ -984,9 +1061,16 @@ impl BarChart {
                                         self.interaction.element_highlight,
                                     );
                                     let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
-                                        0.22
+                                        0.55
+                                    } else if matches!(vs, ChartElementVisualState::Dimmed) {
+                                        0.58
                                     } else {
-                                        vs.opacity_multiplier()
+                                        1.0
+                                    };
+                                    let fill_c = if slot_is_hov || is_sel {
+                                        mix(Color::WHITE, c, 0.10)
+                                    } else {
+                                        c
                                     };
                                     let is_end = si + 1 == visible_series.len();
                                     let r = if is_end { self.bar_radius.min(bh * 0.5) } else { 0.0 };
@@ -994,9 +1078,16 @@ impl BarChart {
                                         .grow(frac)
                                         .h_full()
                                         .corners([0.0, r, r, 0.0])
-                                        .fill(c.alpha(s_alpha));
+                                        .fill(fill_c.alpha(s_alpha));
                                     if is_sel {
-                                        seg = seg.border(1.5, theme.color_text);
+                                        seg = seg.border(1.5, sel_ring_c).box_shadow(Shadow {
+                                            x: 0.0,
+                                            y: 0.0,
+                                            blur: 4.0,
+                                            spread: 1.0,
+                                            color: c.alpha(0.45),
+                                            ..Shadow::default()
+                                        });
                                     }
                                     bar_row = bar_row.child(seg);
                                 }
@@ -1070,11 +1161,13 @@ impl BarChart {
                     .clamp(0, cat_count as isize - 1) as usize;
                     let cur = st_mv
                         .get::<BarChartUiState>(&sc_mv, &k_mv)
-                        .unwrap_or_default()
-                        .hover_cat;
-                    if cur != Some(idx) {
+                        .unwrap_or_default();
+                    if cur.hover_cat != Some(idx)
+                        || cur.hover_x.is_none_or(|px| (px - ev.x).abs() > 8.0)
+                    {
                         st_mv.update(&sc_mv, &k_mv, BarChartUiState::default, |u| {
                             u.hover_cat = Some(idx);
+                            u.hover_x = Some(ev.x);
                         });
                     }
                 },
@@ -1088,6 +1181,7 @@ impl BarChart {
                     if cur.is_some() {
                         st_ex.update(&sc_ex, &k_ex, BarChartUiState::default, |u| {
                             u.hover_cat = None;
+                            u.hover_x = None;
                         });
                     }
                 }
@@ -1207,11 +1301,20 @@ impl BarChart {
                 }
             }
             let tip = build_tooltip_card(format!("{}/tooltip", self.key), cat_lbl, tip_rows, theme);
-            let tip_x = if active_orient == BarOrientation::Vertical && slot_i >= cat_count / 2 {
-                8.0
-            } else {
-                (plot_w - 154.0).max(8.0)
+            let tip_w = 168.0_f32;
+            let anchor_x = match active_orient {
+                BarOrientation::Vertical => {
+                    let slot_w = plot_w / cat_count.max(1) as f32;
+                    let slot_c = (slot_i as f32 + 0.5) * slot_w;
+                    if slot_c + tip_w + 14.0 <= plot_w - 4.0 {
+                        (slot_c + (slot_w * 0.30).min(36.0)).min((slot_i + 1) as f32 * slot_w)
+                    } else {
+                        (slot_c - (slot_w * 0.30).min(36.0)).max(slot_i as f32 * slot_w)
+                    }
+                }
+                BarOrientation::Horizontal => ui.hover_x.unwrap_or(plot_w * 0.5),
             };
+            let tip_x = place_tooltip_x(anchor_x, plot_w, tip_w);
             let tip = self.parts.apply_part(BarChartPart::Tooltip, tip, theme);
             plot_box = plot_box.child(tip.pin(Some(tip_x), Some(8.0), None, None));
         }
@@ -1528,5 +1631,20 @@ mod tests {
                 .data_labels(DataLabelPlacement::Auto)
                 .build(&cx);
         }
+    }
+
+    #[test]
+    fn bar_defaults_and_left_bar_tooltip_clearance() {
+        let chart = BarChart::new("b-def", vec!["Q1".into()], vec![]);
+        assert!((chart.bar_radius - 3.0).abs() < 1e-4);
+
+        // Verify left-most Q1 bar in 4-category 540px plot keeps tooltip clear of bar slot center
+        let plot_w = 540.0_f32;
+        let slot_w = plot_w / 4.0;
+        let slot_c = 0.5 * slot_w;
+        let tip_w = 168.0_f32;
+        let anchor_x = (slot_c + (slot_w * 0.30).min(36.0)).min(slot_w);
+        let tip_x = place_tooltip_x(anchor_x, plot_w, tip_w);
+        assert!(tip_x > slot_c + 42.0, "tooltip covered Q1 bar: tip_x={tip_x}, slot_c={slot_c}");
     }
 }

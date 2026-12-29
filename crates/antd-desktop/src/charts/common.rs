@@ -2,14 +2,15 @@
 //! interactive legend with click-toggle AND hover series focus/dimming, chip toggle buttons,
 //! and vector `Shape` geometry helpers (crosshairs, dashed lines, discs, cubic splines).
 
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
 
 use antd_primitives::store::WidgetStore;
 use antd_tokens::theme::AntTheme;
+use antd_tokens::types::hex;
 use rune::{
-    Color, Cursor, El, LineCap, LineJoin, Shape, StrokeStyle, TextStyle, Tx, TxHandler, col, el,
-    row, text,
+    Color, Cursor, El, LineCap, LineJoin, Shadow, Shape, StrokeStyle, TextStyle, Tx, TxHandler,
+    col, el, row, text,
 };
 
 use super::theme::{chart_recessed, chart_tooltip_surface, ensure_chart_aa_contrast};
@@ -32,7 +33,7 @@ impl ChartTooltipRow {
     }
 }
 
-/// Builds an opaque elevated multi-series tooltip card with WCAG AA contrast.
+/// Builds an opaque elevated AntV G2 floating tooltip card with WCAG AA contrast.
 pub(crate) fn build_tooltip_card(
     key: String,
     title: impl Into<String>,
@@ -40,36 +41,65 @@ pub(crate) fn build_tooltip_card(
     theme: &AntTheme,
 ) -> El {
     let tip_bg = chart_tooltip_surface(theme);
+    let border_c = if theme.dark {
+        hex(0x303030)
+    } else {
+        hex(0xF0F0F0)
+    };
     let lbl_fg = ensure_chart_aa_contrast(theme.color_text_secondary, tip_bg, theme.dark);
     let mut tip = col()
         .key(key)
-        .px(10.0)
-        .py(7.0)
-        .gap(4.0)
-        .radius(theme.border_radius_sm)
+        .px(12.0)
+        .py(9.0)
+        .gap(5.0)
+        .radius(6.0)
         .fill(tip_bg)
-        .border(1.0, theme.color_border)
+        .border(1.0, border_c)
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 4.0,
+            blur: 12.0,
+            spread: 0.0,
+            color: Color::BLACK.alpha(if theme.dark { 0.42 } else { 0.12 }),
+            ..Shadow::default()
+        })
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 1.0,
+            blur: 4.0,
+            spread: 0.0,
+            color: Color::BLACK.alpha(if theme.dark { 0.24 } else { 0.06 }),
+            ..Shadow::default()
+        })
         .inert()
         .child(
             text(title.into())
-                .font(TextStyle::new(11.0, 600.0).lh(14.0))
+                .font(TextStyle::new(12.0, 600.0).lh(16.0))
                 .color(theme.color_text),
         );
     for item in rows {
-        let mut r = row().gap(6.0).center_y();
+        let mut left = row().gap(6.0).center_y().shrink_by(0.0);
         if let Some(c) = item.color {
-            r = r.child(el().size(7.0, 7.0).radius(3.5).shrink_by(0.0).fill(c));
+            left = left.child(el().size(6.0, 6.0).radius(3.0).shrink_by(0.0).fill(c));
         }
-        r = r
-            .child(
-                text(item.label)
-                    .font(TextStyle::new(11.0, 400.0).lh(14.0))
-                    .color(lbl_fg),
-            )
+        left = left.child(
+            text(item.label)
+                .font(TextStyle::new(11.5, 400.0).lh(15.0))
+                .color(lbl_fg),
+        );
+        let mut val_font = theme.font_tabular(11.5).lh(15.0);
+        val_font.weight = 600.0;
+        let r = row()
+            .w_full()
+            .justify_between()
+            .gap(16.0)
+            .center_y()
+            .child(left)
             .child(
                 text(item.value)
-                    .font(theme.font_tabular(11.0).lh(14.0))
-                    .color(theme.color_text),
+                    .font(val_font)
+                    .color(theme.color_text)
+                    .shrink_by(0.0),
             );
         tip = tip.child(r);
     }
@@ -431,11 +461,94 @@ pub(crate) fn smooth_monotone_points(pts: &[[f32; 2]], segs_per_span: usize) -> 
     out
 }
 
-/// Computes standard tooltip X coordinate placed inside `[4, plot_w - tip_w - 4]` avoiding cursor.
+/// Builds a closed polygon rectangle with per-corner radii `[top_left, top_right, bottom_right, bottom_left]`.
+/// Keeps baselines crisp and flat while smoothly rounding outer bar tips.
+pub(crate) fn rounded_corners_poly(rect: [f32; 4], radii: [f32; 4]) -> Vec<[f32; 2]> {
+    let [x, y, w, h] = rect;
+    if w <= 0.0 || h <= 0.0 {
+        return Vec::new();
+    }
+    let max_r = (w * 0.5).min(h * 0.5).max(0.0);
+    let tl = radii[0].clamp(0.0, max_r);
+    let tr = radii[1].clamp(0.0, max_r);
+    let br = radii[2].clamp(0.0, max_r);
+    let bl = radii[3].clamp(0.0, max_r);
+    let mut pts = Vec::with_capacity(24);
+    let segs = 4usize;
+
+    let push_arc = |pts: &mut Vec<[f32; 2]>, cx: f32, cy: f32, r: f32, start_ang: f32| {
+        if r <= 0.1 {
+            pts.push([cx, cy]);
+        } else {
+            for k in 0..=segs {
+                let a = start_ang + FRAC_PI_2 * (k as f32 / segs as f32);
+                pts.push([cx + a.cos() * r, cy + a.sin() * r]);
+            }
+        }
+    };
+
+    // Clockwise from top-left arc
+    push_arc(&mut pts, x + tl, y + tl, tl, std::f32::consts::PI);
+    push_arc(&mut pts, x + w - tr, y + tr, tr, -FRAC_PI_2);
+    push_arc(&mut pts, x + w - br, y + h - br, br, 0.0);
+    push_arc(&mut pts, x + bl, y + h - bl, bl, FRAC_PI_2);
+    pts
+}
+
+/// Computes tooltip X coordinate placed inside `[4, plot_w - tip_w - 4]` with `14px` cursor
+/// clearance, flipping smoothly left/right so tooltips never obscure hovered edge bars.
 pub(crate) fn place_tooltip_x(anchor_x: f32, plot_w: f32, tip_w: f32) -> f32 {
-    if anchor_x > plot_w * 0.58 {
-        (anchor_x - tip_w - 10.0).max(4.0)
+    let clearance = 14.0_f32;
+    let max_x = (plot_w - tip_w - 4.0).max(4.0);
+    if anchor_x + clearance + tip_w <= plot_w - 4.0 {
+        (anchor_x + clearance).max(4.0)
+    } else if anchor_x - clearance - tip_w >= 4.0 {
+        (anchor_x - clearance - tip_w).clamp(4.0, max_x)
+    } else if anchor_x <= plot_w * 0.5 {
+        max_x
     } else {
-        (anchor_x + 12.0).min((plot_w - tip_w - 4.0).max(4.0))
+        4.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn place_tooltip_x_keeps_clearance_and_flips_cleanly() {
+        // Left-most Q1 bar at x=60 in 540px plot: placed to right with 14px clearance
+        let left_tip = place_tooltip_x(60.0, 540.0, 160.0);
+        assert!((left_tip - 74.0).abs() < 1e-4);
+        assert!(left_tip >= 60.0 + 14.0);
+
+        // Right-most bar at x=480 in 540px plot: flips cleanly to left with 14px clearance
+        let right_tip = place_tooltip_x(480.0, 540.0, 160.0);
+        assert!(right_tip + 160.0 <= 480.0 - 14.0 + 1e-4);
+        assert!(right_tip >= 4.0);
+
+        // Narrow plot stays safely clamped inside bounds
+        let narrow = place_tooltip_x(40.0, 120.0, 160.0);
+        assert!((narrow - 4.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn tooltip_card_builds_light_and_dark() {
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let _ = build_tooltip_card(
+                "tip".into(),
+                "Q1",
+                vec![
+                    ChartTooltipRow::new("Revenue", "128k", Some(hex(0x5B8FF9))),
+                    ChartTooltipRow::new("Margin", "32.4%", Some(hex(0x5AD8A6))),
+                ],
+                &theme,
+            );
+        }
+        let poly = rounded_corners_poly([10.0, 20.0, 30.0, 40.0], [3.0, 3.0, 0.0, 0.0]);
+        assert!(poly.len() >= 10);
+        // Bottom corners remain crisp flat baseline coordinates
+        assert!(poly.contains(&[40.0, 60.0]));
+        assert!(poly.contains(&[10.0, 60.0]));
     }
 }

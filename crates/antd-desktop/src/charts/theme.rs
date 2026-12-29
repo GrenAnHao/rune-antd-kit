@@ -7,7 +7,7 @@ use antd_tokens::theme::AntTheme;
 use antd_tokens::types::{contrast_ratio, hex, mix};
 use rune::Color;
 
-/// 10-color categorical palette (independently tuned for Light & Dark surfaces).
+/// 10-color categorical palette (AntV G2 v5 Light & calibrated Dark surfaces).
 pub fn chart_palette_10(theme: &AntTheme) -> [Color; 10] {
     if theme.dark {
         [
@@ -15,11 +15,11 @@ pub fn chart_palette_10(theme: &AntTheme) -> [Color; 10] {
             hex(0x5CE0AF),
             hex(0x8FA3C4),
             hex(0xFFD04A),
-            hex(0xFF7A5C),
+            hex(0x8D7FFF),
             hex(0x74D2F5),
-            hex(0xAE8CE6),
-            hex(0xFFB169),
-            hex(0x36BDBD),
+            hex(0xB184D9),
+            hex(0xFFB06B),
+            hex(0x33B8B7),
             hex(0xFFADCF),
         ]
     } else {
@@ -28,38 +28,38 @@ pub fn chart_palette_10(theme: &AntTheme) -> [Color; 10] {
             hex(0x5AD8A6),
             hex(0x5D7092),
             hex(0xF6BD16),
-            hex(0xE8684A),
+            hex(0x6F5EF9),
             hex(0x6DC8EC),
-            hex(0x9270CA),
-            hex(0xFF9D4D),
-            hex(0x269A99),
+            hex(0x945FB9),
+            hex(0xFF9845),
+            hex(0x1E9493),
             hex(0xFF99C3),
         ]
     }
 }
 
-/// 20-color categorical palette (Light & Dark calibrated).
+/// 20-color categorical palette (paired base + softer tint of the AntV G2 v5 10-color palette).
 pub fn chart_palette_20(theme: &AntTheme) -> [Color; 20] {
     if theme.dark {
         [
             hex(0x6FA3FF),
-            hex(0xD3E2FF),
+            hex(0xC7DBFF),
             hex(0x5CE0AF),
             hex(0xB8F5DD),
             hex(0x8FA3C4),
             hex(0xCED8E8),
             hex(0xFFD04A),
             hex(0xFFE9A8),
-            hex(0xFF7A5C),
-            hex(0xFFC2B3),
+            hex(0x8D7FFF),
+            hex(0xCEC8FF),
             hex(0x74D2F5),
             hex(0xC2ECFC),
-            hex(0xAE8CE6),
-            hex(0xDDD0F5),
-            hex(0xFFB169),
-            hex(0xFFD9B8),
-            hex(0x36BDBD),
-            hex(0xA4E3E3),
+            hex(0xB184D9),
+            hex(0xDEC9F0),
+            hex(0xFFB06B),
+            hex(0xFFDBB8),
+            hex(0x33B8B7),
+            hex(0xA3E0DF),
             hex(0xFFADCF),
             hex(0xFFD9EA),
         ]
@@ -73,47 +73,26 @@ pub fn chart_palette_20(theme: &AntTheme) -> [Color; 20] {
             hex(0xCED4DE),
             hex(0xF6BD16),
             hex(0xFCEBB9),
-            hex(0xE8684A),
-            hex(0xF8D0C6),
+            hex(0x6F5EF9),
+            hex(0xD4CFFD),
             hex(0x6DC8EC),
             hex(0xD3EEF9),
-            hex(0x9270CA),
-            hex(0xDECFEA),
-            hex(0xFF9D4D),
+            hex(0x945FB9),
+            hex(0xDFCFE9),
+            hex(0xFF9845),
             hex(0xFFE0C7),
-            hex(0x269A99),
-            hex(0xBBDEDE),
+            hex(0x1E9493),
+            hex(0xBBDFDF),
             hex(0xFF99C3),
             hex(0xFFE0ED),
         ]
     }
 }
 
-/// Backward-compatible 8-color categorical palette derived from the 10-color palette.
+/// Backward-compatible 8-color categorical palette (first 8 entries of [`chart_palette_10`]).
 pub fn chart_palette(theme: &AntTheme) -> [Color; 8] {
-    if theme.dark {
-        [
-            hex(0x6FA3FF),
-            hex(0x5CE0AF),
-            hex(0xFFD04A),
-            hex(0xFF7A5C),
-            hex(0x36BDBD),
-            hex(0xAE8CE6),
-            hex(0xFFB169),
-            hex(0xFFADCF),
-        ]
-    } else {
-        [
-            hex(0x1677FF),
-            hex(0x52C41A),
-            hex(0xFAAD14),
-            hex(0xFF4D4F),
-            hex(0x13C2C2),
-            hex(0x722ED1),
-            hex(0xFA8C16),
-            hex(0xEB2F96),
-        ]
-    }
+    let p = chart_palette_10(theme);
+    [p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]]
 }
 
 /// Semantic Sequential & Diverging color scales for chart heatmaps and maps.
@@ -296,7 +275,11 @@ impl ChartTheme {
             axis_line: theme.color_border,
             text_primary: theme.color_text,
             text_secondary,
-            crosshair: theme.color_text_tertiary.alpha(0.72),
+            crosshair: if theme.dark {
+                Color::WHITE.alpha(0.32)
+            } else {
+                Color::BLACK.alpha(0.28)
+            },
             palette10: chart_palette_10(theme),
             palette20: chart_palette_20(theme),
         }
@@ -337,10 +320,21 @@ pub(crate) fn chart_recessed(theme: &AntTheme) -> Color {
     }
 }
 
+/// Returns a subtle hover band fill matching AntV G2 category highlighting.
+/// Uses explicit black/white low alpha (never `theme.color_fill_*.alpha(...)` since Rune's
+/// `Color::alpha` replaces alpha rather than multiplying it).
+pub(crate) fn chart_hover_band(theme: &AntTheme) -> Color {
+    if theme.dark {
+        Color::WHITE.alpha(0.06)
+    } else {
+        Color::BLACK.alpha(0.04)
+    }
+}
+
 /// Returns an opaque elevated tooltip background color guaranteed not to bleed through.
 pub(crate) fn chart_tooltip_surface(theme: &AntTheme) -> Color {
     let base = if theme.dark {
-        hex(0x1F2630)
+        hex(0x1F1F1F)
     } else {
         Color::WHITE
     };
@@ -362,18 +356,31 @@ pub fn ensure_chart_aa_contrast(fg: Color, bg: Color, dark: bool) -> Color {
     target
 }
 
-/// Chooses white or near-black/black ink yielding guaranteed WCAG AA (`>= 4.5:1`) contrast
-/// against any opaque background.
+/// Chooses dark `#141414` (or black if needed) or white ink yielding guaranteed WCAG AA
+/// (`>= 4.5:1`) contrast against any opaque background. Prefers dark ink whenever white falls
+/// below 4.5:1 and dark ink yields higher contrast, avoiding washed-out white on pale/mid-light
+/// hues.
 pub fn best_contrast_ink(bg: Color) -> Color {
     let dark_ink = hex(0x141414);
     let r_white = contrast_ratio(Color::WHITE, bg);
-    let r_black = contrast_ratio(Color::BLACK, bg);
-    if r_white >= r_black {
+    let r_dark = contrast_ratio(dark_ink, bg);
+    if r_white < 4.5 && r_dark > r_white {
+        if r_dark >= 4.5 {
+            dark_ink
+        } else {
+            Color::BLACK
+        }
+    } else if r_white >= 4.5 {
         Color::WHITE
-    } else if contrast_ratio(dark_ink, bg) >= 4.5 {
-        dark_ink
     } else {
-        Color::BLACK
+        let r_black = contrast_ratio(Color::BLACK, bg);
+        if r_dark >= 4.5 {
+            dark_ink
+        } else if r_black >= r_white {
+            Color::BLACK
+        } else {
+            Color::WHITE
+        }
     }
 }
 
@@ -439,4 +446,53 @@ pub fn compute_nice_bounds(
     let nice_lo = (lo / step).floor() * step;
     let nice_hi = (hi / step).ceil() * step;
     (nice_lo, nice_hi.max(nice_lo + step), step)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn antv_g2_v5_palette_and_surface_invariants() {
+        let light = AntTheme::light();
+        let dark = AntTheme::dark();
+        let lp = chart_palette_10(&light);
+        assert_eq!(lp[0], hex(0x5B8FF9));
+        assert_eq!(lp[1], hex(0x5AD8A6));
+        assert_eq!(lp[2], hex(0x5D7092));
+        assert_eq!(lp[3], hex(0xF6BD16));
+        assert_eq!(lp[4], hex(0x6F5EF9));
+        assert_eq!(lp[5], hex(0x6DC8EC));
+        assert_eq!(lp[6], hex(0x945FB9));
+        assert_eq!(lp[7], hex(0xFF9845));
+        assert_eq!(lp[8], hex(0x1E9493));
+        assert_eq!(lp[9], hex(0xFF99C3));
+        assert_eq!(&chart_palette(&light)[..], &lp[..8]);
+        assert_eq!(&chart_palette(&dark)[..], &chart_palette_10(&dark)[..8]);
+
+        assert_eq!(chart_tooltip_surface(&light), Color::WHITE);
+        assert_eq!(chart_tooltip_surface(&dark), hex(0x1F1F1F));
+        assert!(chart_hover_band(&light).a <= 0.08);
+        assert!(chart_hover_band(&dark).a <= 0.08);
+    }
+
+    #[test]
+    fn best_contrast_ink_prefers_dark_on_pale_and_mid_light_colors() {
+        let dark_ink = hex(0x141414);
+        for c in [
+            hex(0x5B8FF9),
+            hex(0x5AD8A6),
+            hex(0xF6BD16),
+            hex(0x6DC8EC),
+            hex(0xFF9845),
+            hex(0xFF99C3),
+            Color::WHITE,
+        ] {
+            let ink = best_contrast_ink(c);
+            assert!(contrast_ratio(ink, c) >= 4.5, "ink contrast failed for {c:?}");
+            assert_eq!(ink, dark_ink, "expected dark #141414 ink on {c:?}");
+        }
+        assert_eq!(best_contrast_ink(hex(0x1F1F1F)), Color::WHITE);
+        assert!(contrast_ratio(best_contrast_ink(hex(0x6F5EF9)), hex(0x6F5EF9)) >= 4.5);
+    }
 }

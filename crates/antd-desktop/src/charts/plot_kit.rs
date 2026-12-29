@@ -11,9 +11,10 @@ use std::rc::Rc;
 
 use antd_primitives::store::WidgetStore;
 use antd_tokens::theme::AntTheme;
+use antd_tokens::types::hex;
 use rune::{
-    Color, Cursor, Drag, DragHandler, El, LineCap, Phase, Shape, StateAccess, TextStyle, Tx,
-    TxHandler, col, el, row, text,
+    Color, Cursor, Drag, DragHandler, El, LineCap, Phase, Shadow, Shape, StateAccess, TextStyle,
+    Tx, TxHandler, col, el, row, text,
 };
 
 use super::common::{
@@ -553,8 +554,47 @@ pub fn paint_annotations(
     (shape, badges)
 }
 
+/// Resolves non-overlapping badge boxes `(left, top, pill_w, pill_h)` inside the plot container
+/// using vertical nudging so annotation labels never collide.
+fn layout_annotation_badges(
+    badges: &[AnnotationBadge],
+    container_w: f32,
+    container_h: f32,
+) -> Vec<[f32; 4]> {
+    let pad = 3.0_f32;
+    let mut placed: Vec<[f32; 4]> = Vec::with_capacity(badges.len());
+    for b in badges {
+        let (bw, bh) = estimate_label_size(&b.text, 9.5);
+        let pill_w = (bw + 10.0).min((container_w - 4.0).max(16.0));
+        let pill_h = bh.max(16.0);
+        let max_y = (container_h - pill_h - 2.0).max(2.0);
+        let base_top = b.y.clamp(2.0, max_y);
+        let left = if b.align_right {
+            let right_off = (container_w - b.x).clamp(2.0, (container_w - pill_w - 2.0).max(2.0));
+            (container_w - right_off - pill_w).max(2.0)
+        } else {
+            b.x.clamp(2.0, (container_w - pill_w - 2.0).max(2.0))
+        };
+
+        let step = pill_h + pad;
+        let offsets = [0.0, -step, step, -2.0 * step, 2.0 * step, -3.0 * step, 3.0 * step];
+        let mut chosen_top = base_top;
+        for dy in offsets {
+            let cand_top = (base_top + dy).clamp(2.0, max_y);
+            let rect = [left, cand_top, pill_w, pill_h];
+            if placed.iter().all(|&r| !rects_overlap(rect, r, pad - 0.5)) {
+                chosen_top = cand_top;
+                break;
+            }
+        }
+        placed.push([left, chosen_top, pill_w, pill_h]);
+    }
+    placed
+}
+
 /// Renders [`AnnotationBadge`] items returned by [`paint_annotations`] as crisp inert Rune
-/// capsule elements guaranteed to meet WCAG AA contrast against both Light and Dark surfaces.
+/// capsule elements guaranteed to meet WCAG AA contrast against both Light and Dark surfaces,
+/// with vertical collision avoidance so nearby badges never smash together.
 pub fn render_annotation_badges(
     chart_key: &str,
     badges: Vec<AnnotationBadge>,
@@ -562,26 +602,37 @@ pub fn render_annotation_badges(
     container_h: f32,
     theme: &AntTheme,
 ) -> Vec<El> {
-    let bg = chart_surface(theme);
+    let tip_bg = chart_tooltip_surface(theme);
+    let soft_border = if theme.dark {
+        hex(0x303030)
+    } else {
+        hex(0xF0F0F0)
+    };
+    let boxes = layout_annotation_badges(&badges, container_w, container_h);
     let mut out = Vec::with_capacity(badges.len());
-    for (i, b) in badges.into_iter().enumerate() {
-        let (bw, bh) = estimate_label_size(&b.text, 9.5);
-        let pill_w = bw + 10.0;
-        let pill_h = bh.max(16.0);
-        let top = b.y.clamp(2.0, (container_h - pill_h - 2.0).max(2.0));
+    for (i, (b, rect)) in badges.into_iter().zip(boxes).enumerate() {
+        let [left, top, pill_w, pill_h] = rect;
         let (fill_c, border_c, fg_c) = if b.filled {
             (b.color, b.color, best_contrast_ink(b.color))
         } else {
-            let fg = ensure_chart_aa_contrast(b.color, bg, theme.dark);
-            (bg, b.color.alpha(0.55), fg)
+            let fg = ensure_chart_aa_contrast(b.color, tip_bg, theme.dark);
+            (tip_bg, soft_border, fg)
         };
-        let badge = el()
+        let mut badge = el()
             .key(format!("{chart_key}/kit-ann-{i}"))
             .px(5.0)
             .h(pill_h)
-            .radius(3.0)
+            .radius(4.0)
             .fill(fill_c)
             .border(1.0, border_c)
+            .box_shadow(Shadow {
+                x: 0.0,
+                y: 1.0,
+                blur: 4.0,
+                spread: 0.0,
+                color: Color::BLACK.alpha(if theme.dark { 0.30 } else { 0.07 }),
+                ..Shadow::default()
+            })
             .inert()
             .center()
             .child(
@@ -590,14 +641,14 @@ pub fn render_annotation_badges(
                     .color(fg_c)
                     .truncate(),
             );
-        let positioned = if b.align_right {
-            let right_off = (container_w - b.x).clamp(2.0, (container_w - pill_w - 2.0).max(2.0));
-            badge.pin(None, Some(top), Some(right_off), None)
+        if b.align_right {
+            let right_off = (container_w - (left + pill_w)).clamp(2.0, (container_w - pill_w - 2.0).max(2.0));
+            badge = badge.pin(None, Some(top), Some(right_off), None);
         } else {
-            let left_off = b.x.clamp(2.0, (container_w - pill_w - 2.0).max(2.0));
-            badge.pin(Some(left_off), Some(top), None, None)
-        };
-        out.push(positioned);
+            let left_off = left.clamp(2.0, (container_w - pill_w - 2.0).max(2.0));
+            badge = badge.pin(Some(left_off), Some(top), None, None);
+        }
+        out.push(badge);
     }
     out
 }
@@ -804,10 +855,28 @@ pub fn paint_axis_crosshair(
     let [bx, by, bw, bh] = spec.bounds;
     let draw_x = matches!(spec.mode, CrosshairMode::X | CrosshairMode::XY);
     let draw_y = matches!(spec.mode, CrosshairMode::Y | CrosshairMode::XY);
-    let line_c = theme.color_text_tertiary.alpha(0.72);
+    let line_c = if theme.dark {
+        Color::WHITE.alpha(0.32)
+    } else {
+        Color::BLACK.alpha(0.28)
+    };
     let cap_bg = chart_tooltip_surface(theme);
+    let cap_border = if theme.dark {
+        hex(0x303030)
+    } else {
+        hex(0xF0F0F0)
+    };
+    let cap_shadow = Shadow {
+        x: 0.0,
+        y: 1.0,
+        blur: 4.0,
+        spread: 0.0,
+        color: Color::BLACK.alpha(if theme.dark { 0.34 } else { 0.08 }),
+        ..Shadow::default()
+    };
     let cap_fg = ensure_chart_aa_contrast(theme.color_text, cap_bg, theme.dark);
     let mut badges = Vec::new();
+    let mut x_cap_rect: Option<[f32; 4]> = None;
 
     if draw_x
         && let Some(cx) = spec.x_px
@@ -827,15 +896,17 @@ pub fn paint_axis_crosshair(
         {
             let (lw, _) = estimate_label_size(lbl, 9.5);
             let pill_w = lw + 10.0;
-            let px = (clamped_x - pill_w * 0.5).clamp(bx, (bx + bw - pill_w).max(bx));
-            let py = (by + bh - 16.0).max(by);
+            let px = (clamped_x - pill_w * 0.5).clamp(bx + 2.0, (bx + bw - pill_w - 2.0).max(bx + 2.0));
+            let py = (by + bh - 18.0).max(by + 2.0);
+            x_cap_rect = Some([px, py, pill_w, 16.0]);
             badges.push(
                 el().pin(Some(px), Some(py), None, None)
                     .px(5.0)
                     .h(16.0)
-                    .radius(3.0)
+                    .radius(4.0)
                     .fill(cap_bg)
-                    .border(1.0, theme.color_border)
+                    .border(1.0, cap_border)
+                    .box_shadow(cap_shadow)
                     .inert()
                     .center()
                     .child(
@@ -861,17 +932,26 @@ pub fn paint_axis_crosshair(
             [4.0, 3.0],
             line_c,
         );
-        let badge_y = (clamped_y - 8.0).clamp(by, (by + bh - 16.0).max(by));
+        let mut badge_y = (clamped_y - 8.0).clamp(by + 2.0, (by + bh - 18.0).max(by + 2.0));
         if let Some(lbl) = spec.y_left_label
             && !lbl.is_empty()
         {
+            let (lw, _) = estimate_label_size(lbl, 9.5);
+            let pill_w = lw + 10.0;
+            let px = bx + 2.0;
+            if let Some(xr) = x_cap_rect
+                && rects_overlap([px, badge_y, pill_w, 16.0], xr, 3.0)
+            {
+                badge_y = (xr[1] - 19.0).max(by + 2.0);
+            }
             badges.push(
-                el().pin(Some(bx + 2.0), Some(badge_y), None, None)
+                el().pin(Some(px), Some(badge_y), None, None)
                     .px(5.0)
                     .h(16.0)
-                    .radius(3.0)
+                    .radius(4.0)
                     .fill(cap_bg)
-                    .border(1.0, theme.color_border)
+                    .border(1.0, cap_border)
+                    .box_shadow(cap_shadow)
                     .inert()
                     .center()
                     .child(
@@ -887,14 +967,21 @@ pub fn paint_axis_crosshair(
         {
             let (lw, _) = estimate_label_size(lbl, 9.5);
             let pill_w = lw + 10.0;
-            let px = (bx + bw - pill_w - 2.0).max(bx);
+            let px = (bx + bw - pill_w - 2.0).max(bx + 2.0);
+            let mut ry = (clamped_y - 8.0).clamp(by + 2.0, (by + bh - 18.0).max(by + 2.0));
+            if let Some(xr) = x_cap_rect
+                && rects_overlap([px, ry, pill_w, 16.0], xr, 3.0)
+            {
+                ry = (xr[1] - 19.0).max(by + 2.0);
+            }
             badges.push(
-                el().pin(Some(px), Some(badge_y), None, None)
+                el().pin(Some(px), Some(ry), None, None)
                     .px(5.0)
                     .h(16.0)
-                    .radius(3.0)
+                    .radius(4.0)
                     .fill(cap_bg)
-                    .border(1.0, theme.color_border)
+                    .border(1.0, cap_border)
+                    .box_shadow(cap_shadow)
                     .inert()
                     .center()
                     .child(
@@ -1793,5 +1880,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn annotation_badges_avoid_vertical_collisions() {
+        let badges = vec![
+            AnnotationBadge {
+                x: 400.0,
+                y: 40.0,
+                text: "SLO 35ms".into(),
+                color: hex(0xFAAD14),
+                filled: false,
+                align_right: true,
+            },
+            AnnotationBadge {
+                x: 400.0,
+                y: 42.0,
+                text: "P95 Target".into(),
+                color: hex(0x5B8FF9),
+                filled: false,
+                align_right: true,
+            },
+        ];
+        let boxes = layout_annotation_badges(&badges, 420.0, 220.0);
+        assert_eq!(boxes.len(), 2);
+        assert!(
+            !rects_overlap(boxes[0], boxes[1], 1.5),
+            "annotation badges collided: {:?} vs {:?}",
+            boxes[0],
+            boxes[1]
+        );
     }
 }

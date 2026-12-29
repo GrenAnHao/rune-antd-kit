@@ -9,10 +9,10 @@ use std::rc::Rc;
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use rune::{
-    Cursor, Drag, DragHandler, El, Phase, Shape, StateAccess, Tx, el, row, text,
+    Color, Cursor, Drag, DragHandler, El, Phase, Shadow, Shape, StateAccess, Tx, el, row, text,
 };
 
-use super::theme::{chart_recessed, chart_surface, ensure_chart_aa_contrast};
+use super::theme::{chart_recessed, chart_surface, chart_tooltip_surface, ensure_chart_aa_contrast};
 use crate::locale::DesktopLocale;
 
 /// Normalized `[start, end]` X-axis zoom window in `0.0..=1.0`.
@@ -214,6 +214,21 @@ impl ChartSlider {
         let h = self.height;
         let rec = chart_recessed(theme);
         let surf = chart_surface(theme);
+        let handle_bg = chart_tooltip_surface(theme);
+        let mask_c = if theme.dark {
+            Color::BLACK.alpha(0.28)
+        } else {
+            Color::BLACK.alpha(0.06)
+        };
+        let handle_shadow = Shadow {
+            x: 0.0,
+            y: 1.0,
+            blur: 4.0,
+            spread: 0.0,
+            color: Color::BLACK.alpha(if theme.dark { 0.36 } else { 0.14 }),
+            ..Shadow::default()
+        };
+        let grip_c = theme.primary.base.alpha(0.75);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, surf, theme.dark);
 
         let handle_w = 10.0_f32;
@@ -329,8 +344,8 @@ impl ChartSlider {
             .grow(1.0)
             .min_w(4.0)
             .h_full()
-            .fill(theme.primary.base.alpha(0.18))
-            .border_sides([0.0, 1.0, 0.0, 1.0], theme.primary.base.alpha(0.65))
+            .fill(theme.primary.base.alpha(if theme.dark { 0.16 } else { 0.09 }))
+            .border_sides([1.0, 0.0, 1.0, 0.0], theme.primary.base.alpha(0.32))
             .cursor(Cursor::Grab)
             .focusable(true)
             .keyboard_focus_only()
@@ -339,6 +354,15 @@ impl ChartSlider {
             .parts
             .apply_part(ChartSliderPart::Window, window_el, theme);
 
+        let grip_h = (h * 0.42).max(8.0);
+        let grip_pair = || {
+            row()
+                .gap(2.0)
+                .center()
+                .child(el().w(1.25).h(grip_h).radius(0.75).fill(grip_c))
+                .child(el().w(1.25).h(grip_h).radius(0.75).fill(grip_c))
+        };
+
         let start_handle = el()
             .key(format!("{}/handle-start", self.key))
             .role("slider")
@@ -346,15 +370,16 @@ impl ChartSlider {
             .w(handle_w)
             .h_full()
             .shrink_by(0.0)
-            .radius(3.0)
-            .fill(surf)
-            .border(1.5, theme.primary.base)
+            .radius(4.0)
+            .fill(handle_bg)
+            .border(1.0, theme.primary.base.alpha(0.80))
+            .box_shadow(handle_shadow)
             .cursor(Cursor::ResizeEw)
             .focusable(true)
             .keyboard_focus_only()
             .center()
             .on_drag_handler(make_drag(0))
-            .child(el().w(2.0).h((h * 0.42).max(8.0)).radius(1.0).fill(theme.primary.base));
+            .child(grip_pair());
         let start_handle = self
             .parts
             .apply_part(ChartSliderPart::StartHandle, start_handle, theme);
@@ -366,15 +391,16 @@ impl ChartSlider {
             .w(handle_w)
             .h_full()
             .shrink_by(0.0)
-            .radius(3.0)
-            .fill(surf)
-            .border(1.5, theme.primary.base)
+            .radius(4.0)
+            .fill(handle_bg)
+            .border(1.0, theme.primary.base.alpha(0.80))
+            .box_shadow(handle_shadow)
             .cursor(Cursor::ResizeEw)
             .focusable(true)
             .keyboard_focus_only()
             .center()
             .on_drag_handler(make_drag(1))
-            .child(el().w(2.0).h((h * 0.42).max(8.0)).radius(1.0).fill(theme.primary.base));
+            .child(grip_pair());
         let end_handle = self
             .parts
             .apply_part(ChartSliderPart::EndHandle, end_handle, theme);
@@ -387,7 +413,7 @@ impl ChartSlider {
                 el().grow(left_frac)
                     .min_w(0.0)
                     .h_full()
-                    .fill(theme.color_fill_secondary.alpha(0.32))
+                    .fill(mask_c)
                     .inert(),
             );
         }
@@ -405,7 +431,7 @@ impl ChartSlider {
                 el().grow(right_frac)
                     .min_w(0.0)
                     .h_full()
-                    .fill(theme.color_fill_secondary.alpha(0.32))
+                    .fill(mask_c)
                     .inert(),
             );
         }
@@ -481,5 +507,29 @@ impl ChartSlider {
         };
 
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use antd_tokens::theme::AntTheme;
+
+    use super::*;
+
+    #[test]
+    fn builds_chart_slider_with_sleek_handles_and_subtle_mask() {
+        let vals = vec![10.0, 14.0, 12.0, 18.0, 22.0, 19.0];
+        let labels = vec!["D1", "D2", "D3", "D4", "D5", "D6"]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = ChartSlider::new("sl-test")
+                .range(0.2, 0.75)
+                .labels(labels.clone())
+                .preview_values(vals.clone())
+                .build(&cx);
+        }
     }
 }

@@ -10,6 +10,7 @@ use std::f64::consts::PI;
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
+use antd_tokens::types::mix;
 use rune::{
     Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape, Tx,
     TxHandler, canvas_with, col, el, row, text,
@@ -17,6 +18,7 @@ use rune::{
 
 use super::common::{
     ChartTooltipRow, build_chip_button, build_tooltip_card, paint_dashed_segment, place_tooltip_x,
+    rounded_corners_poly, smooth_monotone_points,
 };
 use super::plot_kit::{
     AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
@@ -26,8 +28,8 @@ use super::plot_kit::{
     resolve_element_state, toggle_selection_key,
 };
 use super::theme::{
-    chart_palette_10, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
-    format_chart_number,
+    chart_hover_band, chart_palette_10, chart_surface, compute_nice_bounds,
+    ensure_chart_aa_contrast, format_chart_number,
 };
 
 /// Binning strategy used by [`HistogramChart`].
@@ -288,6 +290,7 @@ struct HistogramCanvasCfg {
     grid_color: Color,
     axis_color: Color,
     mean_color: Color,
+    hover_band: Color,
 }
 
 fn paint_histogram_canvas(
@@ -319,6 +322,17 @@ fn paint_histogram_canvas(
     let (s_ann, _) = paint_annotations(shape, &cfg.annotations, layout, &cfg.theme);
     shape = s_ann;
 
+    if let Some(hi) = cfg.hover_idx.filter(|&i| i < bins.len()) {
+        let bin = &bins[hi];
+        let bx0 = to_x(bin.start);
+        let bx1 = to_x(bin.end);
+        shape = shape.rounded_rect(
+            [bx0, cfg.pad_t, (bx1 - bx0).max(2.0), inner_h],
+            3.0,
+            cfg.hover_band,
+        );
+    }
+
     let has_sel = !cfg.selected_keys.is_empty();
     let has_hov = cfg.hover_idx.is_some();
     for (i, bin) in bins.iter().enumerate() {
@@ -328,7 +342,7 @@ fn paint_histogram_canvas(
         };
         let x0 = to_x(bin.start);
         let x1 = to_x(bin.end);
-        let gap = if bins.len() > 24 { 0.8 } else { 1.5 };
+        let gap = if bins.len() > 28 { 1.0 } else { 1.5 };
         let bw = (x1 - x0 - gap).max(1.5);
         let bx = x0 + gap * 0.5;
         let top = to_y(val);
@@ -338,22 +352,40 @@ fn paint_histogram_canvas(
             let is_sel = cfg.selected_keys.contains(&skey);
             let is_hov = cfg.hover_idx == Some(i);
             let vs = resolve_element_state(is_sel, has_sel, is_hov, has_hov, cfg.highlight_enabled);
+            let dim = if matches!(vs, super::plot_kit::ChartElementVisualState::Dimmed) {
+                0.62
+            } else {
+                1.0
+            };
+            let fill_c = if is_hov || is_sel {
+                mix(Color::WHITE, cfg.bar_color, 0.16)
+            } else {
+                cfg.bar_color
+            };
             let alpha = if is_sel {
-                0.98
+                0.96
             } else if is_hov {
                 0.94
             } else {
-                0.78 * vs.opacity_multiplier()
+                0.82 * dim
             };
-            let r = 2.5_f32.min(bw * 0.4).min(bh * 0.5);
-            shape = shape.rounded_rect([bx, top, bw, bh], r, cfg.bar_color.alpha(alpha));
+            let r = 2.0_f32.min(bw * 0.4).min(bh * 0.5);
+            let poly = rounded_corners_poly([bx, top, bw, bh], [r, r, 0.0, 0.0]);
+            shape = shape.fill(poly.clone(), fill_c.alpha(alpha));
             if is_sel {
                 shape = shape.stroke_with(
-                    vec![[bx, top], [bx + bw, top], [bx + bw, top + bh], [bx, top + bh]],
+                    poly.clone(),
                     true,
-                    1.6,
-                    LineCap::Butt,
-                    cfg.theme.color_text,
+                    2.8,
+                    LineCap::Round,
+                    cfg.bar_color.alpha(0.30),
+                );
+                shape = shape.stroke_with(
+                    poly,
+                    true,
+                    1.4,
+                    LineCap::Round,
+                    cfg.bar_color,
                 );
             }
         }
@@ -391,7 +423,12 @@ fn paint_histogram_canvas(
     }
 
     if kde.len() >= 2 {
-        let pts: Vec<[f32; 2]> = kde.iter().map(|&(x, y)| [to_x(x), to_y(y)]).collect();
+        let raw_pts: Vec<[f32; 2]> = kde.iter().map(|&(x, y)| [to_x(x), to_y(y)]).collect();
+        let pts = if raw_pts.len() >= 3 {
+            smooth_monotone_points(&raw_pts, 4)
+        } else {
+            raw_pts
+        };
         shape = shape.stroke(pts, 2.0, cfg.curve_color);
     }
 
@@ -805,7 +842,7 @@ impl HistogramChart {
                     }
                 })
                 .collect();
-            let placed = place_non_overlapping_labels(cands, [2.0, 2.0, plot_w - 4.0, plot_h - 4.0], 2.0);
+            let placed = place_non_overlapping_labels(cands, [2.0, 2.0, plot_w - 4.0, plot_h - 4.0], 10.0);
             render_placed_labels(&self.key, placed, bg, theme)
         } else {
             Vec::new()
@@ -833,6 +870,7 @@ impl HistogramChart {
             grid_color: theme.color_split,
             axis_color: theme.color_border,
             mean_color: theme.warning.base,
+            hover_band: chart_hover_band(theme),
         };
         let draw_bins = bins.clone();
         let draw_kde = kde_pts;
@@ -960,7 +998,7 @@ impl HistogramChart {
                 theme,
             );
             let mid_frac = (((bin.start + bin.end) * 0.5 - x_lo) / x_span).clamp(0.0, 1.0) as f32;
-            let tx_px = place_tooltip_x(mid_frac * plot_w, plot_w, 168.0);
+            let tx_px = place_tooltip_x(mid_frac * plot_w, plot_w, 176.0);
             let tip = self.parts.apply_part(HistogramPart::Tooltip, tip, theme);
             plot = plot.child(tip.pin(Some(tx_px), Some(8.0), None, None));
         }
@@ -1054,5 +1092,11 @@ mod tests {
                 .show_curve(true)
                 .build(&cx);
         }
+    }
+
+    #[test]
+    fn histogram_defaults_to_decluttered_no_labels() {
+        let hist = HistogramChart::new("h-def", vec![1.0, 2.0, 3.0]);
+        assert_eq!(hist.data_labels, DataLabelPlacement::None);
     }
 }

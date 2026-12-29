@@ -10,6 +10,7 @@ use std::f64::consts::PI;
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
+use antd_tokens::types::mix;
 use rune::{
     Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape, TextStyle,
     Tx, TxHandler, canvas_with, col, el, row, text,
@@ -21,15 +22,15 @@ use super::common::{
     paint_disc, paint_ring_stroke, place_tooltip_x,
 };
 use super::plot_kit::{
-    AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
-    ChartSelectFn, CrosshairMode, CrosshairSpec, DataLabelPlacement, LabelCandidate,
-    LegendFilterState, build_positioned_legend, chart_select_cb, estimate_label_size,
-    paint_annotations, paint_axis_crosshair, place_non_overlapping_labels,
+    AnnotationBadge, AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition,
+    ChartSelectEvent, ChartSelectFn, CrosshairMode, CrosshairSpec, DataLabelPlacement,
+    LabelCandidate, LegendFilterState, build_positioned_legend, chart_select_cb,
+    estimate_label_size, paint_annotations, paint_axis_crosshair, place_non_overlapping_labels,
     render_annotation_badges, render_placed_labels, resolve_element_state, toggle_selection_key,
     wrap_chart_with_legend,
 };
 use super::theme::{
-    best_contrast_ink, chart_palette_10, chart_surface, compute_nice_bounds,
+    chart_hover_band, chart_palette_10, chart_surface, compute_nice_bounds,
     ensure_chart_aa_contrast, format_chart_number,
 };
 
@@ -311,7 +312,11 @@ fn paint_violin_canvas(
         let is_sel = cfg.selected_ids.contains(&item.id);
         let is_hov = cfg.focused_idx == Some(i) || cfg.hover_idx == Some(i);
         let vs = resolve_element_state(is_sel, has_sel, is_hov, has_hov, cfg.highlight_enabled);
-        let alpha = vs.opacity_multiplier();
+        let alpha = if matches!(vs, super::plot_kit::ChartElementVisualState::Dimmed) {
+            0.58
+        } else {
+            1.0
+        };
         let c = item.color;
 
         if matches!(cfg.mode, ViolinDisplayMode::Both | ViolinDisplayMode::Violin)
@@ -328,14 +333,40 @@ fn paint_violin_canvas(
                 let half = (dv * inv_max) as f32 * lobe_half;
                 poly.push([cx_i - half, to_y(yv)]);
             }
-            let fill_a = if is_sel { 0.48 } else if is_hov { 0.42 } else { 0.28 };
-            shape = shape.fill(poly.clone(), c.alpha(fill_a * alpha));
+            let draw_c = if is_hov {
+                mix(Color::WHITE, c, 0.14)
+            } else {
+                c
+            };
+            let fill_a = if is_sel {
+                0.44
+            } else if is_hov {
+                0.38
+            } else {
+                0.30
+            };
+            shape = shape.fill(poly.clone(), draw_c.alpha(fill_a * alpha));
+            if is_sel {
+                shape = shape.stroke_with(
+                    poly.clone(),
+                    true,
+                    3.6,
+                    LineCap::Round,
+                    c.alpha(0.24),
+                );
+            }
             shape = shape.stroke_with(
                 poly,
                 true,
-                1.5 + vs.stroke_boost(),
+                if is_sel {
+                    2.2
+                } else if is_hov {
+                    1.9
+                } else {
+                    1.5
+                },
                 LineCap::Round,
-                if is_sel { cfg.ink_color } else { c.alpha(alpha) },
+                draw_c.alpha(alpha),
             );
         }
 
@@ -348,14 +379,15 @@ fn paint_violin_canvas(
             let box_half = if cfg.mode == ViolinDisplayMode::Box {
                 (slot_w * 0.20).clamp(9.0, 26.0)
             } else {
-                (lobe_half * 0.24).clamp(4.0, 8.0)
+                (lobe_half * 0.20).clamp(3.5, 7.0)
             };
+            let spine_c = mix(cfg.ink_color, c, 0.45);
             shape = shape.segment(
                 [cx_i, y_max],
                 [cx_i, y_min],
-                if cfg.mode == ViolinDisplayMode::Box { 1.6 } else { 1.4 },
+                if cfg.mode == ViolinDisplayMode::Box { 1.6 } else { 1.3 },
                 LineCap::Round,
-                cfg.ink_color.alpha(0.75 * alpha),
+                spine_c.alpha(0.75 * alpha),
             );
             if cfg.mode == ViolinDisplayMode::Box {
                 let cap = box_half * 0.65;
@@ -369,9 +401,9 @@ fn paint_violin_canvas(
             let box_fill = if cfg.mode == ViolinDisplayMode::Box {
                 c.alpha(0.32 * alpha)
             } else {
-                cfg.ink_color.alpha(0.78 * alpha)
+                spine_c.alpha(0.84 * alpha)
             };
-            shape = shape.rounded_rect([bx, b_top, bw, b_h], 2.0_f32.min(b_h * 0.5), box_fill);
+            shape = shape.rounded_rect([bx, b_top, bw, b_h], 2.5_f32.min(b_h * 0.5).min(box_half), box_fill);
             if cfg.mode == ViolinDisplayMode::Box {
                 shape = shape.stroke_with(
                     vec![[bx, b_top], [bx + bw, b_top], [bx + bw, b_top + b_h], [bx, b_top + b_h]],
@@ -382,10 +414,10 @@ fn paint_violin_canvas(
                 );
                 shape = shape.segment([bx, y_med], [bx + bw, y_med], 2.4, LineCap::Butt, cfg.ink_color.alpha(alpha));
             } else {
-                let dot_r = (box_half * 0.58).clamp(3.0, 4.8);
-                let dot_ink = best_contrast_ink(cfg.ink_color);
-                shape = paint_disc(shape, cx_i, y_med, dot_r, dot_ink.alpha(alpha));
-                shape = paint_ring_stroke(shape, cx_i, y_med, dot_r, 1.0, cfg.surface_bg.alpha(0.65 * alpha));
+                let dot_r = (box_half * 0.62).clamp(3.2, 4.8);
+                shape = paint_disc(shape, cx_i, y_med, dot_r + 0.6, c.alpha(alpha));
+                shape = paint_disc(shape, cx_i, y_med, (dot_r - 0.9).max(1.8), Color::WHITE.alpha(alpha));
+                shape = paint_ring_stroke(shape, cx_i, y_med, dot_r + 0.6, 0.8, cfg.surface_bg.alpha(0.55 * alpha));
             }
         }
     }
@@ -429,7 +461,7 @@ impl ViolinChart {
             height: 240.0,
             unit: String::new(),
             decimals: 1,
-            kde_samples: 48,
+            kde_samples: 72,
             bandwidth_scale: 1.0,
             display_mode: None,
             default_display_mode: ViolinDisplayMode::Both,
@@ -509,7 +541,7 @@ impl ViolinChart {
     }
 
     pub fn kde_samples(mut self, samples: usize) -> Self {
-        self.kde_samples = samples.clamp(16, 128);
+        self.kde_samples = samples.clamp(24, 160);
         self
     }
 
@@ -716,13 +748,14 @@ impl ViolinChart {
             };
 
             let data_label_els = if self.data_labels != DataLabelPlacement::None {
-                let cands: Vec<LabelCandidate> = prepared
+                let badge_rects = estimate_ann_badge_rects(&ann_badges, plot_w, plot_h);
+                let raw_cands: Vec<LabelCandidate> = prepared
                     .iter()
                     .enumerate()
                     .map(|(i, p)| {
                         let txt = format!("{}{}", format_chart_number(p.stats.median, self.decimals), self.unit);
                         let (lw, lh) = estimate_label_size(&txt, 9.5);
-                        let py = pad_t + inner_h * (1.0 - ((p.stats.max - y_lo) / y_span).clamp(0.0, 1.0) as f32) - lh - 2.0;
+                        let py = pad_t + inner_h * (1.0 - ((p.stats.max - y_lo) / y_span).clamp(0.0, 1.0) as f32) - lh - 4.0;
                         LabelCandidate {
                             x: (i as f32 + 0.5) * slot_w - lw * 0.5,
                             y: py.max(2.0),
@@ -735,7 +768,8 @@ impl ViolinChart {
                         }
                     })
                     .collect();
-                let placed = place_non_overlapping_labels(cands, [2.0, 2.0, plot_w - 4.0, plot_h - 4.0], 2.0);
+                let cands = filter_labels_avoiding_badges(raw_cands, &badge_rects, plot_h);
+                let placed = place_non_overlapping_labels(cands, [2.0, 2.0, plot_w - 4.0, plot_h - 4.0], 6.0);
                 render_placed_labels(&self.key, placed, bg, theme)
             } else {
                 Vec::new()
@@ -757,7 +791,7 @@ impl ViolinChart {
                 annotations: self.annotations.clone(),
                 theme: theme.clone(),
                 grid_color: theme.color_split,
-                hover_band: theme.color_fill_tertiary.alpha(0.65),
+                hover_band: chart_hover_band(theme),
                 surface_bg: bg,
                 ink_color: theme.color_text,
             };
@@ -880,7 +914,7 @@ impl ViolinChart {
                     ],
                     theme,
                 );
-                let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 152.0);
+                let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 160.0);
                 let tip = self.parts.apply_part(ViolinPart::Tooltip, tip, theme);
                 plot = plot.child(tip.pin(Some(tx_px), Some(8.0), None, None));
             }
@@ -1006,6 +1040,67 @@ impl ViolinChart {
     }
 }
 
+fn estimate_ann_badge_rects(
+    badges: &[AnnotationBadge],
+    container_w: f32,
+    container_h: f32,
+) -> Vec<[f32; 4]> {
+    badges
+        .iter()
+        .map(|b| {
+            let (bw, bh) = estimate_label_size(&b.text, 9.5);
+            let pill_w = (bw + 10.0).min((container_w - 4.0).max(16.0));
+            let pill_h = bh.max(16.0);
+            let top = b.y.clamp(2.0, (container_h - pill_h - 2.0).max(2.0));
+            let left = if b.align_right {
+                let right_off =
+                    (container_w - b.x).clamp(2.0, (container_w - pill_w - 2.0).max(2.0));
+                (container_w - right_off - pill_w).max(2.0)
+            } else {
+                b.x.clamp(2.0, (container_w - pill_w - 2.0).max(2.0))
+            };
+            [left, top, pill_w, pill_h]
+        })
+        .collect()
+}
+
+fn rects_collide_pad(a: [f32; 4], b: [f32; 4], pad: f32) -> bool {
+    !(a[0] + a[2] + pad <= b[0]
+        || b[0] + b[2] + pad <= a[0]
+        || a[1] + a[3] + pad <= b[1]
+        || b[1] + b[3] + pad <= a[1])
+}
+
+/// Filters or nudges violin data labels away from reference-line annotation badges (e.g., `SLO 35ms`,
+/// `P95 SLO 30ms`) so top distribution labels never collide with annotation capsules.
+fn filter_labels_avoiding_badges(
+    candidates: Vec<LabelCandidate>,
+    badge_rects: &[[f32; 4]],
+    container_h: f32,
+) -> Vec<LabelCandidate> {
+    let pad = 6.0_f32;
+    let mut kept = Vec::with_capacity(candidates.len());
+    for mut cand in candidates {
+        let max_y = (container_h - cand.h - 2.0).max(2.0);
+        let rect = [cand.x, cand.y, cand.w, cand.h];
+        if badge_rects.iter().all(|&b| !rects_collide_pad(rect, b, pad)) {
+            kept.push(cand);
+            continue;
+        }
+        let step = cand.h + pad + 2.0;
+        for dy in [-step, step] {
+            let ny = (cand.y + dy).clamp(2.0, max_y);
+            let shifted = [cand.x, ny, cand.w, cand.h];
+            if badge_rects.iter().all(|&b| !rects_collide_pad(shifted, b, pad)) {
+                cand.y = ny;
+                kept.push(cand);
+                break;
+            }
+        }
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use antd_tokens::theme::AntTheme;
@@ -1050,6 +1145,37 @@ mod tests {
                 .element_select(true)
                 .legend_position(ChartLegendPosition::Top)
                 .build(&cx);
+        }
+    }
+
+    #[test]
+    fn violin_labels_avoid_slo_annotation_badge_collision() {
+        let badges = vec![AnnotationBadge {
+            x: 516.0,
+            y: 36.0,
+            text: "P95 SLO 30ms".into(),
+            color: Color::WHITE,
+            filled: false,
+            align_right: true,
+        }];
+        let badge_rects = estimate_ann_badge_rects(&badges, 520.0, 240.0);
+        let cands = vec![LabelCandidate {
+            x: badge_rects[0][0] + 4.0,
+            y: 36.0,
+            w: 44.0,
+            h: 14.0,
+            text: "P95".into(),
+            color: Color::WHITE,
+            priority: 10,
+            filled: false,
+        }];
+        let filtered = filter_labels_avoiding_badges(cands, &badge_rects, 240.0);
+        for lbl in &filtered {
+            assert!(
+                !rects_collide_pad([lbl.x, lbl.y, lbl.w, lbl.h], badge_rects[0], 5.5),
+                "label collided with SLO badge: {lbl:?} vs {:?}",
+                badge_rects[0]
+            );
         }
     }
 }
