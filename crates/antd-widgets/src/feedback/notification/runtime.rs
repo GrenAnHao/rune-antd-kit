@@ -2,6 +2,7 @@
 //! Canvas container helpers, and Desktop preview stage for [`NotificationState`].
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
@@ -11,7 +12,8 @@ use rune::{El, Tx, TxHandler, col, el, text};
 use super::container::NotificationContainer;
 use super::desktop::DesktopNotificationHost;
 use super::render::{
-    NotificationActionRole, RenderCallbacks, RenderCardData, RenderSurface, build_placement_stacks,
+    NotificationActionRole, RenderCallbacks, RenderCardData, RenderConfig, RenderSurface,
+    build_placement_stacks,
 };
 use super::types::{
     DesktopNotificationEvent, DesktopNotificationEventKind, NotificationBeforeCloseFn,
@@ -22,6 +24,67 @@ use super::{NotificationState, same_target_bucket};
 use crate::feedback::message::NoticeKind;
 
 impl NotificationState {
+    /// Opens a timed `4.5s` `Success` notification at `default_placement`.
+    pub fn success(
+        &mut self,
+        title: impl Into<String>,
+        description: impl Into<String>,
+        tx: &mut Tx,
+    ) -> u64 {
+        let pl = self.default_placement;
+        self.open_entry(
+            NotificationSpec::new(NoticeKind::Success, title, description).placement(pl),
+            tx,
+        )
+    }
+
+    /// Opens a timed `4.5s` `Info` notification at `default_placement`.
+    pub fn info(
+        &mut self,
+        title: impl Into<String>,
+        description: impl Into<String>,
+        tx: &mut Tx,
+    ) -> u64 {
+        let pl = self.default_placement;
+        self.open_entry(
+            NotificationSpec::new(NoticeKind::Info, title, description).placement(pl),
+            tx,
+        )
+    }
+
+    /// Opens a timed `4.5s` `Warning` notification at `default_placement`.
+    pub fn warning(
+        &mut self,
+        title: impl Into<String>,
+        description: impl Into<String>,
+        tx: &mut Tx,
+    ) -> u64 {
+        let pl = self.default_placement;
+        self.open_entry(
+            NotificationSpec::new(NoticeKind::Warning, title, description).placement(pl),
+            tx,
+        )
+    }
+
+    /// Opens a timed `4.5s` `Error` notification at `default_placement`.
+    pub fn error(
+        &mut self,
+        title: impl Into<String>,
+        description: impl Into<String>,
+        tx: &mut Tx,
+    ) -> u64 {
+        let pl = self.default_placement;
+        self.open_entry(
+            NotificationSpec::new(NoticeKind::Error, title, description).placement(pl),
+            tx,
+        )
+    }
+
+    /// Dismisses notifications matching `key` (official Ant Design `notification.destroy(key)` alias).
+    pub fn destroy(&mut self, key: &str) {
+        self.dismiss_by_key(key);
+    }
+
     pub fn desktop_info(
         &mut self,
         title: impl Into<String>,
@@ -107,8 +170,12 @@ impl NotificationState {
             show_icon: true,
             closable: true,
             custom_icon: None,
+            close_icon: None,
+            width: None,
             actions: None,
             bg: None,
+            bg_fill: None,
+            progress_bg: None,
             target: target.clone(),
             variant: NotificationVariant::Standard,
             transition: self.default_transition,
@@ -119,8 +186,12 @@ impl NotificationState {
             stays_open: false,
             ask: None,
             on_before_close: None,
+            on_click_handler: None,
+            on_close_handler: None,
+            on_close_notify: None,
             on_confirm_handler: None,
             on_cancel_handler: None,
+            parts: None,
         };
         match self.show_mode {
             NotificationShowMode::Append => self.items.push(entry),
@@ -136,6 +207,7 @@ impl NotificationState {
 
     pub fn dismiss(&mut self, id: u64) {
         self.hovered_ids.0.borrow_mut().remove(&id);
+        self.progress_lives.remove(id);
         let was_desktop = self
             .items
             .iter()
@@ -158,6 +230,8 @@ impl NotificationState {
             .0
             .borrow_mut()
             .retain(|id| self.items.iter().any(|n| n.id == *id));
+        self.progress_lives
+            .retain_by(|id| self.items.iter().any(|n| n.id == id));
         if had_desktop
             && let Some(ref host) = self.desktop_host
         {
@@ -172,6 +246,8 @@ impl NotificationState {
             .0
             .borrow_mut()
             .retain(|id| self.items.iter().any(|n| n.id == *id));
+        self.progress_lives
+            .retain_by(|id| self.items.iter().any(|n| n.id == id));
         if *target == NotificationTarget::Desktop
             && let Some(ref host) = self.desktop_host
         {
@@ -186,6 +262,8 @@ impl NotificationState {
             .0
             .borrow_mut()
             .retain(|id| self.items.iter().any(|n| n.id == *id));
+        self.progress_lives
+            .retain_by(|id| self.items.iter().any(|n| n.id == id));
     }
 
     pub fn clear_canvas(&mut self, token: &str) {
@@ -199,6 +277,7 @@ impl NotificationState {
     pub fn destroy_all(&mut self) {
         self.hovered_ids.0.borrow_mut().clear();
         self.stack_hovered.0.borrow_mut().clear();
+        self.progress_lives.clear();
         self.items.clear();
         if let Some(ref host) = self.desktop_host {
             host.clear_all();
@@ -236,6 +315,7 @@ impl NotificationState {
         if self.items.is_empty() {
             self.hovered_ids.0.borrow_mut().clear();
             self.stack_hovered.0.borrow_mut().clear();
+            self.progress_lives.clear();
             return drained_any;
         }
         self.last_now = now;
@@ -266,6 +346,12 @@ impl NotificationState {
                     item.paused_remaining = Some(rem);
                 }
                 item.expires_at = None;
+                if item.show_progress
+                    && let Some(rem) = item.paused_remaining
+                {
+                    let frac = (rem / item.duration).clamp(0.0, 1.0) as f32;
+                    self.progress_lives.snap(item.id, frac);
+                }
                 continue;
             }
             if let Some(rem) = item.paused_remaining.take() {
@@ -276,11 +362,14 @@ impl NotificationState {
                 next_deadline = Some(next_deadline.map_or(due, |d| d.min(due)));
                 if item.show_progress {
                     has_progress = true;
+                    let frac = ((due - now) / item.duration).clamp(0.0, 1.0) as f32;
+                    self.progress_lives.snap(item.id, frac);
                 }
             }
         }
 
         let mut expired_desktop = Vec::new();
+        let mut notify_cbs: Vec<Arc<dyn Fn() + Send + Sync>> = Vec::new();
         self.items.retain(|n| {
             if n.target == NotificationTarget::Desktop && live_desktop {
                 return true;
@@ -289,13 +378,18 @@ impl NotificationState {
                 || n.duration <= 0.0
                 || n.paused_remaining.is_some()
                 || n.expires_at.is_none_or(|due| due > now);
-            if !keep && n.target == NotificationTarget::Desktop {
-                expired_desktop.push(DesktopNotificationEvent {
-                    id: n.id,
-                    key: n.key.clone(),
-                    placement: n.placement,
-                    kind: DesktopNotificationEventKind::Expired,
-                });
+            if !keep {
+                if let Some(ref cb) = n.on_close_notify {
+                    notify_cbs.push(Arc::clone(cb));
+                }
+                if n.target == NotificationTarget::Desktop {
+                    expired_desktop.push(DesktopNotificationEvent {
+                        id: n.id,
+                        key: n.key.clone(),
+                        placement: n.placement,
+                        kind: DesktopNotificationEventKind::Expired,
+                    });
+                }
             }
             keep
         });
@@ -307,6 +401,7 @@ impl NotificationState {
         }
         self.pending_desktop_events.extend(expired_desktop);
 
+        let local_removed = !notify_cbs.is_empty();
         let before = self.items.len();
         self.items.retain(|n| {
             (n.target == NotificationTarget::Desktop && live_desktop)
@@ -315,24 +410,30 @@ impl NotificationState {
                 || n.paused_remaining.is_some()
                 || n.expires_at.is_none_or(|due| due > now)
         });
-        let local_removed = self.items.len() != before;
+        let local_removed = local_removed || self.items.len() != before;
         self.hovered_ids
             .0
             .borrow_mut()
             .retain(|id| self.items.iter().any(|n| n.id == *id));
+        self.progress_lives
+            .retain_by(|id| self.items.iter().any(|n| n.id == id));
+
+        if local_removed || removed_any {
+            tx.animated();
+        }
+        for cb in notify_cbs {
+            cb();
+        }
 
         if let Some(due) = next_deadline {
             let wake = if has_progress {
-                (now + 0.08).min(due)
+                (now + 1.0 / 60.0).min(due)
             } else {
                 due
             };
             tx.wake_at(wake);
         }
-        drained_any
-            || removed_any
-            || local_removed
-            || (has_progress && next_deadline.is_some())
+        drained_any || removed_any || local_removed
     }
 
     /// Renders notifications targeting the current window (`cx.window_key()`).
@@ -383,10 +484,16 @@ impl NotificationState {
             move |id: u64,
                   role: NotificationActionRole,
                   before_close: Option<NotificationBeforeCloseFn>,
-                  extra: Option<TxHandler>| {
+                  extra: Option<TxHandler>,
+                  notify: Option<Arc<dyn Fn() + Send + Sync>>| {
                 TxHandler::from_erased(move |mut s, tx| {
                     if before_close.as_ref().is_none_or(|f| f(role.is_confirm())) {
                         on_dismiss(s.reborrow().downcast::<S>(), id);
+                        if matches!(role, NotificationActionRole::Close)
+                            && let Some(ref cb) = notify
+                        {
+                            cb();
+                        }
                         if let Some(ref ex) = extra {
                             ex.call(s.reborrow(), tx);
                         }
@@ -395,13 +502,14 @@ impl NotificationState {
             },
         );
         let stack_hov = Rc::clone(&self.stack_hovered.0);
-        let on_stack_hover = Rc::new(move |pl: NotificationPlacement, inside: bool, _tx: &mut Tx| {
+        let on_stack_hover = Rc::new(move |pl: NotificationPlacement, inside: bool, tx: &mut Tx| {
             let mut set = stack_hov.borrow_mut();
             if inside {
                 set.insert(pl);
             } else {
                 set.remove(&pl);
             }
+            tx.wake_at(tx.clock());
         });
         let callbacks = RenderCallbacks {
             make_action,
@@ -410,11 +518,21 @@ impl NotificationState {
             on_stack_hover,
             clear_on_right_click_global: self.clear_on_right_click,
         };
+        let render_cfg = RenderConfig {
+            last_now: self.last_now,
+            width: self.width,
+            top: self.top,
+            bottom: self.bottom,
+            rtl: self.rtl,
+            progress_bg: self.progress_bg.as_ref(),
+            type_bgs: Some(&self.type_bgs),
+            stack: self.stack,
+            progress_lives: &self.progress_lives,
+        };
         let stacks = build_placement_stacks(
             cx,
             &matching,
-            self.last_now,
-            self.stack,
+            &render_cfg,
             &RenderSurface::Window,
             &callbacks,
             parts,
@@ -545,10 +663,16 @@ impl NotificationState {
                 move |id: u64,
                       role: NotificationActionRole,
                       before_close: Option<NotificationBeforeCloseFn>,
-                      extra: Option<TxHandler>| {
+                      extra: Option<TxHandler>,
+                      notify: Option<Arc<dyn Fn() + Send + Sync>>| {
                     TxHandler::from_erased(move |mut s, tx| {
                         if before_close.as_ref().is_none_or(|f| f(role.is_confirm())) {
                             on_dismiss(s.reborrow().downcast::<S>(), id);
+                            if matches!(role, NotificationActionRole::Close)
+                                && let Some(ref cb) = notify
+                            {
+                                cb();
+                            }
                             if let Some(ref ex) = extra {
                                 ex.call(s.reborrow(), tx);
                             }
@@ -557,13 +681,14 @@ impl NotificationState {
                 },
             );
             let stack_hov = Rc::clone(&self.stack_hovered.0);
-            let on_stack_hover = Rc::new(move |pl: NotificationPlacement, inside: bool, _tx: &mut Tx| {
+            let on_stack_hover = Rc::new(move |pl: NotificationPlacement, inside: bool, tx: &mut Tx| {
                 let mut set = stack_hov.borrow_mut();
                 if inside {
                     set.insert(pl);
                 } else {
                     set.remove(&pl);
                 }
+                tx.wake_at(tx.clock());
             });
             let callbacks = RenderCallbacks {
                 make_action,
@@ -579,11 +704,21 @@ impl NotificationState {
                 show_clear_bar: true,
             };
             let parts = PartModifiers::new();
+            let render_cfg = RenderConfig {
+                last_now: self.last_now,
+                width: self.width,
+                top: 12.0,
+                bottom: 12.0,
+                rtl: self.rtl,
+                progress_bg: self.progress_bg.as_ref(),
+                type_bgs: Some(&self.type_bgs),
+                stack: self.stack,
+                progress_lives: &self.progress_lives,
+            };
             let stacks = build_placement_stacks(
                 cx,
                 &desktop_items,
-                self.last_now,
-                self.stack,
+                &render_cfg,
                 &surface,
                 &callbacks,
                 &parts,

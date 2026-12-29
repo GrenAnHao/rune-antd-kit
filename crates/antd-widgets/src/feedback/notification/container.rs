@@ -2,6 +2,7 @@
 //! rendering `NotificationTarget::Canvas(token)` cards strictly clipped inside its own layout bounds.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
@@ -9,7 +10,8 @@ use antd_tokens::theme::AntTheme;
 use rune::{El, TxHandler, el};
 
 use super::render::{
-    NotificationActionRole, RenderCallbacks, RenderCardData, RenderSurface, build_placement_stacks,
+    NotificationActionRole, RenderCallbacks, RenderCardData, RenderConfig, RenderSurface,
+    build_placement_stacks,
 };
 use super::types::{NotificationPart, NotificationPlacement, NotificationTarget};
 use super::NotificationState;
@@ -196,11 +198,17 @@ impl<'a, S: 'static> NotificationContainer<'a, S> {
                 move |id: u64,
                       role: NotificationActionRole,
                       before_close: Option<super::types::NotificationBeforeCloseFn>,
-                      extra: Option<TxHandler>| {
+                      extra: Option<TxHandler>,
+                      notify: Option<Arc<dyn Fn() + Send + Sync>>| {
                     TxHandler::from_erased(move |mut s, tx| {
                         if before_close.as_ref().is_none_or(|f| f(role.is_confirm())) {
                             if let Some(df) = dismiss_fn {
                                 df(s.reborrow().downcast::<S>(), id);
+                            }
+                            if matches!(role, NotificationActionRole::Close)
+                                && let Some(ref cb) = notify
+                            {
+                                cb();
                             }
                             if let Some(ref ex) = extra {
                                 ex.call(s.reborrow(), tx);
@@ -211,13 +219,14 @@ impl<'a, S: 'static> NotificationContainer<'a, S> {
             );
 
             let stack_hov = Rc::clone(&self.state.stack_hovered.0);
-            let on_stack_hover = Rc::new(move |pl: NotificationPlacement, inside: bool, _tx: &mut rune::Tx| {
+            let on_stack_hover = Rc::new(move |pl: NotificationPlacement, inside: bool, tx: &mut rune::Tx| {
                 let mut set = stack_hov.borrow_mut();
                 if inside {
                     set.insert(pl);
                 } else {
                     set.remove(&pl);
                 }
+                tx.wake_at(tx.clock());
             });
 
             let surface = RenderSurface::Canvas {
@@ -236,11 +245,21 @@ impl<'a, S: 'static> NotificationContainer<'a, S> {
                 clear_on_right_click_global: self.state.clear_on_right_click,
             };
 
+            let render_cfg = RenderConfig {
+                last_now: self.state.last_now,
+                width: self.state.width,
+                top: self.padding,
+                bottom: self.padding,
+                rtl: self.state.rtl,
+                progress_bg: self.state.progress_bg.as_ref(),
+                type_bgs: Some(&self.state.type_bgs),
+                stack: self.state.stack,
+                progress_lives: &self.state.progress_lives,
+            };
             let stacks = build_placement_stacks(
                 cx,
                 &matching,
-                self.state.last_now,
-                self.state.stack,
+                &render_cfg,
                 &surface,
                 &callbacks,
                 &self.parts,
