@@ -8,6 +8,7 @@ pub struct ChartsShowcaseState {
     pub bar_mode: BarLayoutMode,
     pub heatmap_scale: HeatmapScale,
     pub last_heat_cell: Option<String>,
+    pub line_show_labels: bool,
 }
 
 impl Default for ChartsShowcaseState {
@@ -17,6 +18,7 @@ impl Default for ChartsShowcaseState {
             bar_mode: BarLayoutMode::Grouped,
             heatmap_scale: HeatmapScale::SequentialBlue,
             last_heat_cell: None,
+            line_show_labels: false,
         }
     }
 }

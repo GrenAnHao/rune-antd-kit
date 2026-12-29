@@ -2,6 +2,7 @@
 //! KPI `Tiny*` / `RingProgress` indicators, `ChartSlider`, Spider-label `PieDonutChart`,
 //! `BarChart` sorting/100%, `Heatmap` Calendar/Matrix, and offline `ChoroplethMap`.
 
+use antd_rune::charts::plot_kit::ChartLegendPosition;
 use antd_rune::charts::{
     BarChart, BarSeries, ChartReferenceLine, ChartRegionAnnotation, ChoroplethMap, GeoRegionDatum,
     GeoRegionScope, Heatmap, HeatmapScale, LineAreaChart, LineSeries, PieDonutChart, PieSlice,
@@ -19,7 +20,7 @@ use crate::state::GalleryState;
 pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
     let theme = cx.theme();
-    let wide = theme.screens().width >= 1040.0;
+    let wide = theme.screens().width >= 1180.0;
 
     let kpi_card = |title: &str, value: &str, delta: &str, visual: El, col_c: rune::Color| {
         let card_bg = if theme.dark {
@@ -131,7 +132,7 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
     .show_slider(true)
     .reference_line(ChartReferenceLine::new(240.0).label(if is_zh { "SLA 阈值" } else { "SLA" }))
     .region_annotation(ChartRegionAnnotation::new(180.0, 240.0).label(if is_zh { "高峰区间" } else { "Peak" }).color(theme.primary.base))
-    .height(200.0)
+    .height(198.0)
     .on_curve_change::<GalleryState>(|st, m, _| st.charts.curve_mode = m)
     .build(cx);
 
@@ -146,8 +147,9 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
     )
     .title(if is_zh { "算力分布（1px 分隔 + 蜘蛛标签）" } else { "Compute Share (Spider Labels)" })
     .center_label(if is_zh { "总节点" } else { "Nodes" })
-    .size(126.0)
-    .show_legend(false)
+    .size(152.0)
+    .show_legend(true)
+    .legend_position(ChartLegendPosition::Bottom)
     .donut()
     .build(cx);
 
@@ -168,7 +170,7 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
     .show_mode_toggle(true)
     .show_sort_toggle(true)
     .show_background_track(true)
-    .height(210.0)
+    .height(212.0)
     .on_mode_change::<GalleryState>(|st, m, _| st.charts.bar_mode = m)
     .build(cx);
 
@@ -185,14 +187,15 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
     )
     .title(if is_zh { "周活跃热力（矩阵 / 日历切换）" } else { "Weekly Activity (Matrix / Calendar)" })
     .show_mode_toggle(true)
+    .show_values_toggle(true)
     .scale(HeatmapScale::SequentialBlue)
-    .cell_height(32.0)
+    .cell_height(44.0)
     .build(cx);
 
     let map = ChoroplethMap::new("dash-map")
         .title(if is_zh { "全球节点分布（离线矢量）" } else { "Global Node Density (Offline Vector)" })
         .default_scope(GeoRegionScope::World)
-        .height(240.0)
+        .height(300.0)
         .world_data(vec![
             GeoRegionDatum::new("CN", 96.0),
             GeoRegionDatum::new("US", 84.0),
@@ -225,8 +228,8 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
             .min_w(0.0)
             .gap(12.0)
             .items_stretch()
-            .child(el().grow(1.18).min_w(0.0).child(line))
-            .child(el().grow(1.0).min_w(380.0).child(donut))
+            .child(el().grow(1.15).min_w(0.0).child(line))
+            .child(el().grow(0.95).min_w(420.0).child(donut))
     } else {
         col().w_full().min_w(0.0).gap(12.0).child(line).child(donut)
     };

@@ -127,7 +127,7 @@ pub fn render_radar_scatter_box(meta: &'static ComponentMeta, s: &GalleryState, 
     .show_grid_toggle(true)
     .annotation(ChartAnnotation::line_y(80.0).with_label(if is_zh { "基准 80" } else { "Bench 80" }))
     .element_select(true)
-    .size(230.0)
+    .size(248.0)
     .build(cx);
 
     let scatter = BubbleChart::new(
@@ -211,7 +211,7 @@ pub fn render_rose_funnel_liquid(meta: &'static ComponentMeta, s: &GalleryState,
     )
     .title(if is_zh { "南丁格尔玫瑰图（分组/堆叠）" } else { "Nightingale RoseChart" })
     .show_mode_toggle(true)
-    .size(216.0)
+    .size(232.0)
     .build(cx);
 
     let funnel = FunnelChart::new(
@@ -243,7 +243,7 @@ pub fn render_rose_funnel_liquid(meta: &'static ComponentMeta, s: &GalleryState,
                     .default_shape(LiquidShape::Circle)
                     .show_wave_toggle(true)
                     .show_shape_toggle(true)
-                    .size(164.0)
+                    .size(176.0)
                     .build(cx),
             ),
         )
@@ -254,7 +254,7 @@ pub fn render_rose_funnel_liquid(meta: &'static ComponentMeta, s: &GalleryState,
                     .subtitle(if is_zh { "冷却水位" } else { "Coolant" })
                     .default_shape(LiquidShape::Pin)
                     .color(theme.success.base)
-                    .size(164.0)
+                    .size(176.0)
                     .build(cx),
             ),
         );
@@ -270,7 +270,7 @@ pub fn render_rose_funnel_liquid(meta: &'static ComponentMeta, s: &GalleryState,
     )
     .title(if is_zh { "玉珏图（圆角弧帽 + 中心汇总）" } else { "Concentric RadialBarChart" })
     .center_mode(RadialCenterMode::Average)
-    .size(210.0)
+    .size(236.0)
     .build(cx);
 
     let _ = col();

@@ -99,7 +99,7 @@ pub fn render_geo_map(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx
             GeoRegionDatum::new("810000", 84.0),
             GeoRegionDatum::new("820000", 52.0),
         ])
-        .height(400.0)
+        .height(420.0)
         .build(cx);
 
     let scatter = GeoScatterMap::new(
@@ -130,6 +130,7 @@ pub fn render_geo_map(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx
     .default_scope(GeoRegionScope::World)
     .show_projection_toggle(true)
     .show_labels_toggle(true)
+    .default_animated(false)
     .show_animation_toggle(true)
     .unit(" Gbps")
     .fly_lines(vec![
@@ -148,7 +149,7 @@ pub fn render_geo_map(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx
         GeoFlyLine::new(114.06, 22.54, 114.17, 22.32).label("SZ → HK").value(195.0),
         GeoFlyLine::new(121.47, 31.23, 121.56, 25.03).label("SH → TPE").value(138.0),
     ])
-    .height(390.0)
+    .height(410.0)
     .build(cx);
 
     let demos = vec![
@@ -172,7 +173,7 @@ pub fn render_geo_map(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx
             } else {
                 "Reuses the decoupled basemap with a separate opaque-stroke LiveShape fly-line/bubble layer, projection switcher, collision-free city labels, point/route hover tooltips, and isolated optional pulse rings (default static 0 FPS)."
             },
-            "GeoScatterMap::new(\"gm\", pts).fly_lines(lines).show_projection_toggle(true).show_labels_toggle(true).show_animation_toggle(true).build(cx)",
+            "GeoScatterMap::new(\"gm\", pts).fly_lines(lines).show_projection_toggle(true).show_labels_toggle(true).default_animated(false).show_animation_toggle(true).build(cx)",
             scatter,
         )
         .full_width(true),

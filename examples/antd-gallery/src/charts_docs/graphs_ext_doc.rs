@@ -82,7 +82,7 @@ pub fn render_relation_graph(meta: &'static ComponentMeta, s: &GalleryState, cx:
         })
         .default_direction(GraphDirection::TB)
         .default_expand_level(2)
-        .height(390.0)
+        .height(410.0)
         .build(cx);
 
     // 2. MindMap — Alternate / LR / RL + assign_color_by_branch + +N badge
@@ -116,7 +116,7 @@ pub fn render_relation_graph(meta: &'static ComponentMeta, s: &GalleryState, cx:
         })
         .default_mind_map_direction(MindMapDirection::Alternate)
         .assign_color_by_branch(true)
-        .height(380.0)
+        .height(400.0)
         .build(cx);
 
     // 3. FlowDirectionGraph — Multi-metric business cards + hover_activate_chain
@@ -169,7 +169,7 @@ pub fn render_relation_graph(meta: &'static ComponentMeta, s: &GalleryState, cx:
         })
         .default_direction(GraphDirection::LR)
         .hover_activate_chain(true)
-        .height(380.0)
+        .height(400.0)
         .build(cx);
 
     // 4. Unified RelationGraph switcher demo
@@ -307,7 +307,7 @@ pub fn render_tree_graphs(meta: &'static ComponentMeta, s: &GalleryState, cx: &U
         })
         .default_direction(IndentedDirection::LR)
         .show_direction_toggle(true)
-        .height(380.0)
+        .height(400.0)
         .build(cx);
 
     let fishbone_root = FishboneNode::new(
@@ -353,7 +353,7 @@ pub fn render_tree_graphs(meta: &'static ComponentMeta, s: &GalleryState, cx: &U
         } else {
             "FishboneGraph (Expand/Collapse All + Causal Path Highlight + Search/Minimap)"
         })
-        .height(410.0)
+        .height(420.0)
         .build(cx);
 
     let dendro_root = DendrogramNode::new("all", if is_zh { "全部模块" } else { "All Modules" })
@@ -407,7 +407,7 @@ pub fn render_tree_graphs(meta: &'static ComponentMeta, s: &GalleryState, cx: &U
         .show_layout_toggle(true)
         .show_distances(true)
         .show_scale_ruler(true)
-        .height(420.0)
+        .height(430.0)
         .build(cx);
 
     let demos = vec![
@@ -530,7 +530,7 @@ pub fn render_network_graph(meta: &'static ComponentMeta, s: &GalleryState, cx: 
         .highlight_bridges(true)
         .show_layout_toggle(true)
         .show_legend(true)
-        .height(460.0)
+        .height(480.0)
         .build(cx);
 
     let demos = vec![

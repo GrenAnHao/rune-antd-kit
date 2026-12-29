@@ -37,7 +37,7 @@ pub fn render_gauge_venn(meta: &'static ComponentMeta, s: &GalleryState, cx: &Ui
                     ])
                     .show_style_toggle(true)
                     .show_pointer_toggle(true)
-                    .size(216.0)
+                    .size(228.0)
                     .build(cx),
             ),
         )
@@ -50,7 +50,7 @@ pub fn render_gauge_venn(meta: &'static ComponentMeta, s: &GalleryState, cx: &Ui
                     .default_pointer_style(GaugePointerStyle::ModernTriangle)
                     .unit("%")
                     .decimals(0)
-                    .size(216.0)
+                    .size(228.0)
                     .build(cx),
             ),
         );
@@ -64,7 +64,7 @@ pub fn render_gauge_venn(meta: &'static ComponentMeta, s: &GalleryState, cx: &Ui
         vec![VennIntersection::pair("web", "desktop", 420.0)],
     )
     .title(if is_zh { "双集合韦恩图：活跃用户重叠" } else { "2-Set Venn: Active User Overlap" })
-    .height(236.0)
+    .height(256.0)
     .build(cx);
 
     let venn_three = VennChart::new(
@@ -82,7 +82,7 @@ pub fn render_gauge_venn(meta: &'static ComponentMeta, s: &GalleryState, cx: &Ui
         ],
     )
     .title(if is_zh { "三集合韦恩图：获客渠道交叉" } else { "3-Set Venn: Channel Overlap" })
-    .height(264.0)
+    .height(280.0)
     .build(cx);
 
     let demos = vec![
@@ -198,12 +198,12 @@ pub fn render_wordcloud_packing(meta: &'static ComponentMeta, s: &GalleryState, 
     ];
 
     let word_cloud = WordCloudChart::new("doc-wordcloud", wc_items)
-        .title(if is_zh { "中英混排阿基米德螺线词云（支持正交 0°/90°）" } else { "Mixed CJK/Latin WordCloud (Horizontal / Orthogonal)" })
+        .title(if is_zh { "中英混排阿基米德螺线词云（默认水平 / 可切正交 0°/90°）" } else { "Mixed CJK/Latin WordCloud (Horizontal Default / Orthogonal Toggle)" })
         .min_font_size(11.0)
         .max_font_size(30.0)
-        .default_rotation(WordCloudRotation::Orthogonal)
+        .default_rotation(WordCloudRotation::Horizontal)
         .show_rotation_toggle(true)
-        .height(288.0)
+        .height(296.0)
         .build(cx);
 
     let packing = CirclePackingChart::new(
@@ -249,7 +249,7 @@ pub fn render_wordcloud_packing(meta: &'static ComponentMeta, s: &GalleryState, 
     )
     .title(if is_zh { "层级圆填充图（点击分组下钻 + 面包屑 / Esc 返回）" } else { "Hierarchical CirclePacking (Click to Drilldown)" })
     .unit(" KB")
-    .height(312.0)
+    .height(336.0)
     .build(cx);
 
     let demos = vec![

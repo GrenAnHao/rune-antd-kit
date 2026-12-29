@@ -24,7 +24,28 @@ pub fn render_line_area(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
     let theme = cx.theme();
 
-    let line = LineAreaChart::new(
+    let show_line_labels = s.charts.line_show_labels;
+    let label_bar = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .center_y()
+        .justify_end()
+        .child(
+            text(if is_zh { "显示点数值标签" } else { "Point labels" })
+                .font(theme.font_sm())
+                .color(theme.color_text_secondary),
+        )
+        .child(
+            Switch::new("doc-line-labels-sw", show_line_labels)
+                .label(if is_zh { "显示折线点标签" } else { "Toggle line point labels" })
+                .on_change(|st: &mut GalleryState| {
+                    st.charts.line_show_labels = !st.charts.line_show_labels;
+                })
+                .build(cx),
+        );
+
+    let line_chart = LineAreaChart::new(
         "doc-line-area",
         vec!["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
             .into_iter()
@@ -50,7 +71,11 @@ pub fn render_line_area(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
     .brush_x_filter(true)
     .element_select(true)
     .crosshair(CrosshairMode::XY)
-    .data_labels(DataLabelPlacement::Top)
+    .data_labels(if show_line_labels {
+        DataLabelPlacement::Top
+    } else {
+        DataLabelPlacement::None
+    })
     .legend_position(ChartLegendPosition::Top)
     .unit("M")
     .reference_line(ChartReferenceLine::new(80.0).label(if is_zh { "年度目标" } else { "Goal" }).color(theme.warning.base))
@@ -60,6 +85,8 @@ pub fn render_line_area(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
     .annotation(ChartAnnotation::point(11, 118.0, if is_zh { "峰值 118M" } else { "Peak 118M" }).with_color(theme.primary.base))
     .height(235.0)
     .build(cx);
+
+    let line = col().w_full().min_w(0.0).gap(8.0).child(label_bar).child(line_chart);
 
     let pct_area = LineAreaChart::new(
         "doc-line-pct",
@@ -130,7 +157,7 @@ pub fn render_line_area(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
         );
 
     let demos = vec![
-        CodeBoxSpec::new("chart-line-basic", if is_zh { "多序列折线/堆叠面积、BrushX 框选与注解" } else { "LineAreaChart with BrushX, Crosshair & Annotations" }, if is_zh { "在绘图区拖拽可框选缩放（Escape/双击重置）；Shift+点击或双击图例可独显单个系列；点击数据点触发选中高亮。" } else { "Drag on plot to brush-zoom (Escape/double-click resets); Shift-click or double-click legend pills to solo; click points to select." }, "LineAreaChart::new(\"line\", labels, series).brush_x_filter(true).crosshair(CrosshairMode::XY).data_labels(DataLabelPlacement::Top).build(cx)", line),
+        CodeBoxSpec::new("chart-line-basic", if is_zh { "多序列折线/堆叠面积、BrushX 框选与注解" } else { "LineAreaChart with BrushX, Crosshair & Annotations" }, if is_zh { "默认保持曲线整洁无遮挡（可点击右上开关按需开启点数值标签）；在绘图区拖拽可框选缩放（Escape/双击重置）；Shift+点击或双击图例可独显单个系列。" } else { "Defaults to clean uncluttered curves (toggle point labels on demand above); drag on plot to brush-zoom (Escape/double-click resets); Shift-click or double-click legend pills to solo." }, "LineAreaChart::new(\"line\", labels, series).brush_x_filter(true).crosshair(CrosshairMode::XY).data_labels(DataLabelPlacement::None).build(cx)", line),
         CodeBoxSpec::new("chart-line-percent", if is_zh { "100% 归一化堆叠面积" } else { "PercentStacked 100% Area" }, if is_zh { "支持 LineAreaMode::PercentStacked 别名与图例独显联动。" } else { "Supports LineAreaMode::PercentStacked alias and solo legend isolation." }, "LineAreaChart::new(\"pct\", labels, series).area_mode(LineAreaMode::PercentStacked).build(cx)", pct_area),
         CodeBoxSpec::new("chart-sparkline-basic", if is_zh { "TinyLine / TinyArea / TinyColumn / RingProgress" } else { "Tiny Micro-Charts & RingProgress" }, if is_zh { "对齐 Ant Design Charts 常用微图 API，严格 0 FPS 静止。" } else { "Ergonomic Ant Design Charts micro-chart wrappers with strict 0-FPS idle." }, "RingProgress::new(\"cpu\", 0.78).label(\"CPU\").build(cx)", spark_row),
     ];
@@ -243,7 +270,7 @@ pub fn render_pie_donut(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
     let donut = PieDonutChart::new("doc-donut-main", slices.clone())
         .title(if is_zh { "环形图（两段式防碰撞蜘蛛引线 + 外移高亮）" } else { "Donut (2-Segment Spider Callouts + Pull-out)" })
         .center_label(if is_zh { "总路由" } else { "Routes" })
-        .size(184.0)
+        .size(196.0)
         .offset_pullout(9.0)
         .label_mode(PieLabelMode::Spider)
         .element_select(true)
@@ -252,7 +279,7 @@ pub fn render_pie_donut(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
 
     let pie = PieDonutChart::new("doc-pie-solid", slices)
         .title(if is_zh { "实心饼图（底部图例 + 点击外移）" } else { "Solid Pie (Bottom Legend + Explode)" })
-        .size(178.0)
+        .size(192.0)
         .offset_pullout(10.0)
         .label_mode(PieLabelMode::Inside)
         .legend_position(ChartLegendPosition::Bottom)
@@ -299,6 +326,7 @@ pub fn render_heatmap(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx
     .show_mode_toggle(true)
     .show_values_toggle(true)
     .element_select(true)
+    .cell_height(38.0)
     .scale(HeatmapScale::SequentialBlue)
     .build(cx);
 

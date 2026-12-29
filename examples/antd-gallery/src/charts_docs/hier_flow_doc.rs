@@ -88,7 +88,7 @@ pub fn render_sunburst_chord(meta: &'static ComponentMeta, s: &GalleryState, cx:
     })
     .unit(if is_zh { "M 元" } else { "M USD" })
     .decimals(1)
-    .height(340.0)
+    .height(368.0)
     .build(cx);
 
     let region_nodes = vec![
@@ -122,7 +122,7 @@ pub fn render_sunburst_chord(meta: &'static ComponentMeta, s: &GalleryState, cx:
         })
         .unit(" Gbps")
         .directed(true)
-        .height(360.0)
+        .height(380.0)
         .build(cx);
 
     let team_nodes = vec![
@@ -153,7 +153,7 @@ pub fn render_sunburst_chord(meta: &'static ComponentMeta, s: &GalleryState, cx:
         .unit("k rps")
         .directed(false)
         .pad_angle(0.05)
-        .height(340.0)
+        .height(360.0)
         .build(cx);
 
     let demos = vec![
