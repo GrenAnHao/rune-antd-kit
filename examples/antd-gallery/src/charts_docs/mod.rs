@@ -1,11 +1,12 @@
 //! Dedicated **Data Charts** (`数据图表`) documentation group aligned with
-//! Native GPU Plot, Graph, and Map visualization suite housing 19 interactive routes.
+//! Native GPU Plot, Graph, and Map visualization suite housing 20 interactive routes.
 
 pub mod components_doc;
 pub mod dashboard_doc;
 pub mod graph_map_doc;
 pub mod graphs_ext_doc;
 pub mod hier_flow_doc;
+pub mod interactions_doc;
 pub mod plots_part1_doc;
 pub mod plots_part2_doc;
 pub mod polar_text_doc;
@@ -84,9 +85,13 @@ const WHEN_NETWORK: &[&str] = &[
     "展示含环路、多社区分组、平行边与有向权重的复杂关系网络拓扑时",
     "支持力导向/环形/径向布局切换、一跳邻域高亮、非桥节点折叠与详情侧卡时",
 ];
+const WHEN_INTERACTIONS: &[&str] = &[
+    "展示跨图表双向提示框联动（ChartLinkGroup）、默认选中/默认提示与实时事件日志时",
+    "集中回放入场动画（growInX / scaleInY / sectorIn / zoomIn / gaugeSweep）与丰富图形标注复合视图时",
+];
 
-/// The 19 **Data Charts** documentation routes (Tier-2 native desktop extension suite).
-pub const CHART_SUITES: [ComponentMeta; 19] = [
+/// The 20 **Data Charts** documentation routes (Tier-2 native desktop extension suite).
+pub const CHART_SUITES: [ComponentMeta; 20] = [
     ComponentMeta {
         slug: "chart-dashboard",
         en: "Charts Dashboard",
@@ -277,6 +282,16 @@ pub const CHART_SUITES: [ComponentMeta; 19] = [
         when_to_use: WHEN_NETWORK,
         keywords: "network graph force directed circular radial bridge topology",
     },
+    ComponentMeta {
+        slug: "chart-interactions",
+        en: "Interactions & Animations",
+        zh: "图表动画与高级交互",
+        category: "charts",
+        version_tag: Some("New"),
+        summary: "全面演示 Ant Design Charts 交互与动效体系：跨图表双向联动（ChartLinkGroup）、elementSelect 默认选中与事件日志、六类入场动画回放台、平滑滑翔 Tooltip 以及标注复合视图。",
+        when_to_use: WHEN_INTERACTIONS,
+        keywords: "interaction animation link group tooltip replay annotation mix state select hover",
+    },
 ];
 
 pub fn is_charts_slug(slug: &str) -> bool {
@@ -309,6 +324,7 @@ pub fn render_charts_doc(slug: &str, s: &GalleryState, cx: &UiCtx) -> El {
         "chart-wordcloud-packing" => polar_text_doc::render_wordcloud_packing(meta, s, cx),
         "chart-sunburst-chord" => hier_flow_doc::render_sunburst_chord(meta, s, cx),
         "chart-tree-graphs" => graphs_ext_doc::render_tree_graphs(meta, s, cx),
+        "chart-interactions" => interactions_doc::render(meta, s, cx),
         _ => graphs_ext_doc::render_network_graph(meta, s, cx),
     }
 }

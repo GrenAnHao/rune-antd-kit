@@ -4,7 +4,7 @@
 use antd_rune::charts::{ChordChart, ChordLink, ChordNode, SunburstChart, SunburstNode};
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::prelude::*;
-use rune::El;
+use rune::{El, col, row};
 
 use crate::catalog::ComponentMeta;
 use crate::code_box::{ApiRow, CodeBoxSpec, TokenRow, render_doc_page};
@@ -14,82 +14,100 @@ use crate::state::GalleryState;
 pub fn render_sunburst_chord(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
 
-    let sunburst = SunburstChart::new(
-        "doc-sunburst",
-        vec![
-            SunburstNode::group(
-                "eng",
-                if is_zh { "平台研发" } else { "Engineering" },
+    let sunburst = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .child(
+            row().w_full().min_w(0.0).justify_end().child(
+                Button::new(if is_zh { "重播动画" } else { "Replay" })
+                    .key("doc-sunburst-replay")
+                    .size(ComponentSize::Small)
+                    .on_press(|st: &mut GalleryState| {
+                        st.charts.sunburst_replay = st.charts.sunburst_replay.wrapping_add(1);
+                    })
+                    .build(cx),
+            ),
+        )
+        .child(
+            SunburstChart::new(
+                "doc-sunburst",
                 vec![
                     SunburstNode::group(
-                        "core",
-                        if is_zh { "基础架构" } else { "Core" },
+                        "eng",
+                        if is_zh { "平台研发" } else { "Engineering" },
                         vec![
-                            SunburstNode::leaf("runtime", if is_zh { "运行时" } else { "Runtime" }, 12.4),
-                            SunburstNode::leaf("gpu", if is_zh { "GPU 渲染" } else { "GPU Render" }, 10.8),
-                            SunburstNode::leaf("layout", if is_zh { "布局引擎" } else { "Layout" }, 7.2),
+                            SunburstNode::group(
+                                "core",
+                                if is_zh { "基础架构" } else { "Core" },
+                                vec![
+                                    SunburstNode::leaf("runtime", if is_zh { "运行时" } else { "Runtime" }, 12.4),
+                                    SunburstNode::leaf("gpu", if is_zh { "GPU 渲染" } else { "GPU Render" }, 10.8),
+                                    SunburstNode::leaf("layout", if is_zh { "布局引擎" } else { "Layout" }, 7.2),
+                                ],
+                            ),
+                            SunburstNode::group(
+                                "ui",
+                                if is_zh { "组件套件" } else { "UI Suite" },
+                                vec![
+                                    SunburstNode::leaf("tier1", if is_zh { "Tier-1 组件" } else { "Tier-1" }, 14.5),
+                                    SunburstNode::leaf("charts", if is_zh { "数据图表" } else { "Charts" }, 9.6),
+                                ],
+                            ),
                         ],
                     ),
                     SunburstNode::group(
-                        "ui",
-                        if is_zh { "组件套件" } else { "UI Suite" },
+                        "cloud",
+                        if is_zh { "云基础设施" } else { "Cloud Infra" },
                         vec![
-                            SunburstNode::leaf("tier1", if is_zh { "Tier-1 组件" } else { "Tier-1" }, 14.5),
-                            SunburstNode::leaf("charts", if is_zh { "数据图表" } else { "Charts" }, 9.6),
+                            SunburstNode::group(
+                                "compute",
+                                if is_zh { "算力集群" } else { "Compute" },
+                                vec![
+                                    SunburstNode::leaf("k8s", "Kubernetes", 15.2),
+                                    SunburstNode::leaf("batch", if is_zh { "离线调度" } else { "Batch Jobs" }, 6.8),
+                                ],
+                            ),
+                            SunburstNode::group(
+                                "storage",
+                                if is_zh { "存储网络" } else { "Storage & Net" },
+                                vec![
+                                    SunburstNode::leaf("obj", if is_zh { "对象存储" } else { "Object Store" }, 8.4),
+                                    SunburstNode::leaf("cdn", "Edge CDN", 5.9),
+                                ],
+                            ),
                         ],
                     ),
-                ],
-            ),
-            SunburstNode::group(
-                "cloud",
-                if is_zh { "云基础设施" } else { "Cloud Infra" },
-                vec![
                     SunburstNode::group(
-                        "compute",
-                        if is_zh { "算力集群" } else { "Compute" },
+                        "ai",
+                        if is_zh { "AI 与数据" } else { "AI & Data" },
                         vec![
-                            SunburstNode::leaf("k8s", "Kubernetes", 15.2),
-                            SunburstNode::leaf("batch", if is_zh { "离线调度" } else { "Batch Jobs" }, 6.8),
+                            SunburstNode::leaf("train", if is_zh { "模型训练" } else { "Training" }, 16.0),
+                            SunburstNode::leaf("infer", if is_zh { "推理服务" } else { "Inference" }, 11.5),
+                            SunburstNode::leaf("dw", if is_zh { "数据仓库" } else { "Warehouse" }, 7.5),
                         ],
                     ),
                     SunburstNode::group(
-                        "storage",
-                        if is_zh { "存储网络" } else { "Storage & Net" },
+                        "sec",
+                        if is_zh { "安全合规" } else { "Security" },
                         vec![
-                            SunburstNode::leaf("obj", if is_zh { "对象存储" } else { "Object Store" }, 8.4),
-                            SunburstNode::leaf("cdn", "Edge CDN", 5.9),
+                            SunburstNode::leaf("iam", if is_zh { "身份鉴权" } else { "IAM" }, 4.6),
+                            SunburstNode::leaf("audit", if is_zh { "审计观测" } else { "Observability" }, 5.4),
                         ],
                     ),
                 ],
-            ),
-            SunburstNode::group(
-                "ai",
-                if is_zh { "AI 与数据" } else { "AI & Data" },
-                vec![
-                    SunburstNode::leaf("train", if is_zh { "模型训练" } else { "Training" }, 16.0),
-                    SunburstNode::leaf("infer", if is_zh { "推理服务" } else { "Inference" }, 11.5),
-                    SunburstNode::leaf("dw", if is_zh { "数据仓库" } else { "Warehouse" }, 7.5),
-                ],
-            ),
-            SunburstNode::group(
-                "sec",
-                if is_zh { "安全合规" } else { "Security" },
-                vec![
-                    SunburstNode::leaf("iam", if is_zh { "身份鉴权" } else { "IAM" }, 4.6),
-                    SunburstNode::leaf("audit", if is_zh { "审计观测" } else { "Observability" }, 5.4),
-                ],
-            ),
-        ],
-    )
-    .title(if is_zh {
-        "年度研发与云支出旭日图（点击父环下钻 / 中心环返回 / Esc 回退）"
-    } else {
-        "Annual R&D & Cloud Spend Sunburst (Click to Drilldown / Center or Esc to Go Up)"
-    })
-    .unit(if is_zh { "M 元" } else { "M USD" })
-    .decimals(1)
-    .height(368.0)
-    .build(cx);
+            )
+            .title(if is_zh {
+                "年度研发与云支出旭日图（点击父环下钻 / 中心环返回 / Esc 回退）"
+            } else {
+                "Annual R&D & Cloud Spend Sunburst (Click to Drilldown / Center or Esc to Go Up)"
+            })
+            .unit(if is_zh { "M 元" } else { "M USD" })
+            .decimals(1)
+            .replay_token(s.charts.sunburst_replay)
+            .height(368.0)
+            .build(cx),
+        );
 
     let region_nodes = vec![
         ChordNode::new("east", if is_zh { "华东主区" } else { "East" }),

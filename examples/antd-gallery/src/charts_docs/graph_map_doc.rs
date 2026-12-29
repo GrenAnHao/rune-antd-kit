@@ -1,7 +1,7 @@
 //! Documentation page for offline vector maps (`ChoroplethMap`, `GeoScatterMap`).
 
 use antd_rune::charts::{
-    ChoroplethMap, GeoFlyLine, GeoPointDatum, GeoRegionDatum, GeoRegionScope, GeoScatterMap,
+    ChoroplethMap, DotMap, GeoFlyLine, GeoPointDatum, GeoRegionDatum, GeoRegionScope, GeoScatterMap,
 };
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::prelude::*;
@@ -102,26 +102,25 @@ pub fn render_geo_map(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx
         .height(420.0)
         .build(cx);
 
-    let scatter = GeoScatterMap::new(
-        "doc-geo-scatter",
-        vec![
-            GeoPointDatum::new("bj", if is_zh { "北京" } else { "Beijing" }, 116.41, 39.90, 92.0),
-            GeoPointDatum::new("sh", if is_zh { "上海" } else { "Shanghai" }, 121.47, 31.23, 98.0),
-            GeoPointDatum::new("sz", if is_zh { "深圳" } else { "Shenzhen" }, 114.06, 22.54, 86.0),
-            GeoPointDatum::new("cd", if is_zh { "成都" } else { "Chengdu" }, 104.07, 30.67, 64.0),
-            GeoPointDatum::new("tpe", if is_zh { "台北" } else { "Taipei" }, 121.56, 25.03, 72.0),
-            GeoPointDatum::new("hk", if is_zh { "香港" } else { "Hong Kong" }, 114.17, 22.32, 82.0),
-            GeoPointDatum::new("tyo", if is_zh { "东京" } else { "Tokyo" }, 139.69, 35.69, 88.0),
-            GeoPointDatum::new("sgp", if is_zh { "新加坡" } else { "Singapore" }, 103.82, 1.35, 76.0),
-            GeoPointDatum::new("lon", if is_zh { "伦敦" } else { "London" }, -0.13, 51.51, 80.0),
-            GeoPointDatum::new("fra", if is_zh { "法兰克福" } else { "Frankfurt" }, 8.68, 50.11, 74.0),
-            GeoPointDatum::new("nyc", if is_zh { "纽约" } else { "New York" }, -74.01, 40.71, 90.0),
-            GeoPointDatum::new("sfo", if is_zh { "旧金山" } else { "San Francisco" }, -122.42, 37.77, 87.0),
-            GeoPointDatum::new("syd", if is_zh { "悉尼" } else { "Sydney" }, 151.21, -33.87, 62.0),
-            GeoPointDatum::new("sao", if is_zh { "圣保罗" } else { "São Paulo" }, -46.63, -23.55, 58.0),
-            GeoPointDatum::new("dxb", if is_zh { "迪拜" } else { "Dubai" }, 55.27, 25.20, 68.0),
-        ],
-    )
+    let dot_points = vec![
+        GeoPointDatum::new("bj", if is_zh { "北京" } else { "Beijing" }, 116.41, 39.90, 92.0),
+        GeoPointDatum::new("sh", if is_zh { "上海" } else { "Shanghai" }, 121.47, 31.23, 98.0),
+        GeoPointDatum::new("sz", if is_zh { "深圳" } else { "Shenzhen" }, 114.06, 22.54, 86.0),
+        GeoPointDatum::new("cd", if is_zh { "成都" } else { "Chengdu" }, 104.07, 30.67, 64.0),
+        GeoPointDatum::new("tpe", if is_zh { "台北" } else { "Taipei" }, 121.56, 25.03, 72.0),
+        GeoPointDatum::new("hk", if is_zh { "香港" } else { "Hong Kong" }, 114.17, 22.32, 82.0),
+        GeoPointDatum::new("tyo", if is_zh { "东京" } else { "Tokyo" }, 139.69, 35.69, 88.0),
+        GeoPointDatum::new("sgp", if is_zh { "新加坡" } else { "Singapore" }, 103.82, 1.35, 76.0),
+        GeoPointDatum::new("lon", if is_zh { "伦敦" } else { "London" }, -0.13, 51.51, 80.0),
+        GeoPointDatum::new("fra", if is_zh { "法兰克福" } else { "Frankfurt" }, 8.68, 50.11, 74.0),
+        GeoPointDatum::new("nyc", if is_zh { "纽约" } else { "New York" }, -74.01, 40.71, 90.0),
+        GeoPointDatum::new("sfo", if is_zh { "旧金山" } else { "San Francisco" }, -122.42, 37.77, 87.0),
+        GeoPointDatum::new("syd", if is_zh { "悉尼" } else { "Sydney" }, 151.21, -33.87, 62.0),
+        GeoPointDatum::new("sao", if is_zh { "圣保罗" } else { "São Paulo" }, -46.63, -23.55, 58.0),
+        GeoPointDatum::new("dxb", if is_zh { "迪拜" } else { "Dubai" }, 55.27, 25.20, 68.0),
+    ];
+
+    let scatter = GeoScatterMap::new("doc-geo-scatter", dot_points.clone())
     .title(if is_zh {
         "全球骨干节点与航线飞线图（GeoScatterMap）"
     } else {
@@ -152,6 +151,24 @@ pub fn render_geo_map(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx
     .height(410.0)
     .build(cx);
 
+    let dot_map = DotMap::new("doc-dot-map", dot_points)
+        .title(if is_zh {
+            "DotMap 点地图（默认静止 0 FPS · 按需开启涟漪）"
+        } else {
+            "DotMap (Default 0 FPS Idle · On-Demand Ripple)"
+        })
+        .default_scope(GeoRegionScope::World)
+        .show_scope_toggle(true)
+        .show_projection_toggle(true)
+        .show_palette_toggle(true)
+        .show_labels_toggle(true)
+        .default_ripple(false)
+        .show_ripple_toggle(true)
+        .size_range(5.0, 15.0)
+        .unit(" Gbps")
+        .height(390.0)
+        .build(cx);
+
     let demos = vec![
         CodeBoxSpec::new(
             "chart-geo-choro-demo",
@@ -177,6 +194,18 @@ pub fn render_geo_map(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx
             scatter,
         )
         .full_width(true),
+        CodeBoxSpec::new(
+            "chart-dot-map-demo",
+            if is_zh { "DotMap 点地图" } else { "DotMap" },
+            if is_zh {
+                "按值域线性映射圆点半径与色带，支持世界/中国范围切换、点击选中高亮环及按需涟漪动画开关（默认 ripple = false 保持 0 FPS 静止）。"
+            } else {
+                "Maps point values to dot radius and calibrated color ramps with World/China scope toggle, click selection ring, and on-demand ripple animation toggle (ripple = false by default for strict 0 FPS idle)."
+            },
+            "DotMap::new(\"doc-dot-map\", pts).show_scope_toggle(true).show_ripple_toggle(true).default_ripple(false).build(cx)",
+            dot_map,
+        )
+        .full_width(true),
     ];
     let api = vec![
         ApiRow::new("GeoRegionScope", "World (175 countries) / China (34 provinces + SCS inset)", "enum", "World"),
@@ -185,7 +214,8 @@ pub fn render_geo_map(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx
         ApiRow::new("GeoColorRamp", "AntBlue / Viridis / Warm / Teal (Light/Dark calibrated)", "enum", "AntBlue"),
         ApiRow::new("show_labels / show_labels_toggle", "Greedy screen-space AABB collision-free region labels", "bool", "false"),
         ApiRow::new("GeoMapData::from_geojson", "Offline GeoJSON FeatureCollection parser (Polygon & MultiPolygon)", "fn", "Result"),
-        ApiRow::new("on_select", "Callback receiving GeoRegionSelectEvent on region click", "fn", "None"),
+        ApiRow::new("on_select", "Callback receiving GeoRegionSelectEvent / GeoPointSelectEvent", "fn", "None"),
+        ApiRow::new("DotMap", "Scaled point map with show_ripple_toggle (default 0 FPS) & scope toggle", "struct", "—"),
         ApiRow::new("GeoFlyLine", "Curved Bezier arc between (lon, lat) pairs with optional label/value", "struct", "—"),
     ];
     let _ = (GeoClassifyMode::Linear, GeoColorRamp::AntBlue);
