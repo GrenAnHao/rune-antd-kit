@@ -3,15 +3,16 @@
 <h1 align="center">Ant Design Rune (<code>antd-rune</code>)</h1>
 
 <p align="center">
-  <strong>Native WGPU-rendered Ant Design v6 component suite built on Rune — <code>v1.0.0</code> Stable Release (142 Component Pages + 3 Framework Pages = 145 Gallery Routes across 8 Groups · Zero DOM / 100% Safe Rust)</strong><br />
-  <sub>Full 3-Tier Design Tokens, Official Vector Icons, High-Refresh GPU Motion &amp; Interactive Parity</sub>
+  <strong>Native GPU-rendered Ant Design v6 component suite in 100% Safe Rust — single codebase cross-compiled to Windows (DX12), macOS (Metal), Linux (Vulkan) &amp; Web (WASM / WebGPU)</strong><br />
+  <sub><code>v1.0.0</code> Stable · 142 Component Pages + 3 Shell Pages = 145 Gallery Routes across 8 Groups · Zero DOM / Zero Electron / Zero WebView · Full 3-Tier Design Tokens &amp; 618 Vector Icons</sub>
 </p>
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://grenanhao.github.io/rune-antd-kit/"><strong>Live Web Demo (WASM / WebGPU)</strong></a></p>
 
-<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1677FF?style=flat-square&logo=github" alt="Live Web Demo" /></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.0%20Stable-52C41A?style=flat-square" alt="v1.0.0 Stable" /></a> <a href="#-key-features"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-live-app-previews"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-all-71-components-showcase"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-component-matrix-v100"><img src="https://img.shields.io/badge/Routes-142%20Comp%20%2B%203%20Shell%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
+<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1677FF?style=flat-square&logo=github" alt="Live Web Demo" /></a> <a href="#-cross-platform-compilation--native-gpu-backends"><img src="https://img.shields.io/badge/Cross--Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Web%20WASM-1677FF?style=flat-square" alt="Cross-Platform" /></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.0%20Stable-52C41A?style=flat-square" alt="v1.0.0 Stable" /></a> <a href="#-key-features"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-live-app-previews"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-13C2C2?style=flat-square" alt="Native GPU Backends" /></a> <a href="#-all-71-components-showcase"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-component-matrix-v100"><img src="https://img.shields.io/badge/Routes-142%20Comp%20%2B%203%20Shell%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
 
 <p align="center">
+  <a href="#-cross-platform-compilation--native-gpu-backends">Cross-Platform</a> ·
   <a href="#-key-features">Key Features</a> ·
   <a href="#-component-matrix-v100">Component Matrix</a> ·
   <a href="#-performance--memory-highlights-v100">Performance</a> ·
@@ -23,6 +24,19 @@
   <a href="#-quick-start-and-snapshots">Quick Start</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
+
+---
+
+## 🌐 Cross-Platform Compilation & Native GPU Backends
+
+Write your UI once in **100% Safe Rust** (`#![forbid(unsafe_code)]` — zero DOM, zero Electron, zero WebView) and cross-compile the exact same component library and `antd-gallery` across desktop operating systems and browsers with direct GPU rendering, automatic CPU fallback where WebGPU is unavailable, and strict `0 FPS` idle:
+
+| Platform | Target Triple | GPU Backend | Distribution |
+| --- | --- | --- | --- |
+| **Windows** | `x86_64-pc-windows-msvc` | DirectX 12 | Native `.exe` via [GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases) |
+| **macOS** | `aarch64-apple-darwin` | Metal | Native Apple Silicon binary via [GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases) |
+| **Linux** | `x86_64-unknown-linux-gnu` | Vulkan | Native Wayland/X11 binary via [GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases) |
+| **Web (Browser)** | `wasm32-unknown-unknown` | WebGPU + auto CPU fallback | Static WASM bundle live at [GitHub Pages](https://grenanhao.github.io/rune-antd-kit/) |
 
 ---
 
@@ -68,7 +82,7 @@ Measured headlessly during the **Sprint 14** sign-off in `--profile test-quick` 
 | Dimension | Implementation Details |
 | --- | --- |
 | **1:1 Official Spec & 618 Unified Icons** | Complete Ant Design v6 3-tier Design Token system (`SeedToken` → `MapToken` → `AliasToken` + `ResolvedComponentTokens`) verified against `@ant-design/colors`, plus **618 unified `AntIcon` vector icons**: **199** official synced `1024×1024` Ant Design icons (`163` Outlined + `36` Filled/TwoTone), **382** vendored brand/AI/LLM/auth/messaging icons (`find_model_icon` / `find_provider_icon`), and **37** extended stroke icons (`STROKE_*`). |
-| **Zero-DOM Native GPU Rendering & WGSL Fallbacks** | Built directly on Rune WGPU (DX12 / Metal / Vulkan) with workspace-wide `#![forbid(unsafe_code)]`, `unused_must_use = "deny"`, zero production `thread_local!`, strict `0 FPS` idle, and all custom WGSL shaders prewarmed via `antd_rune::builtin_shaders()` with `UiCtx::shader_status` CPU/Shape fallback. |
+| **Zero-DOM Native GPU Rendering & Cross-Platform Builds** | Direct GPU rendering via Rune across **DirectX 12 / Metal / Vulkan / WebGPU (`wasm32`)** with **single-codebase cross-platform compilation** (desktop + browser via `DesktopHost`, `rune::time`, 3-platform release CI, and automated GitHub Pages Web deployment), workspace-wide `#![forbid(unsafe_code)]`, `unused_must_use = "deny"`, zero production `thread_local!`, strict `0 FPS` idle, and prewarmed WGSL shaders (`antd_rune::builtin_shaders()`) with `UiCtx::shader_status` CPU/Shape fallback. |
 | **Genuine Interaction, Desktop UX & Responsive Layout** | Frameless Rune-native `TitleBar`/`WindowFrame` chrome, 4 `DensityProfile`s (`Standard`/`Compact`/`DesktopCompact`/`IdeDense`), lazy bilingual `AntLocale` (`en-US`/`zh-CN`) + `CustomLocale`, OS-level topmost `Notification` desktop overlays, keyboard-only focus rings (`.keyboard_focus_only()`), 1:1 zero-drift pointer drag (`Splitter` / `Slider` / `ColorPicker`), diffused `Button` / `Switch` wave ripples, two-way smooth `Anchor` scroll, and automatic `Drawer` navigation below `768px`. |
 | **Automated Web vs Rune Parity** | Includes [`tools/parity`](tools/parity/pyproject.toml) for Playwright vs Rune visual/structural checks, [`tools/dev_watch.ps1`](tools/dev_watch.ps1) for side-by-side hot reload, and [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) for headless DX12 snapshot generation. |
 

@@ -3,15 +3,16 @@
 <h1 align="center">Ant Design Rune (<code>antd-rune</code>)</h1>
 
 <p align="center">
-  <strong>基于 Rune 原生 GPU 引擎构建的 Ant Design v6 组件库 — <code>v1.0.0</code> 首个稳定版（8 大分组 142 个组件页 + 3 个框架页 = 145 路由 · 零 DOM / 100% Safe Rust）</strong><br />
-  <sub>Native WGPU-rendered Ant Design v6 Component Suite in Pure Safe Rust — Full 3-Tier Design Tokens, Vector Icons &amp; Interactive Parity</sub>
+  <strong>原生 GPU 渲染的 Ant Design v6 组件库 — 一套 100% Safe Rust 代码跨平台交叉编译至 Windows (DX12) · macOS (Metal) · Linux (Vulkan) · Web (WASM / WebGPU)</strong><br />
+  <sub><code>v1.0.0</code> 稳定版 · 8 大分组 142 个组件页 + 3 个框架页 = 145 路由 · 零 DOM / 零 Electron / 零 WebView · 完整三层 Design Token 与 618 枚矢量图标</sub>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong> · <a href="https://grenanhao.github.io/rune-antd-kit/"><strong>在线 Web Demo (WASM / WebGPU)</strong></a></p>
 
-<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1677FF?style=flat-square&logo=github" alt="Live Web Demo" /></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.0%20Stable-52C41A?style=flat-square" alt="v1.0.0 Stable" /></a> <a href="#-核心特性"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-应用与主题实机预览"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan-13C2C2?style=flat-square" alt="WGPU Backends" /></a> <a href="#-71-个组件全览快照"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-分类组件矩阵v100"><img src="https://img.shields.io/badge/路由总数-142%20组件%20%2B%203%20框架%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
+<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1677FF?style=flat-square&logo=github" alt="Live Web Demo" /></a> <a href="#-一套代码跨平台交叉编译与原生-gpu-渲染"><img src="https://img.shields.io/badge/跨平台-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Web%20WASM-1677FF?style=flat-square" alt="跨平台支持" /></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.0%20Stable-52C41A?style=flat-square" alt="v1.0.0 Stable" /></a> <a href="#-核心特性"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-应用与主题实机预览"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-13C2C2?style=flat-square" alt="原生 GPU 后端" /></a> <a href="#-71-个组件全览快照"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-分类组件矩阵v100"><img src="https://img.shields.io/badge/路由总数-142%20组件%20%2B%203%20框架%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
 
 <p align="center">
+  <a href="#-一套代码跨平台交叉编译与原生-gpu-渲染">跨平台编译</a> ·
   <a href="#-核心特性">核心特性</a> ·
   <a href="#-分类组件矩阵v100">分类组件矩阵</a> ·
   <a href="#-性能与内存亮点v100">性能摘要</a> ·
@@ -23,6 +24,19 @@
   <a href="#-快速开始热开发与快照生成">快速开始</a> ·
   <a href="CHANGELOG.md">更新日志</a>
 </p>
+
+---
+
+## 🌐 一套代码跨平台交叉编译与原生 GPU 渲染
+
+**原生 GPU 渲染 + 一套纯 Rust 代码跨平台交叉编译**（`#![forbid(unsafe_code)]`，零 DOM、零 Electron、零 WebView）：同一套组件库与 `antd-gallery` 无需重写，即可直接交叉编译为三端原生桌面二进制与浏览器 WASM / WebGPU 应用，在不支持 WebGPU 的浏览器上自动回退 CPU 渲染，静态画面严格 `0 FPS` 休眠：
+
+| 平台 | 目标三元组 | GPU 后端 | 分发方式 |
+| --- | --- | --- | --- |
+| **Windows** | `x86_64-pc-windows-msvc` | DirectX 12 | 原生 `.exe`（[GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases)） |
+| **macOS** | `aarch64-apple-darwin` | Metal | 原生 Apple Silicon 二进制（[GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases)） |
+| **Linux** | `x86_64-unknown-linux-gnu` | Vulkan | 原生 Wayland/X11 二进制（[GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases)） |
+| **Web（浏览器）** | `wasm32-unknown-unknown` | WebGPU + 自动 CPU 回退 | 静态 WASM 产物（[在线 Web Demo](https://grenanhao.github.io/rune-antd-kit/)） |
 
 ---
 
@@ -68,7 +82,7 @@
 | 维度 | 实现细节 |
 | --- | --- |
 | **1:1 官方设计规范与 618 枚统一图标** | 完整复刻 Ant Design v6 三层 Design Token（`SeedToken` → `MapToken` → `AliasToken` + `ResolvedComponentTokens`）并严格校验 `@ant-design/colors`，内置 **618 枚统一 `AntIcon` 矢量图标**：**199** 枚官方同步 `1024×1024` Ant Design 图标（`163` Outlined + `36` Filled/TwoTone）、**382** 枚内置品牌/AI/LLM/认证/通信图标（`find_model_icon` / `find_provider_icon`）及 **37** 枚扩展描边图标（`STROKE_*`）。 |
-| **零 DOM 原生 GPU 渲染与 WGSL 回退** | 直接构建于 Rune WGPU 渲染管线（DX12 / Metal / Vulkan），全工作区启用 `#![forbid(unsafe_code)]`、`unused_must_use = "deny"`、零生产 `thread_local!`，默认严格 `0 FPS` 静止，全部自定义 WGSL Shader 在 `antd_rune::builtin_shaders()` 注册预热并具备 `UiCtx::shader_status` CPU/Shape 回退。 |
+| **零 DOM 原生 GPU 渲染与跨平台交叉编译** | 直接构建于 Rune 原生图形管线（**`DX12 / Metal / Vulkan / WebGPU`**），配合 `DesktopHost` 宿主抽象、`rune::time` 跨平台时钟、三端原生 Release CI 与 GitHub Pages Web 自动部署实现**一套代码跨平台交叉编译**；全工作区启用 `#![forbid(unsafe_code)]`、`unused_must_use = "deny"`、零生产 `thread_local!`，默认严格 `0 FPS` 静止，自定义 WGSL Shader 统一通过 `antd_rune::builtin_shaders()` 预热并具备 `UiCtx::shader_status` CPU/Shape 回退。 |
 | **真实交互、桌面体验与响应式布局** | 原生无边框 `TitleBar`/`WindowFrame` 窗体外壳、4 档 `DensityProfile`（`Standard`/`Compact`/`DesktopCompact`/`IdeDense`）、惰性双语 `AntLocale`（`en-US`/`zh-CN`）+ `CustomLocale`、OS 级置顶 `Notification` 桌面浮层、仅键盘触发焦点环（`.keyboard_focus_only()`）、`1:1` 拖拽零漂移（`Splitter` / `Slider` / `ColorPicker`）、`Button` / `Switch` 弥散波纹、`Anchor` 双向绑定平滑滚动、`< 768px` 自动收起为 `Drawer` 侧栏。 |
 | **Web vs Rune 自动化对拍** | 内置 [`tools/parity`](tools/parity/pyproject.toml) 自动化 Playwright vs Rune 对比流水线、[`tools/dev_watch.ps1`](tools/dev_watch.ps1) 热重载并排对照与 [`tools/capture_readme_snaps.py`](tools/capture_readme_snaps.py) 全量无头快照脚本。 |
 
