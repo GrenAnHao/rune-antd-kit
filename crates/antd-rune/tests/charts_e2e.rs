@@ -21,7 +21,8 @@ use antd_rune::charts::{
     GeoFlyLine, GeoMapData, GeoPointDatum, GeoRegionDatum, GeoRegionScope, GeoScatterMap,
     GraphDirection, Heatmap, HeatmapColorScale, HeatmapMode, HeatmapScale, HeatmapShape,
     HighlightMode, HistogramBinning, HistogramChart, HistogramMode, IndentedDirection,
-    IndentedTree, IndentedTreeNode, LineAreaChart, LineAreaMode, LineSeries, LiquidChart,
+    IndentedTree, IndentedTreeNode, IntervalTargetAnnotation, LineAreaChart, LineAreaMode,
+    LineSeries, LiquidChart,
     LiquidShape, MapProjection, MindMap, MindMapDirection, MixChart, MixLayout, MixView,
     NeighborhoodHops, NetworkEdge, NetworkGraph, NetworkLayout, NetworkNode, OhlcBar,
     OrganizationChart, OrganizationGraph, PieDonutChart, PieLabelMode, PieSlice, RadarChart,
@@ -2940,4 +2941,151 @@ fn sprint30_all_new_official_variants_smoke_and_zero_fps() {
         h.assert_no_duplicate_keys();
         assert!(!h.runtime_mut().animating() && h.next_wake().is_none(), "dark={dark}: new variants must settle to 0 FPS idle");
     }
+}
+
+#[test]
+fn sprint32_heatmap_chip_gaps_density_axes_and_sla_badge_clearance() {
+    let check_at_width = |width: f32| {
+        let mut h = RuneTestHarness::with_config(
+            (),
+            |_, cx| {
+                let rows = vec!["us-east", "eu-west"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect::<Vec<_>>();
+                let cols = vec!["00", "04", "08", "12"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect::<Vec<_>>();
+                let vals = vec![vec![18.0, 48.0, 74.0, 82.0], vec![34.0, 66.0, 79.0, 64.0]];
+                let pts = vec![
+                    DensityPoint::new(2.0, 2.5),
+                    DensityPoint::new(5.0, 6.0),
+                    DensityPoint::new(8.0, 4.0),
+                ];
+                let brush = ChartBrushRegion::new(
+                    "s32-br",
+                    vec![
+                        BrushPoint::new("a", 10.0, 20.0),
+                        BrushPoint::new("b", 50.0, 60.0),
+                    ],
+                )
+                .height(220.0)
+                .animate(ChartAnimate::disabled())
+                .build(cx);
+                let brush_overlay = rune::el()
+                    .key("s32-br-wrap")
+                    .w_full()
+                    .min_w(0.0)
+                    .child(brush)
+                    .child(
+                        IntervalTargetAnnotation::new("s32-sla", 44.0, 220.0, 68.0)
+                            .label("目标 SLA 区间")
+                            .dashed(true)
+                            .color(cx.theme().warning.base)
+                            .build_overlay(cx.theme()),
+                    );
+                col()
+                    .w_full()
+                    .padding(12.0)
+                    .gap(12.0)
+                    .child(
+                        Heatmap::new("s32-hm", rows, cols, vals)
+                            .title("方形矩阵热力图（无闪烁跨格滑翔 + 色阶筛选）")
+                            .default_shape(HeatmapShape::Square)
+                            .show_shape_toggle(true)
+                            .show_values_toggle(true)
+                            .animate(ChartAnimate::disabled())
+                            .build(cx),
+                    )
+                    .child(
+                        DensityHeatmapChart::new("s32-kde", pts)
+                            .title("连续 2D 高斯 KDE 密度热力图")
+                            .show_axes(true)
+                            .x_label("X")
+                            .y_label("Y")
+                            .height(200.0)
+                            .animate(ChartAnimate::disabled())
+                            .build(cx),
+                    )
+                    .child(brush_overlay)
+            },
+            (width, 980.0),
+            antd_rune::ThemeConfig::default(),
+            antd_rune::AntLocale::zh_cn(),
+        );
+        settle_chart_enter(&mut h);
+
+        let rect_of = |harness: &RuneTestHarness<()>, key: &str| {
+            harness
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("width={width}: missing element `{key}`"))
+                .rect
+        };
+        let chip_keys = [
+            "s32-hm/shape-Square",
+            "s32-hm/shape-Circle",
+            "s32-hm/shape-SizeScaledRect",
+            "s32-hm/shape-Diamond",
+            "s32-hm/values-toggle",
+            "s32-hm/readout",
+        ];
+        for toggle in ["s32-hm/shape-Circle", "s32-hm/shape-Square"] {
+            h.click_key(toggle);
+            h.pump_rendered_frames(2, 1.0 / 60.0);
+            for pair in chip_keys.windows(2) {
+                let a = rect_of(&h, pair[0]);
+                let b = rect_of(&h, pair[1]);
+                let same_row = (a[1] - b[1]).abs() < 4.0;
+                if same_row {
+                    let gap = b[0] - (a[0] + a[2]);
+                    assert!(
+                        gap >= 5.5,
+                        "width={width} toggle={toggle}: chip gap between {} ({a:?}) and {} ({b:?}) was {gap:.2}px < 5.5px",
+                        pair[0],
+                        pair[1]
+                    );
+                }
+            }
+        }
+
+        let plot_r = rect_of(&h, "s32-kde/plot");
+        let y_lbl = rect_of(&h, "s32-kde/y-axis-label");
+        let x_lbl = rect_of(&h, "s32-kde/x-axis-label");
+        assert!(
+            y_lbl[1] + y_lbl[3] <= plot_r[1] - 2.0,
+            "width={width}: Y label {y_lbl:?} must sit above plot top {}",
+            plot_r[1]
+        );
+        assert!(
+            x_lbl[1] >= plot_r[1] + plot_r[3] + 10.0,
+            "width={width}: X label {x_lbl:?} must sit cleanly below plot bottom {}",
+            plot_r[1] + plot_r[3]
+        );
+        let x_lbl_cx = x_lbl[0] + x_lbl[2] * 0.5;
+        let plot_cx = plot_r[0] + plot_r[2] * 0.5;
+        assert!(
+            (x_lbl_cx - plot_cx).abs() < 20.0,
+            "width={width}: X label center {x_lbl_cx} must align with plot center {plot_cx}"
+        );
+
+        let wrap_r = rect_of(&h, "s32-br-wrap");
+        let badge_r = rect_of(&h, "s32-sla/badge");
+        let badge_rel_bottom = (badge_r[1] + badge_r[3]) - wrap_r[1];
+        assert!(
+            badge_rel_bottom <= 63.0,
+            "width={width}: SLA badge bottom ({badge_rel_bottom:.2}) must clear y=68 dashed line by >=5px"
+        );
+
+        settle_chart_enter(&mut h);
+        assert!(
+            !h.runtime_mut().animating() && h.next_wake().is_none(),
+            "width={width}: must settle to strict 0 FPS idle"
+        );
+    };
+
+    check_at_width(1280.0);
+    check_at_width(680.0);
 }

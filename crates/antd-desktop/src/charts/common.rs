@@ -273,18 +273,27 @@ pub(crate) fn build_chip_button(
 ) -> El {
     let rec = chart_recessed(theme);
     let fill = if active { theme.primary.bg } else { rec };
+    let hover_bg = if active {
+        theme.primary.bg_hover
+    } else {
+        theme.color_fill_secondary
+    };
     let fg = if active {
         ensure_chart_aa_contrast(theme.primary.text, fill, theme.dark)
     } else {
         ensure_chart_aa_contrast(theme.color_text_secondary, fill, theme.dark)
     };
-    el().key(key)
+    row()
+        .key(key)
         .role("button")
         .label(label.to_owned())
+        .w_fit()
+        .shrink_by(0.0)
         .px(8.0)
         .h(22.0)
         .radius(theme.border_radius_sm)
         .fill(fill)
+        .hover_fill(hover_bg)
         .border(
             1.0,
             if active {
@@ -296,10 +305,16 @@ pub(crate) fn build_chip_button(
         .cursor(Cursor::Pointer)
         .focusable(true)
         .keyboard_focus_only()
+        .focus_ring(2.0, 0.5, theme.primary.border)
         .press_on_return()
         .center()
         .on_press(handler)
-        .child(text(label.to_owned()).font(TextStyle::new(11.0, 500.0).lh(14.0)).color(fg))
+        .child(
+            text(label.to_owned())
+                .shrink_by(0.0)
+                .font(TextStyle::new(11.0, 500.0).lh(14.0))
+                .color(fg),
+        )
 }
 
 /// Convenience helper returning `store.update` closure for hovered series tracking.

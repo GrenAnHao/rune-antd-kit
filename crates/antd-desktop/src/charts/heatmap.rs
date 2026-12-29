@@ -602,12 +602,20 @@ impl Heatmap {
         if let Some(t) = self.title {
             header = header.child(
                 text(t)
+                    .max_w_full()
                     .font(theme.font_strong())
                     .color(theme.color_text)
                     .truncate(),
             );
         }
-        let mut h_right = row().gap(6.0).flex_wrap().center_y();
+        let mut h_right = row()
+            .w_fit()
+            .max_w_full()
+            .min_w(0.0)
+            .shrink_by(0.0)
+            .gap(6.0)
+            .flex_wrap()
+            .center_y();
         if self.show_mode_toggle {
             for (m, lbl) in [
                 (HeatmapMode::Matrix, loc.heatmap_matrix.as_str()),
@@ -671,7 +679,10 @@ impl Heatmap {
             ));
         }
         h_right = h_right.child(
-            el().key(format!("{}/readout", self.key))
+            row()
+                .key(format!("{}/readout", self.key))
+                .w_fit()
+                .shrink_by(0.0)
                 .px(8.0)
                 .h(22.0)
                 .radius(theme.border_radius_sm)
@@ -680,6 +691,7 @@ impl Heatmap {
                 .center()
                 .child(
                     text(readout_str)
+                        .shrink_by(0.0)
                         .font(theme.font_tabular(11.0).lh(14.0))
                         .color(ensure_chart_aa_contrast(
                             theme.color_text_secondary,
@@ -2225,10 +2237,25 @@ impl DensityHeatmapChart {
                 cur_x += x_step;
                 guard += 1;
             }
-            let mut axis_col = col()
-                .w_full()
-                .min_w(0.0)
-                .gap(4.0)
+            let mut axis_col = col().w_full().min_w(0.0).gap(4.0);
+            if let Some(y_lbl) = self.y_label.filter(|s| !s.is_empty()) {
+                axis_col = axis_col.child(
+                    row().w_full().min_w(0.0).pb(2.0).child(
+                        row()
+                            .key(format!("{}/y-axis-label", self.key))
+                            .min_w(44.0)
+                            .pr(6.0)
+                            .justify_end()
+                            .center_y()
+                            .child(
+                                text(y_lbl)
+                                    .font(TextStyle::new(10.5, 600.0).lh(13.0))
+                                    .color(sec_fg),
+                            ),
+                    ),
+                );
+            }
+            axis_col = axis_col
                 .child(row().w_full().min_w(0.0).child(y_col).child(plot_host))
                 .child(
                     row()
@@ -2241,19 +2268,27 @@ impl DensityHeatmapChart {
                                 .color(sec_fg)
                         })),
                 );
-            if self.x_label.is_some() || self.y_label.is_some() {
-                let mut lbl_row = row().w_full().pl(44.0).justify_between().center_y();
-                lbl_row = lbl_row.child(
-                    text(self.y_label.unwrap_or_default())
-                        .font(TextStyle::new(10.0, 500.0).lh(12.0))
-                        .color(sec_fg),
+            if let Some(x_lbl) = self.x_label.filter(|s| !s.is_empty()) {
+                axis_col = axis_col.child(
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .pt(2.0)
+                        .child(el().w(44.0).shrink_by(0.0))
+                        .child(
+                            row()
+                                .key(format!("{}/x-axis-label", self.key))
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .justify_center()
+                                .center_y()
+                                .child(
+                                    text(x_lbl)
+                                        .font(TextStyle::new(10.5, 600.0).lh(13.0))
+                                        .color(sec_fg),
+                                ),
+                        ),
                 );
-                lbl_row = lbl_row.child(
-                    text(self.x_label.unwrap_or_default())
-                        .font(TextStyle::new(10.0, 500.0).lh(12.0))
-                        .color(sec_fg),
-                );
-                axis_col = axis_col.child(lbl_row);
             }
             axis_col
         } else {

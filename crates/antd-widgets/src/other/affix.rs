@@ -26,6 +26,9 @@ const TARGET_VIEWPORT_STORE_PREFIX: &str = "__antd_affix_target__/";
 const PIN_EPS: f32 = 0.001;
 const DY_EPS: f32 = 1e-4;
 
+/// Default elevated paint order (`zIndexPopup`) applied while affixed.
+pub const AFFIX_Z_INDEX_POPUP: i16 = 20;
+
 /// Semantic sub-parts of [`Affix`] customisable via [`PartModifiers<AffixPart>`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AffixPart {
@@ -325,6 +328,7 @@ pub struct Affix {
     offset_bottom: Option<f32>,
     target: Option<String>,
     elevate: Option<bool>,
+    z_index: i16,
     on_change: Option<AffixChangeFn>,
     attach_layout_change: Option<AttachLayoutChangeFn>,
     child: El,
@@ -341,6 +345,7 @@ impl Affix {
             offset_bottom: None,
             target: None,
             elevate: None,
+            z_index: AFFIX_Z_INDEX_POPUP,
             on_change: None,
             attach_layout_change: None,
             child,
@@ -387,6 +392,12 @@ impl Affix {
     /// controlled `.affixed(...)` / `.scroll_offset(...)` mode.
     pub fn elevate(mut self, elevate: bool) -> Self {
         self.elevate = Some(elevate);
+        self
+    }
+
+    /// Sets the elevated paint order (`zIndexPopup`) applied while affixed (default `20`).
+    pub fn z_index(mut self, z_index: i16) -> Self {
+        self.z_index = z_index;
         self
     }
 
@@ -541,8 +552,11 @@ impl Affix {
             if let Some(ref key) = self.key {
                 wrap = wrap.key(key.clone());
             }
-            if pinned && self.elevate.unwrap_or(true) {
-                wrap = Self::apply_elevated_chrome(wrap, is_bottom, theme);
+            if pinned {
+                if self.elevate.unwrap_or(true) {
+                    wrap = Self::apply_elevated_chrome(wrap, is_bottom, theme);
+                }
+                wrap = wrap.paint_order(self.z_index);
             }
             let root = self.parts.apply_part(AffixPart::Root, wrap, theme);
             return self.parts.apply_root(root, theme);
@@ -583,6 +597,8 @@ impl Affix {
         };
         cx.store().set(scope, k, AffixTrackedState(pinned));
 
+        let z = self.z_index;
+        let is_page_affix = self.target.is_none();
         let mut wrap = col()
             .key(k.clone())
             .w_fit()
@@ -593,7 +609,10 @@ impl Affix {
             if self.elevate.unwrap_or(false) {
                 wrap = Self::apply_elevated_chrome(wrap, is_bottom, theme);
             }
-            wrap = wrap.raise();
+            wrap = wrap.paint_order(z);
+            if is_page_affix {
+                wrap = wrap.raise();
+            }
         }
         let root = self.parts.apply_part(AffixPart::Root, wrap, theme);
         let root = self.parts.apply_root(root, theme);
@@ -614,6 +633,9 @@ impl Affix {
                 }
             })
             .child(root);
+        if pinned {
+            placeholder = placeholder.paint_order(z);
+        }
         if let Some(attach) = self.attach_layout_change {
             placeholder = attach(placeholder, vp_handle, entry_id);
         }

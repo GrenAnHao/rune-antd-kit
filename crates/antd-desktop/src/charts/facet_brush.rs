@@ -2178,7 +2178,7 @@ impl IntervalTargetAnnotation {
             return None;
         }
         Some(
-            LineBadgeAnnotation::new(format!("{}/badge", self.key), lbl.clone(), self.x_right, (self.y_px - 18.0).max(2.0))
+            LineBadgeAnnotation::new(format!("{}/badge", self.key), lbl.clone(), self.x_right, (self.y_px - 25.0).max(2.0))
                 .color(self.color.unwrap_or(theme.error.base))
                 .align_right(true)
                 .build(theme),

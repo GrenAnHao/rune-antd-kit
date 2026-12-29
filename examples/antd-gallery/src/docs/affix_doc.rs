@@ -98,20 +98,22 @@ pub fn doc_affix(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         )
         .child(ruler_ticks)
         .child(
-            Affix::new(
-                Button::new("Affix bottom")
-                    .key("aff-bot-btn")
-                    .primary()
-                    .on_press(|gs: &mut GalleryState| {
-                        mutate_doc::<AffixDocState>(gs, "affix", "state", |a| {
-                            a.offset_bottom += 10.0;
-                        });
-                    })
-                    .build(cx),
-            )
-            .key("affix-doc-bottom")
-            .offset_bottom(st.offset_bottom)
-            .build(cx),
+            row().w_full().justify_end().child(
+                Affix::new(
+                    Button::new("Affix bottom")
+                        .key("aff-bot-btn")
+                        .primary()
+                        .on_press(|gs: &mut GalleryState| {
+                            mutate_doc::<AffixDocState>(gs, "affix", "state", |a| {
+                                a.offset_bottom += 10.0;
+                            });
+                        })
+                        .build(cx),
+                )
+                .key("affix-doc-bottom")
+                .offset_bottom(st.offset_bottom)
+                .build(cx),
+            ),
         );
 
     // 2. OnChange (`demo/on-change.tsx`) — real scroll threshold transition callbacks
@@ -143,26 +145,28 @@ pub fn doc_affix(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 ),
         )
         .child(
-            Affix::new(
-                Button::new("120px to affix top")
-                    .key("aff-onchange-btn")
-                    .build(cx),
-            )
-            .key("affix-doc-onchange")
-            .offset_top(120.0)
-            .on_change(|gs: &mut GalleryState, affixed, tx| {
-                mutate_doc::<AffixDocState>(gs, "affix", "state", |a| {
-                    a.on_change_affixed = affixed;
-                    a.change_count += 1;
-                });
-                gs.feedback.message.push_timed(
-                    NoticeKind::Info,
-                    format!("Affix onChange({affixed})"),
-                    tx,
-                );
-            })
-            .parts(parts)
-            .build(cx),
+            row().w_full().justify_end().child(
+                Affix::new(
+                    Button::new("120px to affix top")
+                        .key("aff-onchange-btn")
+                        .build(cx),
+                )
+                .key("affix-doc-onchange")
+                .offset_top(120.0)
+                .on_change(|gs: &mut GalleryState, affixed, tx| {
+                    mutate_doc::<AffixDocState>(gs, "affix", "state", |a| {
+                        a.on_change_affixed = affixed;
+                        a.change_count += 1;
+                    });
+                    gs.feedback.message.push_timed(
+                        NoticeKind::Info,
+                        format!("Affix onChange({affixed})"),
+                        tx,
+                    );
+                })
+                .parts(parts)
+                .build(cx),
+            ),
         );
 
     // 3. Target (`demo/target.tsx`) — real custom scrollable container with clipped sticky button
@@ -230,18 +234,18 @@ pub fn doc_affix(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             d_basic,
         ),
         CodeBoxSpec::new(
-            "affix-on-change",
-            "固定状态改变的回调 (on-change)",
-            "滚动跨越 offset_top (120px) 阈值时自动触发 on_change 状态切换通知。",
-            "Affix::new(btn).key(\"cb\").offset_top(120.0).on_change(|s, affixed, tx| ...).build(cx)",
-            d_on_change,
-        ),
-        CodeBoxSpec::new(
             "affix-target",
             "滚动容器 (target)",
             "通过 Affix::bind_target 与 .target(...) 将固钉限定在自定义可滚动容器内并严格裁剪。",
             "Affix::bind_target(cx, \"box\", scroll.child(Affix::new(btn).target(\"box\").build(cx)))",
             d_target,
+        ),
+        CodeBoxSpec::new(
+            "affix-on-change",
+            "固定状态改变的回调 (on-change)",
+            "滚动跨越 offset_top (120px) 阈值时自动触发 on_change 状态切换通知。",
+            "Affix::new(btn).key(\"cb\").offset_top(120.0).on_change(|s, affixed, tx| ...).build(cx)",
+            d_on_change,
         ),
     ];
 
@@ -251,6 +255,7 @@ pub fn doc_affix(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         ApiRow::new("bind_viewport / bind_target", "注册页面默认或自定义滚动视口", "fn(&UiCtx, ..., El) -> El", "-"),
         ApiRow::new("affixed / scroll_offset", "受控指定激活态或手动传入滚动偏移量", "Option<bool> / Option<f32>", "None"),
         ApiRow::new("elevate", "固钉时是否附加浮层背景、分割线与阴影", "Option<bool>", "live: false / controlled: true"),
+        ApiRow::new("z_index", "固钉激活时提升的绘制层级（zIndexPopup）", "i16", "20"),
         ApiRow::new("on_change", "固定状态真实切换时的回调函数", "Fn(&mut S, bool, &mut Tx)", "None"),
         ApiRow::new("parts", "语义子部件样式注入", "PartModifiers<AffixPart>", "Default"),
     ];

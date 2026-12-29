@@ -284,3 +284,113 @@ fn e2e_custom_target_container_scroll_pinning_and_clip_bounds() {
     );
     assert!(!rt.animating() && rt.next_wake().is_none(), "settled target affix must idle at 0 FPS");
 }
+
+#[test]
+fn e2e_page_affix_raises_above_pinned_target_affix_and_later_cards() {
+    #[derive(Default)]
+    struct DualState {
+        store: WidgetStore,
+    }
+    fn view(s: &DualState, cx: &mut Cx<DualState>) -> El {
+        let theme = AntTheme::light().with_viewport_size(cx.window_size().0, cx.window_size().1);
+        configure_cx(cx, &theme);
+        let ui = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(HeadlessHost::new()),
+        );
+        let inner_track = col()
+            .w_full()
+            .h(900.0)
+            .child(el().w_full().h(30.0))
+            .child(
+                Affix::new(
+                    Button::new("Fixed at the top of container")
+                        .key("s32-tgt-btn")
+                        .primary()
+                        .build(&ui),
+                )
+                .key("s32-tgt-affix")
+                .target("s32-box")
+                .offset_top(0.0)
+                .build(&ui),
+            )
+            .child(el().w_full().h(600.0));
+        let target_scroller = Affix::bind_target(
+            &ui,
+            "s32-box",
+            col()
+                .key("s32-tgt-scroll")
+                .w(420.0)
+                .h(160.0)
+                .clip_rounded(0.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(inner_track),
+        );
+        let page_body = col()
+            .key("s32-page-scroll")
+            .w_full()
+            .h_full()
+            .scroll(ScrollSpec { stick_bottom: false })
+            .child(
+                col()
+                    .w_full()
+                    .child(el().w_full().h(160.0))
+                    .child(
+                        Affix::new(
+                            Button::new("Affix top")
+                                .key("s32-page-btn")
+                                .primary()
+                                .build(&ui),
+                        )
+                        .key("s32-page-affix")
+                        .offset_top(100.0)
+                        .build(&ui),
+                    )
+                    .child(el().w_full().h(260.0))
+                    .child(target_scroller)
+                    .child(el().w_full().h(900.0)),
+            );
+        let bound = Affix::bind_viewport(&ui, page_body);
+        AntApp::new(bound).build(&ui)
+    }
+
+    let app = App::new(AppSpec::new(
+        "affix-z-order-e2e",
+        (800.0, 500.0),
+        DualState::default,
+        view,
+    ));
+    let mut rt = app.headless_runtime((800.0, 500.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    settle(&mut rt);
+
+    // Scroll both page and target container so both affixes are pinned simultaneously.
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_to_y("s32-page-scroll", 350.0);
+        tx.scroll_to_y("s32-tgt-scroll", 120.0);
+    });
+    settle(&mut rt);
+
+    let page_aff = find_el(&rt, "s32-page-affix");
+    let tgt_aff = find_el(&rt, "s32-tgt-affix");
+    assert!(
+        (page_aff.rect[1] - 100.0).abs() < 1.5,
+        "page affix must pin at offset_top=100: {:?}",
+        page_aff.rect
+    );
+    assert!(
+        page_aff.raised,
+        "page-level pinned Affix must be globally raised above later sibling cards"
+    );
+    assert!(
+        !tgt_aff.raised,
+        "target-bound pinned Affix must NOT call .raise() above page-level affixes"
+    );
+    assert!(
+        !rt.animating() && rt.next_wake().is_none(),
+        "both pinned affixes must settle to strict 0 FPS idle"
+    );
+}
