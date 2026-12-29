@@ -5,6 +5,7 @@
 //! Shift/double-click solo isolation. Rendered via `canvas_with` with strict `0-FPS` idle.
 
 use std::collections::HashSet;
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::f64::consts::PI;
 
 use antd_primitives::context::UiCtx;
@@ -19,7 +20,7 @@ use std::rc::Rc;
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, paint_disc,
-    paint_ring_stroke, place_tooltip_x,
+    paint_ring_stroke,
 };
 use super::plot_kit::{
     AnnotationBadge, AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent,
@@ -28,7 +29,7 @@ use super::plot_kit::{
     DataLabelPlacement, HighlightMode, LabelCandidate, LegendFilterState, build_positioned_legend,
     chart_enter_progress, chart_hover_cb, chart_select_cb, estimate_label_size, paint_annotations,
     paint_axis_crosshair, place_non_overlapping_labels, render_annotation_badges,
-    render_gliding_tooltip, render_placed_labels, resolve_state_token, toggle_selection_key,
+    render_gliding_tooltip_placed, render_placed_labels, resolve_state_token, toggle_selection_key,
     wrap_chart_with_legend,
 };
 use super::theme::{
@@ -433,6 +434,126 @@ fn paint_violin_canvas(
     shape
 }
 
+/// Paints polar radial KDE density lobes + optional inner mini boxplot spines around a circle.
+fn paint_polar_violin_canvas(
+    cw: f32,
+    ch: f32,
+    items: &[PreparedViolin],
+    cfg: &ViolinCanvasCfg,
+) -> Shape {
+    let n = items.len().max(1);
+    let cx_p = cw * 0.5;
+    let cy_p = ch * 0.5;
+    let outer_r = (cw.min(ch) * 0.36).max(48.0);
+    let inner_r = (outer_r * 0.18).max(14.0);
+    let y_span = (cfg.y_hi - cfg.y_lo).max(1e-9);
+    let to_r = |v: f64| inner_r + (outer_r - inner_r) * ((v - cfg.y_lo) / y_span).clamp(0.0, 1.0) as f32;
+    let cat_sweep = TAU / n as f32;
+    let half_lobe_rad = (cat_sweep * 0.36).clamp(0.08, 0.36);
+
+    let mut shape = Shape::with_capacity(items.len() * 6 + 12);
+    let mut gv = cfg.y_lo;
+    let mut guard = 0usize;
+    while gv <= cfg.y_hi + cfg.y_step * 0.01 && guard < 12 {
+        shape = paint_ring_stroke(shape, cx_p, cy_p, to_r(gv), 1.0, cfg.grid_color);
+        gv += cfg.y_step;
+        guard += 1;
+    }
+
+    let has_sel = !cfg.selected_ids.is_empty();
+    let has_hov = cfg.focused_idx.is_some() || cfg.hover_idx.is_some();
+    let eff_hl = if cfg.focused_idx.is_some() {
+        HighlightMode::ByColor
+    } else {
+        cfg.highlight_mode
+    };
+    for (i, item) in items.iter().enumerate() {
+        let theta = -FRAC_PI_2 + (i as f32 + 0.5) * cat_sweep;
+        let (dx, dy) = (theta.cos(), theta.sin());
+        shape = shape.segment(
+            [cx_p + dx * inner_r, cy_p + dy * inner_r],
+            [cx_p + dx * outer_r, cy_p + dy * outer_r],
+            1.0,
+            LineCap::Butt,
+            cfg.grid_color.alpha(0.65),
+        );
+
+        let is_sel = cfg.selected_ids.contains(&item.id)
+            || cfg.selected_ids.contains(&item.label)
+            || cfg.selected_ids.contains(&format!("{}:{i}", item.id));
+        let is_hov = cfg.focused_idx == Some(i) || cfg.hover_idx == Some(i);
+        let tok = resolve_state_token(is_sel, has_sel, is_hov, has_hov, eff_hl);
+        let alpha = if cfg.focused_idx.is_some() && cfg.focused_idx != Some(i) {
+            cfg.state_style.inactive_opacity
+        } else {
+            tok.opacity(&cfg.state_style)
+        };
+        let c = item.color;
+        let draw_c = if is_hov { mix(Color::WHITE, c, 0.14) } else { c };
+
+        if matches!(cfg.mode, ViolinDisplayMode::Both | ViolinDisplayMode::Violin)
+            && item.curve.len() >= 2
+            && item.max_density > 0.0
+        {
+            let inv_max = 1.0 / item.max_density;
+            let mut poly = Vec::with_capacity(item.curve.len() * 2);
+            for &(yv, dv) in &item.curve {
+                let rad = to_r(yv);
+                let a = theta + (dv * inv_max) as f32 * half_lobe_rad;
+                poly.push([cx_p + a.cos() * rad, cy_p + a.sin() * rad]);
+            }
+            for &(yv, dv) in item.curve.iter().rev() {
+                let rad = to_r(yv);
+                let a = theta - (dv * inv_max) as f32 * half_lobe_rad;
+                poly.push([cx_p + a.cos() * rad, cy_p + a.sin() * rad]);
+            }
+            let fill_a = if is_sel {
+                0.46
+            } else if is_hov {
+                0.40
+            } else {
+                0.30
+            };
+            shape = shape.fill(poly.clone(), draw_c.alpha(fill_a * alpha));
+            shape = shape.stroke_with(
+                poly,
+                true,
+                if is_sel { 2.1 } else { 1.5 },
+                LineCap::Round,
+                draw_c.alpha(alpha),
+            );
+        }
+
+        if matches!(cfg.mode, ViolinDisplayMode::Both | ViolinDisplayMode::Box) {
+            let r_min = to_r(item.stats.min);
+            let r_q1 = to_r(item.stats.q1);
+            let r_med = to_r(item.stats.median);
+            let r_q3 = to_r(item.stats.q3);
+            let r_max = to_r(item.stats.max);
+            let spine_c = mix(cfg.ink_color, c, 0.45);
+            shape = shape.segment(
+                [cx_p + dx * r_min, cy_p + dy * r_min],
+                [cx_p + dx * r_max, cy_p + dy * r_max],
+                1.4,
+                LineCap::Round,
+                spine_c.alpha(0.75 * alpha),
+            );
+            shape = shape.segment(
+                [cx_p + dx * r_q1, cy_p + dy * r_q1],
+                [cx_p + dx * r_q3, cy_p + dy * r_q3],
+                if cfg.mode == ViolinDisplayMode::Box { 7.5 } else { 4.8 },
+                LineCap::Round,
+                spine_c.alpha(0.86 * alpha),
+            );
+            let mx = cx_p + dx * r_med;
+            let my = cy_p + dy * r_med;
+            shape = paint_disc(shape, mx, my, 4.0, c.alpha(alpha));
+            shape = paint_disc(shape, mx, my, 2.2, Color::WHITE.alpha(alpha));
+        }
+    }
+    shape
+}
+
 /// Gaussian KDE violin distribution chart (`@ant-design/plots` `Violin`).
 pub struct ViolinChart {
     key: String,
@@ -448,6 +569,7 @@ pub struct ViolinChart {
     decimals: usize,
     kde_samples: usize,
     bandwidth_scale: f64,
+    polar: bool,
     display_mode: Option<ViolinDisplayMode>,
     default_display_mode: ViolinDisplayMode,
     show_display_toggle: bool,
@@ -478,6 +600,7 @@ impl ViolinChart {
             decimals: 1,
             kde_samples: 72,
             bandwidth_scale: 1.0,
+            polar: false,
             display_mode: None,
             default_display_mode: ViolinDisplayMode::Both,
             show_display_toggle: true,
@@ -620,6 +743,12 @@ impl ViolinChart {
         } else {
             1.0
         };
+        self
+    }
+
+    /// Renders symmetric KDE violin density lobes radially around a polar coordinate grid.
+    pub fn polar(mut self, polar: bool) -> Self {
+        self.polar = polar;
         self
     }
 
@@ -807,8 +936,15 @@ impl ViolinChart {
                         None
                     }
                 });
-            let plot_w = if ui.measured_w > 80.0 { ui.measured_w } else { 520.0 };
-            let plot_h = self.height;
+            let is_polar = self.polar;
+            let plot_w = if is_polar {
+                self.height.max(250.0) + 56.0
+            } else if ui.measured_w > 80.0 {
+                ui.measured_w
+            } else {
+                520.0
+            };
+            let plot_h = if is_polar { plot_w } else { self.height };
             let pad_t = 14.0_f32;
             let pad_b = 10.0_f32;
             let inner_h = (plot_h - pad_t - pad_b).max(20.0);
@@ -816,14 +952,18 @@ impl ViolinChart {
             let slot_w = plot_w / n.max(1) as f32;
 
             let ann_layout_ov = AnnotationLayout::categorical(0.0, pad_t, plot_w, inner_h, n, y_lo, y_hi, true);
-            let (_, ann_badges) = paint_annotations(Shape::new(), &self.annotations, ann_layout_ov, theme);
+            let (_, ann_badges) = if is_polar {
+                (Shape::new(), Vec::new())
+            } else {
+                paint_annotations(Shape::new(), &self.annotations, ann_layout_ov, theme)
+            };
 
             let x_badge_lbl = hover_idx.and_then(|hi| prepared.get(hi).map(|p| p.label.clone()));
             let y_badge_lbl = ui.hover_y.map(|hy| {
                 let frac = (1.0 - (hy - pad_t) / inner_h).clamp(0.0, 1.0) as f64;
                 format!("{}{}", format_chart_number(y_lo + frac * y_span, self.decimals), self.unit)
             });
-            let (_, ch_badges) = if let Some(hi) = hover_idx {
+            let (_, ch_badges) = if !is_polar && let Some(hi) = hover_idx {
                 paint_axis_crosshair(
                     Shape::new(),
                     &CrosshairSpec {
@@ -841,7 +981,7 @@ impl ViolinChart {
                 (Shape::new(), Vec::new())
             };
 
-            let data_label_els = if self.data_labels != DataLabelPlacement::None {
+            let data_label_els = if !is_polar && self.data_labels != DataLabelPlacement::None {
                 let badge_rects = estimate_ann_badge_rects(&ann_badges, plot_w, plot_h);
                 let raw_cands: Vec<LabelCandidate> = prepared
                     .iter()
@@ -894,17 +1034,28 @@ impl ViolinChart {
             let overlay_cfg = cfg.clone();
             let draw_items = prepared.clone();
             let grid_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
-                paint_violin_grid(sz[0].max(1.0), sz[1].max(1.0), n, &grid_cfg)
+                if is_polar {
+                    Shape::new()
+                } else {
+                    paint_violin_grid(sz[0].max(1.0), sz[1].max(1.0), n, &grid_cfg)
+                }
             })
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .inert();
             let data_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
-                paint_violin_canvas(sz[0].max(1.0), sz[1].max(1.0), &draw_items, &cfg)
+                if is_polar {
+                    paint_polar_violin_canvas(sz[0].max(1.0), sz[1].max(1.0), &draw_items, &cfg)
+                } else {
+                    paint_violin_canvas(sz[0].max(1.0), sz[1].max(1.0), &draw_items, &cfg)
+                }
             })
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .inert();
             let revealed_data = enter_anim.wrap_plot(&self.key, data_canvas);
             let overlay_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+                if is_polar {
+                    return Shape::new();
+                }
                 let cw = sz[0].max(1.0);
                 let ch = sz[1].max(1.0);
                 let ih = (ch - overlay_cfg.pad_t - overlay_cfg.pad_b).max(20.0);
@@ -948,68 +1099,94 @@ impl ViolinChart {
                 .collect();
             let hov_items = pick_items.clone();
 
-            let mut plot = el()
+            let hit_group = move |x: f32, y: f32, w: f32, h: f32| -> Option<usize> {
+                if n == 0 {
+                    return None;
+                }
+                if is_polar {
+                    let dx = x - w * 0.5;
+                    let dy = y - h * 0.5;
+                    let r = dx.hypot(dy);
+                    let max_r = (w.min(h) * 0.36).max(48.0) + 20.0;
+                    if r < 8.0 || r > max_r {
+                        return None;
+                    }
+                    let mut a = dy.atan2(dx) + FRAC_PI_2;
+                    if a < 0.0 {
+                        a += TAU;
+                    }
+                    Some(((a / (TAU / n as f32)).floor() as usize).min(n - 1))
+                } else {
+                    Some(
+                        ((x / w.max(1.0)) * n as f32)
+                            .floor()
+                            .clamp(0.0, (n - 1) as f32) as usize,
+                    )
+                }
+            };
+
+            let mut plot_clipped = el()
                 .key(format!("{}/plot", self.key))
                 .grow(1.0)
                 .min_w(120.0)
                 .h(plot_h)
-                .clip_x()
-                .clip_y()
+                .clip_rounded(0.0)
                 .on_layout_any(move |rect, _| {
-                    let prev = st_lay
-                        .get::<ViolinUiState>(&sc_lay, &k_lay)
-                        .unwrap_or_default()
-                        .measured_w;
-                    if rect[2] > 80.0 && (rect[2] - prev).abs() > 1.5 {
-                        st_lay.update(&sc_lay, &k_lay, ViolinUiState::default, |u| {
-                            u.measured_w = rect[2];
-                        });
+                    if !is_polar {
+                        let prev = st_lay
+                            .get::<ViolinUiState>(&sc_lay, &k_lay)
+                            .unwrap_or_default()
+                            .measured_w;
+                        if rect[2] > 80.0 && (rect[2] - prev).abs() > 1.5 {
+                            st_lay.update(&sc_lay, &k_lay, ViolinUiState::default, |u| {
+                                u.measured_w = rect[2];
+                            });
+                        }
                     }
                 })
                 .on_pointer_move_local_handler(PointerHandler::from_erased(
                     move |sa, ev: PointerEvent, tx| {
-                        if n == 0 {
-                            return;
-                        }
-                        let idx = ((ev.x / ev.w.max(1.0)) * n as f32)
-                            .floor()
-                            .clamp(0.0, (n - 1) as f32) as usize;
-                        let want_y = matches!(self.crosshair, CrosshairMode::Y | CrosshairMode::XY);
+                        let idx_opt = hit_group(ev.x, ev.y, ev.w, ev.h);
+                        let want_y = is_polar || matches!(self.crosshair, CrosshairMode::Y | CrosshairMode::XY);
                         let cur = st_mv
                             .get::<ViolinUiState>(&sc_mv, &k_mv)
                             .unwrap_or_default();
-                        let changed_idx = cur.hover_idx != Some(idx);
+                        let changed_idx = cur.hover_idx != idx_opt;
                         if changed_idx || (want_y && cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 2.5)) {
                             st_mv.update(&sc_mv, &k_mv, ViolinUiState::default, |u| {
-                                u.hover_idx = Some(idx);
+                                u.hover_idx = idx_opt;
                                 u.hover_y = if want_y { Some(ev.y) } else { None };
                                 u.tooltip_dismissed = true;
                             });
                         }
-                        if changed_idx
-                            && let Some((id, lbl, med)) = hov_items.get(idx)
-                        {
-                            if let Some(ref lg) = lg_mv {
-                                lg.set(Some(ChartLinkFocus {
-                                    source_chart: k_mv.clone(),
-                                    index: idx,
-                                    category: lbl.clone(),
-                                    series_id: Some(id.clone()),
-                                    value: Some(*med),
-                                }));
-                            }
-                            if let Some(ref cb) = on_hov_mv {
-                                cb(
-                                    sa,
-                                    Some(ChartHoverEvent {
-                                        chart_key: k_mv.clone(),
-                                        series_id: Some(id.clone()),
-                                        category: lbl.clone(),
+                        if changed_idx {
+                            if let Some(idx) = idx_opt
+                                && let Some((id, lbl, med)) = hov_items.get(idx)
+                            {
+                                if let Some(ref lg) = lg_mv {
+                                    lg.set(Some(ChartLinkFocus {
+                                        source_chart: k_mv.clone(),
                                         index: idx,
+                                        category: lbl.clone(),
+                                        series_id: Some(id.clone()),
                                         value: Some(*med),
-                                    }),
-                                    tx,
-                                );
+                                    }));
+                                }
+                                if let Some(ref cb) = on_hov_mv {
+                                    cb(
+                                        sa,
+                                        Some(ChartHoverEvent {
+                                            chart_key: k_mv.clone(),
+                                            series_id: Some(id.clone()),
+                                            category: lbl.clone(),
+                                            index: idx,
+                                            value: Some(*med),
+                                        }),
+                                        tx,
+                                    );
+                                }
+                            } else if let Some(ref lg) = lg_mv {
+                                lg.clear_from(&k_mv);
                             }
                         }
                     },
@@ -1019,16 +1196,15 @@ impl ViolinChart {
                         if !enable_select || d.phase != Phase::Down || pick_items.is_empty() {
                             return;
                         }
-                        let idx = ((d.x / d.w.max(1.0)) * pick_items.len() as f32)
-                            .floor()
-                            .clamp(0.0, (pick_items.len() - 1) as f32) as usize;
-                        let (ref id, ref lbl, med) = pick_items[idx];
-                        let additive = d.press_mods.shift || d.press_mods.ctrl || d.press_mods.cmd;
-                        st_dn.update(&sc_dn, &k_dn, ViolinUiState::default, |u| {
-                            toggle_selection_key(&mut u.selected_keys, id.clone(), multi, additive);
-                        });
-                        if let Some(ref cb) = on_sel {
-                            cb(sa, ChartSelectEvent::new(id.clone(), lbl.clone(), idx, med), tx);
+                        if let Some(idx) = hit_group(d.x, d.y, d.w, d.h) {
+                            let (ref id, ref lbl, med) = pick_items[idx];
+                            let additive = d.press_mods.shift || d.press_mods.ctrl || d.press_mods.cmd;
+                            st_dn.update(&sc_dn, &k_dn, ViolinUiState::default, |u| {
+                                toggle_selection_key(&mut u.selected_keys, id.clone(), multi, additive);
+                            });
+                            if let Some(ref cb) = on_sel {
+                                cb(sa, ChartSelectEvent::new(id.clone(), lbl.clone(), idx, med), tx);
+                            }
                         }
                     },
                 ))
@@ -1056,21 +1232,59 @@ impl ViolinChart {
                 .child(revealed_data)
                 .child(overlay_canvas);
 
-            for b in render_annotation_badges(&self.key, ann_badges, plot_w, plot_h, theme) {
-                plot = plot.child(b);
-            }
-            for dl in data_label_els {
-                plot = plot.child(dl);
-            }
-            for ch in ch_badges {
-                plot = plot.child(ch);
+            if is_polar {
+                let outer_r = (plot_w.min(plot_h) * 0.36).max(48.0);
+                let cat_sweep = TAU / n.max(1) as f32;
+                for (ci, item) in prepared.iter().enumerate() {
+                    let a = -FRAC_PI_2 + (ci as f32 + 0.5) * cat_sweep;
+                    let lx = plot_w * 0.5 + a.cos() * (outer_r + 18.0) - 26.0;
+                    let ly = plot_h * 0.5 + a.sin() * (outer_r + 18.0) - 7.0;
+                    plot_clipped = plot_clipped.child(
+                        el().pin(
+                            Some(lx.clamp(2.0, (plot_w - 54.0).max(2.0))),
+                            Some(ly.clamp(2.0, (plot_h - 16.0).max(2.0))),
+                            None,
+                            None,
+                        )
+                        .w(52.0)
+                        .h(14.0)
+                        .center()
+                        .inert()
+                        .child(
+                            text(item.label.clone())
+                                .font(theme.font_tabular(9.5).lh(12.0))
+                                .color(if hover_idx == Some(ci) {
+                                    theme.color_text
+                                } else {
+                                    sec_fg
+                                })
+                                .truncate(),
+                        ),
+                    );
+                }
+            } else {
+                for b in render_annotation_badges(&self.key, ann_badges, plot_w, plot_h, theme) {
+                    plot_clipped = plot_clipped.child(b);
+                }
+                for dl in data_label_els {
+                    plot_clipped = plot_clipped.child(dl);
+                }
+                for ch in ch_badges {
+                    plot_clipped = plot_clipped.child(ch);
+                }
             }
 
             let tip_content = hover_idx.and_then(|hi| {
                 let item = prepared.get(hi)?;
                 let st = &item.stats;
                 let fmt = |v: f64| format!("{}{}", format_chart_number(v, self.decimals), self.unit);
-                let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 160.0);
+                let anchor = if is_polar {
+                    let a = -FRAC_PI_2 + (hi as f32 + 0.5) * (TAU / n.max(1) as f32);
+                    let r = plot_w.min(plot_h) * 0.24;
+                    [plot_w * 0.5 + a.cos() * r, ui.hover_y.unwrap_or(plot_h * 0.5 + a.sin() * r)]
+                } else {
+                    [(hi as f32 + 0.5) * slot_w, ui.hover_y.unwrap_or(plot_h * 0.35)]
+                };
                 Some((
                     item.label.clone(),
                     vec![
@@ -1082,58 +1296,72 @@ impl ViolinChart {
                         ChartTooltipRow::new("Q1", fmt(st.q1), None),
                         ChartTooltipRow::new("Min", fmt(st.min), None),
                     ],
-                    [tx_px, 8.0],
+                    anchor,
                 ))
             });
-            if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-                let tip = self.parts.apply_part(ViolinPart::Tooltip, tip, theme);
-                plot = plot.child(tip);
+            let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]);
+            let tip = self.parts.apply_part(ViolinPart::Tooltip, tip, theme);
+            let plot_host = if is_polar {
+                el().size(plot_w, plot_h)
+                    .shrink_by(0.0)
+                    .child(plot_clipped)
+                    .child(tip)
+            } else {
+                el().grow(1.0)
+                    .min_w(120.0)
+                    .h(plot_h)
+                    .child(plot_clipped)
+                    .child(tip)
+            };
+
+            let plot = self.parts.apply_part(ViolinPart::Plot, plot_host, theme);
+
+            if is_polar {
+                col().w_full().min_w(0.0).center().child(plot)
+            } else {
+                let mut y_col = col()
+                    .w(46.0)
+                    .h(plot_h)
+                    .pt(pad_t - 4.0)
+                    .pb(pad_b - 2.0)
+                    .pr(6.0)
+                    .shrink_by(0.0)
+                    .justify_between()
+                    .items_end();
+                let mut ticks = Vec::new();
+                let mut cur = y_lo;
+                let mut guard = 0usize;
+                while cur <= y_hi + y_step * 0.01 && guard < 12 {
+                    ticks.push(cur);
+                    cur += y_step;
+                    guard += 1;
+                }
+                let tick_dec = if y_step < 1.0 { 1 } else { 0 };
+                for tv in ticks.into_iter().rev() {
+                    y_col = y_col.child(
+                        text(format_chart_number(tv, tick_dec))
+                            .font(theme.font_tabular(10.0).lh(13.0))
+                            .color(sec_fg)
+                            .truncate(),
+                    );
+                }
+
+                let x_cats = row().w_full().min_w(0.0).pl(46.0).children(prepared.iter().map(|p| {
+                    el().grow(1.0).min_w(0.0).center().child(
+                        text(p.label.clone())
+                            .font(TextStyle::new(10.5, 400.0).lh(14.0))
+                            .color(sec_fg)
+                            .truncate(),
+                    )
+                }));
+
+                col()
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(6.0)
+                    .child(row().w_full().min_w(0.0).child(y_col).child(plot))
+                    .child(x_cats)
             }
-
-            let plot = self.parts.apply_part(ViolinPart::Plot, plot, theme);
-
-            let mut y_col = col()
-                .w(46.0)
-                .h(plot_h)
-                .pt(pad_t - 4.0)
-                .pb(pad_b - 2.0)
-                .pr(6.0)
-                .shrink_by(0.0)
-                .justify_between()
-                .items_end();
-            let mut ticks = Vec::new();
-            let mut cur = y_lo;
-            let mut guard = 0usize;
-            while cur <= y_hi + y_step * 0.01 && guard < 12 {
-                ticks.push(cur);
-                cur += y_step;
-                guard += 1;
-            }
-            let tick_dec = if y_step < 1.0 { 1 } else { 0 };
-            for tv in ticks.into_iter().rev() {
-                y_col = y_col.child(
-                    text(format_chart_number(tv, tick_dec))
-                        .font(theme.font_tabular(10.0).lh(13.0))
-                        .color(sec_fg)
-                        .truncate(),
-                );
-            }
-
-            let x_cats = row().w_full().min_w(0.0).pl(46.0).children(prepared.iter().map(|p| {
-                el().grow(1.0).min_w(0.0).center().child(
-                    text(p.label.clone())
-                        .font(TextStyle::new(10.5, 400.0).lh(14.0))
-                        .color(sec_fg)
-                        .truncate(),
-                )
-            }));
-
-            col()
-                .w_full()
-                .min_w(0.0)
-                .gap(6.0)
-                .child(row().w_full().min_w(0.0).child(y_col).child(plot))
-                .child(x_cats)
         };
 
         let legend_el = if self.show_legend && !self.groups.is_empty() {
@@ -1199,7 +1427,6 @@ impl ViolinChart {
             .radius(theme.border_radius_lg)
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
-            .clip_x()
             .child(wrap_chart_with_legend(
                 header,
                 plot_body,
@@ -1315,6 +1542,10 @@ mod tests {
                 .data_labels(DataLabelPlacement::Top)
                 .element_select(true)
                 .legend_position(ChartLegendPosition::Top)
+                .build(&cx);
+            let _ = ViolinChart::new("v-polar", groups.clone())
+                .polar(true)
+                .display_mode(ViolinDisplayMode::Both)
                 .build(&cx);
         }
     }

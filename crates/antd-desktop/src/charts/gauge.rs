@@ -16,8 +16,9 @@ use rune::{
 };
 
 use super::common::{ChartTooltipRow, build_chip_button, paint_disc};
-use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed};
 use super::theme::{chart_surface, ensure_chart_aa_contrast, format_chart_number};
+use antd_tokens::types::hex;
 
 const START_RAD: f32 = 150.0 * PI / 180.0;
 const SWEEP_RAD: f32 = 240.0 * PI / 180.0;
@@ -29,6 +30,8 @@ pub enum GaugeStyle {
     #[default]
     Standard,
     Meter,
+    /// Smooth multi-stop spectral gradient arc across the full sweep progress.
+    Gradient,
 }
 
 /// Indicator pointer style for [`GaugeChart`].
@@ -41,6 +44,8 @@ pub enum GaugePointerStyle {
     ModernTriangle,
     /// Minimalist concentric dot marker anchored directly on the active band.
     MinimalDot,
+    /// Faceted tapered diamond pointer extending through the pivot hub with rear counter-tail.
+    Diamond,
 }
 
 /// One qualitative range band rendered along the arc of [`GaugeChart`].
@@ -148,7 +153,9 @@ fn gauge_geometry(cw: f32, ch: f32) -> GaugeGeometry {
     }
 }
 
+#[cfg(test)]
 const GAUGE_TOOLTIP_EST_W: f32 = 168.0;
+#[cfg(test)]
 const GAUGE_TOOLTIP_EST_H: f32 = 96.0;
 
 #[inline]
@@ -199,6 +206,7 @@ fn gauge_center_kpi_rect(
     [center_x, center_top, center_w, center_h]
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct GaugeTooltipPlacement {
     x: f32,
@@ -206,11 +214,13 @@ struct GaugeTooltipPlacement {
     anchor_right: bool,
 }
 
+#[cfg(test)]
 #[inline]
 fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1]
 }
 
+#[cfg(test)]
 fn place_gauge_tooltip(
     hover_pos: [f32; 2],
     plot_w: f32,
@@ -501,6 +511,46 @@ fn paint_gauge_arcs(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec)
                 shape = shape.fill(seg, if is_lit { c } else { spec.track_bg });
             }
         }
+        GaugeStyle::Gradient => {
+            shape = stroke_arc_rounded(
+                shape,
+                [geom.cx, geom.cy],
+                r_mid,
+                band_w,
+                START_RAD,
+                START_RAD + SWEEP_RAD,
+                spec.track_bg,
+            );
+            if spec.frac > 0.004 {
+                let stops = [
+                    hex(0x1677FF),
+                    hex(0x36CFC9),
+                    hex(0x52C41A),
+                    hex(0xFAAD14),
+                    hex(0xFF4D4F),
+                ];
+                let segs = ((spec.frac * 48.0).ceil() as usize).clamp(4, 48);
+                let step_a = (val_angle - START_RAD) / segs as f32;
+                for s in 0..segs {
+                    let f_global = ((s as f32 + 0.5) / segs as f32 * spec.frac).clamp(0.0, 1.0);
+                    let pos = (f_global * 4.0).min(3.9999);
+                    let i0 = pos.floor() as usize;
+                    let lt = pos - i0 as f32;
+                    let c = mix(stops[i0 + 1], stops[i0], lt);
+                    let sa0 = START_RAD + s as f32 * step_a;
+                    let sa1 = (sa0 + step_a + 0.018).min(val_angle);
+                    shape = stroke_arc_rounded(
+                        shape,
+                        [geom.cx, geom.cy],
+                        r_mid,
+                        band_w,
+                        sa0,
+                        sa1,
+                        c,
+                    );
+                }
+            }
+        }
     }
     shape
 }
@@ -575,6 +625,20 @@ fn paint_gauge_needle(mut shape: Shape, geom: GaugeGeometry, val_angle: f32, spe
             shape = paint_disc(shape, mx, my, dot_r, spec.active_color);
             shape = paint_disc(shape, mx, my, dot_r * 0.46, spec.bg);
         }
+        GaugePointerStyle::Diamond => {
+            let hub_r = gauge_hub_radius(geom.outer_r);
+            let tip_r = (geom.inner_band_r * 0.80).max(20.0);
+            let tail_r = (hub_r * 1.48).clamp(8.5, 14.0);
+            let waist_hw = (hub_r * 0.72).clamp(4.2, 7.2);
+            let tip = [geom.cx + dir[0] * tip_r, geom.cy + dir[1] * tip_r];
+            let tail = [geom.cx - dir[0] * tail_r, geom.cy - dir[1] * tail_r];
+            let right_w = [geom.cx + perp[0] * waist_hw, geom.cy + perp[1] * waist_hw];
+            let left_w = [geom.cx - perp[0] * waist_hw, geom.cy - perp[1] * waist_hw];
+            let shade_c = mix(Color::BLACK, spec.active_color, 0.22);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r + 1.8, spec.bg);
+            shape = shape.fill(vec![tip, right_w, tail], spec.active_color);
+            shape = shape.fill(vec![tip, tail, left_w], shade_c);
+        }
     }
     shape
 }
@@ -587,7 +651,7 @@ fn paint_gauge_hub(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) 
             shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.56, spec.bg);
             shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.28, spec.hub_dot);
         }
-        GaugePointerStyle::ModernTriangle => {
+        GaugePointerStyle::ModernTriangle | GaugePointerStyle::Diamond => {
             shape = paint_disc(shape, geom.cx, geom.cy, hub_r, spec.active_color);
             shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.52, spec.bg);
             shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.24, spec.needle_ink);
@@ -965,13 +1029,12 @@ impl GaugeChart {
         let center_w = kpi_rect[2];
         let center_top = kpi_rect[1];
 
-        let mut plot = el()
+        let mut plot_clipped = el()
             .key(format!("{}/plot", self.key))
             .w_full()
             .min_w(0.0)
             .h(plot_h)
-            .clip_x()
-            .clip_y()
+            .clip_rounded(0.0)
             .role("img")
             .label(format!(
                 "{} {val_text} ({status_label})",
@@ -1041,7 +1104,7 @@ impl GaugeChart {
                 let lw = 34.0_f32;
                 let lx = (geom.cx + a.cos() * lbl_r - lw * 0.5).clamp(2.0, (plot_w - lw - 2.0).max(2.0));
                 let ly = (geom.cy + a.sin() * lbl_r - 7.0).clamp(2.0, (plot_h - 16.0).max(2.0));
-                plot = plot.child(
+                plot_clipped = plot_clipped.child(
                     el().key(format!("{}/tick-{i}", self.key))
                         .w(lw)
                         .h(14.0)
@@ -1081,27 +1144,24 @@ impl GaugeChart {
                     Some(active_color),
                 ),
             ];
-            let placement = place_gauge_tooltip(
-                ui.hover_pos,
-                plot_w,
-                plot_h,
-                kpi_rect,
-                [GAUGE_TOOLTIP_EST_W, GAUGE_TOOLTIP_EST_H],
-            );
             (
                 self.title.clone().unwrap_or_else(|| {
                     if is_zh { "仪表盘指标" } else { "Gauge Metric" }.into()
                 }),
                 rows,
-                [placement.x, placement.y],
+                ui.hover_pos,
             )
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(GaugePart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]);
+        let tip = self.parts.apply_part(GaugePart::Tooltip, tip, theme);
+        let plot_host = el()
+            .w_full()
+            .min_w(0.0)
+            .h(plot_h)
+            .child(plot_clipped)
+            .child(tip);
 
-        let plot = self.parts.apply_part(GaugePart::Plot, plot, theme);
+        let plot = self.parts.apply_part(GaugePart::Plot, plot_host, theme);
 
         let mut header = row()
             .w_full()
@@ -1123,6 +1183,7 @@ impl GaugeChart {
             for (st, lbl) in [
                 (GaugeStyle::Standard, if is_zh { "标准" } else { "Standard" }),
                 (GaugeStyle::Meter, if is_zh { "刻度" } else { "Meter" }),
+                (GaugeStyle::Gradient, if is_zh { "渐变" } else { "Gradient" }),
             ] {
                 let (st_m, sc_m, k_m) = (store.clone(), scope.clone(), self.key.clone());
                 chips = chips.child(build_chip_button(
@@ -1144,6 +1205,7 @@ impl GaugeChart {
             for (ps, lbl) in [
                 (GaugePointerStyle::ClassicNeedle, if is_zh { "经典针" } else { "Needle" }),
                 (GaugePointerStyle::ModernTriangle, if is_zh { "三角" } else { "Triangle" }),
+                (GaugePointerStyle::Diamond, if is_zh { "菱形" } else { "Diamond" }),
                 (GaugePointerStyle::MinimalDot, if is_zh { "圆点" } else { "Dot" }),
             ] {
                 let (st_p, sc_p, k_p) = (store.clone(), scope.clone(), self.key.clone());
@@ -1176,7 +1238,6 @@ impl GaugeChart {
             .radius(theme.border_radius_lg)
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
-            .clip_x()
             .child(header)
             .child(plot);
 
@@ -1299,6 +1360,7 @@ mod tests {
         for ptr in [
             GaugePointerStyle::ClassicNeedle,
             GaugePointerStyle::ModernTriangle,
+            GaugePointerStyle::Diamond,
             GaugePointerStyle::MinimalDot,
         ] {
             for theme in [AntTheme::light(), AntTheme::dark()] {
@@ -1309,6 +1371,13 @@ mod tests {
                     .show_style_toggle(true)
                     .build(&cx);
             }
+        }
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = GaugeChart::new("g-grad", 82.0)
+                .style(GaugeStyle::Gradient)
+                .pointer_style(GaugePointerStyle::Diamond)
+                .build(&cx);
         }
     }
 

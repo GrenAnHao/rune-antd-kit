@@ -1,11 +1,13 @@
 //! GPU-antialiased [`PieDonutChart`] reusing `antd_primitives::circular_arc::build_circular_arc_ctx`
 //! (4× RGSS WGSL `sd_arc` shader + automatic `ShaderStatus::Pending | Failed` CPU fallback),
-//! crisp 1px background-colored radial dividers, upgraded anti-collision 2-segment Spider/Callout
-//! Leader Lines, configurable outward slice pull-out (`offset_pullout`), `element_select` +
-//! `on_select`, positioned legend (`ChartLegendPosition`), and clickable legend toggling.
+//! configurable `start_angle` / `end_angle` (radians; `.semi_circle()` / `.quarter_circle()`),
+//! optional rounded donut `corner_radius`, cross-chart `link_group` sync, crisp 1px
+//! background-colored radial dividers, anti-collision 2-segment Spider/Callout Leader Lines,
+//! outward slice pull-out (`offset_pullout`), `element_select` + `on_select`, positioned legend
+//! (`ChartLegendPosition`), and always-mounted unclipped gliding tooltips.
 
 use std::collections::HashSet;
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::rc::Rc;
 
 use antd_primitives::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc_ctx};
@@ -13,15 +15,15 @@ use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use rune::{
     Color, Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
-    StateAccess, TextStyle, Tx, TxHandler, col, el, row, text,
+    StateAccess, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::{ChartTooltipRow, paint_disc, place_tooltip_x};
+use super::common::{ChartTooltipRow, paint_disc};
 use super::plot_kit::{
     ChartAnimate, ChartHoverEvent, ChartHoverFn, ChartInteraction, ChartLegendPosition,
-    ChartSelectEvent, ChartSelectFn, HighlightMode, chart_enter_progress, chart_hover_cb,
-    chart_select_cb, render_gliding_tooltip, resolve_state_token, sync_chart_live_vec2,
-    wrap_chart_with_legend,
+    ChartLinkFocus, ChartLinkGroup, ChartSelectEvent, ChartSelectFn, HighlightMode,
+    chart_enter_progress, chart_hover_cb, chart_select_cb, render_gliding_tooltip_placed,
+    resolve_state_token, sync_chart_live_vec2, wrap_chart_with_legend,
 };
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
@@ -113,8 +115,76 @@ fn scale_alpha(c: Color, mul: f32) -> Color {
     }
 }
 
+/// Builds a smooth rounded-corner annular sector (or rounded pie wedge when `r0 <= 1.0`).
+fn rounded_annular_sector_poly(
+    cx: f32,
+    cy: f32,
+    r0: f32,
+    r1: f32,
+    a0: f32,
+    a1: f32,
+    corner_r: f32,
+) -> Vec<[f32; 2]> {
+    let sweep = (a1 - a0).abs();
+    if sweep <= 1e-4 || r1 <= r0 + 0.5 {
+        return Vec::new();
+    }
+    let thick = r1 - r0;
+    let cr = corner_r
+        .min(thick * 0.44)
+        .min(r0.max(8.0) * sweep * 0.36)
+        .max(0.0);
+    let quad_bez = |out: &mut Vec<[f32; 2]>, p0: [f32; 2], p1: [f32; 2], p2: [f32; 2]| {
+        for s in 1..=4 {
+            let t = s as f32 / 4.0;
+            let mt = 1.0 - t;
+            out.push([
+                mt * mt * p0[0] + 2.0 * mt * t * p1[0] + t * t * p2[0],
+                mt * mt * p0[1] + 2.0 * mt * t * p1[1] + t * t * p2[1],
+            ]);
+        }
+    };
+    let polar = |rad: f32, ang: f32| [cx + ang.cos() * rad, cy + ang.sin() * rad];
+    let da_out = (cr / r1.max(1.0)).min(sweep * 0.42);
+    let out_steps = (((sweep - da_out * 2.0).max(0.0) / 0.08).ceil() as usize).clamp(3, 48);
+    let mut pts = Vec::with_capacity(out_steps * 2 + 20);
+
+    if r0 <= 1.0 {
+        pts.push([cx, cy]);
+        let start_edge = polar(r1 - cr, a0);
+        pts.push(start_edge);
+        quad_bez(&mut pts, start_edge, polar(r1, a0), polar(r1, a0 + da_out));
+        for i in 1..=out_steps {
+            let a = a0 + da_out + (sweep - da_out * 2.0).max(0.0) * (i as f32 / out_steps as f32);
+            pts.push(polar(r1, a));
+        }
+        quad_bez(&mut pts, polar(r1, a1 - da_out), polar(r1, a1), polar(r1 - cr, a1));
+        return pts;
+    }
+
+    let da_in = (cr / r0.max(1.0)).min(sweep * 0.42);
+    let in_steps = (((sweep - da_in * 2.0).max(0.0) / 0.08).ceil() as usize).clamp(3, 48);
+    let p_out_start = polar(r1, a0 + da_out);
+    pts.push(p_out_start);
+    for i in 1..=out_steps {
+        let a = a0 + da_out + (sweep - da_out * 2.0).max(0.0) * (i as f32 / out_steps as f32);
+        pts.push(polar(r1, a));
+    }
+    quad_bez(&mut pts, polar(r1, a1 - da_out), polar(r1, a1), polar(r1 - cr, a1));
+    pts.push(polar(r0 + cr, a1));
+    quad_bez(&mut pts, polar(r0 + cr, a1), polar(r0, a1), polar(r0, a1 - da_in));
+    for i in 1..=in_steps {
+        let a = a1 - da_in - (sweep - da_in * 2.0).max(0.0) * (i as f32 / in_steps as f32);
+        pts.push(polar(r0, a));
+    }
+    quad_bez(&mut pts, polar(r0, a0 + da_in), polar(r0, a0), polar(r0 + cr, a0));
+    pts.push(polar(r1 - cr, a0));
+    quad_bez(&mut pts, polar(r1 - cr, a0), polar(r1, a0), p_out_start);
+    pts
+}
+
 /// Hit-tests `(x, y)` inside a `w × h` ring box using exact `.rem_euclid(TAU)` clockwise angles
-/// matching `CircularArcSpec` (`start_rad = -FRAC_PI_2` at 12 o'clock).
+/// relative to `base_start_rad` (default `-FRAC_PI_2` at 12 o'clock).
 #[allow(clippy::too_many_arguments)]
 fn hit_slice_at(
     x: f32,
@@ -126,6 +196,7 @@ fn hit_slice_at(
     list: &[SliceGeom],
     active_pull_id: Option<&str>,
     pullout: f32,
+    base_start_rad: f32,
 ) -> Option<usize> {
     let cx = w * 0.5;
     let cy = h * 0.5;
@@ -138,8 +209,8 @@ fn hit_slice_at(
         let dy = y - (cy + g.mid_rad.sin() * pullout);
         let r = dx.hypot(dy);
         if r >= hit_inner && r <= hit_outer {
-            let rel = (dy.atan2(dx) + FRAC_PI_2).rem_euclid(TAU);
-            let s0 = (g.start_rad + FRAC_PI_2).rem_euclid(TAU);
+            let rel = (dy.atan2(dx) - base_start_rad).rem_euclid(TAU);
+            let s0 = (g.start_rad - base_start_rad).rem_euclid(TAU);
             let d_ang = (rel - s0).rem_euclid(TAU);
             if d_ang <= g.sweep_rad + 1e-4 || g.sweep_rad >= TAU - 1e-3 {
                 return Some(idx);
@@ -152,12 +223,12 @@ fn hit_slice_at(
     if r < hit_inner || r > hit_outer {
         return None;
     }
-    let rel = (dy.atan2(dx) + FRAC_PI_2).rem_euclid(TAU);
+    let rel = (dy.atan2(dx) - base_start_rad).rem_euclid(TAU);
     for (idx, g) in list.iter().enumerate() {
         if g.sweep_rad >= TAU - 1e-3 {
             return Some(idx);
         }
-        let s0 = (g.start_rad + FRAC_PI_2).rem_euclid(TAU);
+        let s0 = (g.start_rad - base_start_rad).rem_euclid(TAU);
         let d_ang = (rel - s0).rem_euclid(TAU);
         if d_ang <= g.sweep_rad + 1e-4 {
             return Some(idx);
@@ -237,6 +308,9 @@ pub struct PieDonutChart {
     slices: Vec<PieSlice>,
     size: f32,
     inner_ratio: f32,
+    start_angle: f32,
+    end_angle: f32,
+    corner_radius: f32,
     offset_pullout: f32,
     center_label: Option<String>,
     decimals: usize,
@@ -248,6 +322,7 @@ pub struct PieDonutChart {
     replay_token: u64,
     default_selected: Option<String>,
     default_tooltip: Option<usize>,
+    link_group: Option<ChartLinkGroup>,
     on_toggle_slice: Option<PieSliceToggleFn>,
     on_select: Option<ChartSelectFn>,
     on_hover: Option<ChartHoverFn>,
@@ -262,6 +337,9 @@ impl PieDonutChart {
             slices,
             size: 196.0,
             inner_ratio: 0.58,
+            start_angle: -FRAC_PI_2,
+            end_angle: -FRAC_PI_2 + TAU,
+            corner_radius: 0.0,
             offset_pullout: 7.0,
             center_label: None,
             decimals: 0,
@@ -273,6 +351,7 @@ impl PieDonutChart {
             replay_token: 0,
             default_selected: None,
             default_tooltip: None,
+            link_group: None,
             on_toggle_slice: None,
             on_select: None,
             on_hover: None,
@@ -299,6 +378,52 @@ impl PieDonutChart {
     /// Radial pull-out distance (px) applied to hovered or selected slices.
     pub fn offset_pullout(mut self, px: f32) -> Self {
         self.offset_pullout = px.clamp(0.0, 20.0);
+        self
+    }
+
+    /// Sets the start angle in radians (`-FRAC_PI_2` = 12 o'clock, clockwise positive).
+    pub fn start_angle(mut self, rad: f32) -> Self {
+        if rad.is_finite() {
+            self.start_angle = rad;
+        }
+        self
+    }
+
+    /// Sets the end angle in radians (`start_angle + TAU` = full circle, clockwise positive).
+    pub fn end_angle(mut self, rad: f32) -> Self {
+        if rad.is_finite() {
+            self.end_angle = rad;
+        }
+        self
+    }
+
+    /// Configures a top semi-circle arc (`[-PI, 0]`).
+    pub fn semi_circle(mut self) -> Self {
+        self.start_angle = -PI;
+        self.end_angle = 0.0;
+        self
+    }
+
+    /// Configures a top-right quarter-circle arc (`[-FRAC_PI_2, 0]`).
+    pub fn quarter_circle(mut self) -> Self {
+        self.start_angle = -FRAC_PI_2;
+        self.end_angle = 0.0;
+        self
+    }
+
+    /// Sets corner rounding (px) for Rounded Donut / Pie sectors (`0.0` uses crisp GPU arcs).
+    pub fn corner_radius(mut self, px: f32) -> Self {
+        self.corner_radius = if px.is_finite() {
+            px.clamp(0.0, 24.0)
+        } else {
+            0.0
+        };
+        self
+    }
+
+    /// Connects this chart to a [`ChartLinkGroup`] for synchronized dual-pie hover & tooltip.
+    pub fn link_group(mut self, group: ChartLinkGroup) -> Self {
+        self.link_group = Some(group);
         self
     }
 
@@ -481,8 +606,12 @@ impl PieDonutChart {
             .map(|s| s.value)
             .sum();
 
+        let base_start_rad = self.start_angle;
+        let total_sweep = (self.end_angle - self.start_angle).clamp(0.05, TAU);
+        let is_partial = total_sweep < TAU - 1e-3;
+
         let mut geoms: Vec<SliceGeom> = Vec::new();
-        let mut cursor = -FRAC_PI_2;
+        let mut cursor = base_start_rad;
         for (i, s) in self.slices.iter().enumerate() {
             let vis = if ctrl_toggle {
                 s.visible
@@ -493,7 +622,7 @@ impl PieDonutChart {
                 continue;
             }
             let frac = (s.value / active_total).clamp(0.0, 1.0);
-            let sweep = (frac as f32) * TAU;
+            let sweep = (frac as f32) * total_sweep;
             let color = s.color.unwrap_or(palette[i % palette.len()]);
             geoms.push(SliceGeom {
                 index: i,
@@ -508,6 +637,25 @@ impl PieDonutChart {
             });
             cursor += sweep;
         }
+        let is_rounded = self.corner_radius > 0.1 && (geoms.len() > 1 || is_partial);
+
+        let linked_focus = self.link_group.as_ref().and_then(|lg| lg.get());
+        let linked_id = linked_focus
+            .as_ref()
+            .filter(|f| f.source_chart != self.key)
+            .and_then(|f| {
+                if let Some(ref sid) = f.series_id
+                    && let Some(g) = geoms.iter().find(|g| g.id == *sid)
+                {
+                    return Some(g.id.clone());
+                }
+                if !f.category.is_empty()
+                    && let Some(g) = geoms.iter().find(|g| g.label == f.category)
+                {
+                    return Some(g.id.clone());
+                }
+                geoms.get(f.index).map(|g| g.id.clone())
+            });
 
         let sz = self.size;
         let show_spider = self.label_mode == PieLabelMode::Spider && !geoms.is_empty();
@@ -528,10 +676,11 @@ impl PieDonutChart {
         };
         let stroke_w = (outer_r - inner_r).max(8.0).min(sz * 0.44);
 
-        let hovered_id_valid = ui
+        let local_hovered_id = ui
             .hovered_id
             .as_deref()
             .filter(|id| geoms.iter().any(|g| g.id == *id));
+        let hovered_id_valid = local_hovered_id.or(linked_id.as_deref());
         let selected_id_valid = ui
             .selected_id
             .as_deref()
@@ -555,6 +704,7 @@ impl PieDonutChart {
             .key(format!("{}/ring", self.key))
             .size(box_w, box_h)
             .shrink_by(0.0)
+            .clip_rounded(0.0)
             .role("img")
             .label(self.title.clone().unwrap_or_else(|| self.key.clone()))
             .cursor(Cursor::Pointer);
@@ -588,6 +738,12 @@ impl PieDonutChart {
             );
         } else {
             let is_solid_pie = self.inner_ratio <= 0.01;
+            let cr = self.corner_radius;
+            let gap_rad = if is_rounded && geoms.len() > 1 {
+                (2.0 / outer_r.max(12.0)).min(0.05)
+            } else {
+                0.0
+            };
             for g in &geoms {
                 let is_hov = hovered_id_valid == Some(g.id.as_str());
                 let is_sel = selected_id_valid == Some(g.id.as_str());
@@ -597,23 +753,6 @@ impl PieDonutChart {
                 let tok = resolve_state_token(is_sel, has_selection, is_hov, has_hover, hl_mode);
                 let alpha = tok.opacity(&self.interaction.state_style);
                 let slice_color = scale_alpha(g.color, alpha);
-                let arc_el = build_circular_arc_ctx(
-                    cx,
-                    CircularArcSpec {
-                        size: sz,
-                        stroke_width: stroke_w,
-                        start_rad: g.start_rad,
-                        sweep_rad: g.sweep_rad,
-                        frac: 1.0,
-                        success_frac: None,
-                        cap: ArcCap::Butt,
-                        steps: None,
-                        trail_color: Color::TRANSPARENT,
-                        active_color: slice_color,
-                        success_color: theme.success.base,
-                        gradient_stops: None,
-                    },
-                );
                 let pull_off = sync_chart_live_vec2(
                     cx,
                     &format!("{}/slice-pull-{}", self.key, g.id),
@@ -625,34 +764,77 @@ impl PieDonutChart {
                     .pin(Some(origin_x), Some(origin_y), None, None)
                     .size(sz, sz)
                     .live_offset(pull_off)
-                    .inert()
-                    .child(arc_el);
-                if is_solid_pie {
-                    let c = sz * 0.5;
-                    let fan_r = (sz * 0.5 - stroke_w + 4.0).max(4.0);
-                    let steps = ((g.sweep_rad / 0.14).ceil() as usize).clamp(3, 28);
-                    let mut pts = Vec::with_capacity(steps + 2);
-                    pts.push([c, c]);
-                    for k in 0..=steps {
-                        let a = g.start_rad + g.sweep_rad * (k as f32 / steps as f32);
-                        pts.push([c + a.cos() * fan_r, c + a.sin() * fan_r]);
-                    }
-                    holder = holder.child(
-                        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                            .inert()
-                            .shape(Shape::with_capacity(1).view_box(sz, sz).fill(pts, slice_color)),
+                    .inert();
+                if is_rounded {
+                    let s0 = g.start_rad + gap_rad * 0.5;
+                    let s1 = (g.start_rad + g.sweep_rad - gap_rad * 0.5).max(s0 + 0.01);
+                    let r_in_draw = if is_solid_pie { 0.0 } else { inner_r };
+                    let rounded_canvas = canvas_with(move |csz: [f32; 2], _sc: f32| {
+                        let c = csz[0].min(csz[1]) * 0.5;
+                        let poly = rounded_annular_sector_poly(c, c, r_in_draw, outer_r, s0, s1, cr);
+                        Shape::with_capacity(1).fill(poly, slice_color)
+                    })
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .inert();
+                    holder = holder.child(rounded_canvas);
+                } else {
+                    let arc_el = build_circular_arc_ctx(
+                        cx,
+                        CircularArcSpec {
+                            size: sz,
+                            stroke_width: stroke_w,
+                            start_rad: g.start_rad,
+                            sweep_rad: g.sweep_rad,
+                            frac: 1.0,
+                            success_frac: None,
+                            cap: ArcCap::Butt,
+                            steps: None,
+                            trail_color: Color::TRANSPARENT,
+                            active_color: slice_color,
+                            success_color: theme.success.base,
+                            gradient_stops: None,
+                        },
                     );
+                    holder = holder.child(arc_el);
+                    if is_solid_pie {
+                        let c = sz * 0.5;
+                        let fan_r = (sz * 0.5 - stroke_w + 4.0).max(4.0);
+                        let steps = ((g.sweep_rad / 0.14).ceil() as usize).clamp(3, 28);
+                        let mut pts = Vec::with_capacity(steps + 2);
+                        pts.push([c, c]);
+                        for k in 0..=steps {
+                            let a = g.start_rad + g.sweep_rad * (k as f32 / steps as f32);
+                            pts.push([c + a.cos() * fan_r, c + a.sin() * fan_r]);
+                        }
+                        holder = holder.child(
+                            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                                .inert()
+                                .shape(Shape::with_capacity(1).view_box(sz, sz).fill(pts, slice_color)),
+                        );
+                    }
                 }
                 visual_layer = visual_layer.child(holder);
             }
 
-            if geoms.len() > 1 {
-                let mut div_shape = Shape::with_capacity(geoms.len()).view_box(box_w, box_h);
+            if geoms.len() > 1 && !is_rounded {
+                let mut div_shape = Shape::with_capacity(geoms.len() + 1).view_box(box_w, box_h);
                 let r_in = if is_solid_pie { 0.0 } else { (inner_r - 2.0).max(0.0) };
                 let r_out = outer_r + self.offset_pullout + 4.0;
                 for g in &geoms {
                     let dx = g.start_rad.cos();
                     let dy = g.start_rad.sin();
+                    div_shape = div_shape.segment(
+                        [cx_p + dx * r_in, cy_p + dy * r_in],
+                        [cx_p + dx * r_out, cy_p + dy * r_out],
+                        2.0,
+                        LineCap::Butt,
+                        bg,
+                    );
+                }
+                if is_partial {
+                    let end_a = base_start_rad + total_sweep;
+                    let dx = end_a.cos();
+                    let dy = end_a.sin();
                     div_shape = div_shape.segment(
                         [cx_p + dx * r_in, cy_p + dy * r_in],
                         [cx_p + dx * r_out, cy_p + dy * r_out],
@@ -804,8 +986,8 @@ impl PieDonutChart {
             &self.key,
             visual_layer,
             bg,
-            -FRAC_PI_2,
-            TAU,
+            base_start_rad,
+            total_sweep,
         ));
 
         // Donut center label (kept upright and crisp above the sweep mask)
@@ -823,11 +1005,16 @@ impl PieDonutChart {
                 &loc.hidden_series_hint,
             );
             let hole_d = inner_r * 1.9;
+            let semi_shift_y = if is_partial && total_sweep <= PI + 0.05 && base_start_rad < -0.5 {
+                -inner_r * 0.28
+            } else {
+                0.0
+            };
             let mut center_col = col()
                 .key(format!("{}/center", self.key))
                 .pin(
                     Some(cx_p - hole_d * 0.5),
-                    Some(cy_p - hole_d * 0.5),
+                    Some((cy_p - hole_d * 0.5 + semi_shift_y).max(2.0)),
                     None,
                     None,
                 )
@@ -861,7 +1048,7 @@ impl PieDonutChart {
 
         // Gliding .g2-tooltip on slice hover or active default_tooltip.
         let tip_slice = hovered_id_valid
-            .and_then(|hid| geoms.iter().find(|g| g.id == hid).map(|g| (g, true)))
+            .and_then(|hid| geoms.iter().find(|g| g.id == hid).map(|g| (g, local_hovered_id == Some(hid))))
             .or_else(|| {
                 if !ui.tooltip_dismissed {
                     self.default_tooltip
@@ -871,7 +1058,7 @@ impl PieDonutChart {
                     None
                 }
             });
-        let tip_content = tip_slice.map(|(hg, is_hov)| {
+        let tip_content = tip_slice.map(|(hg, is_local_hov)| {
             let tip_rows = vec![ChartTooltipRow::new(
                 hg.label.clone(),
                 format!(
@@ -881,7 +1068,7 @@ impl PieDonutChart {
                 ),
                 Some(hg.color),
             )];
-            let anchor = if is_hov {
+            let anchor = if is_local_hov {
                 ui.hover_pos
             } else {
                 let mr = if self.inner_ratio > 0.01 {
@@ -891,21 +1078,13 @@ impl PieDonutChart {
                 };
                 [cx_p + hg.mid_rad.cos() * mr, cy_p + hg.mid_rad.sin() * mr]
             };
-            let tx_px = place_tooltip_x(anchor[0], box_w, 152.0);
-            let ty_px = if anchor[1] > box_h * 0.58 {
-                (anchor[1] - 58.0).max(4.0)
-            } else {
-                (anchor[1] + 12.0).min((box_h - 58.0).max(4.0))
-            };
             (
                 self.title.clone().unwrap_or_else(|| loc.total.clone()),
                 tip_rows,
-                [tx_px, ty_px],
+                anchor,
             )
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            ring_box = ring_box.child(tip);
-        }
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [box_w, box_h]);
 
         // Polar hover & click-to-select hit-testing
         let hit_inner = (inner_r - 4.0).max(0.0);
@@ -916,6 +1095,8 @@ impl PieDonutChart {
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
         let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
         let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+        let lg_mv = self.link_group.clone();
+        let lg_ex = self.link_group.clone();
         let enable_select = self.interaction.element_select;
         let on_sel = self.on_select.clone();
         let on_hov_mv = self.on_hover.clone();
@@ -937,6 +1118,7 @@ impl PieDonutChart {
                         &geoms_hit,
                         active_pull,
                         pullout_val,
+                        base_start_rad,
                     );
                     let next_id = hit_idx.map(|idx| geoms_hit[idx].id.clone());
                     let changed = cur.hovered_id != next_id;
@@ -949,18 +1131,34 @@ impl PieDonutChart {
                             u.tooltip_dismissed = true;
                             u.hover_pos = [ev.x, ev.y];
                         });
-                        if changed && let Some(ref cb) = on_hov_mv {
-                            let ev_out = hit_idx.map(|idx| {
-                                let g = &geoms_hit[idx];
-                                ChartHoverEvent {
-                                    chart_key: k_mv.clone(),
-                                    series_id: Some(g.id.clone()),
-                                    category: g.label.clone(),
-                                    index: g.index,
-                                    value: Some(g.value),
+                        if changed {
+                            if let Some(ref lg) = lg_mv {
+                                if let Some(idx) = hit_idx {
+                                    let g = &geoms_hit[idx];
+                                    lg.set(Some(ChartLinkFocus {
+                                        source_chart: k_mv.clone(),
+                                        index: g.index,
+                                        category: g.label.clone(),
+                                        series_id: Some(g.id.clone()),
+                                        value: Some(g.value),
+                                    }));
+                                } else {
+                                    lg.clear_from(&k_mv);
                                 }
-                            });
-                            cb(sa, ev_out, tx);
+                            }
+                            if let Some(ref cb) = on_hov_mv {
+                                let ev_out = hit_idx.map(|idx| {
+                                    let g = &geoms_hit[idx];
+                                    ChartHoverEvent {
+                                        chart_key: k_mv.clone(),
+                                        series_id: Some(g.id.clone()),
+                                        category: g.label.clone(),
+                                        index: g.index,
+                                        value: Some(g.value),
+                                    }
+                                });
+                                cb(sa, ev_out, tx);
+                            }
                         }
                     }
                 },
@@ -984,6 +1182,7 @@ impl PieDonutChart {
                         &geoms_click,
                         active_pull,
                         pullout_val,
+                        base_start_rad,
                     ) {
                         let g = geoms_click[idx].clone();
                         st_dn.update(&sc_dn, &k_dn, PieUiState::default, |u| {
@@ -1011,9 +1210,17 @@ impl PieDonutChart {
                             u.tooltip_dismissed = true;
                         });
                     }
+                    if let Some(ref lg) = lg_ex {
+                        lg.clear_from(&k_ex);
+                    }
                 }
             });
-        let ring_box = self.parts.apply_part(PieDonutChartPart::Ring, ring_box, theme);
+        let ring_host = el()
+            .size(box_w, box_h)
+            .shrink_by(0.0)
+            .child(ring_box)
+            .child(tip);
+        let ring_box = self.parts.apply_part(PieDonutChartPart::Ring, ring_host, theme);
 
         let header = self.title.map(|t| {
             let hdr = row().w_full().justify_between().center_y().child(
@@ -1248,7 +1455,7 @@ mod tests {
         for g in &geoms {
             let px = w * 0.5 + g.mid_rad.cos() * r_mid;
             let py = h * 0.5 + g.mid_rad.sin() * r_mid;
-            let hit = hit_slice_at(px, py, w, h, 50.0, 100.0, &geoms, None, 0.0)
+            let hit = hit_slice_at(px, py, w, h, 50.0, 100.0, &geoms, None, 0.0, -FRAC_PI_2)
                 .expect("slice midpoint must hit");
             assert_eq!(geoms[hit].id, g.id);
             let (lbl, val, pct) =
@@ -1263,5 +1470,33 @@ mod tests {
         assert_eq!(lbl, "Total");
         assert_eq!(val, "100");
         assert!(pct.is_empty());
+    }
+
+    #[test]
+    fn builds_semi_quarter_rounded_and_linked_pies() {
+        let slices = vec![
+            PieSlice::new("s1", "A", 40.0),
+            PieSlice::new("s2", "B", 35.0),
+            PieSlice::new("s3", "C", 25.0),
+        ];
+        let link = ChartLinkGroup::new("dual-pie");
+        let rounded = rounded_annular_sector_poly(100.0, 100.0, 40.0, 80.0, -PI, -FRAC_PI_2, 8.0);
+        assert!(rounded.len() >= 12);
+        assert!(rounded.iter().all(|p| p[0].is_finite() && p[1].is_finite()));
+
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = PieDonutChart::new("pd-semi", slices.clone())
+                .semi_circle()
+                .corner_radius(6.0)
+                .link_group(link.clone())
+                .build(&cx);
+            let _ = PieDonutChart::new("pd-qtr", slices.clone())
+                .quarter_circle()
+                .pie()
+                .corner_radius(4.0)
+                .link_group(link.clone())
+                .build(&cx);
+        }
     }
 }

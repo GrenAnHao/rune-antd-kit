@@ -16,13 +16,14 @@ use rune::{
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button,
-    paint_dashed_segment, paint_disc, paint_ring_stroke, place_tooltip_x,
+    paint_annular_sector, paint_dashed_segment, paint_disc, paint_ring_stroke,
 };
 use super::plot_kit::{
     ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn, ChartInteraction,
     ChartLegendPosition, ChartSelectEvent, ChartSelectFn, HighlightMode, LegendFilterState,
     build_positioned_legend, chart_enter_progress, chart_hover_cb, chart_select_cb,
-    render_gliding_tooltip, resolve_state_token, toggle_selection_key, wrap_chart_with_legend,
+    render_gliding_tooltip_placed, resolve_state_token, toggle_selection_key,
+    wrap_chart_with_legend,
 };
 use super::theme::{
     chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number,
@@ -77,6 +78,39 @@ fn scale_alpha(c: Color, mul: f32) -> Color {
     }
 }
 
+/// Samples a closed Catmull-Rom cubic spline through `pts` for smooth radar curves.
+fn closed_catmull_rom_points(pts: &[[f32; 2]], segs_per_span: usize) -> Vec<[f32; 2]> {
+    let n = pts.len();
+    if n < 3 {
+        return pts.to_vec();
+    }
+    let segs = segs_per_span.max(4);
+    let mut out = Vec::with_capacity(n * segs);
+    for i in 0..n {
+        let p0 = pts[(i + n - 1) % n];
+        let p1 = pts[i];
+        let p2 = pts[(i + 1) % n];
+        let p3 = pts[(i + 2) % n];
+        for s in 0..segs {
+            let t = s as f32 / segs as f32;
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let x = 0.5
+                * ((2.0 * p1[0])
+                    + (-p0[0] + p2[0]) * t
+                    + (2.0 * p0[0] - 5.0 * p1[0] + 4.0 * p2[0] - p3[0]) * t2
+                    + (-p0[0] + 3.0 * p1[0] - 3.0 * p2[0] + p3[0]) * t3);
+            let y = 0.5
+                * ((2.0 * p1[1])
+                    + (-p0[1] + p2[1]) * t
+                    + (2.0 * p0[1] - 5.0 * p1[1] + 4.0 * p2[1] - p3[1]) * t2
+                    + (-p0[1] + 3.0 * p1[1] - 3.0 * p2[1] + p3[1]) * t3);
+            out.push([x, y]);
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug, Default)]
 struct RadarUiState {
     legend: LegendFilterState,
@@ -115,6 +149,9 @@ pub struct RadarChart {
     show_grid_toggle: bool,
     show_area: bool,
     show_legend: bool,
+    alternating_rings: bool,
+    smooth: bool,
+    radial_area: bool,
     decimals: usize,
     on_select: Option<ChartSelectFn>,
     on_hover: Option<ChartHoverFn>,
@@ -140,6 +177,9 @@ impl RadarChart {
             show_grid_toggle: false,
             show_area: true,
             show_legend: true,
+            alternating_rings: true,
+            smooth: false,
+            radial_area: false,
             decimals: 0,
             on_select: None,
             on_hover: None,
@@ -258,6 +298,24 @@ impl RadarChart {
         self
     }
 
+    /// Toggles alternating translucent background bands across concentric grid rings.
+    pub fn alternating_rings(mut self, enabled: bool) -> Self {
+        self.alternating_rings = enabled;
+        self
+    }
+
+    /// Enables smooth closed Catmull-Rom cubic curves for radar polygons and fills.
+    pub fn smooth(mut self, smooth: bool) -> Self {
+        self.smooth = smooth;
+        self
+    }
+
+    /// Renders radar series as filled polar sector wedges radiating from the center.
+    pub fn radial_area(mut self, enabled: bool) -> Self {
+        self.radial_area = enabled;
+        self
+    }
+
     pub fn decimals(mut self, decimals: usize) -> Self {
         self.decimals = decimals.min(2);
         self
@@ -337,7 +395,7 @@ impl RadarChart {
         };
         for ring_i in (1..=rings).rev() {
             let r = outer_r * (ring_i as f32 / rings as f32);
-            let fill_band = ring_i % 2 == 0;
+            let fill_band = self.alternating_rings && ring_i % 2 == 0;
             match active_grid {
                 RadarGridShape::Polygon => {
                     let pts: Vec<[f32; 2]> = (0..n_axes)
@@ -446,17 +504,48 @@ impl RadarChart {
                     [cx_p + a.cos() * r, cy_p + a.sin() * r]
                 })
                 .collect();
-            if self.show_area {
-                let fa = if is_foc || is_sel_series { 0.30 } else { 0.16 };
-                shape = shape.fill(pts.clone(), scale_alpha(c, fa * op));
+            if self.radial_area {
+                let half_sector = (TAU / n_axes as f32) * 0.46;
+                for i in 0..n_axes {
+                    let v = s.values.get(i).copied().unwrap_or(0.0).max(0.0);
+                    let r = outer_r * (v / max_v).clamp(0.0, 1.0) as f32;
+                    if r < 1.0 {
+                        continue;
+                    }
+                    let a = angle_at(i);
+                    let fa = if is_foc || is_sel_series || hover_axis == Some(i) {
+                        0.48
+                    } else {
+                        0.32
+                    };
+                    shape = paint_annular_sector(
+                        shape,
+                        [cx_p, cy_p],
+                        0.0,
+                        r,
+                        a - half_sector,
+                        a + half_sector,
+                        scale_alpha(c, fa * op),
+                    );
+                }
+            } else {
+                let curve_pts = if self.smooth {
+                    closed_catmull_rom_points(&pts, 12)
+                } else {
+                    pts.clone()
+                };
+                if self.show_area {
+                    let fa = if is_foc || is_sel_series { 0.30 } else { 0.16 };
+                    shape = shape.fill(curve_pts.clone(), scale_alpha(c, fa * op));
+                }
+                shape = shape.stroke_with(
+                    curve_pts,
+                    true,
+                    2.0 + stroke_boost,
+                    LineCap::Round,
+                    scale_alpha(c, op),
+                );
             }
-            shape = shape.stroke_with(
-                pts.clone(),
-                true,
-                2.0 + stroke_boost,
-                LineCap::Round,
-                scale_alpha(c, op),
-            );
             for (i, &[px, py]) in pts.iter().enumerate() {
                 let skey = format!("{}:{i}", s.id);
                 let pt_sel = ui.selected_keys.contains(&skey);
@@ -570,10 +659,11 @@ impl RadarChart {
             );
         }
 
-        let mut plot = el()
+        let plot_clipped = el()
             .key(format!("{}/plot", self.key))
             .size(canvas_w, canvas_h)
             .shrink_by(0.0)
+            .clip_rounded(0.0)
             .role("img")
             .label(self.title.clone().unwrap_or_else(|| self.key.clone()))
             .cursor(Cursor::Pointer)
@@ -689,20 +779,23 @@ impl RadarChart {
                     })
                 })
                 .collect();
-            let tx_px = place_tooltip_x(ui.hover_pos[0], canvas_w, 152.0);
-            let ty_px = if ui.hover_pos[1] > canvas_h * 0.58 {
-                (ui.hover_pos[1] - 78.0).max(4.0)
+            let anchor = if ui.hover_pos[0] > 0.5 || ui.hover_pos[1] > 0.5 {
+                ui.hover_pos
             } else {
-                (ui.hover_pos[1] + 12.0).min((canvas_h - 78.0).max(4.0))
+                let a = angle_at(hi);
+                [cx_p + a.cos() * outer_r * 0.5, cy_p + a.sin() * outer_r * 0.5]
             };
-            (title, rows, [tx_px, ty_px])
+            (title, rows, anchor)
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(RadarPart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [canvas_w, canvas_h]);
+        let tip = self.parts.apply_part(RadarPart::Tooltip, tip, theme);
+        let plot_host = el()
+            .size(canvas_w, canvas_h)
+            .shrink_by(0.0)
+            .child(plot_clipped)
+            .child(tip);
 
-        let plot = self.parts.apply_part(RadarPart::Plot, plot, theme);
+        let plot = self.parts.apply_part(RadarPart::Plot, plot_host, theme);
 
         let mut header = row()
             .w_full()
@@ -824,12 +917,23 @@ mod tests {
     fn builds_radar_with_threshold_ring_and_positions() {
         let ind = vec!["A", "B", "C", "D", "E"].into_iter().map(String::from).collect::<Vec<_>>();
         let ser = vec![RadarSeries::new("s1", "Alpha", vec![80.0, 65.0, 90.0, 72.0, 88.0])];
+        let smooth_pts = closed_catmull_rom_points(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], 8);
+        assert_eq!(smooth_pts.len(), 32);
+        assert!(smooth_pts.iter().all(|p| p[0].is_finite() && p[1].is_finite()));
         for theme in [AntTheme::light(), AntTheme::dark()] {
             let cx = UiCtx::standalone(&theme);
             let _ = RadarChart::new("rd-t", ind.clone(), ser.clone())
                 .annotation(ChartAnnotation::line_y_labeled(75.0, "Target"))
                 .element_select(true)
                 .legend_position(ChartLegendPosition::Left)
+                .build(&cx);
+            let _ = RadarChart::new("rd-sm", ind.clone(), ser.clone())
+                .alternating_rings(false)
+                .smooth(true)
+                .build(&cx);
+            let _ = RadarChart::new("rd-ra", ind.clone(), ser.clone())
+                .radial_area(true)
+                .grid_shape(RadarGridShape::Circle)
                 .build(&cx);
         }
     }

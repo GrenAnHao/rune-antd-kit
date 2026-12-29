@@ -1,12 +1,13 @@
 //! Water-wave percentage gauge ([`LiquidChart`]) supporting `Circle`, `Diamond`, `RoundedRect`
-//! ([`LiquidShape::RECT`]), `Triangle`, and `Pin` silhouettes with dual-layer sine waves rendered
-//! by a 4× RGSS WGSL shader ([`shader_spec`]).
+//! ([`LiquidShape::RECT`]), `Triangle`, `Pin`, and `Star` silhouettes with dual-layer sine waves
+//! rendered by a 4× RGSS WGSL shader ([`shader_spec`]).
 //!
 //! Strictly **`0 FPS` idle by default** (`animated = false` omits `.clock(true)`). Turning the
 //! wave animation toggle ON enables continuous GPU oscillation; turning it OFF immediately drops
 //! back to `0 FPS`. Automatically falls back to a CPU vector `Shape` while the shader is
 //! `ShaderStatus::Pending | Failed`.
 
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::OnceLock;
 
 use antd_primitives::context::UiCtx;
@@ -14,12 +15,12 @@ use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::types::linear_to_srgb;
 use rune::{
-    Color, El, ElementShader, LineCap, ShaderSpec, ShaderStatus, ShaderUniforms, Shape, TextStyle,
-    TxHandler, col, el, row, text,
+    Color, El, ElementShader, LineCap, PointerEvent, PointerHandler, ShaderSpec, ShaderStatus,
+    ShaderUniforms, Shape, TextStyle, TxHandler, col, el, row, text,
 };
 
-use super::common::build_chip_button;
-use super::plot_kit::{ChartAnimate, chart_enter_progress};
+use super::common::{ChartTooltipRow, build_chip_button};
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed};
 use super::theme::{chart_surface, ensure_chart_aa_contrast};
 use crate::locale::DesktopLocale;
 
@@ -32,6 +33,7 @@ pub enum LiquidShape {
     RoundedRect,
     Triangle,
     Pin,
+    Star,
 }
 
 impl LiquidShape {
@@ -73,6 +75,19 @@ fn sd_pin(p_in: vec2<f32>, half_sz: f32) -> f32 {
     return min(d_head, d_cone);
 }
 
+fn sd_star5(p_in: vec2<f32>, r: f32, rf: f32) -> f32 {
+    let k1 = vec2<f32>(0.809016994375, -0.587785252292);
+    let k2 = vec2<f32>(-k1.x, k1.y);
+    var p = vec2<f32>(abs(p_in.x), -p_in.y);
+    p = p - 2.0 * max(dot(k1, p), 0.0) * k1;
+    p = p - 2.0 * max(dot(k2, p), 0.0) * k2;
+    p.x = abs(p.x);
+    p.y = p.y - r;
+    let ba = rf * vec2<f32>(-k1.y, k1.x) - vec2<f32>(0.0, 1.0);
+    let h = clamp(dot(p, ba) / max(dot(ba, ba), 1e-5), 0.0, r);
+    return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
+}
+
 fn liquid_sdf(p: vec2<f32>, half_sz: f32, shape_kind: u32) -> f32 {
     if (shape_kind == 1u) {
         let rp = vec2<f32>(p.x * 0.70710678 + p.y * 0.70710678, -p.x * 0.70710678 + p.y * 0.70710678);
@@ -87,6 +102,9 @@ fn liquid_sdf(p: vec2<f32>, half_sz: f32, shape_kind: u32) -> f32 {
     }
     if (shape_kind == 4u) {
         return sd_pin(p, half_sz);
+    }
+    if (shape_kind == 5u) {
+        return sd_star5(vec2<f32>(p.x, p.y - half_sz * 0.06), half_sz * 0.98, 0.44);
     }
     return length(p) - half_sz;
 }
@@ -178,6 +196,8 @@ fn scale_alpha(c: Color, mul: f32) -> Color {
 struct LiquidUiState {
     wave_override: Option<bool>,
     shape_override: Option<LiquidShape>,
+    hovered: bool,
+    hover_pos: [f32; 2],
 }
 
 /// Semantic sub-parts exposed by [`LiquidChart`].
@@ -187,6 +207,7 @@ pub enum LiquidPart {
     Header,
     Vessel,
     Center,
+    Tooltip,
 }
 
 #[inline]
@@ -249,10 +270,50 @@ pub fn liquid_outline_points(sz: f32, shape_kind: LiquidShape) -> Vec<[f32; 2]> 
             pts.push([c, c + r * 0.94]);
             pts
         }
+        LiquidShape::Star => {
+            let cy = c + r * 0.06;
+            let outer_r = r * 0.98;
+            let inner_r = outer_r * 0.44;
+            (0..10)
+                .map(|i| {
+                    let a = -FRAC_PI_2 + TAU * (i as f32 / 10.0);
+                    let rad = if i % 2 == 0 { outer_r } else { inner_r };
+                    [c + a.cos() * rad, cy + a.sin() * rad]
+                })
+                .collect()
+        }
     }
 }
 
+/// Computes all even-odd clipped horizontal `(min_x, max_x)` intervals inside a polygon at `y`.
+fn polygon_scanline_spans(y: f32, outline: &[[f32; 2]]) -> Vec<(f32, f32)> {
+    let n = outline.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    let mut xs = Vec::with_capacity(4);
+    for i in 0..n {
+        let a = outline[i];
+        let b = outline[(i + 1) % n];
+        if (a[1] <= y && b[1] > y) || (b[1] <= y && a[1] > y) {
+            let t = (y - a[1]) / (b[1] - a[1]);
+            xs.push(a[0] + t * (b[0] - a[0]));
+        }
+    }
+    xs.sort_by(f32::total_cmp);
+    let mut out = Vec::with_capacity(xs.len() / 2);
+    for pair in xs.chunks_exact(2) {
+        let lx = pair[0] + 2.0;
+        let rx = pair[1] - 2.0;
+        if rx - lx > 0.5 {
+            out.push((lx, rx));
+        }
+    }
+    out
+}
+
 /// Returns the clipped `(min_x, max_x)` horizontal span of the vessel interior at scanline `y`.
+#[cfg_attr(not(test), allow(dead_code))]
 fn scanline_half_span(y: f32, c: f32, r: f32, shape_kind: LiquidShape) -> Option<(f32, f32)> {
     let dy = y - c;
     let hw = match shape_kind {
@@ -301,6 +362,13 @@ fn scanline_half_span(y: f32, c: f32, r: f32, shape_kind: LiquidShape) -> Option
                 head_r * 0.86 * (1.0 - t)
             }
         }
+        LiquidShape::Star => {
+            let outline = liquid_outline_points(c * 2.0, LiquidShape::Star);
+            let spans = polygon_scanline_spans(y, &outline);
+            let lx = spans.first()?.0;
+            let rx = spans.last()?.1;
+            return (rx - lx > 0.5).then_some((lx, rx));
+        }
     };
     let clamped = (hw - 2.0).max(0.0);
     (clamped > 0.5).then_some((c - clamped, c + clamped))
@@ -316,31 +384,47 @@ fn build_liquid_fallback(
     let c = sz * 0.5;
     let r = sz * 0.44;
     let outline = liquid_outline_points(sz, shape_kind);
-    let mut sh = Shape::with_capacity(18).view_box(sz, sz);
+    let mut sh = Shape::with_capacity(24).view_box(sz, sz);
     sh = sh.fill(outline.clone(), bg.alpha(0.95));
 
     let pct_c = pct.clamp(0.0, 1.0);
     let (y_top, y_bot) = match shape_kind {
         LiquidShape::Triangle => (c - r * 0.92, c + r * 0.78),
         LiquidShape::Pin => (c - r * 0.80, c + r * 0.94),
+        LiquidShape::Star => {
+            let mn = outline.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+            let mx = outline.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
+            (mn, mx)
+        }
         _ => (c - r * 0.92, c + r * 0.92),
     };
     let level_y = y_bot - (y_bot - y_top) * pct_c;
 
-    // Clipped horizontal scanline strips keep fallback wave fill strictly inside all 5 silhouettes.
+    // Clipped horizontal scanline strips keep fallback wave fill strictly inside all 6 silhouettes
+    // (including both concave arms of `LiquidShape::Star`).
     let bands = 14usize;
     let band_h = ((y_bot - level_y) / bands as f32).max(0.0);
     if band_h > 0.25 {
         for i in 0..bands {
             let sy = level_y + (i as f32 + 0.5) * band_h;
-            if let Some((lx, rx)) = scanline_half_span(sy, c, r, shape_kind) {
+            let spans = if shape_kind == LiquidShape::Star {
+                polygon_scanline_spans(sy, &outline)
+            } else {
+                scanline_half_span(sy, c, r, shape_kind).into_iter().collect()
+            };
+            for (lx, rx) in spans {
+                let mid = (lx + rx) * 0.5;
                 let y0 = level_y + i as f32 * band_h;
                 let y1 = y0 + band_h + 0.6;
-                let crest = if i == 0 { (r * 0.045) * (1.0 - (pct_c - 0.5).abs() * 1.6).max(0.0) } else { 0.0 };
+                let crest = if i == 0 {
+                    (r * 0.045) * (1.0 - (pct_c - 0.5).abs() * 1.6).max(0.0)
+                } else {
+                    0.0
+                };
                 sh = sh.fill(
                     vec![
                         [lx, y0 - crest],
-                        [c, y0 + crest],
+                        [mid, y0 + crest],
                         [rx, y0 - crest * 0.6],
                         [rx, y1],
                         [lx, y1],
@@ -501,6 +585,7 @@ impl LiquidChart {
             LiquidShape::RoundedRect => 2.0_f32,
             LiquidShape::Triangle => 3.0_f32,
             LiquidShape::Pin => 4.0_f32,
+            LiquidShape::Star => 5.0_f32,
         };
         let interior_bg = antd_tokens::types::mix(color, bg, 0.08);
         let uniforms = ShaderUniforms::new()
@@ -558,9 +643,40 @@ impl LiquidChart {
         }
         let center_pill = self.parts.apply_part(LiquidPart::Center, center_pill, theme);
 
-        let vessel = el()
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+        let vessel_clipped = el()
             .size(sz, sz)
             .shrink_by(0.0)
+            .clip_rounded(0.0)
+            .on_pointer_move_local_handler(PointerHandler::from_erased(
+                move |_, ev: PointerEvent, _| {
+                    let cur = st_mv
+                        .get::<LiquidUiState>(&sc_mv, &k_mv)
+                        .unwrap_or_default();
+                    let moved = (ev.x - cur.hover_pos[0]).abs() > 2.0
+                        || (ev.y - cur.hover_pos[1]).abs() > 2.0;
+                    if !cur.hovered || moved {
+                        st_mv.update(&sc_mv, &k_mv, LiquidUiState::default, |u| {
+                            u.hovered = true;
+                            u.hover_pos = [ev.x, ev.y];
+                        });
+                    }
+                },
+            ))
+            .on_hover_change_any(move |inside, _| {
+                if !inside {
+                    let cur = st_ex
+                        .get::<LiquidUiState>(&sc_ex, &k_ex)
+                        .unwrap_or_default()
+                        .hovered;
+                    if cur {
+                        st_ex.update(&sc_ex, &k_ex, LiquidUiState::default, |u| {
+                            u.hovered = false;
+                        });
+                    }
+                }
+            })
             .child(enter.wrap_plot(
                 &self.key,
                 el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -569,6 +685,43 @@ impl LiquidChart {
                     .child(vessel_el.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
                     .child(center_pill),
             ));
+
+        let shape_label = match active_shape {
+            LiquidShape::Circle => loc.shape_circle.as_str(),
+            LiquidShape::Diamond => loc.shape_diamond.as_str(),
+            LiquidShape::RoundedRect => loc.shape_rect.as_str(),
+            LiquidShape::Triangle => if is_zh { "三角形" } else { "Triangle" },
+            LiquidShape::Pin => if is_zh { "水滴" } else { "Pin" },
+            LiquidShape::Star => if is_zh { "星形" } else { "Star" },
+        };
+        let tip_content = ui.hovered.then(|| {
+            (
+                self.title
+                    .clone()
+                    .unwrap_or_else(|| if is_zh { "水球图" } else { "Liquid" }.into()),
+                vec![
+                    ChartTooltipRow::new(
+                        if is_zh { "占比" } else { "Percent" },
+                        format!("{:.1}%", self.percent * 100.0),
+                        Some(color),
+                    ),
+                    ChartTooltipRow::new(
+                        if is_zh { "形状" } else { "Shape" },
+                        shape_label.to_owned(),
+                        None,
+                    ),
+                ],
+                ui.hover_pos,
+            )
+        });
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [sz, sz]);
+        let tip = self.parts.apply_part(LiquidPart::Tooltip, tip, theme);
+
+        let vessel = el()
+            .size(sz, sz)
+            .shrink_by(0.0)
+            .child(vessel_clipped)
+            .child(tip);
         let vessel = self.parts.apply_part(LiquidPart::Vessel, vessel, theme);
 
         let mut header = row()
@@ -594,6 +747,7 @@ impl LiquidChart {
                 (LiquidShape::RoundedRect, loc.shape_rect.as_str()),
                 (LiquidShape::Triangle, if is_zh { "三角形" } else { "Triangle" }),
                 (LiquidShape::Pin, if is_zh { "水滴" } else { "Pin" }),
+                (LiquidShape::Star, if is_zh { "星形" } else { "Star" }),
             ] {
                 let (st_s, sc_s, k_s) = (store.clone(), scope.clone(), self.key.clone());
                 ctrls = ctrls.child(build_chip_button(
@@ -666,6 +820,7 @@ mod tests {
             LiquidShape::RoundedRect,
             LiquidShape::Triangle,
             LiquidShape::Pin,
+            LiquidShape::Star,
         ];
         for sh in all {
             let pts = liquid_outline_points(160.0, sh);
@@ -686,6 +841,9 @@ mod tests {
         let _spec = shader_spec();
         assert!(LIQUID_WAVE_WGSL.contains("sd_equilateral_triangle"));
         assert!(LIQUID_WAVE_WGSL.contains("sd_pin"));
+        assert!(LIQUID_WAVE_WGSL.contains("sd_star5"));
+        let star_spans = polygon_scanline_spans(84.0, &liquid_outline_points(160.0, LiquidShape::Star));
+        assert!(!star_spans.is_empty());
         for (theme, loc) in [
             (AntTheme::light(), AntLocale::en_us()),
             (AntTheme::dark(), AntLocale::zh_cn()),
@@ -698,6 +856,10 @@ mod tests {
                 .build(&cx);
             let _ = LiquidChart::new("lq-pin", f64::NAN)
                 .default_shape(LiquidShape::Pin)
+                .build(&cx);
+            let _ = LiquidChart::new("lq-star", 0.72)
+                .default_shape(LiquidShape::Star)
+                .show_shape_toggle(true)
                 .build(&cx);
         }
     }

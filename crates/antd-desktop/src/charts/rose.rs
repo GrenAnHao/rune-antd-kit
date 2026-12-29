@@ -16,12 +16,11 @@ use rune::{
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button,
-    build_interactive_legend, paint_annular_sector, paint_ring_stroke, place_tooltip_x,
-    update_hover_series,
+    build_interactive_legend, paint_annular_sector, paint_ring_stroke, update_hover_series,
 };
 use super::plot_kit::{
     ChartAnimate, ChartHoverEvent, ChartHoverFn, ChartInteraction, HighlightMode,
-    chart_enter_progress, chart_hover_cb, render_gliding_tooltip, resolve_state_token,
+    chart_enter_progress, chart_hover_cb, render_gliding_tooltip_placed, resolve_state_token,
     sync_chart_live_vec2,
 };
 use super::theme::{
@@ -151,13 +150,21 @@ fn paint_rose_wedge(
     }
 }
 
-fn hit_rose_category(x: f32, y: f32, w: f32, h: f32, inner_ratio: f32, n_cats: usize) -> Option<usize> {
+fn hit_rose_category(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    inner_ratio: f32,
+    outer_factor: f32,
+    n_cats: usize,
+) -> Option<usize> {
     if n_cats == 0 {
         return None;
     }
     let dx = x - w * 0.5;
     let dy = y - h * 0.5;
-    let outer_r = w.min(h).max(80.0) * 0.41;
+    let outer_r = w.min(h).max(80.0) * outer_factor;
     let inner_r = outer_r * inner_ratio;
     let r = dx.hypot(dy);
     if r >= inner_r && r <= outer_r + 14.0 {
@@ -172,7 +179,8 @@ fn hit_rose_category(x: f32, y: f32, w: f32, h: f32, inner_ratio: f32, n_cats: u
     }
 }
 
-/// Nightingale Rose polar chart (`@ant-design/plots` `Rose`) with grouped/stacked support.
+/// Nightingale Rose polar chart (`@ant-design/plots` `Rose`) with grouped/stacked support
+/// and optional compass wind-rose direction ring (`N/NE/E/SE/S/SW/W/NW`).
 pub struct RoseChart {
     key: String,
     title: Option<String>,
@@ -180,6 +188,7 @@ pub struct RoseChart {
     series: Vec<RoseSeries>,
     size: f32,
     inner_ratio: f32,
+    wind_rose: bool,
     mode: Option<RoseLayoutMode>,
     default_mode: RoseLayoutMode,
     show_mode_toggle: bool,
@@ -204,6 +213,7 @@ impl RoseChart {
             series,
             size: 224.0,
             inner_ratio: 0.18,
+            wind_rose: false,
             mode: None,
             default_mode: RoseLayoutMode::Grouped,
             show_mode_toggle: false,
@@ -236,6 +246,12 @@ impl RoseChart {
         } else {
             0.18
         };
+        self
+    }
+
+    /// Renders an outer compass direction ring (`N / NE / E / SE / S / SW / W / NW`) with ticks.
+    pub fn wind_rose(mut self, enabled: bool) -> Self {
+        self.wind_rose = enabled;
         self
     }
 
@@ -399,9 +415,11 @@ impl RoseChart {
                 .max(1.0),
         };
 
-        let canvas_sz = self.size + 48.0;
+        let is_wind = self.wind_rose;
+        let canvas_sz = self.size + if is_wind { 76.0 } else { 48.0 };
+        let outer_factor = if is_wind { 0.35 } else { 0.41 };
         let center = canvas_sz * 0.5;
-        let outer_r = canvas_sz * 0.41;
+        let outer_r = canvas_sz * outer_factor;
         let inner_r_ratio = self.inner_ratio;
         let cat_sweep = TAU / n_cats as f32;
         let hover_cat = ui.hover_cat.filter(|&i| i < self.categories.len());
@@ -411,6 +429,7 @@ impl RoseChart {
         let active_cat = hover_cat.or(selected_cat);
 
         let split_c = theme.color_split;
+        let compass_major_c = sec_fg;
         let sel_outline_c = theme.primary.base;
         let focus_owned = ui.hovered_series_id.clone();
 
@@ -419,12 +438,44 @@ impl RoseChart {
             let ch = sz[1].max(1.0);
             let cx_p = cw * 0.5;
             let cy_p = ch * 0.5;
-            let r_out = cw.min(ch).max(80.0) * 0.41;
+            let r_out = cw.min(ch).max(80.0) * outer_factor;
             let r_in = r_out * inner_r_ratio;
-            let mut shape = Shape::with_capacity(4);
+            let mut shape = Shape::with_capacity(if is_wind { 36 } else { 4 });
             for k in 1..=3 {
                 let rr = r_in + (r_out - r_in) * (k as f32 / 3.0);
                 shape = paint_ring_stroke(shape, cx_p, cy_p, rr, 1.0, split_c);
+            }
+            if is_wind {
+                let ring_r = r_out + 6.0;
+                shape = paint_ring_stroke(shape, cx_p, cy_p, ring_r, 1.2, compass_major_c);
+                for k in 0..16 {
+                    let a = -FRAC_PI_2 + TAU * (k as f32 / 16.0);
+                    let is_cardinal = k % 4 == 0;
+                    let is_major = k % 2 == 0;
+                    if is_cardinal {
+                        shape = shape.segment(
+                            [cx_p + a.cos() * r_in, cy_p + a.sin() * r_in],
+                            [cx_p + a.cos() * r_out, cy_p + a.sin() * r_out],
+                            1.0,
+                            LineCap::Butt,
+                            scale_alpha(compass_major_c, 0.35),
+                        );
+                    }
+                    let tick_len = if is_cardinal {
+                        7.0
+                    } else if is_major {
+                        5.0
+                    } else {
+                        3.0
+                    };
+                    shape = shape.segment(
+                        [cx_p + a.cos() * ring_r, cy_p + a.sin() * ring_r],
+                        [cx_p + a.cos() * (ring_r + tick_len), cy_p + a.sin() * (ring_r + tick_len)],
+                        if is_major { 1.4 } else { 1.0 },
+                        LineCap::Round,
+                        if is_major { compass_major_c } else { split_c },
+                    );
+                }
             }
             shape
         })
@@ -464,7 +515,7 @@ impl RoseChart {
                 let ch = sz[1].max(1.0);
                 let cx_p = cw * 0.5;
                 let cy_p = ch * 0.5;
-                let r_out = cw.min(ch).max(80.0) * 0.41;
+                let r_out = cw.min(ch).max(80.0) * outer_factor;
                 let r_in = r_out * inner_r_ratio;
                 let mut shape = Shape::with_capacity(cat_series.len() * 2 + 2);
                 match active_mode {
@@ -539,44 +590,84 @@ impl RoseChart {
         let on_hov_mv = self.on_hover.clone();
         let enable_select = self.interaction.element_select;
 
-        for (ci, lbl) in self.categories.iter().enumerate() {
-            let mid = -FRAC_PI_2 + (ci as f32 + 0.5) * cat_sweep;
-            let lx = center + mid.cos() * (outer_r + 16.0) - 24.0;
-            let ly = center + mid.sin() * (outer_r + 16.0) - 7.0;
-            visual_layer = visual_layer.child(
-                el().pin(
-                    Some(lx.clamp(2.0, (canvas_sz - 50.0).max(2.0))),
-                    Some(ly.clamp(2.0, (canvas_sz - 16.0).max(2.0))),
-                    None,
-                    None,
-                )
-                .w(48.0)
-                .h(14.0)
-                .center()
-                .inert()
-                .child(
-                    text(lbl.clone())
-                        .font(theme.font_tabular(9.5).lh(12.0))
-                        .color(if active_cat == Some(ci) {
-                            theme.color_text
-                        } else {
-                            sec_fg
-                        })
-                        .truncate(),
-                ),
-            );
+        if is_wind {
+            const COMPASS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+            for (di, dir_lbl) in COMPASS.iter().enumerate() {
+                let ang = -FRAC_PI_2 + TAU * (di as f32 / 8.0);
+                let is_cardinal = di % 2 == 0;
+                let lr = outer_r + 24.0;
+                let lx = center + ang.cos() * lr - 16.0;
+                let ly = center + ang.sin() * lr - 7.5;
+                visual_layer = visual_layer.child(
+                    el().key(format!("{}/compass-{dir_lbl}", self.key))
+                        .pin(
+                            Some(lx.clamp(2.0, (canvas_sz - 34.0).max(2.0))),
+                            Some(ly.clamp(2.0, (canvas_sz - 16.0).max(2.0))),
+                            None,
+                            None,
+                        )
+                        .w(32.0)
+                        .h(15.0)
+                        .center()
+                        .inert()
+                        .child(
+                            text(*dir_lbl)
+                                .font(theme.font_tabular(if is_cardinal { 10.5 } else { 9.0 }).lh(12.0))
+                                .color(if is_cardinal {
+                                    theme.color_text
+                                } else {
+                                    sec_fg
+                                }),
+                        ),
+                );
+            }
+        }
+        let skip_dup_labels = is_wind
+            && self.categories.len() == 8
+            && self.categories.first().is_some_and(|c| c.eq_ignore_ascii_case("N"));
+        if !skip_dup_labels {
+            for (ci, lbl) in self.categories.iter().enumerate() {
+                let mid = -FRAC_PI_2 + (ci as f32 + 0.5) * cat_sweep;
+                let lbl_r = if is_wind { outer_r - 12.0 } else { outer_r + 16.0 };
+                let lx = center + mid.cos() * lbl_r - 24.0;
+                let ly = center + mid.sin() * lbl_r - 7.0;
+                visual_layer = visual_layer.child(
+                    el().pin(
+                        Some(lx.clamp(2.0, (canvas_sz - 50.0).max(2.0))),
+                        Some(ly.clamp(2.0, (canvas_sz - 16.0).max(2.0))),
+                        None,
+                        None,
+                    )
+                    .w(48.0)
+                    .h(14.0)
+                    .center()
+                    .inert()
+                    .child(
+                        text(lbl.clone())
+                            .font(theme.font_tabular(9.5).lh(12.0))
+                            .color(if active_cat == Some(ci) {
+                                theme.color_text
+                            } else {
+                                sec_fg
+                            })
+                            .truncate(),
+                    ),
+                );
+            }
         }
 
-        let mut plot = el()
+        let plot_clipped = el()
             .key(format!("{}/plot", self.key))
             .size(canvas_sz, canvas_sz)
             .shrink_by(0.0)
+            .clip_rounded(0.0)
             .role("img")
             .label(self.title.clone().unwrap_or_else(|| self.key.clone()))
             .cursor(Cursor::Pointer)
             .on_pointer_move_local_handler(PointerHandler::from_erased(
                 move |sa, ev: PointerEvent, tx| {
-                    let next = hit_rose_category(ev.x, ev.y, ev.w, ev.h, inner_r_ratio, n_cats);
+                    let next =
+                        hit_rose_category(ev.x, ev.y, ev.w, ev.h, inner_r_ratio, outer_factor, n_cats);
                     let cur = st_mv
                         .get::<RoseUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
@@ -622,7 +713,15 @@ impl RoseChart {
                     return;
                 }
                 if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 {
-                    let hit = hit_rose_category(d.x, d.y, d.w, d.h, inner_r_ratio, n_cats);
+                    let hit = hit_rose_category(
+                        d.x,
+                        d.y,
+                        d.w,
+                        d.h,
+                        inner_r_ratio,
+                        outer_factor,
+                        n_cats,
+                    );
                     st_dn.update(&sc_dn, &k_dn, RoseUiState::default, |u| {
                         u.selected_cat = if u.selected_cat == hit { None } else { hit };
                     });
@@ -684,20 +783,17 @@ impl RoseChart {
                 let mid = -FRAC_PI_2 + (hi as f32 + 0.5) * cat_sweep;
                 [center + mid.cos() * outer_r * 0.55, center + mid.sin() * outer_r * 0.55]
             };
-            let tx_px = place_tooltip_x(anchor[0], canvas_sz, 148.0);
-            let ty_px = if anchor[1] > canvas_sz * 0.58 {
-                (anchor[1] - 74.0).max(4.0)
-            } else {
-                (anchor[1] + 12.0).min((canvas_sz - 74.0).max(4.0))
-            };
-            (title, rows, [tx_px, ty_px])
+            (title, rows, anchor)
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(RosePart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [canvas_sz, canvas_sz]);
+        let tip = self.parts.apply_part(RosePart::Tooltip, tip, theme);
+        let plot_host = el()
+            .size(canvas_sz, canvas_sz)
+            .shrink_by(0.0)
+            .child(plot_clipped)
+            .child(tip);
 
-        let plot = self.parts.apply_part(RosePart::Plot, plot, theme);
+        let plot = self.parts.apply_part(RosePart::Plot, plot_host, theme);
 
         let mut header = row()
             .w_full()
@@ -814,8 +910,8 @@ mod tests {
 
     #[test]
     fn rose_hit_test_and_builds_light_dark() {
-        assert_eq!(hit_rose_category(140.0, 60.0, 280.0, 280.0, 0.2, 4), Some(0));
-        assert_eq!(hit_rose_category(140.0, 140.0, 280.0, 280.0, 0.2, 4), None);
+        assert_eq!(hit_rose_category(140.0, 60.0, 280.0, 280.0, 0.2, 0.41, 4), Some(0));
+        assert_eq!(hit_rose_category(140.0, 140.0, 280.0, 280.0, 0.2, 0.41, 4), None);
         for (theme, loc) in [
             (AntTheme::light(), AntLocale::en_us()),
             (AntTheme::dark(), AntLocale::zh_cn()),
@@ -831,6 +927,18 @@ mod tests {
             )
             .inner_ratio(0.28)
             .show_mode_toggle(true)
+            .build(&cx);
+            let _ = RoseChart::new(
+                "rs-wind",
+                vec!["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+                vec![RoseSeries::new("s1", "Speed", vec![12.0, 8.0, 15.0, 6.0, 9.0, 14.0, 11.0, 7.0])],
+            )
+            .wind_rose(true)
+            .mode(RoseLayoutMode::Stacked)
+            .inner_ratio(0.22)
             .build(&cx);
             let _ = RoseChart::new("rs-empty", vec![], vec![]).build(&cx);
         }
