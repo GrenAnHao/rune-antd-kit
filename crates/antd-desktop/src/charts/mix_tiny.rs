@@ -9,6 +9,7 @@ use antd_tokens::types::mix;
 use rune::{Color, Cursor, El, LineCap, Shape, TextStyle, TxHandler, canvas_with, col, el, row, text};
 
 use super::common::build_chip_button;
+use super::plot_kit::{ChartAnimate, chart_enter_progress};
 use super::theme::{chart_recessed, chart_surface, ensure_chart_aa_contrast};
 
 /// Spatial arrangement mode for [`MixChart`].
@@ -104,6 +105,8 @@ pub struct MixChart {
     show_layout_toggle: bool,
     show_focus_toggle: bool,
     gap: f32,
+    animate: ChartAnimate,
+    replay_token: u64,
     parts: PartModifiers<MixPart>,
 }
 
@@ -118,6 +121,8 @@ impl MixChart {
             show_layout_toggle: true,
             show_focus_toggle: true,
             gap: 12.0,
+            animate: ChartAnimate::fade_in(),
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -149,6 +154,16 @@ impl MixChart {
 
     pub fn gap(mut self, gap: f32) -> Self {
         self.gap = gap.clamp(4.0, 28.0);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
         self
     }
 
@@ -440,7 +455,16 @@ impl MixChart {
             }
         };
 
-        root = root.child(self.parts.apply_part(MixPart::Body, body, theme));
+        let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let body_el = self.parts.apply_part(MixPart::Body, body, theme);
+        let body_el = if enter_anim.is_active()
+            && let Some(tw) = enter_anim.progress_tween()
+        {
+            body_el.live_opacity(tw)
+        } else {
+            body_el
+        };
+        root = root.child(body_el);
         self.parts.apply_root(root, theme)
     }
 }
@@ -482,6 +506,8 @@ pub struct TinyProgress {
     show_percent: bool,
     radius: Option<f32>,
     label: Option<String>,
+    animate: ChartAnimate,
+    replay_token: u64,
     parts: PartModifiers<TinyProgressPart>,
 }
 
@@ -500,6 +526,8 @@ impl TinyProgress {
             show_percent: true,
             radius: None,
             label: None,
+            animate: ChartAnimate::scale_in_x(),
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -544,6 +572,16 @@ impl TinyProgress {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn parts(mut self, parts: PartModifiers<TinyProgressPart>) -> Self {
         self.parts = parts;
         self
@@ -572,32 +610,42 @@ impl TinyProgress {
         let w = self.width;
         let h = self.height;
 
-        let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
+        let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let fill_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
             let ch = sz[1].max(1.0);
             let r = rad_override.unwrap_or(ch * 0.5).min(ch * 0.5);
-            let mut shape = Shape::with_capacity(4);
-            shape = shape.rounded_rect([0.0, 0.0, cw, ch], r, trail_color);
+            let mut shape = Shape::with_capacity(2);
             if pct > 0.0 {
                 let fw = (cw * pct as f32).max(2.0).min(cw);
                 let fr = r.min(fw * 0.5);
                 shape = shape.rounded_rect([0.0, 0.0, fw, ch], fr, active_color);
             }
-            if let Some(t) = target {
-                let tx = (cw * t as f32).clamp(1.5, (cw - 1.5).max(1.5));
-                shape = shape.segment([tx, 0.0], [tx, ch], 3.4, LineCap::Butt, bg.alpha(0.85));
-                shape = shape.segment([tx, 0.0], [tx, ch], 1.8, LineCap::Butt, ink_color);
-            }
             shape
         })
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
+        let revealed_fill = enter_anim.wrap_plot(&self.key, fill_canvas);
+
+        let target_canvas = target.map(|t| {
+            canvas_with(move |sz: [f32; 2], _sc: f32| {
+                let cw = sz[0].max(1.0);
+                let ch = sz[1].max(1.0);
+                let tx = (cw * t as f32).clamp(1.5, (cw - 1.5).max(1.5));
+                Shape::with_capacity(2)
+                    .segment([tx, 0.0], [tx, ch], 3.4, LineCap::Butt, bg.alpha(0.85))
+                    .segment([tx, 0.0], [tx, ch], 1.8, LineCap::Butt, ink_color)
+            })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
+        });
 
         let (st_h, sc_h, k_h) = (store, scope, self.key.clone());
-        let bar_wrap = el()
+        let mut bar_wrap = el()
             .key(format!("{}/bar", self.key))
             .size(w, h)
             .shrink_by(0.0)
+            .fill(trail_color)
             .clip_rounded(self.radius.unwrap_or(h * 0.5).min(h * 0.5))
             .on_hover_change_any(move |inside, _| {
                 let prev = st_h
@@ -610,7 +658,10 @@ impl TinyProgress {
                     });
                 }
             })
-            .child(canvas_el);
+            .child(revealed_fill);
+        if let Some(tc) = target_canvas {
+            bar_wrap = bar_wrap.child(tc);
+        }
 
         let bar_el = self.parts.apply_part(TinyProgressPart::Bar, bar_wrap, theme);
         let pct_str = format!("{:.0}%", pct * 100.0);

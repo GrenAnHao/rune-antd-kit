@@ -9,6 +9,7 @@ use antd_primitives::primitives::PartModifiers;
 use rune::{Color, El, LineCap, Shape, TextStyle, col, el, text};
 
 use super::common::smooth_monotone_points;
+use super::plot_kit::{ChartAnimate, chart_enter_progress};
 use super::theme::{chart_surface, ensure_chart_aa_contrast};
 
 /// Rendering geometry for [`Sparkline`].
@@ -42,6 +43,8 @@ pub struct Sparkline {
     show_extrema: bool,
     show_baseline: bool,
     bar_radius: f32,
+    animate: Option<ChartAnimate>,
+    replay_token: u64,
     parts: PartModifiers<SparklinePart>,
 }
 
@@ -61,6 +64,8 @@ impl Sparkline {
             show_extrema: false,
             show_baseline: false,
             bar_radius: 2.0,
+            animate: None,
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -108,6 +113,16 @@ impl Sparkline {
 
     pub fn show_baseline(mut self, show: bool) -> Self {
         self.show_baseline = show;
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = Some(animate);
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
         self
     }
 
@@ -272,15 +287,24 @@ impl Sparkline {
             }
         }
 
+        let eff_anim = self.animate.unwrap_or_else(|| match self.kind {
+            SparklineKind::Bar => ChartAnimate::scale_in_y(),
+            SparklineKind::Line | SparklineKind::Area => ChartAnimate::grow_in_x(),
+        });
+        let enter_anim = chart_enter_progress(cx, &self.key, eff_anim, self.replay_token);
+
         let canvas = el()
             .key(format!("{}/canvas", self.key))
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .inert()
             .shape(shape);
-        root = root.child(self.parts.apply_part(SparklinePart::Canvas, canvas, theme));
+        let mut data_layer = el()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
+            .child(self.parts.apply_part(SparklinePart::Canvas, canvas, theme));
 
         for (i, (dx, dy, d_sz, dc)) in dot_markers.into_iter().enumerate() {
-            root = root.child(
+            data_layer = data_layer.child(
                 el().key(format!("{}/dot-{i}", self.key))
                     .pin(Some(dx - d_sz * 0.5), Some(dy - d_sz * 0.5), None, None)
                     .size(d_sz, d_sz)
@@ -289,6 +313,7 @@ impl Sparkline {
                     .inert(),
             );
         }
+        root = root.child(enter_anim.wrap_plot(&self.key, data_layer));
 
         self.parts.apply_root(root, theme)
     }
@@ -342,6 +367,8 @@ pub struct RingProgress {
     color: Option<Color>,
     trail_color: Option<Color>,
     label: Option<String>,
+    animate: ChartAnimate,
+    replay_token: u64,
     parts: PartModifiers<RingProgressPart>,
 }
 
@@ -364,6 +391,8 @@ impl RingProgress {
             color: None,
             trail_color: None,
             label: None,
+            animate: ChartAnimate::sector_in(),
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -390,6 +419,16 @@ impl RingProgress {
 
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
         self
     }
 
@@ -440,10 +479,12 @@ impl RingProgress {
                     .truncate(),
             );
         }
+        let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let revealed_arc = enter_anim.wrap_sector_plot(cx, &self.key, arc, bg, -FRAC_PI_2, TAU);
         let ring = el()
             .key(format!("{}/ring", self.key))
             .size(sz, sz)
-            .child(arc)
+            .child(revealed_arc)
             .child(self.parts.apply_part(RingProgressPart::Center, center, theme));
         let root = el()
             .key(self.key.clone())
@@ -453,5 +494,30 @@ impl RingProgress {
             .shrink_by(0.0)
             .child(self.parts.apply_part(RingProgressPart::Ring, ring, theme));
         self.parts.apply_root(root, theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use antd_tokens::theme::AntTheme;
+
+    use super::*;
+
+    #[test]
+    fn sparkline_and_ring_progress_build_with_finite_enter_anims() {
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = TinyLine::new("tl", vec![1.0, 4.0, 2.0, 5.0])
+                .replay_token(1)
+                .build(&cx);
+            let _ = TinyArea::new("ta", vec![2.0, 3.0, 6.0, 4.0])
+                .animate(ChartAnimate::disabled())
+                .build(&cx);
+            let _ = TinyColumn::new("tc", vec![5.0, 3.0, 8.0, 2.0]).build(&cx);
+            let _ = RingProgress::new("rp", 0.72).label("CPU").build(&cx);
+            let _ = RingProgress::new("rp-off", 72.0)
+                .animate(ChartAnimate::disabled())
+                .build(&cx);
+        }
     }
 }

@@ -12,21 +12,23 @@ use antd_primitives::plot::CurveInterpolation;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
 use rune::{
-    Color, El, LineCap, PointerEvent, PointerHandler, Shape, StateAccess, Tx, TxHandler,
-    canvas_with, col, el, row, text,
+    BoolHandler, Color, El, LineCap, PointerEvent, PointerHandler, Shape, StateAccess, Tx,
+    TxHandler, canvas_with, col, el, row, text,
 };
 
 use super::common::{
-    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, build_tooltip_card,
-    paint_dashed_segment, paint_disc, place_tooltip_x, smooth_monotone_points,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, paint_dashed_segment,
+    paint_disc, place_tooltip_x, smooth_monotone_points,
 };
 use super::plot_kit::{
-    AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
-    ChartSelectFn, CrosshairMode, CrosshairSpec, DataLabelPlacement, LabelCandidate,
-    LegendFilterState, attach_brush_x, build_brush_x_overlay, build_positioned_legend,
-    chart_select_cb, estimate_label_size, paint_annotations, paint_axis_crosshair,
-    paint_brush_band, place_non_overlapping_labels, render_annotation_badges,
-    render_placed_labels, resolve_element_state, toggle_selection_key, wrap_chart_with_legend,
+    AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn,
+    ChartInteraction, ChartLegendPosition, ChartLinkFocus, ChartLinkGroup, ChartSelectEvent,
+    ChartSelectFn, CrosshairMode, CrosshairSpec, DataLabelPlacement, ElementStateToken,
+    HighlightMode, LabelCandidate, LegendFilterState, attach_brush_x, build_brush_x_overlay,
+    build_positioned_legend, chart_enter_progress, chart_hover_cb, chart_select_cb,
+    estimate_label_size, paint_annotations, paint_axis_crosshair, paint_brush_band,
+    place_non_overlapping_labels, render_annotation_badges, render_gliding_tooltip,
+    render_placed_labels, resolve_state_token, toggle_selection_key, wrap_chart_with_legend,
     write_brush_x,
 };
 use super::slider::{ChartSlider, ChartSliderChangeFn, ChartSliderRange};
@@ -192,6 +194,8 @@ impl ChartRegionAnnotation {
 struct LineChartUiState {
     legend: LegendFilterState,
     selected_keys: HashSet<String>,
+    selected_initialized: bool,
+    tooltip_dismissed: bool,
     curve_override: Option<LineCurveMode>,
     area_mode_override: Option<LineAreaMode>,
     hover_idx: Option<usize>,
@@ -350,10 +354,16 @@ pub struct LineAreaChart {
     show_slider: bool,
     slider_range: Option<ChartSliderRange>,
     default_slider_range: ChartSliderRange,
+    animate: ChartAnimate,
+    replay_token: u64,
+    default_selected: Option<String>,
+    default_tooltip: Option<usize>,
+    link_group: Option<ChartLinkGroup>,
     on_toggle_series: Option<LineSeriesToggleFn>,
     on_curve_change: Option<LineCurveChangeFn>,
     on_slider_change: Option<ChartSliderChangeFn>,
     on_select: Option<ChartSelectFn>,
+    on_hover: Option<ChartHoverFn>,
     parts: PartModifiers<LineAreaChartPart>,
 }
 
@@ -386,10 +396,16 @@ impl LineAreaChart {
             show_slider: false,
             slider_range: None,
             default_slider_range: ChartSliderRange::default(),
+            animate: ChartAnimate::grow_in_x(),
+            replay_token: 0,
+            default_selected: None,
+            default_tooltip: None,
+            link_group: None,
             on_toggle_series: None,
             on_curve_change: None,
             on_slider_change: None,
             on_select: None,
+            on_hover: None,
             parts: PartModifiers::new(),
         }
     }
@@ -487,6 +503,54 @@ impl LineAreaChart {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn default_selected(mut self, key: impl Into<String>) -> Self {
+        self.default_selected = Some(key.into());
+        self
+    }
+
+    pub fn default_tooltip(mut self, index: usize) -> Self {
+        self.default_tooltip = Some(index);
+        self
+    }
+
+    pub fn link_group(mut self, group: ChartLinkGroup) -> Self {
+        self.link_group = Some(group);
+        self
+    }
+
+    pub fn on_hover<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_hover = Some(chart_hover_cb(f));
+        self
+    }
+
+    pub fn on_hover_rc(mut self, cb: ChartHoverFn) -> Self {
+        self.on_hover = Some(cb);
+        self
+    }
+
     pub fn height(mut self, height: f32) -> Self {
         self.height = height.max(120.0);
         self
@@ -579,9 +643,28 @@ impl LineAreaChart {
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
-        let ui = store
+        let mut ui = store
             .get::<LineChartUiState>(&scope, &self.key)
             .unwrap_or_default();
+        if !ui.selected_initialized {
+            if let Some(ref def_sel) = self.default_selected {
+                let resolved = if def_sel.contains(':') {
+                    def_sel.clone()
+                } else if let Some(ci) = self.labels.iter().position(|c| c == def_sel)
+                    && let Some(first_s) = self.series.first()
+                {
+                    format!("{}:{ci}", first_s.id)
+                } else {
+                    def_sel.clone()
+                };
+                ui.selected_keys.insert(resolved);
+            }
+            ui.selected_initialized = true;
+            store.set_silent(&scope, &self.key, ui.clone());
+        }
+        let state_style = self.interaction.state_style;
+        let hl_mode = self.interaction.effective_highlight();
+        let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
         let brush_key = format!("{}/brush", self.key);
         let brush_stored = store.get::<super::plot_kit::BrushXState>(&scope, &brush_key);
         let brush_state = brush_stored.unwrap_or(super::plot_kit::BrushXState {
@@ -824,7 +907,21 @@ impl LineAreaChart {
         let y_to_px = |v: f64| y_to_px_h(v, inner_h);
         let x_to_px = |idx: usize, count: usize| x_to_px_w(idx, count, inner_w);
 
-        let hover_idx = ui.hover_idx.filter(|&i| i < view_len);
+        let _link_rev = self.link_group.as_ref().map(|lg| lg.get());
+        let local_hover = ui.hover_idx.filter(|&i| i < view_len);
+        let hover_idx = local_hover
+            .or_else(|| {
+                self.link_group
+                    .as_ref()
+                    .and_then(|lg| lg.resolve_index(&view_labels))
+            })
+            .or_else(|| {
+                if !ui.tooltip_dismissed {
+                    self.default_tooltip.filter(|&i| i < view_len)
+                } else {
+                    None
+                }
+            });
         let focused_sid = ui.legend.hovered_id.as_deref();
         let has_sel = !ui.selected_keys.is_empty();
 
@@ -897,18 +994,22 @@ impl LineAreaChart {
         let draw_hover_y = ui.hover_y;
         let draw_grid_c = theme.color_split;
         let draw_border_c = theme.color_border;
-        let draw_highlight = self.interaction.element_highlight;
+        let draw_crosshair_c = if theme.dark {
+            Color::WHITE.alpha(0.28)
+        } else {
+            Color::BLACK.alpha(0.22)
+        };
+        let draw_labels_snap = view_labels.clone();
+        let grid_anns = all_annotations.clone();
+        let grid_theme = theme.clone();
 
-        let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
+        let grid_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(16.0);
             let ch = sz[1].max(16.0);
             let iw = (cw - pad_x * 2.0).max(16.0);
             let ih = (ch - pad_top - pad_bot).max(16.0);
-            let base_y = pad_top + ih;
             let layout = AnnotationLayout::categorical(pad_x, pad_top, iw, ih, view_len, y_lo, y_hi, false);
-            let mut shape = Shape::with_capacity(32);
-
-            // Gridlines
+            let mut shape = Shape::with_capacity(20);
             let mut t_val = y_lo;
             let mut guard = 0usize;
             while t_val <= y_hi + y_step * 0.01 && guard < 12 {
@@ -922,51 +1023,58 @@ impl LineAreaChart {
                 t_val += y_step;
                 guard += 1;
             }
+            let (s_ann, _) = paint_annotations(shape, &grid_anns, layout, &grid_theme);
+            s_ann
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
 
-            // Annotations (bands + ref lines)
-            let (s_ann, _) = paint_annotations(shape, &draw_anns, layout, &draw_theme);
-            shape = s_ann;
-
-            // Crosshair guide lines
-            if let Some(hi) = hover_idx {
-                let hx = x_to_px_w(hi, view_len.max(1), iw);
-                let (s_ch, _) = paint_axis_crosshair(
-                    shape,
-                    &CrosshairSpec {
-                        mode: crosshair_spec_mode,
-                        x_px: Some(hx),
-                        y_px: draw_hover_y,
-                        bounds: [pad_x, pad_top, iw, ih],
-                        x_label: None,
-                        y_left_label: None,
-                        y_right_label: None,
-                    },
-                    &draw_theme,
-                );
-                shape = s_ch;
-            }
-
+        let data_series_meta = draw_series_meta.clone();
+        let data_selected = draw_selected.clone();
+        let data_focused = draw_focused.clone();
+        let data_labels_snap = draw_labels_snap.clone();
+        let data_theme = draw_theme.clone();
+        let data_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(16.0);
+            let ch = sz[1].max(16.0);
+            let iw = (cw - pad_x * 2.0).max(16.0);
+            let ih = (ch - pad_top - pad_bot).max(16.0);
+            let base_y = pad_top + ih;
+            let mut shape = Shape::with_capacity(32);
             let mut static_dots: Vec<(f32, f32, Color, bool)> = Vec::new();
-            let mut hover_dots: Vec<(f32, f32, Color)> = Vec::new();
+            let eff_hl = if data_focused.is_some() {
+                HighlightMode::ByColor
+            } else {
+                hl_mode
+            };
 
-            for (sid, color, sw_base, dashed, fill_area, area_op, lo_vals, hi_vals) in &draw_series_meta {
-                let is_foc = draw_focused.as_deref() == Some(sid.as_str());
-                let series_has_sel = draw_selected
-                    .iter()
-                    .any(|k| k.starts_with(&format!("{sid}:")));
-                let vis_state = resolve_element_state(
+            for (sid, color, sw_base, dashed, fill_area, area_op, lo_vals, hi_vals) in &data_series_meta {
+                let is_foc = data_focused.as_deref() == Some(sid.as_str());
+                let series_has_sel = data_selected.iter().any(|k| {
+                    k.starts_with(&format!("{sid}:"))
+                        || k == sid
+                        || data_labels_snap.iter().any(|lbl| lbl == k)
+                });
+                let tok = resolve_state_token(
                     series_has_sel,
                     has_sel,
                     is_foc,
-                    draw_focused.is_some(),
-                    draw_highlight,
+                    data_focused.is_some(),
+                    eff_hl,
                 );
-                let stroke_alpha = if matches!(vis_state, super::plot_kit::ChartElementVisualState::Dimmed) {
-                    0.45
+                let stroke_alpha = if data_focused.is_some() && !is_foc {
+                    state_style.inactive_opacity
                 } else {
-                    1.0
+                    tok.opacity(&state_style)
                 };
-                let stroke_w = sw_base + vis_state.stroke_boost();
+                let stroke_w = *sw_base
+                    + if matches!(tok, ElementStateToken::Selected) {
+                        1.2
+                    } else if is_foc {
+                        state_style.active_stroke_boost
+                    } else {
+                        0.0
+                    };
 
                 let hi_pts: Vec<[f32; 2]> = hi_vals
                     .iter()
@@ -1031,41 +1139,104 @@ impl LineAreaChart {
                     if !val.is_finite() {
                         continue;
                     }
+                    let cat_s = data_labels_snap.get(k).map(String::as_str).unwrap_or("");
                     let sel_key = format!("{sid}:{}", slice_lo + k);
-                    let pt_sel = draw_selected.contains(&sel_key);
+                    let pt_sel = data_selected.contains(&sel_key)
+                        || (!cat_s.is_empty() && data_selected.contains(cat_s));
                     if pt_sel || (draw_show_dots && stroke_alpha > 0.4) {
                         static_dots.push((x_to_px_w(k, view_len, iw), y_to_px_h(val, ih), *color, pt_sel));
                     }
                 }
-                if let Some(hi) = hover_idx
-                    && let Some(&val) = hi_vals.get(hi)
-                    && val.is_finite()
-                {
-                    hover_dots.push((x_to_px_w(hi, view_len, iw), y_to_px_h(val, ih), color.alpha(stroke_alpha)));
-                }
             }
 
-            let ring_center = if draw_theme.dark { bg } else { Color::WHITE };
+            let ring_center = if data_theme.dark { bg } else { Color::WHITE };
             for (dx, dy, dc, is_sel) in static_dots {
                 if is_sel {
                     shape = paint_disc(shape, dx, dy, 8.0, dc.alpha(0.22));
-                    shape = paint_disc(shape, dx, dy, 5.5, dc);
-                    shape = paint_disc(shape, dx, dy, 2.5, ring_center);
+                    shape = paint_disc(shape, dx, dy, 6.5, ring_center);
+                    shape = paint_disc(shape, dx, dy, 4.5, dc);
                 } else {
                     shape = paint_disc(shape, dx, dy, 3.2, dc);
                     shape = paint_disc(shape, dx, dy, 1.5, ring_center);
                 }
             }
-            for (dx, dy, dc) in hover_dots {
-                shape = paint_disc(shape, dx, dy, 7.5, dc.alpha(0.22));
-                shape = paint_disc(shape, dx, dy, 5.0, dc);
-                shape = paint_disc(shape, dx, dy, 2.5, ring_center);
+            shape
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+        let revealed_data = enter_anim.wrap_plot(&self.key, data_canvas);
+
+        let overlay_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(16.0);
+            let ch = sz[1].max(16.0);
+            let iw = (cw - pad_x * 2.0).max(16.0);
+            let ih = (ch - pad_top - pad_bot).max(16.0);
+            let mut shape = Shape::with_capacity(16);
+
+            if let Some(hi) = hover_idx {
+                let hx = x_to_px_w(hi, view_len.max(1), iw);
+                if matches!(crosshair_spec_mode, CrosshairMode::X | CrosshairMode::XY) {
+                    shape = shape.segment(
+                        [hx, pad_top],
+                        [hx, pad_top + ih],
+                        1.0,
+                        LineCap::Butt,
+                        draw_crosshair_c,
+                    );
+                }
+                if matches!(crosshair_spec_mode, CrosshairMode::Y | CrosshairMode::XY)
+                    && let Some(hy) = draw_hover_y
+                {
+                    let clamped_y = hy.clamp(pad_top, pad_top + ih);
+                    shape = shape.segment(
+                        [pad_x, clamped_y],
+                        [pad_x + iw, clamped_y],
+                        1.0,
+                        LineCap::Butt,
+                        draw_crosshair_c,
+                    );
+                }
+                let ring_center = if draw_theme.dark { bg } else { Color::WHITE };
+                let eff_hl = if draw_focused.is_some() {
+                    HighlightMode::ByColor
+                } else {
+                    hl_mode
+                };
+                for (sid, color, _, _, _, _, _, hi_vals) in &draw_series_meta {
+                    let is_foc = draw_focused.as_deref() == Some(sid.as_str());
+                    let series_has_sel = draw_selected
+                        .iter()
+                        .any(|k| k.starts_with(&format!("{sid}:")) || k == sid);
+                    let tok = resolve_state_token(
+                        series_has_sel,
+                        has_sel,
+                        is_foc,
+                        draw_focused.is_some(),
+                        eff_hl,
+                    );
+                    let stroke_alpha = if draw_focused.is_some() && !is_foc {
+                        state_style.inactive_opacity
+                    } else {
+                        tok.opacity(&state_style)
+                    };
+                    if let Some(&val) = hi_vals.get(hi)
+                        && val.is_finite()
+                    {
+                        let dx = x_to_px_w(hi, view_len, iw);
+                        let dy = y_to_px_h(val, ih);
+                        let dc = color.alpha(stroke_alpha);
+                        shape = paint_disc(shape, dx, dy, 8.0, dc.alpha(0.22));
+                        shape = paint_disc(shape, dx, dy, 6.5, ring_center);
+                        shape = paint_disc(shape, dx, dy, 4.5, dc);
+                    }
+                }
             }
 
             paint_brush_band(shape, draw_brush, cw, ch, pad_x, &draw_theme)
         })
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
+        let _ = draw_anns;
 
         // Data labels (priority-filtered extrema + generous anti-collision padding >= 10px)
         let data_label_els = if self.data_labels != DataLabelPlacement::None && view_len > 0 {
@@ -1120,6 +1291,13 @@ impl LineAreaChart {
         let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
         let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+        let lg_mv = self.link_group.clone();
+        let lg_ex = self.link_group.clone();
+        let on_hov_mv = self.on_hover.clone();
+        let on_hov_ex = self.on_hover.clone();
+        let hov_labels = view_labels.clone();
+        let hov_first_sid = vis_indices.first().map(|&si| self.series[si].id.clone());
+        let hov_first_vals = vis_indices.first().map(|&si| series_raw[si].clone());
 
         let mut plot_box = el()
             .key(format!("{}/plot", self.key))
@@ -1140,7 +1318,7 @@ impl LineAreaChart {
                 }
             })
             .on_pointer_move_local_handler(PointerHandler::from_erased(
-                move |_, ev: PointerEvent, _tx| {
+                move |sa, ev: PointerEvent, tx| {
                     if view_len == 0 || ev.w <= 16.0 {
                         return;
                     }
@@ -1157,28 +1335,68 @@ impl LineAreaChart {
                         .get::<LineChartUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
                     let next_y = if want_y { Some(ev.y) } else { None };
-                    if cur.hover_idx != Some(idx) || (want_y && cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 2.0)) {
+                    let changed_idx = cur.hover_idx != Some(idx);
+                    if changed_idx || (want_y && cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 2.0)) {
                         st_mv.update(&sc_mv, &k_mv, LineChartUiState::default, |u| {
                             u.hover_idx = Some(idx);
                             u.hover_y = next_y;
+                            u.tooltip_dismissed = true;
                         });
+                    }
+                    if changed_idx {
+                        let cat = hov_labels.get(idx).cloned().unwrap_or_default();
+                        let val = hov_first_vals
+                            .as_ref()
+                            .and_then(|v| v.get(idx).copied())
+                            .filter(|v| v.is_finite());
+                        if let Some(ref lg) = lg_mv {
+                            lg.set(Some(ChartLinkFocus {
+                                source_chart: k_mv.clone(),
+                                index: idx,
+                                category: cat.clone(),
+                                series_id: hov_first_sid.clone(),
+                                value: val,
+                            }));
+                        }
+                        if let Some(ref cb) = on_hov_mv {
+                            cb(
+                                sa,
+                                Some(ChartHoverEvent {
+                                    chart_key: k_mv.clone(),
+                                    series_id: hov_first_sid.clone(),
+                                    category: cat,
+                                    index: slice_lo + idx,
+                                    value: val,
+                                }),
+                                tx,
+                            );
+                        }
                     }
                 },
             ))
-            .on_hover_change_any(move |inside, _tx| {
+            .on_hover_change_handler(BoolHandler::from_erased(move |sa, inside, tx| {
                 if !inside {
                     let cur = st_ex
                         .get::<LineChartUiState>(&sc_ex, &k_ex)
                         .unwrap_or_default();
-                    if cur.hover_idx.is_some() || cur.hover_y.is_some() {
+                    if cur.hover_idx.is_some() || cur.hover_y.is_some() || !cur.tooltip_dismissed {
                         st_ex.update(&sc_ex, &k_ex, LineChartUiState::default, |u| {
                             u.hover_idx = None;
                             u.hover_y = None;
+                            u.tooltip_dismissed = true;
                         });
                     }
+                    if let Some(ref lg) = lg_ex {
+                        lg.clear_from(&k_ex);
+                    }
+                    if let Some(ref cb) = on_hov_ex {
+                        cb(sa, None, tx);
+                    }
                 }
-            })
-            .child(canvas_el);
+            }))
+            .child(grid_canvas)
+            .child(revealed_data)
+            .child(overlay_canvas);
 
         // Compose BrushX + point click-to-select onto one single `on_drag_handler` slot.
         let click_cb = if self.interaction.element_select {
@@ -1266,8 +1484,8 @@ impl LineAreaChart {
             }
         }
 
-        // Opaque floating hover tooltip card
-        if let Some(hi) = hover_idx {
+        // Gliding `.g2-tooltip` floating card
+        let tip_content = hover_idx.map(|hi| {
             let cat_lbl = view_labels
                 .get(hi)
                 .cloned()
@@ -1289,10 +1507,12 @@ impl LineAreaChart {
                     tip_rows.push(ChartTooltipRow::new(s.label.clone(), vs, Some(c)));
                 }
             }
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), cat_lbl, tip_rows, theme);
             let tip_x = place_tooltip_x(x_to_px(hi, view_len.max(1)), plot_w, 164.0);
+            (cat_lbl, tip_rows, [tip_x, 8.0])
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
             let tip = self.parts.apply_part(LineAreaChartPart::Tooltip, tip, theme);
-            plot_box = plot_box.child(tip.pin(Some(tip_x), Some(8.0), None, None));
+            plot_box = plot_box.child(tip);
         }
 
         let plot_box = self.parts.apply_part(LineAreaChartPart::Plot, plot_box, theme);
@@ -1604,5 +1824,39 @@ mod tests {
         // Default placement remains decluttered (None).
         let def = LineAreaChart::new("ln-def", vec![], vec![]);
         assert_eq!(def.data_labels, DataLabelPlacement::None);
+        assert_eq!(def.animate.enter_type, crate::charts::plot_kit::AnimateType::GrowInX);
+        assert_eq!(def.interaction.effective_highlight(), HighlightMode::None);
+    }
+
+    #[test]
+    fn line_sprint29_default_selected_tooltip_and_link_group() {
+        let theme = AntTheme::dark();
+        let cx = UiCtx::standalone(&theme);
+        let labels = vec!["Mon".into(), "Tue".into(), "Wed".into()];
+        let series = vec![
+            LineSeries::new("s1", "S1", vec![10.0, 20.0, 15.0]),
+            LineSeries::new("s2", "S2", vec![8.0, 14.0, 22.0]),
+        ];
+        let lg = ChartLinkGroup::new("sync-ln-bar");
+        lg.set(Some(ChartLinkFocus {
+            source_chart: "bar".into(),
+            index: 2,
+            category: "Wed".into(),
+            series_id: None,
+            value: Some(22.0),
+        }));
+        let _ = LineAreaChart::new("ln-s29", labels, series)
+            .default_selected("s1:1")
+            .default_tooltip(0)
+            .link_group(lg)
+            .animate(ChartAnimate::grow_in_x())
+            .replay_token(2)
+            .build(&cx);
+        let st = cx
+            .store()
+            .get::<LineChartUiState>(cx.scope(), "ln-s29")
+            .expect("line state initialized");
+        assert!(st.selected_initialized);
+        assert!(st.selected_keys.contains("s1:1"));
     }
 }

@@ -12,20 +12,22 @@ use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
 use rune::{
-    Color, El, LineCap, PointerEvent, PointerHandler, Shape, StateAccess, TextStyle, Tx, TxHandler,
-    canvas_with, col, el, row, text,
+    BoolHandler, Color, El, LineCap, PointerEvent, PointerHandler, Shape, StateAccess, TextStyle,
+    Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
 use super::common::{
-    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_tooltip_card, paint_dashed_segment,
-    paint_disc, paint_ring_stroke, place_tooltip_x,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, paint_dashed_segment, paint_disc,
+    paint_ring_stroke, place_tooltip_x,
 };
 use super::plot_kit::{
-    AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
-    ChartSelectFn, CrosshairMode, CrosshairSpec, LegendFilterState, attach_brush_x,
-    build_brush_x_overlay, build_positioned_legend, chart_select_cb, paint_annotations,
-    paint_axis_crosshair, paint_brush_band, read_brush_x, render_annotation_badges,
-    resolve_element_state, toggle_selection_key, wrap_chart_with_legend, write_brush_x,
+    AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn,
+    ChartInteraction, ChartLegendPosition, ChartLinkFocus, ChartLinkGroup, ChartSelectEvent,
+    ChartSelectFn, CrosshairMode, CrosshairSpec, HighlightMode, LegendFilterState, attach_brush_x,
+    build_brush_x_overlay, build_positioned_legend, chart_enter_progress, chart_hover_cb,
+    chart_select_cb, paint_annotations, paint_axis_crosshair, paint_brush_band, read_brush_x,
+    render_annotation_badges, render_gliding_tooltip, resolve_state_token, toggle_selection_key,
+    wrap_chart_with_legend, write_brush_x,
 };
 use super::slider::ChartSliderRange;
 use super::theme::{
@@ -165,6 +167,8 @@ fn scale_alpha(c: Color, mul: f32) -> Color {
 struct ScatterUiState {
     legend: LegendFilterState,
     selected_keys: HashSet<String>,
+    selected_initialized: bool,
+    tooltip_dismissed: bool,
     hover_pt: Option<(usize, usize)>,
     hover_pos: Option<[f32; 2]>,
     measured_w: f32,
@@ -198,7 +202,13 @@ pub struct ScatterChart {
     height: f32,
     decimals: usize,
     show_legend: bool,
+    animate: ChartAnimate,
+    replay_token: u64,
+    default_selected: Option<String>,
+    default_tooltip: Option<usize>,
+    link_group: Option<ChartLinkGroup>,
     on_select: Option<ChartSelectFn>,
+    on_hover: Option<ChartHoverFn>,
     parts: PartModifiers<ScatterPart>,
 }
 
@@ -220,7 +230,13 @@ impl ScatterChart {
             height: 240.0,
             decimals: 1,
             show_legend: true,
+            animate: ChartAnimate::zoom_in(),
+            replay_token: 0,
+            default_selected: None,
+            default_tooltip: None,
+            link_group: None,
             on_select: None,
+            on_hover: None,
             parts: PartModifiers::new(),
         }
     }
@@ -283,6 +299,54 @@ impl ScatterChart {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn default_selected(mut self, key: impl Into<String>) -> Self {
+        self.default_selected = Some(key.into());
+        self
+    }
+
+    pub fn default_tooltip(mut self, index: usize) -> Self {
+        self.default_tooltip = Some(index);
+        self
+    }
+
+    pub fn link_group(mut self, group: ChartLinkGroup) -> Self {
+        self.link_group = Some(group);
+        self
+    }
+
+    pub fn on_hover<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_hover = Some(chart_hover_cb(f));
+        self
+    }
+
+    pub fn on_hover_rc(mut self, cb: ChartHoverFn) -> Self {
+        self.on_hover = Some(cb);
+        self
+    }
+
     pub fn x_label(mut self, label: impl Into<String>) -> Self {
         self.x_label = Some(label.into());
         self
@@ -331,9 +395,19 @@ impl ScatterChart {
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
-        let ui = store
+        let mut ui = store
             .get::<ScatterUiState>(&scope, &self.key)
             .unwrap_or_default();
+        if !ui.selected_initialized {
+            if let Some(ref def_sel) = self.default_selected {
+                ui.selected_keys.insert(def_sel.clone());
+            }
+            ui.selected_initialized = true;
+            store.set_silent(&scope, &self.key, ui.clone());
+        }
+        let state_style = self.interaction.state_style;
+        let hl_mode = self.interaction.effective_highlight();
+        let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
         let brush_state = read_brush_x(&store, &scope, &self.key);
 
         let bg = chart_surface(theme);
@@ -426,8 +500,51 @@ impl ScatterChart {
         let ann_layout = AnnotationLayout::cartesian(pad, pad, inner_w, inner_h, x_lo, x_hi, y_lo, y_hi);
         let (_, ann_badges) = paint_annotations(Shape::new(), &self.annotations, ann_layout, theme);
 
+        // Screen coords for hit testing (at current measured size)
+        type ScatterHitPt = (usize, usize, String, String, f64, f32, f32, f32);
+        let mut hit_pts: Vec<ScatterHitPt> = Vec::new();
+        for &(si, s, _) in &vis_series {
+            for (pi, p) in s.points.iter().enumerate() {
+                if !p.x.is_finite() || !p.y.is_finite() || p.x < x_lo || p.x > x_hi {
+                    continue;
+                }
+                let px = to_x(p.x);
+                let py = pad + inner_h * (1.0 - ((p.y - y_lo) / y_span).clamp(0.0, 1.0) as f32);
+                let r = to_r(p.size);
+                hit_pts.push((
+                    si,
+                    pi,
+                    s.id.clone(),
+                    p.label.clone().unwrap_or_else(|| s.label.clone()),
+                    p.y,
+                    px,
+                    py,
+                    r,
+                ));
+            }
+        }
+        let hit_labels: Vec<String> = hit_pts.iter().map(|h| h.3.clone()).collect();
+        let _link_rev = self.link_group.as_ref().map(|lg| lg.get());
+        let effective_hover_pt = ui
+            .hover_pt
+            .or_else(|| {
+                let li = self
+                    .link_group
+                    .as_ref()
+                    .and_then(|lg| lg.resolve_index(&hit_labels))?;
+                hit_pts.get(li).map(|h| (h.0, h.1))
+            })
+            .or_else(|| {
+                if !ui.tooltip_dismissed {
+                    let di = self.default_tooltip?;
+                    hit_pts.get(di).map(|h| (h.0, h.1))
+                } else {
+                    None
+                }
+            });
+
         // Pre-compute crosshair axis capsule badges
-        let ch_anchor = ui.hover_pt.and_then(|(si, pi)| {
+        let ch_anchor = effective_hover_pt.and_then(|(si, pi)| {
             let p = self.series.get(si)?.points.get(pi)?;
             Some([to_x(p.x), pad + inner_h * (1.0 - ((p.y - y_lo) / y_span).clamp(0.0, 1.0) as f32)])
         }).or(ui.hover_pos);
@@ -457,30 +574,6 @@ impl ScatterChart {
             (Shape::new(), Vec::new())
         };
 
-        type ScatterHitPt = (usize, usize, String, String, f64, f32, f32, f32);
-        // Screen coords for hit testing (at current measured size)
-        let mut hit_pts: Vec<ScatterHitPt> = Vec::new();
-        for &(si, s, _) in &vis_series {
-            for (pi, p) in s.points.iter().enumerate() {
-                if !p.x.is_finite() || !p.y.is_finite() || p.x < x_lo || p.x > x_hi {
-                    continue;
-                }
-                let px = to_x(p.x);
-                let py = pad + inner_h * (1.0 - ((p.y - y_lo) / y_span).clamp(0.0, 1.0) as f32);
-                let r = to_r(p.size);
-                hit_pts.push((
-                    si,
-                    pi,
-                    s.id.clone(),
-                    p.label.clone().unwrap_or_else(|| s.label.clone()),
-                    p.y,
-                    px,
-                    py,
-                    r,
-                ));
-            }
-        }
-
         type ScatterDrawPt = (usize, f64, f64, f64);
         type ScatterDrawSeries = (usize, String, Color, Vec<ScatterDrawPt>);
         // Snapshot data for 1:1 `canvas_with` closure
@@ -507,13 +600,53 @@ impl ScatterChart {
         };
         let draw_selected = ui.selected_keys.clone();
         let draw_focused = ui.legend.hovered_id.clone();
-        let draw_hover_pt = ui.hover_pt;
-        let draw_highlight = self.interaction.element_highlight;
+        let draw_hover_pt = effective_hover_pt;
         let draw_crosshair = self.crosshair;
         let draw_sr = self.size_range;
         let draw_ch_pt = ch_anchor;
 
-        let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
+        let grid_theme = draw_theme.clone();
+        let grid_quad = draw_quad;
+        let grid_anns = draw_anns;
+        let grid_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(32.0);
+            let ch = sz[1].max(32.0);
+            let iw = (cw - pad * 2.0).max(16.0);
+            let ih = (ch - pad * 2.0).max(16.0);
+            let px_of = |v: f64| pad + iw * ((v - x_lo) / x_span).clamp(0.0, 1.0) as f32;
+            let py_of = |v: f64| pad + ih * (1.0 - ((v - y_lo) / y_span).clamp(0.0, 1.0) as f32);
+            let mut shape = Shape::with_capacity(24);
+            let mut gx = x_lo;
+            let mut g = 0usize;
+            while gx <= x_hi + x_step * 0.01 && g < 12 {
+                let px = px_of(gx);
+                shape = shape.segment([px, pad], [px, ch - pad], 1.0, LineCap::Butt, grid_theme.color_split);
+                gx += x_step;
+                g += 1;
+            }
+            let mut gy = y_lo;
+            g = 0;
+            while gy <= y_hi + y_step * 0.01 && g < 12 {
+                let py = py_of(gy);
+                shape = shape.segment([pad, py], [cw - pad, py], 1.0, LineCap::Butt, grid_theme.color_split);
+                gy += y_step;
+                g += 1;
+            }
+            if let Some(ref q) = grid_quad {
+                let qx = px_of(q.x_baseline);
+                let qy = py_of(q.y_baseline);
+                shape = paint_dashed_segment(shape, [qx, pad], [qx, ch - pad], 1.25, [5.0, 4.0], grid_theme.color_text_tertiary);
+                shape = paint_dashed_segment(shape, [pad, qy], [cw - pad, qy], 1.25, [5.0, 4.0], grid_theme.color_text_tertiary);
+            }
+            let layout = AnnotationLayout::cartesian(pad, pad, iw, ih, x_lo, x_hi, y_lo, y_hi);
+            let (s_ann, _) = paint_annotations(shape, &grid_anns, layout, &grid_theme);
+            s_ann
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+
+        let data_theme = draw_theme.clone();
+        let data_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(32.0);
             let ch = sz[1].max(32.0);
             let iw = (cw - pad * 2.0).max(16.0);
@@ -530,35 +663,6 @@ impl ScatterChart {
             };
             let mut shape = Shape::with_capacity(32);
 
-            let mut gx = x_lo;
-            let mut g = 0usize;
-            while gx <= x_hi + x_step * 0.01 && g < 12 {
-                let px = px_of(gx);
-                shape = shape.segment([px, pad], [px, ch - pad], 1.0, LineCap::Butt, draw_theme.color_split);
-                gx += x_step;
-                g += 1;
-            }
-            let mut gy = y_lo;
-            g = 0;
-            while gy <= y_hi + y_step * 0.01 && g < 12 {
-                let py = py_of(gy);
-                shape = shape.segment([pad, py], [cw - pad, py], 1.0, LineCap::Butt, draw_theme.color_split);
-                gy += y_step;
-                g += 1;
-            }
-
-            if let Some(ref q) = draw_quad {
-                let qx = px_of(q.x_baseline);
-                let qy = py_of(q.y_baseline);
-                shape = paint_dashed_segment(shape, [qx, pad], [qx, ch - pad], 1.25, [5.0, 4.0], draw_theme.color_text_tertiary);
-                shape = paint_dashed_segment(shape, [pad, qy], [cw - pad, qy], 1.25, [5.0, 4.0], draw_theme.color_text_tertiary);
-            }
-
-            let layout = AnnotationLayout::cartesian(pad, pad, iw, ih, x_lo, x_hi, y_lo, y_hi);
-            let (s_ann, _) = paint_annotations(shape, &draw_anns, layout, &draw_theme);
-            shape = s_ann;
-
-            // Optional linear regression trendline
             if let Some((slope, intercept, _)) = regression {
                 let y0 = slope * x_lo + intercept;
                 let y1 = slope * x_hi + intercept;
@@ -568,11 +672,81 @@ impl ScatterChart {
                     [px_of(x_hi), py_of(y1)],
                     1.6,
                     [7.0, 4.0],
-                    scale_alpha(draw_theme.primary.base, 0.85),
+                    scale_alpha(data_theme.primary.base, 0.85),
                 );
             }
 
-            // Crosshair guide lines
+            let eff_hl = if draw_focused.is_some() {
+                HighlightMode::ByColor
+            } else {
+                hl_mode
+            };
+            for (si, sid, c, pts) in &draw_series {
+                for &(pi, xv, yv, sv) in pts {
+                    let px = px_of(xv);
+                    let py = py_of(yv);
+                    let r = r_of(sv);
+                    let skey = format!("{sid}:{pi}");
+                    let is_sel = draw_selected.contains(&skey);
+                    let is_hov = draw_hover_pt == Some((*si, pi));
+                    let is_foc = draw_focused.as_deref() == Some(sid.as_str());
+                    let tok = resolve_state_token(
+                        is_sel,
+                        has_sel,
+                        is_hov || is_foc,
+                        draw_hover_pt.is_some() || draw_focused.is_some(),
+                        eff_hl,
+                    );
+                    let op_mul = if draw_focused.is_some() && !is_foc {
+                        state_style.inactive_opacity
+                    } else {
+                        tok.opacity(&state_style)
+                    };
+                    let fill_a = if is_sel {
+                        0.88
+                    } else if is_hov {
+                        0.82
+                    } else {
+                        0.58 * op_mul
+                    };
+                    if is_hov || is_sel {
+                        shape = paint_disc(shape, px, py, r + 4.5, scale_alpha(*c, 0.22));
+                    }
+                    shape = paint_disc(shape, px, py, r, scale_alpha(*c, fill_a));
+                    shape = paint_ring_stroke(
+                        shape,
+                        px,
+                        py,
+                        r,
+                        if is_sel {
+                            state_style.selected_border_width.max(2.0)
+                        } else if is_hov {
+                            2.0
+                        } else {
+                            1.1
+                        },
+                        if is_sel {
+                            data_theme.primary.base
+                        } else if is_hov {
+                            Color::WHITE
+                        } else {
+                            scale_alpha(*c, 0.95 * op_mul)
+                        },
+                    );
+                }
+            }
+            shape
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+        let revealed_data = enter_anim.wrap_plot(&self.key, data_canvas);
+
+        let overlay_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(32.0);
+            let ch = sz[1].max(32.0);
+            let iw = (cw - pad * 2.0).max(16.0);
+            let ih = (ch - pad * 2.0).max(16.0);
+            let mut shape = Shape::with_capacity(8);
             if let Some(pt) = draw_ch_pt {
                 let (s_ch, _) = paint_axis_crosshair(
                     shape,
@@ -589,51 +763,6 @@ impl ScatterChart {
                 );
                 shape = s_ch;
             }
-
-            for (si, sid, c, pts) in &draw_series {
-                for &(pi, xv, yv, sv) in pts {
-                    let px = px_of(xv);
-                    let py = py_of(yv);
-                    let r = r_of(sv);
-                    let skey = format!("{sid}:{pi}");
-                    let is_sel = draw_selected.contains(&skey);
-                    let is_hov = draw_hover_pt == Some((*si, pi));
-                    let is_foc = draw_focused.as_deref() == Some(sid.as_str());
-                    let vs = resolve_element_state(
-                        is_sel,
-                        has_sel,
-                        is_hov || is_foc,
-                        draw_hover_pt.is_some() || draw_focused.is_some(),
-                        draw_highlight,
-                    );
-                    let fill_a = if is_sel {
-                        0.88
-                    } else if is_hov {
-                        0.82
-                    } else {
-                        0.58 * vs.opacity_multiplier()
-                    };
-                    if is_hov || is_sel {
-                        shape = paint_disc(shape, px, py, r + 4.5, scale_alpha(*c, 0.22));
-                    }
-                    shape = paint_disc(shape, px, py, r, scale_alpha(*c, fill_a));
-                    shape = paint_ring_stroke(
-                        shape,
-                        px,
-                        py,
-                        r,
-                        if is_sel { 2.4 } else if is_hov { 2.0 } else { 1.1 },
-                        if is_sel {
-                            draw_theme.primary.base
-                        } else if is_hov {
-                            Color::WHITE
-                        } else {
-                            scale_alpha(*c, 0.95 * vs.opacity_multiplier())
-                        },
-                    );
-                }
-            }
-
             paint_brush_band(shape, draw_brush, cw, ch, pad, &draw_theme)
         })
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -643,6 +772,10 @@ impl ScatterChart {
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
         let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
         let hit_mv = hit_pts.clone();
+        let lg_mv = self.link_group.clone();
+        let lg_ex = self.link_group.clone();
+        let on_hov_mv = self.on_hover.clone();
+        let on_hov_ex = self.on_hover.clone();
 
         let mut plot_box = el()
             .key(format!("{}/plot", self.key))
@@ -663,41 +796,86 @@ impl ScatterChart {
                 }
             })
             .on_pointer_move_local_handler(PointerHandler::from_erased(
-                move |_, ev: PointerEvent, _tx| {
-                    let mut best: Option<((usize, usize), f32)> = None;
-                    for &(si, pi, _, _, _, px, py, r) in &hit_mv {
+                move |sa, ev: PointerEvent, tx| {
+                    let mut best: Option<(usize, f32)> = None;
+                    for (hi, &(_, _, _, _, _, px, py, r)) in hit_mv.iter().enumerate() {
                         let d = ((ev.x - px).powi(2) + (ev.y - py).powi(2)).sqrt();
                         if d <= r + 14.0 && best.is_none_or(|b| d < b.1) {
-                            best = Some(((si, pi), d));
+                            best = Some((hi, d));
                         }
                     }
-                    let next = best.map(|b| b.0);
+                    let next = best.map(|(hi, _)| (hit_mv[hi].0, hit_mv[hi].1));
                     let cur = st_mv
                         .get::<ScatterUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
                     let moved_far = cur.hover_pos.is_none_or(|p| (p[0] - ev.x).hypot(p[1] - ev.y) > 4.0);
-                    if cur.hover_pt != next || (self.crosshair != CrosshairMode::None && moved_far) {
+                    let changed_pt = cur.hover_pt != next;
+                    if changed_pt || (self.crosshair != CrosshairMode::None && moved_far) {
                         st_mv.update(&sc_mv, &k_mv, ScatterUiState::default, |u| {
                             u.hover_pt = next;
                             u.hover_pos = Some([ev.x, ev.y]);
+                            u.tooltip_dismissed = true;
                         });
+                    }
+                    if changed_pt {
+                        if let Some((hi, _)) = best {
+                            let (_, pi, ref sid, ref lbl, yv, _, _, _) = hit_mv[hi];
+                            if let Some(ref lg) = lg_mv {
+                                lg.set(Some(ChartLinkFocus {
+                                    source_chart: k_mv.clone(),
+                                    index: hi,
+                                    category: lbl.clone(),
+                                    series_id: Some(sid.clone()),
+                                    value: Some(yv),
+                                }));
+                            }
+                            if let Some(ref cb) = on_hov_mv {
+                                cb(
+                                    sa,
+                                    Some(ChartHoverEvent {
+                                        chart_key: k_mv.clone(),
+                                        series_id: Some(sid.clone()),
+                                        category: lbl.clone(),
+                                        index: pi,
+                                        value: Some(yv),
+                                    }),
+                                    tx,
+                                );
+                            }
+                        } else {
+                            if let Some(ref lg) = lg_mv {
+                                lg.clear_from(&k_mv);
+                            }
+                            if let Some(ref cb) = on_hov_mv {
+                                cb(sa, None, tx);
+                            }
+                        }
                     }
                 },
             ))
-            .on_hover_change_any(move |inside, _tx| {
+            .on_hover_change_handler(BoolHandler::from_erased(move |sa, inside, tx| {
                 if !inside {
                     let cur = st_ex
                         .get::<ScatterUiState>(&sc_ex, &k_ex)
                         .unwrap_or_default();
-                    if cur.hover_pt.is_some() || cur.hover_pos.is_some() {
+                    if cur.hover_pt.is_some() || cur.hover_pos.is_some() || !cur.tooltip_dismissed {
                         st_ex.update(&sc_ex, &k_ex, ScatterUiState::default, |u| {
                             u.hover_pt = None;
                             u.hover_pos = None;
+                            u.tooltip_dismissed = true;
                         });
                     }
+                    if let Some(ref lg) = lg_ex {
+                        lg.clear_from(&k_ex);
+                    }
+                    if let Some(ref cb) = on_hov_ex {
+                        cb(sa, None, tx);
+                    }
                 }
-            })
-            .child(canvas_el);
+            }))
+            .child(grid_canvas)
+            .child(revealed_data)
+            .child(overlay_canvas);
 
         let click_cb = if self.interaction.element_select {
             let multi = self.interaction.multi_select;
@@ -790,10 +968,9 @@ impl ScatterChart {
             }
         }
 
-        if let Some((si, pi)) = ui.hover_pt
-            && let Some(s) = self.series.get(si)
-            && let Some(p) = s.points.get(pi)
-        {
+        let tip_content = effective_hover_pt.and_then(|(si, pi)| {
+            let s = self.series.get(si)?;
+            let p = s.points.get(pi)?;
             let c = s.color.unwrap_or(palette[si % palette.len()]);
             let title = p.label.clone().unwrap_or_else(|| s.label.clone());
             let mut rows = vec![
@@ -815,7 +992,6 @@ impl ScatterChart {
                     None,
                 ));
             }
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme);
             let py_pt = pad + inner_h * (1.0 - ((p.y - y_lo) / y_span).clamp(0.0, 1.0) as f32);
             let tx_px = place_tooltip_x(to_x(p.x), plot_w, 148.0);
             let ty_px = if py_pt > plot_h * 0.58 {
@@ -823,8 +999,11 @@ impl ScatterChart {
             } else {
                 (py_pt + 12.0).min((plot_h - 76.0).max(6.0))
             };
+            Some((title, rows, [tx_px, ty_px]))
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
             let tip = self.parts.apply_part(ScatterPart::Tooltip, tip, theme);
-            plot_box = plot_box.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+            plot_box = plot_box.child(tip);
         }
 
         let plot_box = self.parts.apply_part(ScatterPart::Plot, plot_box, theme);

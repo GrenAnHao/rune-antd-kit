@@ -12,21 +12,23 @@ use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::types::mix;
 use rune::{
-    Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape, TextStyle,
-    Tx, TxHandler, canvas_with, col, el, row, text,
+    BoolHandler, Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
+    TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 use std::rc::Rc;
 
 use super::common::{
-    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, build_tooltip_card,
-    paint_disc, paint_ring_stroke, place_tooltip_x,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, paint_disc,
+    paint_ring_stroke, place_tooltip_x,
 };
 use super::plot_kit::{
-    AnnotationBadge, AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition,
-    ChartSelectEvent, ChartSelectFn, CrosshairMode, CrosshairSpec, DataLabelPlacement,
-    LabelCandidate, LegendFilterState, build_positioned_legend, chart_select_cb,
-    estimate_label_size, paint_annotations, paint_axis_crosshair, place_non_overlapping_labels,
-    render_annotation_badges, render_placed_labels, resolve_element_state, toggle_selection_key,
+    AnnotationBadge, AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent,
+    ChartHoverFn, ChartInteraction, ChartLegendPosition, ChartLinkFocus, ChartLinkGroup,
+    ChartSelectEvent, ChartSelectFn, ChartStateStyle, CrosshairMode, CrosshairSpec,
+    DataLabelPlacement, HighlightMode, LabelCandidate, LegendFilterState, build_positioned_legend,
+    chart_enter_progress, chart_hover_cb, chart_select_cb, estimate_label_size, paint_annotations,
+    paint_axis_crosshair, place_non_overlapping_labels, render_annotation_badges,
+    render_gliding_tooltip, render_placed_labels, resolve_state_token, toggle_selection_key,
     wrap_chart_with_legend,
 };
 use super::theme::{
@@ -190,6 +192,8 @@ pub enum ViolinDisplayMode {
 struct ViolinUiState {
     legend: LegendFilterState,
     selected_keys: HashSet<String>,
+    selected_initialized: bool,
+    tooltip_dismissed: bool,
     mode_override: Option<ViolinDisplayMode>,
     hover_idx: Option<usize>,
     hover_y: Option<f32>,
@@ -201,6 +205,8 @@ impl Default for ViolinUiState {
         Self {
             legend: LegendFilterState::default(),
             selected_keys: HashSet::new(),
+            selected_initialized: false,
+            tooltip_dismissed: false,
             mode_override: None,
             hover_idx: None,
             hover_y: None,
@@ -242,13 +248,46 @@ struct ViolinCanvasCfg {
     hover_y: Option<f32>,
     focused_idx: Option<usize>,
     selected_ids: HashSet<String>,
-    highlight_enabled: bool,
+    highlight_mode: HighlightMode,
+    state_style: ChartStateStyle,
     annotations: Vec<ChartAnnotation>,
     theme: antd_tokens::theme::AntTheme,
     grid_color: Color,
     hover_band: Color,
     surface_bg: Color,
     ink_color: Color,
+}
+
+fn paint_violin_grid(cw: f32, ch: f32, item_count: usize, cfg: &ViolinCanvasCfg) -> Shape {
+    let inner_h = (ch - cfg.pad_t - cfg.pad_b).max(20.0);
+    let y_span = (cfg.y_hi - cfg.y_lo).max(1e-9);
+    let to_y = |v: f64| -> f32 {
+        let frac = ((v - cfg.y_lo) / y_span).clamp(0.0, 1.0) as f32;
+        cfg.pad_t + inner_h * (1.0 - frac)
+    };
+    let slot_w = cw / item_count.max(1) as f32;
+    let mut shape = Shape::with_capacity(16);
+    let mut gv = cfg.y_lo;
+    let mut guard = 0usize;
+    while gv <= cfg.y_hi + cfg.y_step * 0.01 && guard < 12 {
+        let py = to_y(gv);
+        shape = shape.segment([0.0, py], [cw, py], 1.0, LineCap::Butt, cfg.grid_color);
+        gv += cfg.y_step;
+        guard += 1;
+    }
+    let layout = AnnotationLayout::categorical(0.0, cfg.pad_t, cw, inner_h, item_count, cfg.y_lo, cfg.y_hi, true);
+    let (s_ann, _) = paint_annotations(shape, &cfg.annotations, layout, &cfg.theme);
+    shape = s_ann;
+    if let Some(hi) = cfg.hover_idx.filter(|&i| i < item_count) {
+        let bx = hi as f32 * slot_w + 2.0;
+        let bw = (slot_w - 4.0).max(2.0);
+        shape = shape.rounded_rect(
+            [bx, cfg.pad_t * 0.5, bw, ch - cfg.pad_t * 0.5 - cfg.pad_b * 0.5],
+            4.0,
+            cfg.hover_band,
+        );
+    }
+    shape
 }
 
 fn paint_violin_canvas(
@@ -267,55 +306,25 @@ fn paint_violin_canvas(
     let slot_w = cw / n as f32;
     let lobe_half = (slot_w * 0.36).clamp(10.0, 56.0);
 
-    let mut shape = Shape::with_capacity(items.len() * 8 + 12);
-    let mut gv = cfg.y_lo;
-    let mut guard = 0usize;
-    while gv <= cfg.y_hi + cfg.y_step * 0.01 && guard < 12 {
-        let py = to_y(gv);
-        shape = shape.segment([0.0, py], [cw, py], 1.0, LineCap::Butt, cfg.grid_color);
-        gv += cfg.y_step;
-        guard += 1;
-    }
-
-    let layout = AnnotationLayout::categorical(0.0, cfg.pad_t, cw, inner_h, items.len(), cfg.y_lo, cfg.y_hi, true);
-    let (s_ann, _) = paint_annotations(shape, &cfg.annotations, layout, &cfg.theme);
-    shape = s_ann;
-
-    if let Some(hi) = cfg.hover_idx.filter(|&i| i < items.len()) {
-        let bx = hi as f32 * slot_w + 2.0;
-        let bw = (slot_w - 4.0).max(2.0);
-        shape = shape.rounded_rect(
-            [bx, cfg.pad_t * 0.5, bw, ch - cfg.pad_t * 0.5 - cfg.pad_b * 0.5],
-            4.0,
-            cfg.hover_band,
-        );
-        let (s_ch, _) = paint_axis_crosshair(
-            shape,
-            &CrosshairSpec {
-                mode: cfg.crosshair,
-                x_px: Some((hi as f32 + 0.5) * slot_w),
-                y_px: cfg.hover_y,
-                bounds: [0.0, cfg.pad_t, cw, inner_h],
-                x_label: None,
-                y_left_label: None,
-                y_right_label: None,
-            },
-            &cfg.theme,
-        );
-        shape = s_ch;
-    }
-
+    let mut shape = Shape::with_capacity(items.len() * 8 + 8);
     let has_sel = !cfg.selected_ids.is_empty();
     let has_hov = cfg.focused_idx.is_some() || cfg.hover_idx.is_some();
+    let eff_hl = if cfg.focused_idx.is_some() {
+        HighlightMode::ByColor
+    } else {
+        cfg.highlight_mode
+    };
     for (i, item) in items.iter().enumerate() {
         let cx_i = (i as f32 + 0.5) * slot_w;
-        let is_sel = cfg.selected_ids.contains(&item.id);
+        let is_sel = cfg.selected_ids.contains(&item.id)
+            || cfg.selected_ids.contains(&item.label)
+            || cfg.selected_ids.contains(&format!("{}:{i}", item.id));
         let is_hov = cfg.focused_idx == Some(i) || cfg.hover_idx == Some(i);
-        let vs = resolve_element_state(is_sel, has_sel, is_hov, has_hov, cfg.highlight_enabled);
-        let alpha = if matches!(vs, super::plot_kit::ChartElementVisualState::Dimmed) {
-            0.58
+        let tok = resolve_state_token(is_sel, has_sel, is_hov, has_hov, eff_hl);
+        let alpha = if cfg.focused_idx.is_some() && cfg.focused_idx != Some(i) {
+            cfg.state_style.inactive_opacity
         } else {
-            1.0
+            tok.opacity(&cfg.state_style)
         };
         let c = item.color;
 
@@ -443,7 +452,13 @@ pub struct ViolinChart {
     default_display_mode: ViolinDisplayMode,
     show_display_toggle: bool,
     show_legend: bool,
+    animate: ChartAnimate,
+    replay_token: u64,
+    default_selected: Option<String>,
+    default_tooltip: Option<usize>,
+    link_group: Option<ChartLinkGroup>,
     on_select: Option<ChartSelectFn>,
+    on_hover: Option<ChartHoverFn>,
     parts: PartModifiers<ViolinPart>,
 }
 
@@ -467,7 +482,13 @@ impl ViolinChart {
             default_display_mode: ViolinDisplayMode::Both,
             show_display_toggle: true,
             show_legend: true,
+            animate: ChartAnimate::zoom_in(),
+            replay_token: 0,
+            default_selected: None,
+            default_tooltip: None,
+            link_group: None,
             on_select: None,
+            on_hover: None,
             parts: PartModifiers::new(),
         }
     }
@@ -522,6 +543,54 @@ impl ViolinChart {
 
     pub fn on_select_rc(mut self, cb: ChartSelectFn) -> Self {
         self.on_select = Some(cb);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn default_selected(mut self, key: impl Into<String>) -> Self {
+        self.default_selected = Some(key.into());
+        self
+    }
+
+    pub fn default_tooltip(mut self, index: usize) -> Self {
+        self.default_tooltip = Some(index);
+        self
+    }
+
+    pub fn link_group(mut self, group: ChartLinkGroup) -> Self {
+        self.link_group = Some(group);
+        self
+    }
+
+    pub fn on_hover<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_hover = Some(chart_hover_cb(f));
+        self
+    }
+
+    pub fn on_hover_rc(mut self, cb: ChartHoverFn) -> Self {
+        self.on_hover = Some(cb);
         self
     }
 
@@ -594,9 +663,19 @@ impl ViolinChart {
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
-        let ui = store
+        let mut ui = store
             .get::<ViolinUiState>(&scope, &self.key)
             .unwrap_or_default();
+        if !ui.selected_initialized {
+            if let Some(ref def_sel) = self.default_selected {
+                ui.selected_keys.insert(def_sel.clone());
+            }
+            ui.selected_initialized = true;
+            store.set_silent(&scope, &self.key, ui.clone());
+        }
+        let state_style = self.interaction.state_style;
+        let hl_mode = self.interaction.effective_highlight();
+        let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
@@ -712,7 +791,22 @@ impl ViolinChart {
                 .hovered_id
                 .as_deref()
                 .and_then(|fid| prepared.iter().position(|p| p.id == fid));
-            let hover_idx = ui.hover_idx.filter(|&i| i < prepared.len());
+            let prep_labels: Vec<String> = prepared.iter().map(|p| p.label.clone()).collect();
+            let _link_rev = self.link_group.as_ref().map(|lg| lg.get());
+            let local_hover = ui.hover_idx.filter(|&i| i < prepared.len());
+            let hover_idx = local_hover
+                .or_else(|| {
+                    self.link_group
+                        .as_ref()
+                        .and_then(|lg| lg.resolve_index(&prep_labels))
+                })
+                .or_else(|| {
+                    if !ui.tooltip_dismissed {
+                        self.default_tooltip.filter(|&i| i < prepared.len())
+                    } else {
+                        None
+                    }
+                });
             let plot_w = if ui.measured_w > 80.0 { ui.measured_w } else { 520.0 };
             let plot_h = self.height;
             let pad_t = 14.0_f32;
@@ -787,7 +881,8 @@ impl ViolinChart {
                 hover_y: ui.hover_y,
                 focused_idx,
                 selected_ids: ui.selected_keys.clone(),
-                highlight_enabled: self.interaction.element_highlight,
+                highlight_mode: hl_mode,
+                state_style,
                 annotations: self.annotations.clone(),
                 theme: theme.clone(),
                 grid_color: theme.color_split,
@@ -795,9 +890,43 @@ impl ViolinChart {
                 surface_bg: bg,
                 ink_color: theme.color_text,
             };
+            let grid_cfg = cfg.clone();
+            let overlay_cfg = cfg.clone();
             let draw_items = prepared.clone();
-            let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let grid_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+                paint_violin_grid(sz[0].max(1.0), sz[1].max(1.0), n, &grid_cfg)
+            })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+            let data_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
                 paint_violin_canvas(sz[0].max(1.0), sz[1].max(1.0), &draw_items, &cfg)
+            })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+            let revealed_data = enter_anim.wrap_plot(&self.key, data_canvas);
+            let overlay_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+                let cw = sz[0].max(1.0);
+                let ch = sz[1].max(1.0);
+                let ih = (ch - overlay_cfg.pad_t - overlay_cfg.pad_b).max(20.0);
+                let sw = cw / n.max(1) as f32;
+                let mut sh = Shape::with_capacity(4);
+                if let Some(hi) = overlay_cfg.hover_idx.filter(|&i| i < n) {
+                    let (s_ch, _) = paint_axis_crosshair(
+                        sh,
+                        &CrosshairSpec {
+                            mode: overlay_cfg.crosshair,
+                            x_px: Some((hi as f32 + 0.5) * sw),
+                            y_px: overlay_cfg.hover_y,
+                            bounds: [0.0, overlay_cfg.pad_t, cw, ih],
+                            x_label: None,
+                            y_left_label: None,
+                            y_right_label: None,
+                        },
+                        &overlay_cfg.theme,
+                    );
+                    sh = s_ch;
+                }
+                sh
             })
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .inert();
@@ -806,6 +935,10 @@ impl ViolinChart {
             let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
             let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
             let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
+            let lg_mv = self.link_group.clone();
+            let lg_ex = self.link_group.clone();
+            let on_hov_mv = self.on_hover.clone();
+            let on_hov_ex = self.on_hover.clone();
             let enable_select = self.interaction.element_select;
             let multi = self.interaction.multi_select;
             let on_sel = self.on_select.clone();
@@ -813,6 +946,7 @@ impl ViolinChart {
                 .iter()
                 .map(|p| (p.id.clone(), p.label.clone(), p.stats.median))
                 .collect();
+            let hov_items = pick_items.clone();
 
             let mut plot = el()
                 .key(format!("{}/plot", self.key))
@@ -833,7 +967,7 @@ impl ViolinChart {
                     }
                 })
                 .on_pointer_move_local_handler(PointerHandler::from_erased(
-                    move |_, ev: PointerEvent, _| {
+                    move |sa, ev: PointerEvent, tx| {
                         if n == 0 {
                             return;
                         }
@@ -844,11 +978,39 @@ impl ViolinChart {
                         let cur = st_mv
                             .get::<ViolinUiState>(&sc_mv, &k_mv)
                             .unwrap_or_default();
-                        if cur.hover_idx != Some(idx) || (want_y && cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 2.5)) {
+                        let changed_idx = cur.hover_idx != Some(idx);
+                        if changed_idx || (want_y && cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 2.5)) {
                             st_mv.update(&sc_mv, &k_mv, ViolinUiState::default, |u| {
                                 u.hover_idx = Some(idx);
                                 u.hover_y = if want_y { Some(ev.y) } else { None };
+                                u.tooltip_dismissed = true;
                             });
+                        }
+                        if changed_idx
+                            && let Some((id, lbl, med)) = hov_items.get(idx)
+                        {
+                            if let Some(ref lg) = lg_mv {
+                                lg.set(Some(ChartLinkFocus {
+                                    source_chart: k_mv.clone(),
+                                    index: idx,
+                                    category: lbl.clone(),
+                                    series_id: Some(id.clone()),
+                                    value: Some(*med),
+                                }));
+                            }
+                            if let Some(ref cb) = on_hov_mv {
+                                cb(
+                                    sa,
+                                    Some(ChartHoverEvent {
+                                        chart_key: k_mv.clone(),
+                                        series_id: Some(id.clone()),
+                                        category: lbl.clone(),
+                                        index: idx,
+                                        value: Some(*med),
+                                    }),
+                                    tx,
+                                );
+                            }
                         }
                     },
                 ))
@@ -870,20 +1032,29 @@ impl ViolinChart {
                         }
                     },
                 ))
-                .on_hover_change_any(move |inside, _| {
+                .on_hover_change_handler(BoolHandler::from_erased(move |sa, inside, tx| {
                     if !inside {
                         let cur = st_ex
                             .get::<ViolinUiState>(&sc_ex, &k_ex)
                             .unwrap_or_default();
-                        if cur.hover_idx.is_some() || cur.hover_y.is_some() {
+                        if cur.hover_idx.is_some() || cur.hover_y.is_some() || !cur.tooltip_dismissed {
                             st_ex.update(&sc_ex, &k_ex, ViolinUiState::default, |u| {
                                 u.hover_idx = None;
                                 u.hover_y = None;
+                                u.tooltip_dismissed = true;
                             });
                         }
+                        if let Some(ref lg) = lg_ex {
+                            lg.clear_from(&k_ex);
+                        }
+                        if let Some(ref cb) = on_hov_ex {
+                            cb(sa, None, tx);
+                        }
                     }
-                })
-                .child(canvas_el);
+                }))
+                .child(grid_canvas)
+                .child(revealed_data)
+                .child(overlay_canvas);
 
             for b in render_annotation_badges(&self.key, ann_badges, plot_w, plot_h, theme) {
                 plot = plot.child(b);
@@ -895,13 +1066,12 @@ impl ViolinChart {
                 plot = plot.child(ch);
             }
 
-            if let Some(hi) = hover_idx
-                && let Some(item) = prepared.get(hi)
-            {
+            let tip_content = hover_idx.and_then(|hi| {
+                let item = prepared.get(hi)?;
                 let st = &item.stats;
                 let fmt = |v: f64| format!("{}{}", format_chart_number(v, self.decimals), self.unit);
-                let tip = build_tooltip_card(
-                    format!("{}/tooltip", self.key),
+                let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 160.0);
+                Some((
                     item.label.clone(),
                     vec![
                         ChartTooltipRow::new(if is_zh { "样本数" } else { "Count" }, st.count.to_string(), Some(item.color)),
@@ -912,11 +1082,12 @@ impl ViolinChart {
                         ChartTooltipRow::new("Q1", fmt(st.q1), None),
                         ChartTooltipRow::new("Min", fmt(st.min), None),
                     ],
-                    theme,
-                );
-                let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 160.0);
+                    [tx_px, 8.0],
+                ))
+            });
+            if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
                 let tip = self.parts.apply_part(ViolinPart::Tooltip, tip, theme);
-                plot = plot.child(tip.pin(Some(tx_px), Some(8.0), None, None));
+                plot = plot.child(tip);
             }
 
             let plot = self.parts.apply_part(ViolinPart::Plot, plot, theme);
