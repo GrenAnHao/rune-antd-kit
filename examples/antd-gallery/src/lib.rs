@@ -536,6 +536,7 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         let doc_cx = ui.with_scope(&format!("doc/{slug}"));
         scroll_body = Anchor::bind_viewport(&doc_cx, format!("doc-anchor-{slug}"), scroll_body);
     }
+    scroll_body = Affix::bind_viewport(ui, scroll_body);
 
     let gal_sb_hover = gal_sb.clone();
     let gal_scroll_area = col()
