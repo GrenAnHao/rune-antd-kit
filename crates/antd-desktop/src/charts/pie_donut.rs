@@ -270,6 +270,55 @@ fn resolve_center_summary(
     }
 }
 
+/// Exact rendered `[inner_r, outer_r]` of the WGSL circular arc (zero overshoot past `outer_r`).
+fn arc_radial_bounds(sz: f32, stroke_w: f32, is_solid_pie: bool) -> (f32, f32) {
+    let margin = if sz >= 28.0 { 1.0 } else { 0.75 };
+    let sw = stroke_w.clamp(1.0, sz * 0.45);
+    let rad_pt = (sz * 0.5 - sw * 0.5 - margin).max(2.0);
+    let actual_outer = (rad_pt + sw * 0.5).min(sz * 0.5 - margin);
+    let actual_inner = if is_solid_pie {
+        0.0
+    } else {
+        (rad_pt - sw * 0.5).max(0.0)
+    };
+    (actual_inner, actual_outer)
+}
+
+/// Returns `true` iff an axis-aligned inner label box `(lbl_w × lbl_h)` centered at
+/// `(mid_r, mid_rad)` fits strictly inside `[actual_inner, actual_outer]` AND the slice chord.
+#[allow(clippy::too_many_arguments)]
+fn inner_label_box_fits(
+    actual_inner: f32,
+    actual_outer: f32,
+    is_donut: bool,
+    mid_r: f32,
+    sweep_rad: f32,
+    mid_rad: f32,
+    lbl_w: f32,
+    lbl_h: f32,
+) -> bool {
+    if is_donut && (actual_outer - actual_inner) < lbl_h + 6.0 {
+        return false;
+    }
+    let chord_w = 2.0 * mid_r * (sweep_rad * 0.5).min(FRAC_PI_2).sin();
+    if chord_w < lbl_w + 4.0 {
+        return false;
+    }
+    let cx = mid_rad.cos() * mid_r;
+    let cy = mid_rad.sin() * mid_r;
+    let hw = lbl_w * 0.5;
+    let hh = lbl_h * 0.5;
+    let max_r = (actual_outer - 1.5).max(0.0);
+    let min_r = if is_donut { actual_inner + 1.0 } else { 0.0 };
+    for (sx, sy) in [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)] {
+        let r = (cx + sx).hypot(cy + sy);
+        if r > max_r || r < min_r {
+            return false;
+        }
+    }
+    true
+}
+
 /// Relaxes vertical label Y coordinates so adjacent labels keep at least `min_gap` px separation
 /// without escaping `[min_y, max_y]`.
 fn relax_label_ys(items: &mut [(usize, f32)], min_y: f32, max_y: f32, min_gap: f32) {
@@ -714,6 +763,8 @@ impl PieDonutChart {
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .inert();
 
+        let is_solid_pie = self.inner_ratio <= 0.01;
+        let (actual_inner, actual_outer) = arc_radial_bounds(sz, stroke_w, is_solid_pie);
         if geoms.is_empty() {
             let empty_arc = build_circular_arc_ctx(
                 cx,
@@ -737,7 +788,6 @@ impl PieDonutChart {
                     .child(empty_arc),
             );
         } else {
-            let is_solid_pie = self.inner_ratio <= 0.01;
             let cr = self.corner_radius;
             let gap_rad = if is_rounded && geoms.len() > 1 {
                 (2.0 / outer_r.max(12.0)).min(0.05)
@@ -818,8 +868,7 @@ impl PieDonutChart {
 
             if geoms.len() > 1 && !is_rounded {
                 let mut div_shape = Shape::with_capacity(geoms.len() + 1).view_box(box_w, box_h);
-                let r_in = if is_solid_pie { 0.0 } else { (inner_r - 2.0).max(0.0) };
-                let r_out = outer_r + self.offset_pullout + 4.0;
+                let (r_in, r_out) = (actual_inner, actual_outer);
                 for g in &geoms {
                     let dx = g.start_rad.cos();
                     let dy = g.start_rad.sin();
@@ -951,30 +1000,53 @@ impl PieDonutChart {
                     .shape(spider_shape),
             );
         } else if self.label_mode == PieLabelMode::Inside {
+            let is_donut = !is_solid_pie;
+            let mid_r = if is_donut {
+                (actual_inner + actual_outer) * 0.5
+            } else {
+                actual_outer * 0.62
+            };
             for g in &geoms {
                 if g.pct < 7.0 {
                     continue;
                 }
-                let mid_r = if self.inner_ratio > 0.01 {
-                    (inner_r + outer_r) * 0.5
-                } else {
-                    outer_r * 0.62
-                };
+                let lbl = format!("{:.0}%", g.pct);
+                let lbl_w = (lbl.len() as f32 * 6.0 + 4.0).clamp(18.0, 30.0);
+                let lbl_h = 12.0_f32;
+                if !inner_label_box_fits(
+                    actual_inner,
+                    actual_outer,
+                    is_donut,
+                    mid_r,
+                    g.sweep_rad,
+                    g.mid_rad,
+                    lbl_w,
+                    lbl_h,
+                ) {
+                    continue;
+                }
                 let explode = pullout_for(&g.id);
-                let tx = cx_p + g.mid_rad.cos() * (mid_r + explode) - 18.0;
-                let ty = cy_p + g.mid_rad.sin() * (mid_r + explode) - 7.0;
+                let pull_off = sync_chart_live_vec2(
+                    cx,
+                    &format!("{}/inlbl-pull-{}", self.key, g.id),
+                    [g.mid_rad.cos() * explode, g.mid_rad.sin() * explode],
+                    &pull_anim,
+                );
+                let tx = cx_p + g.mid_rad.cos() * mid_r - lbl_w * 0.5;
+                let ty = cy_p + g.mid_rad.sin() * mid_r - lbl_h * 0.5;
+                let mut lbl_font = theme.font_tabular(9.5).lh(11.0);
+                lbl_font.weight = 600.0;
                 visual_layer = visual_layer.child(
                     el().key(format!("{}/inlbl-{}", self.key, g.id))
                         .pin(Some(tx), Some(ty), None, None)
-                        .w(36.0)
-                        .h(14.0)
-                        .fill(g.color)
-                        .radius(3.0)
+                        .w(lbl_w)
+                        .h(lbl_h)
+                        .live_offset(pull_off)
                         .center()
                         .inert()
                         .child(
-                            text(format!("{:.0}%", g.pct))
-                                .font(theme.font_tabular(9.5).lh(12.0))
+                            text(lbl)
+                                .font(lbl_font)
                                 .color(best_contrast_ink(g.color)),
                         ),
                 );
@@ -1238,7 +1310,14 @@ impl PieDonutChart {
                 ChartLegendPosition::Top | ChartLegendPosition::Bottom
             );
             let mut legend = if is_horiz_leg {
-                row().w_full().min_w(0.0).flex_wrap().gap(6.0).center_y()
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .justify_center()
+                    .items_center()
+                    .gap(6.0)
+                    .shrink_by(0.0)
             } else {
                 col().w(208.0).shrink_by(0.0).min_w(0.0).gap(6.0)
             };
@@ -1272,9 +1351,6 @@ impl PieDonutChart {
                         pct
                     ))
                     .checked(is_vis)
-                    .px(8.0)
-                    .h(26.0)
-                    .gap(8.0)
                     .radius(theme.border_radius_sm)
                     .fill(pill_fill)
                     .border(
@@ -1348,16 +1424,26 @@ impl PieDonutChart {
                             .shrink_by(0.0)
                             .font(theme.font_tabular(11.5).lh(15.0))
                             .color(sec_fg),
-                    )
-                    .child(
-                        text(format!("{pct:.1}%"))
-                            .w(42.0)
-                            .shrink_by(0.0)
-                            .font(theme.font_tabular(11.0).lh(15.0))
-                            .color(theme.color_text),
                     );
-                if !is_horiz_leg {
-                    row_el = row_el.w_full();
+                let pct_txt = text(format!("{pct:.1}%"))
+                    .shrink_by(0.0)
+                    .font(theme.font_tabular(11.0).lh(15.0))
+                    .color(theme.color_text);
+                if is_horiz_leg {
+                    row_el = row_el
+                        .px(6.0)
+                        .py(2.0)
+                        .min_h(22.0)
+                        .gap(5.0)
+                        .shrink_by(0.0)
+                        .child(pct_txt);
+                } else {
+                    row_el = row_el
+                        .w_full()
+                        .px(8.0)
+                        .h(26.0)
+                        .gap(8.0)
+                        .child(pct_txt.w(42.0));
                 }
                 legend = legend.child(row_el);
             }
@@ -1366,7 +1452,7 @@ impl PieDonutChart {
             None
         };
 
-        let plot_holder = row().w_full().min_w(0.0).center().child(ring_box);
+        let plot_holder = row().w_full().min_w(0.0).shrink_by(0.0).center().child(ring_box);
         let root = col()
             .key(self.key.clone())
             .w_full()
@@ -1498,5 +1584,63 @@ mod tests {
                 .link_group(link.clone())
                 .build(&cx);
         }
+    }
+
+    #[test]
+    fn arc_bounds_clamp_dividers_and_inner_labels_fit_safely() {
+        // Replay Bench donut: size=144, inner_ratio=0.58.
+        let sz = 144.0_f32;
+        let outer_r = sz * 0.5;
+        let inner_r = (outer_r * 0.58).max(16.0);
+        let stroke_w = (outer_r - inner_r).max(8.0).min(sz * 0.44);
+        let (r_in, r_out) = arc_radial_bounds(sz, stroke_w, false);
+        assert!(r_in > 0.0 && r_out < outer_r, "donut bounds [{r_in}, {r_out}] must stay inside outer_r={outer_r}");
+
+        let (pie_in, pie_out) = arc_radial_bounds(sz, stroke_w, true);
+        assert_eq!(pie_in, 0.0);
+        assert!(pie_out < outer_r, "solid pie bounds must stay inside outer_r={outer_r}");
+
+        // Replay Bench slices (44%, 32%, 24%) fit cleanly inside the 144px donut band.
+        let mid_r = (r_in + r_out) * 0.5;
+        let mut cursor = -FRAC_PI_2;
+        for pct in [44.0_f32, 32.0, 24.0] {
+            let sweep = pct / 100.0 * TAU;
+            let mid = cursor + sweep * 0.5;
+            let lbl = format!("{pct:.0}%");
+            let lbl_w = (lbl.len() as f32 * 6.0 + 4.0).clamp(18.0, 30.0);
+            assert!(
+                inner_label_box_fits(r_in, r_out, true, mid_r, sweep, mid, lbl_w, 12.0),
+                "expected {lbl} to fit in 144px Replay Bench donut"
+            );
+            cursor += sweep;
+        }
+
+        // Thin ring (size=112, inner_ratio=0.78) suppresses inner labels.
+        let thin_outer = 56.0_f32;
+        let thin_inner = thin_outer * 0.78;
+        let thin_sw = (thin_outer - thin_inner).max(8.0);
+        let (tr_in, tr_out) = arc_radial_bounds(112.0, thin_sw, false);
+        assert!(!inner_label_box_fits(
+            tr_in,
+            tr_out,
+            true,
+            (tr_in + tr_out) * 0.5,
+            TAU * 0.44,
+            0.0,
+            22.0,
+            12.0
+        ));
+
+        // Tiny chord (3% slice) suppresses inner labels.
+        assert!(!inner_label_box_fits(
+            r_in,
+            r_out,
+            true,
+            mid_r,
+            TAU * 0.03,
+            0.0,
+            18.0,
+            12.0
+        ));
     }
 }

@@ -3089,3 +3089,533 @@ fn sprint32_heatmap_chip_gaps_density_axes_and_sla_badge_clearance() {
     check_at_width(1280.0);
     check_at_width(680.0);
 }
+
+#[test]
+fn sprint33_heatmap_density_calendar_snappy_tooltip_zero_storm_and_zero_fps() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let view_count = Rc::new(Cell::new(0usize));
+    let vc_view = Rc::clone(&view_count);
+
+    let rows: Vec<String> = vec!["us-east", "eu-west", "ap-sh", "ap-hz"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let cols: Vec<String> = vec!["00", "04", "08", "12", "16", "20"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let vals = vec![
+        vec![18.0, 22.0, 48.0, 74.0, 82.0, 56.0],
+        vec![34.0, 41.0, 66.0, 79.0, 64.0, 42.0],
+        vec![14.0, 28.0, 62.0, 91.0, 86.0, 68.0],
+        vec![20.0, 31.0, 55.0, 88.0, 95.0, 72.0],
+    ];
+    let mut density_pts = Vec::with_capacity(96);
+    for i in 0..96 {
+        let fi = i as f64;
+        let (cx0, cy0) = match i % 3 {
+            0 => (2.4, 2.8),
+            1 => (6.6, 5.2),
+            _ => (4.5, 7.2),
+        };
+        density_pts.push(
+            DensityPoint::new(cx0 + (fi * 1.37).sin() * 1.15, cy0 + (fi * 1.93).cos() * 0.95)
+                .with_weight(0.6 + (fi * 0.71).sin().abs()),
+        );
+    }
+    let cal_data: Vec<CalendarCell> = (0..112)
+        .map(|i| {
+            let v = ((i * 7 + (i / 5) * 3) % 13) as f64;
+            CalendarCell::new(
+                format!("2026-W{:02}-D{}", i / 7 + 1, i % 7 + 1),
+                if i % 9 == 0 { 0.0 } else { v },
+            )
+        })
+        .collect();
+    let temp_cal_data: Vec<CalendarCell> = (0..112)
+        .map(|i| {
+            let wave = ((i as f64 * 0.14).sin() * 14.0 + (i as f64 * 0.05) * 2.0).round();
+            CalendarCell::new(
+                format!("2026-{:02}-{:02}", (i / 28) + 1, (i % 28) + 1),
+                16.0 + wave,
+            )
+        })
+        .collect();
+
+    let mut h = RuneTestHarness::new(
+        (),
+        move |_, cx| {
+            vc_view.set(vc_view.get() + 1);
+            col()
+                .w_full()
+                .padding(12.0)
+                .gap(12.0)
+                .child(
+                    Heatmap::new("s33-scaled", rows.clone(), cols.clone(), vals.clone())
+                        .default_shape(HeatmapShape::SizeScaledRect)
+                        .color_scale(HeatmapColorScale::SequentialHeat)
+                        .cell_height(38.0)
+                        .animate(ChartAnimate::disabled())
+                        .build(cx),
+                )
+                .child(
+                    Heatmap::new("s33-circle", rows.clone(), cols.clone(), vals.clone())
+                        .shape(HeatmapShape::Circle)
+                        .scale(HeatmapScale::DivergingBlueRed)
+                        .cell_height(38.0)
+                        .animate(ChartAnimate::disabled())
+                        .build(cx),
+                )
+                .child(
+                    DensityHeatmapChart::new("s33-kde", density_pts.clone())
+                        .color_scale(HeatmapColorScale::Spectral)
+                        .show_contours(true)
+                        .show_axes(true)
+                        .height(220.0)
+                        .animate(ChartAnimate::disabled())
+                        .build(cx),
+                )
+                .child(
+                    Heatmap::new("s33-cal", Vec::new(), Vec::new(), Vec::new())
+                        .default_mode(HeatmapMode::Calendar)
+                        .calendar_data(cal_data.clone())
+                        .scale(HeatmapScale::SequentialGreen)
+                        .animate(ChartAnimate::disabled())
+                        .build(cx),
+                )
+                .child(
+                    Heatmap::new("s33-temp", Vec::new(), Vec::new(), Vec::new())
+                        .default_mode(HeatmapMode::Calendar)
+                        .calendar_continuous(true)
+                        .calendar_data(temp_cal_data.clone())
+                        .scale(HeatmapScale::DivergingBlueRed)
+                        .animate(ChartAnimate::disabled())
+                        .build(cx),
+                )
+        },
+        (820.0, 1480.0),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+
+    let tip_text_joined = |harness: &RuneTestHarness<()>, key: &str| -> String {
+        let els = harness.elements();
+        let Some(root) = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        else {
+            return String::new();
+        };
+        let prefix = format!("{}/", root.path);
+        els.iter()
+            .filter(|e| !e.exiting && (e.path == root.path || e.path.starts_with(&prefix)))
+            .filter_map(|e| e.text.as_deref())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+
+    // Helper: horizontal edge distance from point x to rect [rx, rx+rw] (0 if inside).
+    let horiz_edge_dist = |rect: [f32; 4], x: f32| -> f32 {
+        if x < rect[0] {
+            rect[0] - x
+        } else if x > rect[0] + rect[2] {
+            x - (rect[0] + rect[2])
+        } else {
+            0.0
+        }
+    };
+
+    // Turn off debug trial-commit sampling while asserting exact zero `view()` rebuild counts
+    // (per Rune's `Runtime::check_live_only` contract); re-enabled at the end to verify zero warnings.
+    h.runtime_mut().check_live_only(false);
+
+    // Drive real runtime frames WITHOUT `invalidate()` so `tx.live_only()` skips `view()`
+    // exactly as in production windows, proving zero rebuild storms and self-scheduled wakes.
+    let step_frames = |harness: &mut RuneTestHarness<()>, n: usize| {
+        for _ in 0..n {
+            let _ = harness.runtime_mut().frame(1.0 / 60.0);
+        }
+    };
+
+    // A. Matrix Heatmaps (SizeScaled & Circle): 0 rebuilds on same-cell moves + <80px jump @ 100ms.
+    for (hm_key, label) in [("s33-scaled", "SizeScaled"), ("s33-circle", "Circle")] {
+        let c_start = h.find(&format!("{hm_key}/cell-2-0")).expect("cell-2-0");
+        let c_right = h.find(&format!("{hm_key}/cell-2-5")).expect("cell-2-5");
+        let c_col04 = h.find(&format!("{hm_key}/cell-2-1")).expect("cell-2-1");
+        let tip_key = format!("{hm_key}/g2-tooltip");
+
+        h.runtime_mut().pointer_move(c_start.0, c_start.1);
+        step_frames(&mut h, 15);
+        assert!(h.presented(&tip_key).is_some_and(|(_, op)| op > 0.90));
+        assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+
+        let views_before = view_count.get();
+        for dx in [-3.0_f32, -1.5, 0.0, 1.5, 3.0, 2.0, -2.0, 0.5] {
+            h.runtime_mut().pointer_move(c_start.0 + dx, c_start.1 + (dx * 0.4));
+            step_frames(&mut h, 1);
+        }
+        assert_eq!(
+            view_count.get(),
+            views_before,
+            "{label}: moving inside the same cell must trigger ZERO view rebuilds"
+        );
+
+        // Rapid jump ap-sh · 00 -> ap-sh · 20, inspect at 100ms (6 frames).
+        h.runtime_mut().pointer_move(c_right.0, c_right.1);
+        step_frames(&mut h, 6);
+        let x_100ms = h.presented(&tip_key).expect("tip at 100ms").0[0];
+        step_frames(&mut h, 15);
+        let (final_r, final_op) = h.presented(&tip_key).expect("tip settled");
+        assert!(final_op > 0.95);
+        assert!(
+            (x_100ms - final_r[0]).abs() < 80.0,
+            "{label}: tooltip lagged {:.1}px behind target at 100ms (x_100ms={x_100ms}, x_final={})",
+            (x_100ms - final_r[0]).abs(),
+            final_r[0]
+        );
+        let txt_20 = tip_text_joined(&h, &tip_key);
+        assert!(txt_20.contains("ap-sh · 20"), "{label}: expected ap-sh · 20, got {txt_20:?}");
+        assert!(
+            horiz_edge_dist(final_r, c_right.0) < 60.0,
+            "{label}: tooltip {final_r:?} not beside ap-sh · 20 ({c_right:?})"
+        );
+
+        // Jump back ap-sh · 20 -> ap-sh · 04, inspect at 100ms.
+        h.runtime_mut().pointer_move(c_col04.0, c_col04.1);
+        step_frames(&mut h, 6);
+        let x_back_100ms = h.presented(&tip_key).expect("tip back 100ms").0[0];
+        step_frames(&mut h, 15);
+        let back_final = h.presented(&tip_key).expect("tip back settled").0;
+        assert!(
+            (x_back_100ms - back_final[0]).abs() < 80.0,
+            "{label}: return jump lagged {:.1}px at 100ms",
+            (x_back_100ms - back_final[0]).abs()
+        );
+        let txt_04 = tip_text_joined(&h, &tip_key);
+        assert!(txt_04.contains("ap-sh · 04"), "{label}: expected ap-sh · 04, got {txt_04:?}");
+        assert!(
+            horiz_edge_dist(back_final, c_col04.0) < 60.0,
+            "{label}: tooltip {back_final:?} not beside ap-sh · 04 ({c_col04:?})"
+        );
+
+        h.runtime_mut().pointer_move(2.0, 2.0);
+        step_frames(&mut h, 15);
+        assert!(h.presented(&tip_key).is_some_and(|(_, op)| op < 0.05));
+        assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+    }
+
+    // B. DensityHeatmapChart: literally ZERO view rebuilds across enter + 20-step sweep + jump + leave.
+    let kde_plot = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("s33-kde/plot"))
+        .expect("s33-kde/plot")
+        .rect;
+    let kde_tip_key = "s33-kde/g2-tooltip";
+    let kde_views_before = view_count.get();
+
+    // Enter near left peak -> must snap right next to cursor (no fly-in from (0,0)).
+    let x_l = kde_plot[0] + kde_plot[2] * 0.15;
+    let y_l = kde_plot[1] + kde_plot[3] * 0.70;
+    h.runtime_mut().pointer_move(x_l, y_l);
+    step_frames(&mut h, 2);
+    let (enter_r, enter_op) = h.presented(kde_tip_key).expect("kde tip on enter");
+    assert!(enter_op > 0.35, "kde tip must start fading in on enter, got {enter_op}");
+    assert!(
+        horiz_edge_dist(enter_r, x_l) < 80.0,
+        "kde tip must snap beside cursor on enter: tip={enter_r:?}, x={x_l}"
+    );
+
+    // Smooth 20-step sweep left -> right peak: stays visible & glued to cursor every step.
+    let x_r = kde_plot[0] + kde_plot[2] * 0.85;
+    let y_r = kde_plot[1] + kde_plot[3] * 0.35;
+    step_frames(&mut h, 8);
+    for i in 1..=20 {
+        let t = i as f32 / 20.0;
+        let px = x_l + (x_r - x_l) * t;
+        let py = y_l + (y_r - y_l) * t;
+        h.runtime_mut().pointer_move(px, py);
+        step_frames(&mut h, 1);
+        let (r, op) = h.presented(kde_tip_key).expect("kde tip mid sweep");
+        assert!(op > 0.80, "kde tip vanished mid sweep at step {i} (op={op})");
+        let dist = horiz_edge_dist(r, px);
+        assert!(
+            dist < 120.0,
+            "kde tip trailed {dist:.1}px behind cursor at step {i} (tip={r:?}, px={px})"
+        );
+    }
+
+    // Rapid cross-plot jump far-right -> far-left, check at 100ms (6 frames).
+    let x_far_l = kde_plot[0] + kde_plot[2] * 0.12;
+    h.runtime_mut().pointer_move(x_far_l, y_l);
+    step_frames(&mut h, 6);
+    let kde_x_100ms = h.presented(kde_tip_key).expect("kde tip 100ms").0[0];
+    step_frames(&mut h, 15);
+    let kde_final = h.presented(kde_tip_key).expect("kde tip settled").0;
+    assert!(
+        (kde_x_100ms - kde_final[0]).abs() < 80.0,
+        "kde tip jump lagged {:.1}px at 100ms",
+        (kde_x_100ms - kde_final[0]).abs()
+    );
+
+    h.runtime_mut().pointer_move(2.0, 2.0);
+    step_frames(&mut h, 15);
+    assert!(h.presented(kde_tip_key).is_some_and(|(_, op)| op < 0.05));
+    assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+    assert_eq!(
+        view_count.get(),
+        kde_views_before,
+        "DensityHeatmapChart sweep must cause LITERALLY ZERO view rebuilds"
+    );
+
+    // C. Contribution & Temperature Calendars: 0 same-cell rebuilds, 0 vanish frames, exact 2026-01-12 alignment.
+    for (cal_key, label) in [("s33-cal", "Contribution"), ("s33-temp", "Temperature")] {
+        let tip_key = format!("{cal_key}/g2-tooltip");
+        let start = h.find(&format!("{cal_key}/cal-2")).expect("cal-2");
+        let end = h.find(&format!("{cal_key}/cal-107")).expect("cal-107");
+
+        h.runtime_mut().pointer_move(start.0, start.1);
+        step_frames(&mut h, 15);
+        assert!(h.presented(&tip_key).is_some_and(|(_, op)| op > 0.90));
+
+        let views_before = view_count.get();
+        for dx in [-2.5_f32, -1.0, 0.5, 2.0, -0.5, 1.5] {
+            h.runtime_mut().pointer_move(start.0 + dx, start.1 + (dx * 0.5));
+            step_frames(&mut h, 1);
+        }
+        assert_eq!(
+            view_count.get(),
+            views_before,
+            "{label} calendar: same-cell moves must trigger ZERO view rebuilds"
+        );
+
+        // 35-step sweep across all 16 weeks (every 3px gap) -> 0 vanish frames.
+        for i in 1..=35 {
+            let t = i as f32 / 35.0;
+            let px = start.0 + (end.0 - start.0) * t;
+            h.runtime_mut().pointer_move(px, start.1);
+            step_frames(&mut h, 1);
+            let (_, op) = h.presented(&tip_key).expect("calendar tip mounted");
+            assert!(
+                op > 0.85,
+                "{label} calendar tooltip vanished at step {i}/35 (x={px}, op={op})"
+            );
+        }
+
+        // Cross-grid jump from 2026-04 (cal-98) back to 2026-01-12 (cal-11).
+        let c_apr = h.find(&format!("{cal_key}/cal-98")).expect("cal-98");
+        let c_jan12 = h.find(&format!("{cal_key}/cal-11")).expect("cal-11");
+        h.runtime_mut().pointer_move(c_apr.0, c_apr.1);
+        step_frames(&mut h, 15);
+        h.runtime_mut().pointer_move(c_jan12.0, c_jan12.1);
+        step_frames(&mut h, 6);
+        let x_jan_100ms = h.presented(&tip_key).expect("cal tip 100ms").0[0];
+        step_frames(&mut h, 15);
+        let jan_final = h.presented(&tip_key).expect("cal tip settled").0;
+        assert!(
+            (x_jan_100ms - jan_final[0]).abs() < 80.0,
+            "{label} calendar: jump to cal-11 lagged {:.1}px at 100ms",
+            (x_jan_100ms - jan_final[0]).abs()
+        );
+        if cal_key == "s33-temp" {
+            let txt = tip_text_joined(&h, &tip_key);
+            assert!(txt.contains("2026-01-12"), "expected 2026-01-12, got {txt:?}");
+        }
+        assert!(
+            horiz_edge_dist(jan_final, c_jan12.0) < 60.0,
+            "{label} calendar: tooltip {jan_final:?} desynced from cal-11 ({c_jan12:?})"
+        );
+
+        h.runtime_mut().pointer_move(2.0, 2.0);
+        step_frames(&mut h, 15);
+        assert!(h.presented(&tip_key).is_some_and(|(_, op)| op < 0.05));
+        assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+    }
+
+    // Re-enable debug `check_live_only` and trigger a trial-commit audit on live-only KDE move.
+    h.runtime_mut().check_live_only(true);
+    let kde_mid_x = kde_plot[0] + kde_plot[2] * 0.50;
+    let kde_mid_y = kde_plot[1] + kde_plot[3] * 0.50;
+    h.runtime_mut().pointer_move(kde_mid_x, kde_mid_y);
+    step_frames(&mut h, 16);
+    h.runtime_mut().pointer_move(kde_mid_x + 4.0, kde_mid_y + 2.0);
+    step_frames(&mut h, 1);
+    assert!(
+        h.runtime_mut().live_only_warnings().is_empty(),
+        "unexpected live_only warnings: {:?}",
+        h.runtime_mut().live_only_warnings()
+    );
+}
+
+#[test]
+fn sprint33_pie_donut_sector_in_no_pill_overflow_no_hairline_unclipped_legend() {
+    let make_pie = |key: &'static str, size: f32, inner_ratio: f32, cx: &antd_rune::prelude::UiCtx| {
+        PieDonutChart::new(
+            key,
+            vec![
+                PieSlice::new("a", "Web", 44.0),
+                PieSlice::new("b", "Desktop", 32.0),
+                PieSlice::new("c", "Edge", 24.0),
+            ],
+        )
+        .title("PieDonut · sectorIn")
+        .animate(ChartAnimate::sector_in())
+        .label_mode(PieLabelMode::Inside)
+        .legend_position(ChartLegendPosition::Bottom)
+        .size(size)
+        .inner_ratio(inner_ratio)
+        .donut()
+        .build(cx)
+    };
+
+    for dark in [false, true] {
+        for card_w in [260.0_f32, 300.0, 360.0] {
+            let mut theme_cfg = antd_rune::ThemeConfig::default();
+            if dark {
+                theme_cfg.algorithms.push(antd_rune::ThemeAlgorithm::Dark);
+            }
+            let mut h = RuneTestHarness::with_config(
+                (),
+                move |_, cx| {
+                    col()
+                        .w(card_w)
+                        .gap(12.0)
+                        .child(make_pie("s33-pie", 144.0, 0.58, cx))
+                        .child(make_pie("s33-thin", 112.0, 0.78, cx))
+                },
+                (card_w + 40.0, 760.0),
+                theme_cfg,
+                antd_rune::AntLocale::en_us(),
+            );
+            settle_chart_enter(&mut h);
+            assert!(
+                !h.runtime_mut().animating() && h.next_wake().is_none(),
+                "dark={dark} w={card_w}: must settle to strict 0 FPS idle"
+            );
+
+            let els = h.elements();
+            let rect_of = |key: &str| {
+                els.iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("dark={dark} w={card_w}: missing `{key}`"))
+                    .rect
+            };
+            let card_r = rect_of("s33-pie");
+            let ring_r = rect_of("s33-pie/ring");
+            let cx_ring = ring_r[0] + ring_r[2] * 0.5;
+            let cy_ring = ring_r[1] + ring_r[3] * 0.5;
+            let outer_r = 144.0 * 0.5;
+            let inner_r = outer_r * 0.58;
+
+            for slice_id in ["a", "b", "c"] {
+                let lbl_key = format!("s33-pie/inlbl-{slice_id}");
+                let info = els
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(lbl_key.as_str()))
+                    .unwrap_or_else(|| panic!("missing inner label `{lbl_key}`"));
+                assert!(
+                    info.fill.a < 0.01,
+                    "dark={dark} w={card_w} {lbl_key}: colored pill background must be removed (fill.a={})",
+                    info.fill.a
+                );
+                let lr = info.rect;
+                for (px, py) in [
+                    (lr[0], lr[1]),
+                    (lr[0] + lr[2], lr[1]),
+                    (lr[0] + lr[2], lr[1] + lr[3]),
+                    (lr[0], lr[1] + lr[3]),
+                ] {
+                    let dist = (px - cx_ring).hypot(py - cy_ring);
+                    assert!(
+                        dist >= inner_r - 1.0 && dist <= outer_r - 0.5,
+                        "dark={dark} w={card_w} {lbl_key}: corner ({px:.1},{py:.1}) radius {dist:.2} outside [{inner_r:.2}, {outer_r:.2}]"
+                    );
+                }
+
+                let leg_key = format!("s33-pie/legend-{slice_id}");
+                let leg_r = rect_of(&leg_key);
+                assert!(
+                    leg_r[3] >= 20.0
+                        && leg_r[0] >= card_r[0] - 0.5
+                        && leg_r[0] + leg_r[2] <= card_r[0] + card_r[2] + 0.5
+                        && leg_r[1] >= card_r[1] - 0.5
+                        && leg_r[1] + leg_r[3] <= card_r[1] + card_r[3] - 8.0,
+                    "dark={dark} w={card_w} {leg_key}: legend {leg_r:?} clipped or cramped inside card {card_r:?}"
+                );
+            }
+
+            // Thin ring (size=112, inner_ratio=0.78) must suppress inner labels automatically.
+            assert!(
+                h.find("s33-thin/inlbl-a").is_none(),
+                "dark={dark} w={card_w}: thin-ring donut must suppress inner label"
+            );
+        }
+    }
+
+    // 3-column Replay Bench row widths (870px & 1040px) matching gallery layout.
+    for row_w in [870.0_f32, 1040.0] {
+        let mut h = RuneTestHarness::new(
+            (),
+            move |_, cx| {
+                row()
+                    .w(row_w)
+                    .flex_wrap()
+                    .gap(12.0)
+                    .child(
+                        col().grow(1.0).min_w(260.0).child(
+                            LineAreaChart::new(
+                                "s33-rb-line",
+                                vec!["M", "T", "W", "T", "F", "S"]
+                                    .into_iter()
+                                    .map(String::from)
+                                    .collect(),
+                                vec![LineSeries::new("s1", "Trend", vec![18.0, 32.0, 26.0, 44.0, 39.0, 52.0]).area(true)],
+                            )
+                            .title("LineArea · growInX")
+                            .show_legend(false)
+                            .height(175.0)
+                            .animate(ChartAnimate::grow_in_x())
+                            .build(cx),
+                        ),
+                    )
+                    .child(
+                        col().grow(1.0).min_w(260.0).child(
+                            ColumnChart::new(
+                                "s33-rb-col",
+                                vec!["A", "B", "C", "D", "E"]
+                                    .into_iter()
+                                    .map(String::from)
+                                    .collect(),
+                                vec![BarSeries::new("v", "Sales", vec![28.0, 54.0, 42.0, 68.0, 51.0])],
+                            )
+                            .title("Column · scaleInY")
+                            .show_legend(false)
+                            .height(175.0)
+                            .animate(ChartAnimate::scale_in_y())
+                            .build(cx),
+                        ),
+                    )
+                    .child(col().grow(1.0).min_w(260.0).child(make_pie("s33-rb-pie", 144.0, 0.58, cx)))
+            },
+            (row_w + 40.0, 460.0),
+        );
+        settle_chart_enter(&mut h);
+        let els = h.elements();
+        let rect_of = |key: &str| {
+            els.iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("row_w={row_w}: missing `{key}`"))
+                .rect
+        };
+        let card_r = rect_of("s33-rb-pie");
+        for slice_id in ["a", "b", "c"] {
+            let leg_r = rect_of(&format!("s33-rb-pie/legend-{slice_id}"));
+            assert!(
+                leg_r[1] + leg_r[3] <= card_r[1] + card_r[3] - 8.0,
+                "row_w={row_w}: legend-{slice_id} {leg_r:?} cramped/clipped in card {card_r:?}"
+            );
+        }
+        assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+    }
+}

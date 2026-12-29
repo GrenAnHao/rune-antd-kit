@@ -18,7 +18,7 @@ use antd_tokens::theme::AntTheme;
 use antd_tokens::types::{hex, linear_to_srgb, mix};
 use rune::{
     Anim, Color, Cursor, Curve, Drag, DragHandler, Easing, El, ElementShader, LineCap, Live,
-    LiveRev, Phase, ShaderSpec, ShaderStatus, ShaderUniforms, Shadow, Shape, StateAccess,
+    LiveRev, Phase, ShaderSpec, ShaderStatus, ShaderUniforms, Shadow, Shape, Spring, StateAccess,
     TextStyle, Transition, Tween, Tx, TxHandler, col, el, row, text,
 };
 
@@ -1610,6 +1610,16 @@ pub fn compute_tooltip_rect(
     }
 }
 
+/// Snappy critically-damped chase spring (`bounce = 0.0`, `duration = 0.12s`,
+/// `omega ≈ 52.36 rad/s`, `rest_within = 0.5px`) for `.g2-tooltip`:
+/// - C¹ velocity-preserving retargets (`Blend::Merge` + `Velocity::Inherit`), zero starvation.
+/// - Zero overshoot (`bounce = 0.0`); closes >96% of a cross-chart jump within 100ms
+///   and tracks smooth sweeps within ~19px at 500 px/s.
+/// - Converges within `0.5px` in ~160ms and immediately stops ticking -> strict `0 FPS` idle.
+const TOOLTIP_CHASE_SPRING: Spring = Spring::new(0.12, 0.0);
+const TOOLTIP_CHASE_REST_PX: f32 = 0.5;
+const TOOLTIP_FADE_DURATION_S: f32 = 0.11;
+
 #[derive(Clone)]
 struct GlidingTooltipState {
     pos: Live<[f32; 2]>,
@@ -1622,20 +1632,20 @@ struct GlidingTooltipState {
 }
 
 #[inline]
-fn apply_persistent_tooltip_motion(
+pub(crate) fn apply_persistent_tooltip_motion(
     tip: El,
     pos: &Live<[f32; 2]>,
     opacity: &Live<f32>,
     theme: &AntTheme,
 ) -> El {
     let tip = if theme.motion {
-        tip.live_offset(pos.smooth_with(Curve::tween_proportional(
-            0.30,
-            ChartEasing::EaseOutQuint.to_rune_easing(),
-        )))
+        tip.live_offset(
+            pos.smooth(TOOLTIP_CHASE_SPRING)
+                .rest_within(TOOLTIP_CHASE_REST_PX),
+        )
         .live_opacity(opacity.smooth_with(Curve::tween_proportional(
-            0.18,
-            ChartEasing::EaseOutQuint.to_rune_easing(),
+            TOOLTIP_FADE_DURATION_S,
+            Easing::EASE_OUT,
         )))
     } else {
         tip.live_offset(pos).live_opacity(opacity)
@@ -1723,7 +1733,7 @@ fn style_g2_tooltip_card(
 /// Builds a `.g2-tooltip` card matching live `ant-design-charts.antgroup.com` styling:
 /// `rgba(255,255,255,0.96)` (dark `#1F1F1F`), `0 6px 12px rgba(0,0,0,0.12)`, `4px` radius,
 /// `10-12px` padding, `min-width: 120px`, `12px` text, `pointer-events: none` (`.inert()`),
-/// bound to `pos` for smooth finite ease-out glide settling to `0 FPS` idle.
+/// bound to `pos` for snappy critically-damped chase settling to `0 FPS` idle.
 pub fn build_gliding_tooltip_card(
     key: String,
     title: impl Into<String>,
@@ -1734,10 +1744,10 @@ pub fn build_gliding_tooltip_card(
     let title = title.into();
     let tip = style_g2_tooltip_card(key, &title, &rows, theme);
     if theme.motion {
-        tip.live_offset(pos.smooth_with(Curve::tween_proportional(
-            0.30,
-            ChartEasing::EaseOutQuint.to_rune_easing(),
-        )))
+        tip.live_offset(
+            pos.smooth(TOOLTIP_CHASE_SPRING)
+                .rest_within(TOOLTIP_CHASE_REST_PX),
+        )
         .transition(Transition::none())
         .transition_motion(Anim::INSTANT, Anim::INSTANT)
         .frame_motion(Anim::INSTANT)
@@ -1778,9 +1788,9 @@ pub fn build_persistent_live_tooltip_card(
 ///
 /// - When transitioning `hidden -> visible`, snaps `(x, y)` directly to the initial target so it
 ///   fades in smoothly in place (never flies in from `(0, 0)`).
-/// - When transitioning `Some(A) -> Some(B)` while visible, keeps `opacity = 1.0` and smoothly
-///   glides `(x, y)` from `A` to `B` (`cubic-bezier(0.23, 1.0, 0.32, 1.0)`, `300ms`).
-/// - When transitioning `visible -> hidden`, retains `last_title`/`last_rows` during the `180ms`
+/// - When transitioning `Some(A) -> Some(B)` while visible, keeps `opacity = 1.0` and chases
+///   `(x, y)` from `A` to `B` with a critically-damped `120ms` spring (rest threshold `0.5px`).
+/// - When transitioning `visible -> hidden`, retains `last_title`/`last_rows` during the `110ms`
 ///   fade-out so text never blanks mid-fade, then settles cleanly to **`0 FPS` idle**.
 /// - Before first hover (`!has_shown`), renders a `0×0` inert placeholder bound to the same
 ///   `Live` handles to avoid overflow warnings on tiny widgets while preserving binding identity.

@@ -4,28 +4,31 @@
 //! [`ChartAnnotation`]s, element selection callbacks, WCAG AA per-cell ink contrast, and
 //! always-mounted unclipped gliding tooltips. Strict `0-FPS` idle.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
+use antd_tokens::types::hex;
 use rune::{
-    Color, Cursor, El, LineCap, PointerEvent, PointerHandler, Shape, StateAccess, TextStyle, Tx,
-    TxHandler, canvas_with, col, el, row, text,
+    Color, Cursor, El, LineCap, Live, LiveText, PointerEvent, PointerHandler, Shadow, Shape,
+    StateAccess, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
 use super::common::{ChartTooltipRow, build_chip_button};
 use super::plot_kit::{
     AnimateType, AnnotationLayout, ChartAnimate, ChartAnnotation, ChartInteraction,
     ChartLegendPosition, ChartSelectEvent, ChartSelectFn, DensityHeatmapConfig, HeatmapColorScale,
-    HeatmapShape, HighlightMode, chart_enter_progress, chart_select_cb, nearest_calendar_cell,
-    nearest_grid_cell, paint_annotations, render_annotation_badges, render_gliding_tooltip_placed,
+    HeatmapShape, HighlightMode, apply_persistent_tooltip_motion, chart_enter_progress,
+    chart_select_cb, compute_tooltip_rect, nearest_calendar_cell, nearest_grid_cell,
+    paint_annotations, render_annotation_badges, render_gliding_tooltip_placed,
     toggle_selection_key, wrap_chart_with_legend,
 };
 use super::theme::{
-    ChartColorScale, best_contrast_ink, chart_recessed, chart_surface, compute_nice_bounds,
-    ensure_chart_aa_contrast, format_chart_number,
+    ChartColorScale, best_contrast_ink, chart_recessed, chart_surface, chart_tooltip_surface,
+    compute_nice_bounds, ensure_chart_aa_contrast, format_chart_number,
 };
 use crate::locale::DesktopLocale;
 
@@ -180,7 +183,6 @@ fn compute_calendar_week_headers(
 struct HeatmapUiState {
     hovered: Option<(usize, usize)>,
     hovered_cal: Option<usize>,
-    hover_pos: [f32; 2],
     measured_w: f32,
     mode_override: Option<HeatmapMode>,
     shape_override: Option<HeatmapShape>,
@@ -196,7 +198,6 @@ impl Default for HeatmapUiState {
         Self {
             hovered: None,
             hovered_cal: None,
-            hover_pos: [0.0, 0.0],
             measured_w: 560.0,
             mode_override: None,
             shape_override: None,
@@ -734,7 +735,11 @@ impl Heatmap {
                     0.0_f32
                 };
 
-                let mut rows_wrap = col().w_full().min_w(0.0).gap(3.0);
+                let mut rows_wrap = col()
+                    .key(format!("{}/matrix-rows", self.key))
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(3.0);
                 let primary_c = theme.primary.base;
                 let hov_stroke_c = if theme.dark {
                     Color::WHITE
@@ -964,11 +969,13 @@ impl Heatmap {
                 }
 
                 // Single container-level gap-bridging hover listener covering the exact matrix rows.
+                // Early-returns with `tx.live_only()` whenever the hovered cell has not changed so
+                // moving within a cell never triggers a view rebuild storm.
                 let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
                 let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
                 rows_wrap = rows_wrap
                     .on_pointer_move_local_handler(PointerHandler::from_erased(
-                        move |_, ev: PointerEvent, _| {
+                        move |_, ev: PointerEvent, tx| {
                             let next = resolve_matrix_hover_cell(
                                 ev.x,
                                 ev.y,
@@ -978,34 +985,37 @@ impl Heatmap {
                                 col_count,
                                 row_count,
                             );
-                            let cur = st_mv
-                                .get::<HeatmapUiState>(&sc_mv, &k_mv)
-                                .unwrap_or_default();
-                            let pos_y = ev.y + col_hdr_h;
-                            let moved = next.is_some()
-                                && ((ev.x - cur.hover_pos[0]).abs() > 2.0
-                                    || (pos_y - cur.hover_pos[1]).abs() > 2.0);
-                            if cur.hovered != next || moved {
-                                st_mv.update(&sc_mv, &k_mv, HeatmapUiState::default, |u| {
-                                    u.hovered = next;
-                                    if next.is_some() {
-                                        u.hover_pos = [ev.x, pos_y];
-                                    }
-                                });
+                            let cur_hov = st_mv
+                                .read_with::<HeatmapUiState, _>(&sc_mv, &k_mv, |u| u.hovered)
+                                .flatten();
+                            if cur_hov == next {
+                                tx.live_only();
+                                return;
                             }
+                            st_mv.update(&sc_mv, &k_mv, HeatmapUiState::default, |u| {
+                                u.hovered = next;
+                                if ev.w > 120.0 {
+                                    u.measured_w = ev.w;
+                                }
+                            });
+                            tx.instant();
                         },
                     ))
-                    .on_hover_change_any(move |inside, _| {
+                    .on_hover_change_any(move |inside, tx| {
                         if !inside {
                             let cur = st_ex
-                                .get::<HeatmapUiState>(&sc_ex, &k_ex)
-                                .unwrap_or_default()
-                                .hovered;
+                                .read_with::<HeatmapUiState, _>(&sc_ex, &k_ex, |u| u.hovered)
+                                .flatten();
                             if cur.is_some() {
                                 st_ex.update(&sc_ex, &k_ex, HeatmapUiState::default, |u| {
                                     u.hovered = None;
                                 });
+                                tx.instant();
+                            } else {
+                                tx.live_only();
                             }
+                        } else {
+                            tx.live_only();
                         }
                     });
 
@@ -1069,15 +1079,16 @@ impl Heatmap {
                     .w_full()
                     .min_w(0.0)
                     .clip_rounded(0.0)
-                    .on_layout_any(move |rect, _| {
+                    .on_layout_any(move |rect, tx| {
                         let prev = st_l
-                            .get::<HeatmapUiState>(&sc_l, &k_l)
-                            .unwrap_or_default()
-                            .measured_w;
+                            .read_with::<HeatmapUiState, _>(&sc_l, &k_l, |u| u.measured_w)
+                            .unwrap_or(560.0);
                         if rect[2] > 120.0 && (rect[2] - prev).abs() > 1.5 {
                             st_l.update(&sc_l, &k_l, HeatmapUiState::default, |u| {
                                 u.measured_w = rect[2];
                             });
+                        } else {
+                            tx.live_only();
                         }
                     })
                     .child(g);
@@ -1092,17 +1103,11 @@ impl Heatmap {
                         .copied()
                         .unwrap_or(f64::NAN);
                     let t = ((val - lo) / span).clamp(0.0, 1.0) as f32;
-                    let anchor_x = if ui.hover_pos[0] > 0.5 {
-                        ui.hover_pos[0]
-                    } else {
-                        let gw = (grid_w - row_lbl_w - 3.0).max(1.0);
-                        row_lbl_w + 3.0 + ((hc as f32 + 0.5) / col_count.max(1) as f32) * gw
-                    };
-                    let anchor_y = if ui.hover_pos[1] > 0.5 {
-                        ui.hover_pos[1]
-                    } else {
-                        col_hdr_h + (hr as f32 + 0.5) * (self.cell_height + 3.0)
-                    };
+                    let n_cols = col_count.max(1) as f32;
+                    let cell_w = ((grid_w - row_lbl_w - n_cols * 3.0) / n_cols).max(1.0);
+                    let anchor_x = row_lbl_w + 3.0 + hc as f32 * (cell_w + 3.0) + cell_w * 0.5;
+                    let anchor_y =
+                        col_hdr_h + hr as f32 * (self.cell_height + 3.0) + self.cell_height * 0.5;
                     (
                         format!("{rlbl} · {clbl}"),
                         vec![ChartTooltipRow::new(
@@ -1289,13 +1294,17 @@ impl Heatmap {
                 let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
                 let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
                 let cal_cells_row = row()
+                    .key(format!("{}/cal-grid", self.key))
+                    .size(grid_cols_w, grid_rows_h)
                     .gap(cell_gap)
                     .shrink_by(0.0)
                     .on_pointer_move_local_handler(PointerHandler::from_erased(
-                        move |_, ev: PointerEvent, _| {
+                        move |_, ev: PointerEvent, tx| {
+                            let cx_local = ev.x.clamp(0.0, (grid_cols_w - 0.01).max(0.0));
+                            let cy_local = ev.y.clamp(0.0, (grid_rows_h - 0.01).max(0.0));
                             let next = nearest_calendar_cell(
-                                ev.x,
-                                ev.y,
+                                cx_local,
+                                cy_local,
                                 weeks,
                                 7,
                                 cell_pitch,
@@ -1303,35 +1312,34 @@ impl Heatmap {
                                 0.0,
                                 total_cells,
                             );
-                            let cur = st_mv
-                                .get::<HeatmapUiState>(&sc_mv, &k_mv)
-                                .unwrap_or_default();
-                            let ax = (grid_origin_x + ev.x).clamp(0.0, grid_w);
-                            let ay = (grid_origin_y + ev.y).clamp(0.0, cal_h);
-                            let moved = next.is_some()
-                                && ((ax - cur.hover_pos[0]).abs() > 2.0
-                                    || (ay - cur.hover_pos[1]).abs() > 2.0);
-                            if cur.hovered_cal != next || moved {
-                                st_mv.update(&sc_mv, &k_mv, HeatmapUiState::default, |u| {
-                                    u.hovered_cal = next;
-                                    if next.is_some() {
-                                        u.hover_pos = [ax, ay];
-                                    }
-                                });
+                            let cur_hov = st_mv
+                                .read_with::<HeatmapUiState, _>(&sc_mv, &k_mv, |u| u.hovered_cal)
+                                .flatten();
+                            if cur_hov == next {
+                                tx.live_only();
+                                return;
                             }
+                            st_mv.update(&sc_mv, &k_mv, HeatmapUiState::default, |u| {
+                                u.hovered_cal = next;
+                            });
+                            tx.instant();
                         },
                     ))
-                    .on_hover_change_any(move |inside, _| {
+                    .on_hover_change_any(move |inside, tx| {
                         if !inside {
                             let cur = st_ex
-                                .get::<HeatmapUiState>(&sc_ex, &k_ex)
-                                .unwrap_or_default()
-                                .hovered_cal;
+                                .read_with::<HeatmapUiState, _>(&sc_ex, &k_ex, |u| u.hovered_cal)
+                                .flatten();
                             if cur.is_some() {
                                 st_ex.update(&sc_ex, &k_ex, HeatmapUiState::default, |u| {
                                     u.hovered_cal = None;
                                 });
+                                tx.instant();
+                            } else {
+                                tx.live_only();
                             }
+                        } else {
+                            tx.live_only();
                         }
                     })
                     .children(wk_cols);
@@ -1378,15 +1386,16 @@ impl Heatmap {
                     .min_w(0.0)
                     .py(6.0)
                     .clip_rounded(0.0)
-                    .on_layout_any(move |rect, _| {
+                    .on_layout_any(move |rect, tx| {
                         let prev = st_l
-                            .get::<HeatmapUiState>(&sc_l, &k_l)
-                            .unwrap_or_default()
-                            .measured_w;
+                            .read_with::<HeatmapUiState, _>(&sc_l, &k_l, |u| u.measured_w)
+                            .unwrap_or(560.0);
                         if rect[2] > 120.0 && (rect[2] - prev).abs() > 1.5 {
                             st_l.update(&sc_l, &k_l, HeatmapUiState::default, |u| {
                                 u.measured_w = rect[2];
                             });
+                        } else {
+                            tx.live_only();
                         }
                     })
                     .child(cal_body);
@@ -1406,16 +1415,10 @@ impl Heatmap {
                         };
                         let w_idx = ci / 7;
                         let d_idx = ci % 7;
-                        let anchor_x = if ui.hover_pos[0] > 0.5 {
-                            ui.hover_pos[0]
-                        } else {
-                            (grid_origin_x + (w_idx as f32 + 0.5) * cell_pitch).clamp(0.0, grid_w)
-                        };
-                        let anchor_y = if ui.hover_pos[1] > 0.5 {
-                            ui.hover_pos[1]
-                        } else {
-                            (grid_origin_y + (d_idx as f32 + 0.5) * cell_pitch).clamp(0.0, cal_h)
-                        };
+                        let anchor_x = (grid_origin_x + w_idx as f32 * cell_pitch + cell_sz * 0.5)
+                            .clamp(0.0, grid_w);
+                        let anchor_y = (grid_origin_y + d_idx as f32 * cell_pitch + cell_sz * 0.5)
+                            .clamp(0.0, cal_h);
                         (
                             entry.date.clone(),
                             vec![ChartTooltipRow::new(
@@ -1596,17 +1599,27 @@ struct KdeCacheEntry {
     grid: Rc<KdeGrid>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct DensityUiState {
-    hover_pos: Option<[f32; 2]>,
-    measured_w: f32,
+#[derive(Clone)]
+struct DensityLiveHandles {
+    pos: Live<[f32; 2]>,
+    opacity: Live<f32>,
+    title: LiveText,
+    density: LiveText,
+    relative: LiveText,
+    swatch: Live<Color>,
+    hover_active: Rc<Cell<bool>>,
 }
 
-impl Default for DensityUiState {
-    fn default() -> Self {
+impl DensityLiveHandles {
+    fn new(initial_swatch: Color) -> Self {
         Self {
-            hover_pos: None,
-            measured_w: 520.0,
+            pos: Live::new([0.0, 0.0]),
+            opacity: Live::new(0.0),
+            title: LiveText::new("(0.00, 0.00)"),
+            density: LiveText::new("0.00"),
+            relative: LiveText::new("0%"),
+            swatch: Live::new(initial_swatch),
+            hover_active: Rc::new(Cell::new(false)),
         }
     }
 }
@@ -1979,9 +1992,6 @@ impl DensityHeatmapChart {
         let loc = &cx.locale_ext::<DesktopLocale>().charts;
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
-        let ui = store
-            .get::<DensityUiState>(&scope, &self.key)
-            .unwrap_or_default();
         let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let bg = chart_surface(theme);
@@ -2014,59 +2024,83 @@ impl DensityHeatmapChart {
             }
         };
 
-        let plot_w = ui.measured_w.max(240.0);
         let plot_h = self.height;
         let scale = self.config.color_scale;
         let show_contours = self.config.show_contours;
         let dark = theme.dark;
+        let motion = theme.motion;
+        let decimals = self.decimals;
+        let initial_swatch = scale.sample(0.0, dark);
+        let handles = store.get_or_insert_with(
+            &scope,
+            format!("{}/live-tip", self.key),
+            || DensityLiveHandles::new(initial_swatch),
+        );
+
         let contour_c = if dark {
             Color::WHITE.alpha(0.55)
         } else {
             Color::BLACK.alpha(0.42)
         };
         let grid_draw = grid.clone();
-        let field_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
-            let cw = sz[0].max(1.0);
-            let ch = sz[1].max(1.0);
-            let cols = grid_draw.cols.max(1);
-            let rows = grid_draw.rows.max(1);
-            let cell_w = cw / cols as f32;
-            let cell_h = ch / rows as f32;
-            let inv_max = if grid_draw.max_density > 1e-12 {
-                1.0 / grid_draw.max_density
-            } else {
-                0.0
-            };
-            let mut sh = Shape::with_capacity(cols * rows + 32);
-            // Slightly overlap each quad by 0.6px to eliminate subpixel seams/moiré banding.
-            for r in 0..rows {
-                let y0 = ch - (r as f32 + 1.0) * cell_h;
-                for c in 0..cols {
-                    let x0 = c as f32 * cell_w;
-                    let norm = (grid_draw.sample_cell(c, r) * inv_max).clamp(0.0, 1.0) as f32;
-                    let col_c = scale.sample(norm, dark);
-                    sh = sh.fill(
-                        vec![
-                            [x0, y0],
-                            [x0 + cell_w + 0.6, y0],
-                            [x0 + cell_w + 0.6, y0 + cell_h + 0.6],
-                            [x0, y0 + cell_h + 0.6],
-                        ],
-                        col_c,
-                    );
-                }
-            }
-            if show_contours {
-                sh = paint_kde_contours(sh, &grid_draw, cw, ch, &[0.20, 0.40, 0.60, 0.80], contour_c);
-            }
-            sh
-        })
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .inert();
+        let field_canvas = cx.memo(
+            format!("{}/kde-field-memo", self.key),
+            (hash, scale, show_contours, dark),
+            move |_mcx| {
+                canvas_with(move |sz: [f32; 2], _sc: f32| {
+                    let cw = sz[0].max(1.0);
+                    let ch = sz[1].max(1.0);
+                    let cols = grid_draw.cols.max(1);
+                    let rows = grid_draw.rows.max(1);
+                    let cell_w = cw / cols as f32;
+                    let cell_h = ch / rows as f32;
+                    let inv_max = if grid_draw.max_density > 1e-12 {
+                        1.0 / grid_draw.max_density
+                    } else {
+                        0.0
+                    };
+                    let mut sh = Shape::with_capacity(cols * rows + 32);
+                    // Slightly overlap each quad by 0.6px to eliminate subpixel seams/moiré banding.
+                    for r in 0..rows {
+                        let y0 = ch - (r as f32 + 1.0) * cell_h;
+                        for c in 0..cols {
+                            let x0 = c as f32 * cell_w;
+                            let norm =
+                                (grid_draw.sample_cell(c, r) * inv_max).clamp(0.0, 1.0) as f32;
+                            let col_c = scale.sample(norm, dark);
+                            sh = sh.fill(
+                                vec![
+                                    [x0, y0],
+                                    [x0 + cell_w + 0.6, y0],
+                                    [x0 + cell_w + 0.6, y0 + cell_h + 0.6],
+                                    [x0, y0 + cell_h + 0.6],
+                                ],
+                                col_c,
+                            );
+                        }
+                    }
+                    if show_contours {
+                        sh = paint_kde_contours(
+                            sh,
+                            &grid_draw,
+                            cw,
+                            ch,
+                            &[0.20, 0.40, 0.60, 0.80],
+                            contour_c,
+                        );
+                    }
+                    sh
+                })
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert()
+            },
+        );
 
-        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
-        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
-        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+        let lbl_density = if is_zh { "密度" } else { "Density" };
+        let lbl_relative = if is_zh { "相对强度" } else { "Relative" };
+        let grid_mv = grid.clone();
+        let h_mv = handles.clone();
+        let h_ex = handles.clone();
 
         let plot_clipped = el()
             .key(format!("{}/plot", self.key))
@@ -2077,82 +2111,175 @@ impl DensityHeatmapChart {
             .border(1.0, theme.color_border_secondary)
             .clip_rounded(theme.border_radius_sm)
             .cursor(Cursor::Crosshair)
-            .on_layout_any(move |rect, _| {
-                let prev = st_lay
-                    .get::<DensityUiState>(&sc_lay, &k_lay)
-                    .unwrap_or_default()
-                    .measured_w;
-                if rect[2] > 120.0 && (rect[2] - prev).abs() > 1.5 {
-                    st_lay.update(&sc_lay, &k_lay, DensityUiState::default, |u| {
-                        u.measured_w = rect[2];
-                    });
-                }
-            })
             .on_pointer_move_local_handler(PointerHandler::from_erased(
-                move |_, ev: PointerEvent, _| {
-                    let cur = st_mv
-                        .get::<DensityUiState>(&sc_mv, &k_mv)
-                        .unwrap_or_default();
-                    let moved = cur
-                        .hover_pos
-                        .is_none_or(|p| (ev.x - p[0]).abs() > 1.5 || (ev.y - p[1]).abs() > 1.5);
-                    if moved {
-                        st_mv.update(&sc_mv, &k_mv, DensityUiState::default, |u| {
-                            u.hover_pos = Some([ev.x, ev.y]);
-                        });
+                move |_, ev: PointerEvent, tx| {
+                    let pw = ev.w.max(1.0);
+                    let ph = ev.h.max(1.0);
+                    let hx = ev.x.clamp(0.0, pw);
+                    let hy = ev.y.clamp(0.0, ph);
+                    let fx = (hx / pw).clamp(0.0, 1.0);
+                    let fy = (1.0 - hy / ph).clamp(0.0, 1.0);
+                    let xv = grid_mv.x_min + fx as f64 * (grid_mv.x_max - grid_mv.x_min);
+                    let yv = grid_mv.y_min + fy as f64 * (grid_mv.y_max - grid_mv.y_min);
+                    let gc = ((fx * grid_mv.cols as f32).floor() as usize)
+                        .min(grid_mv.cols.saturating_sub(1));
+                    let gr = ((fy * grid_mv.rows as f32).floor() as usize)
+                        .min(grid_mv.rows.saturating_sub(1));
+                    let d_val = grid_mv.sample_cell(gc, gr);
+                    let d_norm = if grid_mv.max_density > 1e-12 {
+                        (d_val / grid_mv.max_density).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let swatch_c = scale.sample(d_norm as f32, dark);
+                    let title_str = format!(
+                        "({}, {})",
+                        format_chart_number(xv, decimals),
+                        format_chart_number(yv, decimals)
+                    );
+                    let density_str = format_chart_number(d_val, decimals);
+                    let rel_str = format!("{:.0}%", d_norm * 100.0);
+                    let rect = compute_tooltip_rect(
+                        hx,
+                        hy,
+                        pw,
+                        ph,
+                        &title_str,
+                        &[
+                            ChartTooltipRow::new(lbl_density, &density_str, Some(swatch_c)),
+                            ChartTooltipRow::new(lbl_relative, &rel_str, None),
+                        ],
+                    );
+                    h_mv.title.set_instant(title_str);
+                    h_mv.density.set_instant(density_str);
+                    h_mv.relative.set_instant(rel_str);
+                    h_mv.swatch.snap(swatch_c);
+                    if !h_mv.hover_active.get() {
+                        h_mv.hover_active.set(true);
+                        h_mv.pos.snap([rect.x, rect.y]);
+                        if motion {
+                            h_mv.opacity.set(1.0);
+                        } else {
+                            h_mv.opacity.snap(1.0);
+                        }
+                    } else {
+                        if motion {
+                            h_mv.pos.set([rect.x, rect.y]);
+                        } else {
+                            h_mv.pos.snap([rect.x, rect.y]);
+                        }
+                        if h_mv.opacity.get() < 0.999 {
+                            if motion {
+                                h_mv.opacity.set(1.0);
+                            } else {
+                                h_mv.opacity.snap(1.0);
+                            }
+                        }
                     }
+                    tx.live_only();
                 },
             ))
-            .on_hover_change_any(move |inside, _| {
-                if !inside {
-                    let cur = st_ex
-                        .get::<DensityUiState>(&sc_ex, &k_ex)
-                        .unwrap_or_default()
-                        .hover_pos;
-                    if cur.is_some() {
-                        st_ex.update(&sc_ex, &k_ex, DensityUiState::default, |u| {
-                            u.hover_pos = None;
-                        });
+            .on_hover_change_any(move |inside, tx| {
+                if !inside && h_ex.hover_active.replace(false) {
+                    if motion {
+                        h_ex.opacity.set(0.0);
+                    } else {
+                        h_ex.opacity.snap(0.0);
                     }
                 }
+                tx.live_only();
             })
             .child(enter.wrap_plot(&self.key, field_canvas));
 
-        let tip_content = ui.hover_pos.map(|[hx, hy]| {
-            let fx = (hx / plot_w).clamp(0.0, 1.0);
-            let fy = (1.0 - hy / plot_h).clamp(0.0, 1.0);
-            let xv = grid.x_min + fx as f64 * (grid.x_max - grid.x_min);
-            let yv = grid.y_min + fy as f64 * (grid.y_max - grid.y_min);
-            let gc = ((fx * grid.cols as f32).floor() as usize).min(grid.cols.saturating_sub(1));
-            let gr = ((fy * grid.rows as f32).floor() as usize).min(grid.rows.saturating_sub(1));
-            let d_val = grid.sample_cell(gc, gr);
-            let d_norm = if grid.max_density > 1e-12 {
-                (d_val / grid.max_density).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            (
-                format!(
-                    "({}, {})",
-                    format_chart_number(xv, self.decimals),
-                    format_chart_number(yv, self.decimals)
-                ),
-                vec![
-                    ChartTooltipRow::new(
-                        if is_zh { "密度" } else { "Density" },
-                        format_chart_number(d_val, self.decimals),
-                        Some(scale.sample(d_norm as f32, dark)),
-                    ),
-                    ChartTooltipRow::new(
-                        if is_zh { "相对强度" } else { "Relative" },
-                        format!("{:.0}%", d_norm * 100.0),
-                        None,
-                    ),
-                ],
-                [hx, hy],
+        let tip_bg = if dark {
+            hex(0x1F1F1F)
+        } else {
+            Color::WHITE.alpha(0.96)
+        };
+        let contrast_bg = chart_tooltip_surface(theme);
+        let border_c = if dark { hex(0x303030) } else { hex(0xF0F0F0) };
+        let lbl_fg = ensure_chart_aa_contrast(theme.color_text_secondary, contrast_bg, dark);
+        let title_fg = ensure_chart_aa_contrast(theme.color_text, contrast_bg, dark);
+        let mut val_font = theme.font_tabular(12.0).lh(16.0);
+        val_font.weight = 600.0;
+        let tip_card = col()
+            .key(format!("{}/g2-tooltip", self.key))
+            .pin(Some(0.0), Some(0.0), None, None)
+            .min_w(120.0)
+            .px(12.0)
+            .py(10.0)
+            .gap(5.0)
+            .radius(4.0)
+            .fill(tip_bg)
+            .border(1.0, border_c)
+            .box_shadow(Shadow {
+                x: 0.0,
+                y: 6.0,
+                blur: 12.0,
+                spread: 0.0,
+                color: Color::BLACK.alpha(if dark { 0.44 } else { 0.12 }),
+                ..Shadow::default()
+            })
+            .inert()
+            .child(
+                text("(0.00, 0.00)")
+                    .font(TextStyle::new(12.0, 600.0).lh(16.0))
+                    .color(title_fg)
+                    .live_text_reflow(&handles.title),
             )
-        });
-        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]);
+            .child(
+                row()
+                    .w_full()
+                    .justify_between()
+                    .gap(16.0)
+                    .center_y()
+                    .child(
+                        row()
+                            .gap(6.0)
+                            .center_y()
+                            .shrink_by(0.0)
+                            .child(
+                                el().size(6.0, 6.0)
+                                    .radius(3.0)
+                                    .shrink_by(0.0)
+                                    .fill(initial_swatch)
+                                    .live_fill(&handles.swatch),
+                            )
+                            .child(
+                                text(lbl_density)
+                                    .font(TextStyle::new(12.0, 400.0).lh(16.0))
+                                    .color(lbl_fg),
+                            ),
+                    )
+                    .child(
+                        text("0.00")
+                            .font(val_font)
+                            .color(title_fg)
+                            .shrink_by(0.0)
+                            .live_text_reflow(&handles.density),
+                    ),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .justify_between()
+                    .gap(16.0)
+                    .center_y()
+                    .child(
+                        text(lbl_relative)
+                            .font(TextStyle::new(12.0, 400.0).lh(16.0))
+                            .color(lbl_fg),
+                    )
+                    .child(
+                        text("0%")
+                            .font(val_font)
+                            .color(title_fg)
+                            .shrink_by(0.0)
+                            .live_text_reflow(&handles.relative),
+                    ),
+            );
+        let tip =
+            apply_persistent_tooltip_motion(tip_card, &handles.pos, &handles.opacity, theme);
         let tip = self.parts.apply_part(DensityHeatmapPart::Tooltip, tip, theme);
 
         let plot_host = el()

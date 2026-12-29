@@ -279,7 +279,7 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
                 .flex_wrap()
                 .gap(12.0)
                 .child(
-                    el().grow(1.0).min_w(260.0).child(
+                    col().grow(1.0).min_w(260.0).child(
                         LineAreaChart::new(
                             "doc-anim-line",
                             vec!["M", "T", "W", "T", "F", "S"]
@@ -302,7 +302,7 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
                     ),
                 )
                 .child(
-                    el().grow(1.0).min_w(260.0).child(
+                    col().grow(1.0).min_w(260.0).child(
                         ColumnChart::new(
                             "doc-anim-col",
                             vec!["A", "B", "C", "D", "E"]
@@ -324,7 +324,7 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
                     ),
                 )
                 .child(
-                    el().grow(1.0).min_w(260.0).child(
+                    col().grow(1.0).min_w(260.0).child(
                         PieDonutChart::new(
                             "doc-anim-pie",
                             vec![
@@ -679,7 +679,7 @@ pub fn render(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El 
     ];
     let tokens = vec![
         TokenRow::new("enter-reveal", "Fixed-topology animation wrapper key ({key}/enter-reveal)", "key", "0 FPS idle"),
-        TokenRow::new("g2-tooltip", "Gliding opaque tooltip with 280ms EaseOutQuint motion", "surface", "theme"),
+        TokenRow::new("g2-tooltip", "Gliding opaque tooltip with 120ms critically-damped chase", "surface", "theme"),
     ];
     render_doc_page(meta, s, cx, false, demos, api, tokens)
 }
