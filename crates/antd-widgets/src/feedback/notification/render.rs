@@ -374,7 +374,7 @@ pub(crate) fn build_placement_stacks(
                 .enumerate()
                 .map(|(i, (item, cw))| (i, *item, cw))
                 .collect();
-            ordered.sort_by(|a, b| b.1.id.cmp(&a.1.id));
+            ordered.sort_by_key(|a| std::cmp::Reverse(a.1.id));
 
             let heights: Vec<f32> = ordered
                 .iter()
@@ -934,7 +934,7 @@ fn build_card(
             config
                 .type_bgs
                 .and_then(|tb| tb.for_kind(item.kind))
-                .or_else(|| match item.kind {
+                .or(match item.kind {
                     NoticeKind::Success => ntf_tokens.color_success_bg.as_ref(),
                     NoticeKind::Info => ntf_tokens.color_info_bg.as_ref(),
                     NoticeKind::Warning => ntf_tokens.color_warning_bg.as_ref(),

@@ -368,6 +368,7 @@ impl NotificationState {
             }
         }
 
+        let before = self.items.len();
         let mut expired_desktop = Vec::new();
         let mut notify_cbs: Vec<Arc<dyn Fn() + Send + Sync>> = Vec::new();
         self.items.retain(|n| {
@@ -401,16 +402,7 @@ impl NotificationState {
         }
         self.pending_desktop_events.extend(expired_desktop);
 
-        let local_removed = !notify_cbs.is_empty();
-        let before = self.items.len();
-        self.items.retain(|n| {
-            (n.target == NotificationTarget::Desktop && live_desktop)
-                || n.stays_open
-                || n.duration <= 0.0
-                || n.paused_remaining.is_some()
-                || n.expires_at.is_none_or(|due| due > now)
-        });
-        let local_removed = local_removed || self.items.len() != before;
+        let local_removed = self.items.len() != before;
         self.hovered_ids
             .0
             .borrow_mut()

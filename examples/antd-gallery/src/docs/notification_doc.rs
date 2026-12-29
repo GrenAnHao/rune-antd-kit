@@ -739,11 +739,10 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         );
 
     // 12. notif-style — 自定义语义样式与宽度
-    let tok_btn = |key: &'static str, lbl: &'static str, kind: NoticeKind, preset: PresetColor| {
+    let tok_btn = |key: &'static str, lbl: &'static str, kind: NoticeKind| {
         Button::new(lbl)
             .key(key)
-            .variant(ButtonVariant::Outlined)
-            .preset(preset)
+            .danger(kind == NoticeKind::Error)
             .on_press_tx(move |g: &mut GalleryState, tx| {
                 let fill = token_gradient_fill(kind, is_dark);
                 g.feedback.notification.open_entry(
@@ -808,10 +807,10 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             row()
                 .flex_wrap()
                 .gap(8.0)
-                .child(tok_btn("ntf-tok-ok", "Success", NoticeKind::Success, PresetColor::Green))
-                .child(tok_btn("ntf-tok-info", "Info", NoticeKind::Info, PresetColor::Blue))
-                .child(tok_btn("ntf-tok-warn", "Warning", NoticeKind::Warning, PresetColor::Gold))
-                .child(tok_btn("ntf-tok-err", "Error", NoticeKind::Error, PresetColor::Red)),
+                .child(tok_btn("ntf-tok-ok", "Success", NoticeKind::Success))
+                .child(tok_btn("ntf-tok-info", "Info", NoticeKind::Info))
+                .child(tok_btn("ntf-tok-warn", "Warning", NoticeKind::Warning))
+                .child(tok_btn("ntf-tok-err", "Error", NoticeKind::Error)),
         );
 
     let mut ntf_demos = vec![

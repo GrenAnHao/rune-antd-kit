@@ -76,7 +76,7 @@ pub fn doc_affix(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 )
                 .child(
                     Tag::new(format!("offsetBottom: {:.0}px", st.offset_bottom))
-                        .preset(PresetColor::Cyan)
+                        .color(TagColor::Default)
                         .build(cx),
                 ),
         )
@@ -138,7 +138,7 @@ pub fn doc_affix(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 )
                 .child(
                     Tag::new(format!("onChange calls: {}", st.change_count))
-                        .preset(PresetColor::Cyan)
+                        .color(TagColor::Default)
                         .build(cx),
                 ),
         )
