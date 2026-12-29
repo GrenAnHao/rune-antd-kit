@@ -18,18 +18,17 @@ use rune::{
 };
 
 use super::common::{
-    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, place_tooltip_x,
-    rounded_corners_poly,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, rounded_corners_poly,
 };
 use super::plot_kit::{
     AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn,
     ChartInteraction, ChartLegendPosition, ChartLinkFocus, ChartLinkGroup, ChartSelectEvent,
     ChartSelectFn, ChartStateStyle, CrosshairMode, CrosshairSpec, DataLabelPlacement,
     HighlightMode, LabelCandidate, LegendFilterState, build_positioned_legend,
-    chart_enter_progress, chart_hover_cb, chart_select_cb, estimate_label_size, paint_annotations,
-    paint_axis_crosshair, place_non_overlapping_labels, render_annotation_badges,
-    render_gliding_tooltip, render_placed_labels, resolve_state_token, toggle_selection_key,
-    wrap_chart_with_legend,
+    chart_enter_progress, chart_hover_cb, chart_select_cb, estimate_label_size, nearest_band_index,
+    paint_annotations, paint_axis_crosshair, place_non_overlapping_labels,
+    render_annotation_badges, render_gliding_tooltip_placed, render_placed_labels,
+    resolve_state_token, toggle_selection_key, wrap_chart_with_legend,
 };
 use super::theme::{
     best_contrast_ink, chart_hover_band, chart_palette_10, chart_surface, compute_nice_bounds,
@@ -71,6 +70,7 @@ struct BiBarUiState {
     orient_override: Option<BidirectionalOrientation>,
     hover_idx: Option<usize>,
     hover_x: Option<f32>,
+    hover_y: Option<f32>,
     measured_w: f32,
 }
 
@@ -84,6 +84,7 @@ impl Default for BiBarUiState {
             orient_override: None,
             hover_idx: None,
             hover_x: None,
+            hover_y: None,
             measured_w: 540.0,
         }
     }
@@ -881,11 +882,8 @@ impl BidirectionalBarChart {
 
             let mut plot = el()
                 .key(format!("{}/plot", self.key))
-                .grow(1.0)
-                .min_w(120.0)
-                .h(plot_h)
-                .clip_x()
-                .clip_y()
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .clip_rounded(0.0)
                 .on_layout_any(move |rect, _| {
                     let prev = st_lay
                         .get::<BiBarUiState>(&sc_lay, &k_lay)
@@ -905,25 +903,37 @@ impl BidirectionalBarChart {
                         let idx = match orientation {
                             BidirectionalOrientation::Horizontal => {
                                 let inner_h = (ev.h - 8.0).max(1.0);
-                                (((ev.y - 4.0) / inner_h) * n as f32)
-                                    .floor()
-                                    .clamp(0.0, (n - 1) as f32) as usize
+                                nearest_band_index(
+                                    ev.y.clamp(4.0, 4.0 + inner_h),
+                                    n,
+                                    4.0,
+                                    inner_h,
+                                )
+                                .unwrap_or(0)
                             }
                             BidirectionalOrientation::Vertical => {
                                 let inner_w = (ev.w - 16.0).max(1.0);
-                                (((ev.x - 8.0) / inner_w) * n as f32)
-                                    .floor()
-                                    .clamp(0.0, (n - 1) as f32) as usize
+                                nearest_band_index(
+                                    ev.x.clamp(8.0, 8.0 + inner_w),
+                                    n,
+                                    8.0,
+                                    inner_w,
+                                )
+                                .unwrap_or(0)
                             }
                         };
                         let cur = st_mv
                             .get::<BiBarUiState>(&sc_mv, &k_mv)
                             .unwrap_or_default();
                         let changed_idx = cur.hover_idx != Some(idx);
-                        if changed_idx || cur.hover_x.is_none_or(|px| (px - ev.x).abs() > 8.0) {
+                        if changed_idx
+                            || cur.hover_x.is_none_or(|px| (px - ev.x).abs() > 8.0)
+                            || cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 8.0)
+                        {
                             st_mv.update(&sc_mv, &k_mv, BiBarUiState::default, |u| {
                                 u.hover_idx = Some(idx);
                                 u.hover_x = Some(ev.x);
+                                u.hover_y = Some(ev.y);
                                 u.tooltip_dismissed = true;
                             });
                         }
@@ -963,16 +973,24 @@ impl BidirectionalBarChart {
                         let (idx, side) = match orientation {
                             BidirectionalOrientation::Horizontal => {
                                 let ih = (d.h - 8.0).max(1.0);
-                                let i = (((d.y - 4.0) / ih) * pick_items.len() as f32)
-                                    .floor()
-                                    .clamp(0.0, (pick_items.len() - 1) as f32) as usize;
+                                let i = nearest_band_index(
+                                    d.y.clamp(4.0, 4.0 + ih),
+                                    pick_items.len(),
+                                    4.0,
+                                    ih,
+                                )
+                                .unwrap_or(0);
                                 (i, if d.x < d.w * 0.5 { "left" } else { "right" })
                             }
                             BidirectionalOrientation::Vertical => {
                                 let iw = (d.w - 16.0).max(1.0);
-                                let i = (((d.x - 8.0) / iw) * pick_items.len() as f32)
-                                    .floor()
-                                    .clamp(0.0, (pick_items.len() - 1) as f32) as usize;
+                                let i = nearest_band_index(
+                                    d.x.clamp(8.0, 8.0 + iw),
+                                    pick_items.len(),
+                                    8.0,
+                                    iw,
+                                )
+                                .unwrap_or(0);
                                 (i, if d.y < d.h * 0.5 { "left" } else { "right" })
                             }
                         };
@@ -997,6 +1015,7 @@ impl BidirectionalBarChart {
                             st_ex.update(&sc_ex, &k_ex, BiBarUiState::default, |u| {
                                 u.hover_idx = None;
                                 u.hover_x = None;
+                                u.hover_y = None;
                                 u.tooltip_dismissed = true;
                             });
                         }
@@ -1162,20 +1181,17 @@ impl BidirectionalBarChart {
             let tip_content = hover_idx.and_then(|hi| {
                 let item = self.items.get(hi)?;
                 let delta = item.right - item.left;
-                let anchor_x = match orientation {
-                    BidirectionalOrientation::Horizontal => ui.hover_x.unwrap_or(plot_w * 0.5),
-                    BidirectionalOrientation::Vertical => {
-                        let slot_w = (plot_w - 16.0).max(16.0) / n as f32;
-                        ui.hover_x.unwrap_or(8.0 + (hi as f32 + 0.5) * slot_w)
-                    }
-                };
-                let tx_px = place_tooltip_x(anchor_x, plot_w, 176.0);
-                let ty_px = match orientation {
+                let (anchor_x, anchor_y) = match orientation {
                     BidirectionalOrientation::Horizontal => {
-                        let slot_h = (plot_h - 8.0) / n as f32;
-                        ((hi as f32 * slot_h) - 8.0).clamp(4.0, (plot_h - 96.0).max(4.0))
+                        let slot_h = (plot_h - 8.0) / n.max(1) as f32;
+                        let row_center_y = 4.0 + (hi as f32 + 0.5) * slot_h;
+                        (ui.hover_x.unwrap_or(plot_w * 0.5), row_center_y)
                     }
-                    BidirectionalOrientation::Vertical => 8.0,
+                    BidirectionalOrientation::Vertical => {
+                        let slot_w = (plot_w - 16.0).max(16.0) / n.max(1) as f32;
+                        let slot_center_x = 8.0 + (hi as f32 + 0.5) * slot_w;
+                        (slot_center_x, ui.hover_y.unwrap_or(plot_h * 0.35))
+                    }
                 };
                 Some((
                     item.category.clone(),
@@ -1185,15 +1201,18 @@ impl BidirectionalBarChart {
                         ChartTooltipRow::new(if is_zh { "差值 (右-左)" } else { "Delta (R-L)" }, format_signed_delta(delta, self.decimals, &self.unit), None),
                         ChartTooltipRow::new(if is_zh { "比值 (右/左)" } else { "Ratio (R/L)" }, format_ratio(item.left, item.right), None),
                     ],
-                    [tx_px, ty_px],
+                    [anchor_x, anchor_y],
                 ))
             });
-            if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-                let tip = self.parts.apply_part(BidirectionalBarPart::Tooltip, tip, theme);
-                plot = plot.child(tip);
-            }
-
-            let plot = self.parts.apply_part(BidirectionalBarPart::Plot, plot, theme);
+            let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]);
+            let tip = self.parts.apply_part(BidirectionalBarPart::Tooltip, tip, theme);
+            let plot_host = el()
+                .grow(1.0)
+                .min_w(120.0)
+                .h(plot_h)
+                .child(plot)
+                .child(tip);
+            let plot = self.parts.apply_part(BidirectionalBarPart::Plot, plot_host, theme);
 
             match orientation {
                 BidirectionalOrientation::Horizontal => {
@@ -1303,7 +1322,6 @@ impl BidirectionalBarChart {
             .radius(theme.border_radius_lg)
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
-            .clip_x()
             .child(wrap_chart_with_legend(
                 header,
                 plot_body,
@@ -1346,8 +1364,38 @@ mod tests {
                 .crosshair(CrosshairMode::Y)
                 .data_labels(DataLabelPlacement::Auto)
                 .element_select(true)
+                .default_tooltip(2)
                 .legend_position(ChartLegendPosition::Top)
                 .build(&cx);
+            let _ = BidirectionalBarChart::new("bb-vert", items.clone())
+                .orientation(BidirectionalOrientation::Vertical)
+                .default_tooltip(1)
+                .build(&cx);
         }
+    }
+
+    #[test]
+    fn bottom_row_tooltip_flips_upward_and_stays_unclipped() {
+        use super::super::plot_kit::compute_tooltip_rect;
+        use antd_tokens::types::hex;
+
+        let rows = vec![
+            ChartTooltipRow::new("2025 基期", "28k", Some(hex(0x5B8FF9))),
+            ChartTooltipRow::new("2026 本期", "34k", Some(hex(0x5AD8A6))),
+            ChartTooltipRow::new("差值 (右-左)", "+6k", None),
+            ChartTooltipRow::new("比值 (右/左)", "1.21×", None),
+        ];
+        let plot_w = 540.0_f32;
+        let plot_h = 260.0_f32;
+        let n = 6usize;
+        let slot_h = (plot_h - 8.0) / n as f32;
+        let bottom_cy = 4.0 + (5.0 + 0.5) * slot_h;
+        let rect = compute_tooltip_rect(410.0, bottom_cy, plot_w, plot_h, "65+", &rows);
+        assert!(rect.y < bottom_cy, "expected upward flip for bottom row 65+: {rect:?}");
+        assert!(rect.y >= 4.0 && rect.y + rect.h <= plot_h - 4.0 + 1e-3);
+        assert!(rect.x >= 4.0 && rect.x + rect.w <= plot_w - 4.0 + 1e-3);
+        // Gap-bridging band index resolves continuously across entire height
+        assert_eq!(nearest_band_index(bottom_cy, n, 4.0, plot_h - 8.0), Some(5));
+        assert_eq!(nearest_band_index(4.0, n, 4.0, plot_h - 8.0), Some(0));
     }
 }

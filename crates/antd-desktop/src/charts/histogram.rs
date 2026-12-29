@@ -17,17 +17,18 @@ use rune::{
 };
 
 use super::common::{
-    ChartTooltipRow, build_chip_button, paint_dashed_segment, place_tooltip_x,
-    rounded_corners_poly, smooth_monotone_points,
+    ChartTooltipRow, build_chip_button, paint_dashed_segment, rounded_corners_poly,
+    smooth_monotone_points,
 };
 use super::plot_kit::{
     AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn,
     ChartInteraction, ChartLegendPosition, ChartLinkFocus, ChartLinkGroup, ChartSelectEvent,
     ChartSelectFn, ChartStateStyle, CrosshairMode, CrosshairSpec, DataLabelPlacement,
     ElementStateToken, HighlightMode, LabelCandidate, chart_enter_progress, chart_hover_cb,
-    chart_select_cb, estimate_label_size, paint_annotations, paint_axis_crosshair,
-    place_non_overlapping_labels, render_annotation_badges, render_gliding_tooltip,
-    render_placed_labels, resolve_state_token, toggle_selection_key,
+    chart_select_cb, estimate_label_size, nearest_band_index, paint_annotations,
+    paint_axis_crosshair, place_non_overlapping_labels, render_annotation_badges,
+    render_gliding_tooltip_placed, render_placed_labels, resolve_state_token,
+    toggle_selection_key,
 };
 use super::theme::{
     chart_hover_band, chart_palette_10, chart_surface, compute_nice_bounds,
@@ -707,8 +708,7 @@ impl HistogramChart {
             .gap(8.0)
             .radius(theme.border_radius_lg)
             .fill(bg)
-            .border(1.0, theme.color_border_secondary)
-            .clip_x();
+            .border(1.0, theme.color_border_secondary);
 
         let stats_opt = if sorted.is_empty() {
             None
@@ -1035,11 +1035,8 @@ impl HistogramChart {
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
-            .grow(1.0)
-            .min_w(120.0)
-            .h(plot_h)
-            .clip_x()
-            .clip_y()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
                     .get::<HistogramUiState>(&sc_lay, &k_lay)
@@ -1056,9 +1053,8 @@ impl HistogramChart {
                     if n_bins == 0 {
                         return;
                     }
-                    let idx = ((ev.x / ev.w.max(1.0)) * n_bins as f32)
-                        .floor()
-                        .clamp(0.0, (n_bins - 1) as f32) as usize;
+                    let idx = nearest_band_index(ev.x.clamp(0.0, ev.w.max(1.0)), n_bins, 0.0, ev.w.max(1.0))
+                        .unwrap_or(0);
                     let want_y = matches!(self.crosshair, CrosshairMode::Y | CrosshairMode::XY);
                     let cur = st_mv
                         .get::<HistogramUiState>(&sc_mv, &k_mv)
@@ -1104,9 +1100,8 @@ impl HistogramChart {
                     if !enable_select || d.phase != Phase::Down || pick_bins.is_empty() {
                         return;
                     }
-                    let idx = ((d.x / d.w.max(1.0)) * pick_bins.len() as f32)
-                        .floor()
-                        .clamp(0.0, (pick_bins.len() - 1) as f32) as usize;
+                    let idx = nearest_band_index(d.x.clamp(0.0, d.w.max(1.0)), pick_bins.len(), 0.0, d.w.max(1.0))
+                        .unwrap_or(0);
                     let b = &pick_bins[idx];
                     let additive = d.press_mods.shift || d.press_mods.ctrl || d.press_mods.cmd;
                     st_dn.update(&sc_dn, &k_dn, HistogramUiState::default, |u| {
@@ -1167,7 +1162,8 @@ impl HistogramChart {
             );
             let dens_dec = if bin.density < 0.01 { 4 } else { 3 };
             let mid_frac = (((bin.start + bin.end) * 0.5 - x_lo) / x_span).clamp(0.0, 1.0) as f32;
-            let tx_px = place_tooltip_x(mid_frac * plot_w, plot_w, 176.0);
+            let anchor_x = mid_frac * plot_w;
+            let anchor_y = ui.hover_y.unwrap_or(plot_h * 0.35);
             Some((
                 range_title,
                 vec![
@@ -1175,15 +1171,19 @@ impl HistogramChart {
                     ChartTooltipRow::new(if is_zh { "占比" } else { "Share" }, format!("{:.1}%", bin.share * 100.0), None),
                     ChartTooltipRow::new(if is_zh { "密度" } else { "Density" }, format!("{:.dens_dec$}", bin.density), None),
                 ],
-                [tx_px, 8.0],
+                [anchor_x, anchor_y],
             ))
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(HistogramPart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]);
+        let tip = self.parts.apply_part(HistogramPart::Tooltip, tip, theme);
+        let plot_host = el()
+            .grow(1.0)
+            .min_w(120.0)
+            .h(plot_h)
+            .child(plot)
+            .child(tip);
 
-        let plot = self.parts.apply_part(HistogramPart::Plot, plot, theme);
+        let plot = self.parts.apply_part(HistogramPart::Plot, plot_host, theme);
 
         let y_dec = match mode {
             HistogramMode::Frequency => if y_step < 1.0 { 1 } else { 0 },
