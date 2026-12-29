@@ -420,7 +420,7 @@ try {{
     print(f"[web] wrote {out_dir / 'index.html'} (js={js_hash}, wasm={wasm_hash}, raw={wasm_size:,} B)", flush=True)
 
 
-def build_web(out_dir: pathlib.Path, *, release: bool, skip_mermaid: bool, opt: bool) -> None:
+def build_web(out_dir: pathlib.Path, *, release: bool, skip_mermaid: bool, opt: bool, locked: bool = False) -> None:
     cargo = find_cargo()
     wasm_bindgen = verify_wasm_bindgen_cli()
     target_dir = get_target_dir(cargo)
@@ -469,6 +469,9 @@ def build_web(out_dir: pathlib.Path, *, release: bool, skip_mermaid: bool, opt: 
         ]
         for crate in WORKSPACE_LIB_CRATES:
             cargo_cmd.extend(["--config", f'profile.web-dev.package."{crate}".opt-level=1'])
+
+    if locked:
+        cargo_cmd.append("--locked")
 
     run(cargo_cmd, env=env)
 
@@ -562,6 +565,7 @@ def main() -> None:
     parser.add_argument("--out", default="target/web", help="Output directory (default: target/web)")
     parser.add_argument("--skip-mermaid", action="store_true", help="Skip building mermaid.wasm")
     parser.add_argument("--opt", action="store_true", help="Run wasm-opt -Oz when available on PATH")
+    parser.add_argument("--locked", action="store_true", help="Pass --locked to cargo build")
     parser.add_argument("--serve", action="store_true", help="Start HTTP server after building")
     parser.add_argument("--serve-only", action="store_true", help="Skip building and serve existing output")
     parser.add_argument("--port", type=int, default=8080, help="HTTP server port (default: 8080)")
@@ -573,7 +577,13 @@ def main() -> None:
         out_dir = REPO_ROOT / out_dir
 
     if not args.serve_only:
-        build_web(out_dir, release=args.release, skip_mermaid=args.skip_mermaid, opt=args.opt)
+        build_web(
+            out_dir,
+            release=args.release,
+            skip_mermaid=args.skip_mermaid,
+            opt=args.opt,
+            locked=args.locked,
+        )
 
     if args.serve or args.serve_only:
         serve_web(out_dir, bind=args.bind, port=args.port)

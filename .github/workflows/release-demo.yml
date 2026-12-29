@@ -1,4 +1,4 @@
-name: Release 3-Platform Demo
+name: Release 4-Platform Demo
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.0). Defaults to v<Cargo.toml version> when omitted.'
+        description: 'Release tag (e.g. v1.0.1). Defaults to v<Cargo.toml version> when omitted.'
         required: false
         type: string
 
@@ -163,9 +163,126 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-web:
+    name: Build (Web wasm32)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            if [ "${{ github.ref_type }}" = "tag" ]; then
+              TAG="${{ github.ref_name }}"
+            else
+              VER="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1 | tr -d '\r')"
+              TAG="v${VER}"
+            fi
+          fi
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Install Rust toolchain (wasm32-unknown-unknown)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-demo-wasm32
+
+      - name: Install matching wasm-bindgen-cli
+        shell: bash
+        run: |
+          set -euo pipefail
+          WB_VERSION="$(python3 -c 'import tomllib; lock=tomllib.load(open("Cargo.lock","rb")); print(next(p["version"] for p in lock["package"] if p["name"]=="wasm-bindgen"))')"
+          echo "Required wasm-bindgen-cli version: ${WB_VERSION}"
+          mkdir -p "$HOME/.cargo/bin"
+          TAR_URL="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WB_VERSION}/wasm-bindgen-${WB_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          TMP_DIR="$(mktemp -d)"
+          if curl -fsSL "$TAR_URL" -o "$TMP_DIR/wb.tar.gz"; then
+            tar -xzf "$TMP_DIR/wb.tar.gz" -C "$TMP_DIR"
+            cp "$TMP_DIR/wasm-bindgen-${WB_VERSION}-x86_64-unknown-linux-musl/wasm-bindgen" "$HOME/.cargo/bin/wasm-bindgen"
+            chmod +x "$HOME/.cargo/bin/wasm-bindgen"
+          else
+            echo "Prebuilt tarball unavailable; falling back to cargo install"
+            cargo install wasm-bindgen-cli --version "${WB_VERSION}" --locked
+          fi
+          rm -rf "$TMP_DIR"
+          wasm-bindgen --version
+
+      - name: Install binaryen (wasm-opt)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends binaryen || true
+
+      - name: Build release Web gallery
+        shell: bash
+        run: python3 tools/build_web.py --release --opt --locked --out target/web
+
+      - name: Verify staged Web bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in \
+            target/web/index.html \
+            target/web/app.js \
+            target/web/app_bg.wasm \
+            target/web/.nojekyll \
+            target/web/Inter-Regular.ttf \
+            target/web/highlights.wasm \
+            target/web/mermaid.wasm \
+            target/web/math/ratex-math.wasm.deflate; do
+            test -f "$f"
+          done
+          ls -lh target/web
+
+      - name: Package Web WASM archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_NAME="antd-rune-demo-${RELEASE_TAG}-web-wasm"
+          STAGE_DIR="stage/${PKG_NAME}"
+          mkdir -p "$STAGE_DIR" dist
+          cp -a target/web/. "$STAGE_DIR/"
+          for doc in README.md CHANGELOG.md LICENSE LICENSE-MIT; do
+            if [ -f "$doc" ]; then
+              cp "$doc" "$STAGE_DIR/"
+            fi
+          done
+          ls -lh "$STAGE_DIR"
+          python3 - "$PKG_NAME" <<'PY'
+          import pathlib, sys, zipfile
+          pkg = sys.argv[1]
+          stage_root = pathlib.Path("stage")
+          pkg_dir = stage_root / pkg
+          out_zip = pathlib.Path("dist") / f"{pkg}.zip"
+          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+              for p in sorted(pkg_dir.rglob("*")):
+                  if p.is_file():
+                      zf.write(p, p.relative_to(stage_root).as_posix())
+          PY
+          ls -lh "dist/${PKG_NAME}.zip"
+
+      - name: Upload Web WASM archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-web-wasm
+          path: dist/antd-rune-demo-*-web-wasm.zip
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: Publish GitHub Release
-    needs: [build]
+    needs: [build, build-web]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -205,10 +322,12 @@ jobs:
           test -s "antd-rune-demo-${RELEASE_TAG}-windows-x86_64.zip"
           test -s "antd-rune-demo-${RELEASE_TAG}-macos-aarch64.tar.gz"
           test -s "antd-rune-demo-${RELEASE_TAG}-linux-x86_64.tar.gz"
+          test -s "antd-rune-demo-${RELEASE_TAG}-web-wasm.zip"
           sha256sum \
             "antd-rune-demo-${RELEASE_TAG}-windows-x86_64.zip" \
             "antd-rune-demo-${RELEASE_TAG}-macos-aarch64.tar.gz" \
             "antd-rune-demo-${RELEASE_TAG}-linux-x86_64.tar.gz" \
+            "antd-rune-demo-${RELEASE_TAG}-web-wasm.zip" \
             > SHA256SUMS.txt
           ls -lh
           cat SHA256SUMS.txt
@@ -218,29 +337,34 @@ jobs:
         run: |
           set -euo pipefail
           cat <<EOF > release-notes.md
-          ## Ant Design Rune ${RELEASE_TAG} — 3-Platform Native GPU Demo Binaries
+          ## Ant Design Rune ${RELEASE_TAG} — 4-Platform Native GPU & WebGPU Demo Binaries
 
-          Prebuilt \`--release\` desktop binaries for **Windows (\`x86_64\`)**, **macOS (\`aarch64\` Apple Silicon)**, and **Linux (\`x86_64\`)**, compiled directly from pure Safe Rust (\`#![forbid(unsafe_code)]\`, zero production \`thread_local!\`, strict \`0 FPS\` idle) powered by Rune WGPU.
+          Prebuilt \`--release\` binaries for **Windows (\`x86_64\`)**, **macOS (\`aarch64\` Apple Silicon)**, **Linux (\`x86_64\`)**, and **Web (\`wasm32-unknown-unknown\` / WebGPU)**, compiled directly from pure Safe Rust (\`#![forbid(unsafe_code)]\`, zero production \`thread_local!\`, strict \`0 FPS\` idle) powered by Rune WGPU.
 
-          ### Included Binaries
-          - **\`antd-gallery\`** — Interactive kitchen-sink explorer with **145 Gallery routes** (71 Ant Design v6.7.3 Tier-1 components + 71 Tier-2 desktop, charts, AI, industrial SCADA, DevTools, signal/DSP & node-graph suites + 3 framework pages)
+          **Live Web Demo**: https://grenanhao.github.io/rune-antd-kit/
+
+          ### Included Artifacts
+          - **\`antd-gallery\`** — Interactive kitchen-sink explorer with **146 Gallery routes** (71 Ant Design v6.7.3 Tier-1 components + 72 Tier-2 desktop, charts, AI, industrial SCADA, DevTools, signal/DSP & node-graph suites + 3 framework pages)
           - **\`antd-pro\`** — Enterprise admin console (\`antd-pro-kit\`) featuring Dashboard, CRUD Work Orders, 100k-row \`VirtualDataGrid\`, and Release Wizard
+          - **Web WASM Bundle** — Self-contained \`target/web\` static bundle (\`index.html\`, \`app.js\`, \`app_bg.wasm\`, \`Inter-*.ttf\`, \`highlights.wasm\`, \`mermaid.wasm\`, \`math/ratex-math.wasm.deflate\`, \`.nojekyll\`) ready to host on any static HTTP server
 
-          ### Highlights
-          - **Charts v2 Parity & Offline Vector Maps**: 19 native GPU chart pages (\`LineAreaChart\`, \`BarChart\`, \`PieDonutChart\`, \`Heatmap\`, \`DualAxes\`, \`Waterfall\`, \`Bullet\`, \`Radar\`, \`Scatter\`/\`Bubble\`, \`BoxPlot\`, \`Rose\`, \`Funnel\`, \`Liquid\`, \`RadialBar\`, \`Treemap\`, \`Sankey\`, \`Stock\`, \`RelationGraph\`) plus embedded offline World & China vector maps (\`ChoroplethMap\`, \`GeoScatterMap\`).
-          - **\`BlocklyWorkspace\`**: Native visual block-programming editor with toolbox, block renderer, interactive runtime execution, and multi-language code generation.
-          - **\`NodeGraph\` / \`FlowCanvas\` (ReactFlow Parity)**: Border-mounted handles, 4 edge geometries (\`Bezier\`/\`SmoothStep\`/\`Step\`/\`Straight\`), interactive edge labels, \`MiniMap\`, \`Controls\`, marquee selection, \`SubFlow\` groups, layered auto-layout, undo/redo, and built-in presets (\`AI Agent\`, \`SCADA\`, \`SubFlowPipeline\`).
-          - **145 Gallery Routes & Strict \`0 FPS\` Idle**: Acyclic 6-crate workspace, \`WidgetStore\` epoch GC, Light/Dark × Density × \`en-US\`/\`zh-CN\` live switching, and zero background redraws when static.
+          ### Highlights (Sprints 28–35)
+          - **Full \`@ant-design/charts\` v2 Parity (20 Chart Pages)**: All 5 Heatmap variants including KDE Density, \`BidirectionalBar\`, \`DualAxes\`/\`Pareto\`, Streamgraph/Difference/Range, Gantt/2.5D, Mirror Funnel, Wind Rose, Star/Diamond/Rect/Triangle/Pin Liquid, \`FacetRect\`/SPLOM, \`ChartBrushRegion\`, Tiny 5-piece suite, \`FlowGraph\`, \`DotMap\`, and \`MindMapStyle\`.
+          - **Unified Flicker-Free Gliding Tooltips**: Always-mounted gliding tooltips with auto-flip viewport bounds, gap-bridging hover across Cartesian/Polar/Heatmap/Relational/Map charts, snappy live-chase heatmap tooltips, and top-placed non-occluding KPI Sparkline/Tiny tooltips.
+          - **Ant Design v5/v6 \`Notification\` 1:1 Parity & Real \`Affix\`**: 3D stack deck, hover fan-out, \`pauseOnHover\`, gradient live progress bar, expiry rebuild fix, and real zero-lag viewport scroll-pinning \`Affix\` with elevated z-index/lanes.
+          - **Industrial & Direct-Label Visual Polish**: \`DialGauge\` tick-label clearance (\`1420 RPM\` / \`4.35 bar\`), \`RadialBar · sectorIn\` smooth clockwise rounded-cap sweep, and transparent direct labels (zero opaque sticker plates) in \`LiquidChart\`, Mirror Funnel, \`Venn\`, \`Radar\`, \`Sankey\`, and \`Scatter\`.
 
           ### Downloads & Verification
-          | Platform | Architecture | Archive |
+          | Platform | Target / Architecture | Archive |
           | --- | --- | --- |
           | Windows | \`x86_64-pc-windows-msvc\` | \`antd-rune-demo-${RELEASE_TAG}-windows-x86_64.zip\` |
           | macOS | \`aarch64-apple-darwin\` | \`antd-rune-demo-${RELEASE_TAG}-macos-aarch64.tar.gz\` |
           | Linux | \`x86_64-unknown-linux-gnu\` | \`antd-rune-demo-${RELEASE_TAG}-linux-x86_64.tar.gz\` |
+          | Web (WASM / WebGPU) | \`wasm32-unknown-unknown\` | \`antd-rune-demo-${RELEASE_TAG}-web-wasm.zip\` |
           | Checksums | SHA-256 | \`SHA256SUMS.txt\` |
 
           > **Note (macOS)**: Binaries are unsigned. If Gatekeeper blocks first launch, clear quarantine on the extracted directory with \`xattr -cr antd-rune-demo-${RELEASE_TAG}-macos-aarch64\`.
+          > **Note (Web WASM)**: Extract \`antd-rune-demo-${RELEASE_TAG}-web-wasm.zip\` and serve the directory over HTTP (e.g. \`python3 -m http.server 8080\`) in a WebGPU-capable browser, or open the hosted GitHub Pages demo above.
           EOF
 
       - name: Publish GitHub Release
