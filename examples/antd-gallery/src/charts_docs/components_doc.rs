@@ -270,7 +270,7 @@ pub fn render_pie_donut(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
     let donut = PieDonutChart::new("doc-donut-main", slices.clone())
         .title(if is_zh { "环形图（两段式防碰撞蜘蛛引线 + 外移高亮）" } else { "Donut (2-Segment Spider Callouts + Pull-out)" })
         .center_label(if is_zh { "总路由" } else { "Routes" })
-        .size(196.0)
+        .size(184.0)
         .offset_pullout(9.0)
         .label_mode(PieLabelMode::Spider)
         .element_select(true)

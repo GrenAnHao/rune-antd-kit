@@ -263,7 +263,7 @@ fn resolve_sibling_overlaps(placed: &mut [(f64, f64, f64)], radii: &[f64], order
                     let (ux, uy) = if dist > 1e-9 {
                         (dx / dist, dy / dist)
                     } else {
-                        let a = (i as f64 + 1.0) * 1.618_033_988;
+                        let a = (i as f64 + 1.0) * std::f64::consts::GOLDEN_RATIO;
                         (a.cos(), a.sin())
                     };
                     placed[i].0 -= ux * push;

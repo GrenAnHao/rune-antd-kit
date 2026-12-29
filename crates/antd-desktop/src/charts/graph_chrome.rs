@@ -200,6 +200,7 @@ pub(crate) fn graph_connector_neutral(theme: &AntTheme) -> Color {
 }
 
 /// Builds a crisp circular/pill expand-or-collapse junction button scaled proportionally by `eff_zoom`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_zoom_toggle_pill(
     key: String,
     a11y_label: String,

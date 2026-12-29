@@ -958,8 +958,7 @@ impl BidirectionalBarChart {
                     BidirectionalOrientation::Horizontal => ui.hover_x.unwrap_or(plot_w * 0.5),
                     BidirectionalOrientation::Vertical => {
                         let slot_w = (plot_w - 16.0).max(16.0) / n as f32;
-                        ui.hover_x
-                            .unwrap_or_else(|| 8.0 + (hi as f32 + 0.5) * slot_w)
+                        ui.hover_x.unwrap_or(8.0 + (hi as f32 + 0.5) * slot_w)
                     }
                 };
                 let tx_px = place_tooltip_x(anchor_x, plot_w, 176.0);

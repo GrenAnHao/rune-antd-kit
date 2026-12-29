@@ -564,7 +564,7 @@ impl LiquidChart {
                     .truncate(),
             );
         }
-        let mut ctrls = row().min_w(0.0).gap(4.0).flex_wrap().center_y();
+        let mut ctrls = row().w_full().min_w(0.0).gap(4.0).flex_wrap().center_y();
         if self.show_shape_toggle {
             for (sh, lbl) in [
                 (LiquidShape::Circle, loc.shape_circle.as_str()),

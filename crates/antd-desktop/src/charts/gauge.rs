@@ -292,14 +292,14 @@ struct GaugeDrawSpec {
 
 fn stroke_arc_rounded(
     shape: Shape,
-    cx: f32,
-    cy: f32,
+    center: [f32; 2],
     r_mid: f32,
     width: f32,
     a0: f32,
     a1: f32,
     color: Color,
 ) -> Shape {
+    let [cx, cy] = center;
     let sweep = (a1 - a0).abs();
     if sweep <= 1e-4 {
         return shape;
@@ -325,8 +325,7 @@ fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> S
             // Sleek rounded-cap recessed progress track.
             shape = stroke_arc_rounded(
                 shape,
-                geom.cx,
-                geom.cy,
+                [geom.cx, geom.cy],
                 r_mid,
                 band_w,
                 START_RAD,
@@ -355,8 +354,7 @@ fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> S
                     let sa1 = sa0 + step_a + 0.015;
                     shape = stroke_arc_rounded(
                         shape,
-                        geom.cx,
-                        geom.cy,
+                        [geom.cx, geom.cy],
                         r_mid,
                         band_w,
                         sa0,

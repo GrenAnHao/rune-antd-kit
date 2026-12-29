@@ -486,14 +486,12 @@ fn hit_test_sunburst(pt: [f32; 2], cw: f32, ch: f32, layout: &SunburstLayout) ->
 
 fn paint_annular_sector_arc(
     shape: Shape,
-    cx: f32,
-    cy: f32,
-    r0: f32,
-    r1: f32,
-    a0: f32,
-    a1: f32,
+    center: [f32; 2],
+    arc: ArcBounds,
     color: Color,
 ) -> Shape {
+    let [cx, cy] = center;
+    let ArcBounds { r0, r1, a0, a1 } = arc;
     let sweep = (a1 - a0).abs();
     let r_mid = (r0 + r1) * 0.5;
     let width = (r1 - r0).max(1.0);
@@ -952,7 +950,17 @@ impl SunburstChart {
                         .as_deref()
                         .is_none_or(|hp| is_path_related(&s.path_ids, hp));
                     let fill = if related { s.color } else { scale_alpha(s.color, 0.24) };
-                    shape = paint_annular_sector_arc(shape, cx_p, cy_p, r0, r1, s.a0, s.a1, fill);
+                    shape = paint_annular_sector_arc(
+                        shape,
+                        [cx_p, cy_p],
+                        ArcBounds {
+                            r0,
+                            r1,
+                            a0: s.a0,
+                            a1: s.a1,
+                        },
+                        fill,
+                    );
                 }
 
                 // 2. Crisp 1.5px background dividers between rings and sibling sectors

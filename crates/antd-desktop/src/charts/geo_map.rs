@@ -3225,7 +3225,7 @@ fn build_map_header(
                 .truncate(),
         );
     }
-    let mut ctrls = row().min_w(0.0).gap(4.0).flex_wrap().center_y();
+    let mut ctrls = row().w_full().min_w(0.0).gap(4.0).flex_wrap().center_y();
     if show_scope_toggle {
         for (sc, lbl) in [
             (GeoRegionScope::World, loc.map_world.as_str()),

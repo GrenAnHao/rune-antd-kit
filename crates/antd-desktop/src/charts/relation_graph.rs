@@ -39,8 +39,11 @@ use super::theme::{
 };
 use crate::locale::DesktopLocale;
 
+type MindMapUnderline = ([f32; 2], [f32; 2], usize, Option<Color>, String);
+
 const ORG_CARD_W: f32 = 168.0;
 const ORG_CARD_H: f32 = 70.0;
+#[cfg(test)]
 const ORG_COLLAPSE_HANDLE_HALF: f32 = 8.0;
 
 /// Directional card content padding `[top, right, bottom, left]` scaled by `scale`,
@@ -1159,7 +1162,7 @@ impl RelationGraph {
 
         // 1:1 edge drawing via `canvas_with` (no `view_box` distortion).
         let draw_edges: Arc<Vec<PlacedEdge>> = Arc::new(computed.edges.clone());
-        let draw_underlines: Vec<([f32; 2], [f32; 2], usize, Option<Color>, String)> =
+        let draw_underlines: Vec<MindMapUnderline> =
             if active_mode == RelationGraphMode::MindMap {
                 computed
                     .nodes
