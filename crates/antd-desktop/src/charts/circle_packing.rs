@@ -16,9 +16,10 @@ use rune::{
     StateAccess, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_chip_button, place_tooltip_x};
+use super::common::{ChartTooltipRow, build_chip_button};
 use super::plot_kit::{
-    ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress, render_gliding_tooltip,
+    ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress,
+    render_gliding_tooltip_placed,
 };
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
@@ -821,7 +822,6 @@ impl CirclePackingChart {
             .radius(theme.border_radius_lg)
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
-            .clip_x()
             .on_escape_handler(TxHandler::from_erased(move |_, _| {
                 st_esc_r.update(&sc_esc_r, &k_esc_r, PackingUiState::default, |u| {
                     if u.selected_path.is_some() {
@@ -914,11 +914,8 @@ impl CirclePackingChart {
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
-            .w_full()
-            .min_w(0.0)
-            .h(plot_h)
-            .clip_x()
-            .clip_y()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .role("group")
             .label(self.title.clone().unwrap_or_else(|| {
                 if is_zh { "圆填充图" } else { "Circle Packing" }.into()
@@ -1169,31 +1166,22 @@ impl CirclePackingChart {
                         None,
                     ),
                 ];
-                let tip_w = 186.0_f32;
-                let tx_px = if ui.hover_pos[0] >= plot_w * 0.5 {
-                    (ui.hover_pos[0] - tip_w - 18.0).max(4.0)
-                } else {
-                    (ui.hover_pos[0] + 18.0).min((plot_w - tip_w - 4.0).max(4.0))
-                };
-                let tx_px = if (tx_px + tip_w * 0.5 - plot_w * 0.5).abs() < 60.0 {
-                    place_tooltip_x(plot_w * 0.5 + 1.0, plot_w, tip_w)
-                } else {
-                    tx_px
-                };
-                let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
-                    (ui.hover_pos[1] - 88.0).max(4.0)
-                } else {
-                    (ui.hover_pos[1] + 14.0).min((plot_h - 86.0).max(4.0))
-                };
-                (c.label.clone(), rows, [tx_px, ty_px])
+                (c.label.clone(), rows, ui.hover_pos)
             });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(CirclePackingPart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
-
+        let tip = self.parts.apply_part(
+            CirclePackingPart::Tooltip,
+            render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]),
+            theme,
+        );
         let plot = self.parts.apply_part(CirclePackingPart::Plot, plot, theme);
-        root = root.child(plot);
+        let plot_wrap = el()
+            .key(format!("{}/plot-wrap", self.key))
+            .w_full()
+            .min_w(0.0)
+            .h(plot_h)
+            .child(plot)
+            .child(tip);
+        root = root.child(plot_wrap);
         self.parts.apply_root(root, theme)
     }
 }

@@ -40,7 +40,7 @@ use super::graph_chrome::{
     collect_match_ids, compute_graph_active_neighbors, compute_visible_world_rect,
     graph_chain_opacity, sanitize_zoom, sync_graph_camera_transition, zoom_around_center,
 };
-use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed};
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, chart_tooltip_surface,
     ensure_chart_aa_contrast, format_chart_number,
@@ -1953,8 +1953,7 @@ impl NetworkGraph {
             if let Some((mk, mv)) = hn.metrics.first() {
                 rows.push(ChartTooltipRow::new(mk.clone(), mv.clone(), None));
             }
-            let (tx, ty) = place_tooltip(ui.hover_pos, canvas_w, canvas_h, 196.0, 96.0);
-            Some((hn.label.clone(), rows, [tx, ty]))
+            Some((hn.label.clone(), rows, ui.hover_pos))
         } else if let Some(he) = ui.hover_edge.and_then(|i| net.edges.get(i)) {
             let s_lbl = &net.nodes[he.src].label;
             let t_lbl = &net.nodes[he.tgt].label;
@@ -1984,15 +1983,15 @@ impl NetworkGraph {
                 },
                 if he.is_bridge { Some(bridge_accent) } else { None },
             ));
-            let (tx, ty) = place_tooltip(ui.hover_pos, canvas_w, canvas_h, 210.0, 96.0);
-            Some((format!("{s_lbl} {arrow} {t_lbl}"), rows, [tx, ty]))
+            Some((format!("{s_lbl} {arrow} {t_lbl}"), rows, ui.hover_pos))
         } else {
             None
         };
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            canvas_inner =
-                canvas_inner.child(self.parts.apply_part(NetworkGraphPart::Tooltip, tip, theme));
-        }
+        let tip = self.parts.apply_part(
+            NetworkGraphPart::Tooltip,
+            render_gliding_tooltip_placed(cx, &self.key, tip_content, [canvas_w, canvas_h]),
+            theme,
+        );
 
         // Interactive real-time minimap.
         if self.show_minimap && ui.vp.minimap_open {
@@ -2037,9 +2036,7 @@ impl NetworkGraph {
 
         let canvas = el()
             .key(format!("{}/canvas", self.key))
-            .grow(1.0)
-            .min_w(180.0)
-            .h(canvas_h)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(theme.border_radius)
             .fill(rec)
             .clip_rounded(theme.border_radius)
@@ -2071,12 +2068,19 @@ impl NetworkGraph {
         let canvas = self
             .parts
             .apply_part(NetworkGraphPart::Canvas, canvas, theme);
+        let canvas_wrap = el()
+            .key(format!("{}/canvas-wrap", self.key))
+            .grow(1.0)
+            .min_w(180.0)
+            .h(canvas_h)
+            .child(canvas)
+            .child(tip);
         let mut body_row = row()
             .w_full()
             .min_w(0.0)
             .gap(10.0)
             .items_stretch()
-            .child(canvas);
+            .child(canvas_wrap);
         if let Some(sidx) = sel_idx {
             let detail = self.build_detail_card(
                 cx,
@@ -2730,22 +2734,6 @@ impl NetworkGraph {
 
         card
     }
-}
-
-fn place_tooltip(anchor: [f32; 2], w: f32, h: f32, tip_w: f32, tip_h: f32) -> (f32, f32) {
-    let tx = (if anchor[0] > w * 0.58 {
-        anchor[0] - tip_w - 14.0
-    } else {
-        anchor[0] + 14.0
-    })
-    .clamp(4.0, (w - tip_w - 4.0).max(4.0));
-    let ty = (if anchor[1] > h * 0.62 {
-        anchor[1] - tip_h - 10.0
-    } else {
-        anchor[1] + 10.0
-    })
-    .clamp(4.0, (h - tip_h - 4.0).max(4.0));
-    (tx, ty)
 }
 
 #[cfg(test)]

@@ -31,7 +31,9 @@ use rune::{
 use super::common::{
     ChartTooltipRow, build_chip_button, paint_disc, paint_ring_stroke,
 };
-use super::plot_kit::{ChartAnimate, build_gliding_tooltip_card, chart_enter_progress};
+use super::plot_kit::{
+    ChartAnimate, build_persistent_live_tooltip_card, chart_enter_progress,
+};
 use super::geo_data::{GeoMapData, GeoRegionScope, match_datum, normalize_lookup_key};
 use super::geo_projection::{
     MapProjection, MapViewportTransform, ProjectedMapCache, ScsInsetCache, aabb_intersects,
@@ -507,6 +509,7 @@ struct GeoRuntimeMirror {
     select_idx: Option<usize>,
     select_pt: Option<String>,
     had_tip: bool,
+    last_tip: Option<(String, Vec<ChartTooltipRow>)>,
     choro_overlay_key: Option<OverlaySyncKey>,
     scatter_overlay_key: Option<ScatterOverlaySyncKey>,
     dot_overlay_key: Option<DotOverlaySyncKey>,
@@ -529,6 +532,7 @@ impl Default for GeoRuntimeMirror {
             select_idx: None,
             select_pt: None,
             had_tip: false,
+            last_tip: None,
             choro_overlay_key: None,
             scatter_overlay_key: None,
             dot_overlay_key: None,
@@ -541,6 +545,7 @@ struct GeoLiveHandles {
     live_pan: Live<[f32; 2]>,
     live_zoom_ratio: Live<f32>,
     live_tip_offset: Live<[f32; 2]>,
+    live_tip_opacity: Live<f32>,
     live_overlay: LiveShape,
     mirror: Rc<RefCell<GeoRuntimeMirror>>,
 }
@@ -551,6 +556,7 @@ impl Default for GeoLiveHandles {
             live_pan: Live::new([0.0, 0.0]),
             live_zoom_ratio: Live::new(1.0),
             live_tip_offset: Live::new([8.0, 8.0]),
+            live_tip_opacity: Live::new(0.0),
             live_overlay: LiveShape::default(),
             mirror: Rc::new(RefCell::new(GeoRuntimeMirror::default())),
         }
@@ -1435,9 +1441,13 @@ impl ChoroplethMap {
                         let mut m = h_mv.mirror.borrow_mut();
                         if !m.had_tip {
                             h_mv.live_tip_offset.snap([tx_px, ty_px]);
+                            h_mv.live_tip_opacity.set(1.0);
                             m.had_tip = true;
                         } else {
                             h_mv.live_tip_offset.set([tx_px, ty_px]);
+                            if h_mv.live_tip_opacity.get() < 0.999 {
+                                h_mv.live_tip_opacity.set(1.0);
+                            }
                         }
                     }
 
@@ -1491,6 +1501,7 @@ impl ChoroplethMap {
                         )
                     };
                     if had_hover {
+                        h_ex.live_tip_opacity.set(0.0);
                         h_ex.live_overlay.set(build_choropleth_overlay_shape(
                             &cache_ex,
                             &fills_ex,
@@ -1516,9 +1527,7 @@ impl ChoroplethMap {
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
-            .w_full()
-            .min_w(120.0)
-            .h(plot_h)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(theme.border_radius)
             .fill(if cache.globe_outline.is_some() {
                 if theme.dark {
@@ -1644,8 +1653,8 @@ impl ChoroplethMap {
             cx,
         ));
 
-        // Layer 3: Decoupled hover tooltip card moved via `live_offset(&handles.live_tip_offset)`.
-        if let Some(idx) = hover_idx {
+        // Layer 3: Always-mounted unclipped persistent hover tooltip moved via `live_offset` + `live_opacity`.
+        let tip_content = if let Some(idx) = hover_idx {
             let feat = &cache.features[idx];
             let title = hover_datum
                 .and_then(|d| d.name.clone())
@@ -1681,18 +1690,31 @@ impl ChoroplethMap {
                     Some(pal.neutral_land),
                 ));
             }
-            let tip = build_gliding_tooltip_card(
-                format!("{}/tooltip", self.key),
-                title,
-                rows,
+            let content = (title, rows);
+            handles.mirror.borrow_mut().last_tip = Some(content.clone());
+            Some(content)
+        } else {
+            handles.mirror.borrow().last_tip.clone()
+        };
+        let tip = self.parts.apply_part(
+            GeoMapPart::Tooltip,
+            build_persistent_live_tooltip_card(
+                &self.key,
+                tip_content,
                 &handles.live_tip_offset,
+                &handles.live_tip_opacity,
                 theme,
-            );
-            let tip = self.parts.apply_part(GeoMapPart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
-
+            ),
+            theme,
+        );
         let plot = self.parts.apply_part(GeoMapPart::Plot, plot, theme);
+        let plot_wrap = el()
+            .key(format!("{}/plot-wrap", self.key))
+            .w_full()
+            .min_w(120.0)
+            .h(plot_h)
+            .child(plot)
+            .child(tip);
 
         let header = build_map_header(
             &self.key,
@@ -1748,7 +1770,7 @@ impl ChoroplethMap {
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
             .child(header)
-            .child(plot)
+            .child(plot_wrap)
             .child(legend);
 
         self.parts.apply_root(root, theme)
@@ -2384,9 +2406,13 @@ impl GeoScatterMap {
                         let mut m = h_mv.mirror.borrow_mut();
                         if !m.had_tip {
                             h_mv.live_tip_offset.snap([tx_px, ty_px]);
+                            h_mv.live_tip_opacity.set(1.0);
                             m.had_tip = true;
                         } else {
                             h_mv.live_tip_offset.set([tx_px, ty_px]);
+                            if h_mv.live_tip_opacity.get() < 0.999 {
+                                h_mv.live_tip_opacity.set(1.0);
+                            }
                         }
                     } else if next_line.is_some() {
                         let (tx_px, ty_px) = place_clamped_tooltip(
@@ -2399,9 +2425,13 @@ impl GeoScatterMap {
                         let mut m = h_mv.mirror.borrow_mut();
                         if !m.had_tip {
                             h_mv.live_tip_offset.snap([tx_px, ty_px]);
+                            h_mv.live_tip_opacity.set(1.0);
                             m.had_tip = true;
                         } else {
                             h_mv.live_tip_offset.set([tx_px, ty_px]);
+                            if h_mv.live_tip_opacity.get() < 0.999 {
+                                h_mv.live_tip_opacity.set(1.0);
+                            }
                         }
                     }
 
@@ -2451,6 +2481,7 @@ impl GeoScatterMap {
                         (had, m.measured_w.max(120.0), m.zoom, m.pan)
                     };
                     if had {
+                        h_ex.live_tip_opacity.set(0.0);
                         h_ex.live_overlay.set(build_scatter_overlay_shape(
                             &cache_ex,
                             &fly_ex,
@@ -2522,9 +2553,7 @@ impl GeoScatterMap {
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
-            .w_full()
-            .min_w(120.0)
-            .h(plot_h)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(theme.border_radius)
             .fill(if cache.globe_outline.is_some() {
                 if theme.dark {
@@ -2630,12 +2659,11 @@ impl GeoScatterMap {
             cx,
         ));
 
-        if let Some(pid) = ui.hover_pt.as_deref()
+        let tip_content = if let Some(pid) = ui.hover_pt.as_deref()
             && let Some(p) = self.points.iter().find(|pt| pt.id == pid)
         {
             let coord = format!("{:.2}°, {:.2}°", p.lon, p.lat);
-            let tip = build_gliding_tooltip_card(
-                format!("{}/tooltip", self.key),
+            let content = (
                 p.label.clone(),
                 vec![
                     ChartTooltipRow::new("Coord", coord, None),
@@ -2645,11 +2673,9 @@ impl GeoScatterMap {
                         Some(p.color.unwrap_or(theme.warning.base)),
                     ),
                 ],
-                &handles.live_tip_offset,
-                theme,
             );
-            let tip = self.parts.apply_part(GeoMapPart::Tooltip, tip, theme);
-            plot = plot.child(tip);
+            handles.mirror.borrow_mut().last_tip = Some(content.clone());
+            Some(content)
         } else if let Some(li) = ui.hover_line
             && let Some(fl) = self.fly_lines.get(li)
         {
@@ -2663,22 +2689,38 @@ impl GeoScatterMap {
                 || "—".to_owned(),
                 |v| format!("{}{}", format_chart_number(v, self.decimals), self.unit),
             );
-            let tip = build_gliding_tooltip_card(
-                format!("{}/tooltip", self.key),
+            let content = (
                 title,
                 vec![ChartTooltipRow::new(
                     loc.actual.clone(),
                     val_text,
                     Some(fl.color.unwrap_or(theme.primary.base)),
                 )],
-                &handles.live_tip_offset,
-                theme,
             );
-            let tip = self.parts.apply_part(GeoMapPart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
-
+            handles.mirror.borrow_mut().last_tip = Some(content.clone());
+            Some(content)
+        } else {
+            handles.mirror.borrow().last_tip.clone()
+        };
+        let tip = self.parts.apply_part(
+            GeoMapPart::Tooltip,
+            build_persistent_live_tooltip_card(
+                &self.key,
+                tip_content,
+                &handles.live_tip_offset,
+                &handles.live_tip_opacity,
+                theme,
+            ),
+            theme,
+        );
         let plot = self.parts.apply_part(GeoMapPart::Plot, plot, theme);
+        let plot_wrap = el()
+            .key(format!("{}/plot-wrap", self.key))
+            .w_full()
+            .min_w(120.0)
+            .h(plot_h)
+            .child(plot)
+            .child(tip);
         let header = build_map_header(
             &self.key,
             self.title,
@@ -2716,7 +2758,7 @@ impl GeoScatterMap {
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
             .child(header)
-            .child(plot);
+            .child(plot_wrap);
 
         self.parts.apply_root(root, theme)
     }
@@ -3472,9 +3514,13 @@ impl DotMap {
                         let mut m = h_mv.mirror.borrow_mut();
                         if !m.had_tip {
                             h_mv.live_tip_offset.snap([tx_px, ty_px]);
+                            h_mv.live_tip_opacity.set(1.0);
                             m.had_tip = true;
                         } else {
                             h_mv.live_tip_offset.set([tx_px, ty_px]);
+                            if h_mv.live_tip_opacity.get() < 0.999 {
+                                h_mv.live_tip_opacity.set(1.0);
+                            }
                         }
                     }
                     if prev_pt == next_pt {
@@ -3519,6 +3565,7 @@ impl DotMap {
                         (had, m.measured_w.max(120.0), m.zoom, m.pan, m.select_pt.clone())
                     };
                     if had {
+                        h_ex.live_tip_opacity.set(0.0);
                         h_ex.live_overlay.set(build_dot_overlay_shape(
                             &cache_ex,
                             &pts_ex,
@@ -3587,9 +3634,7 @@ impl DotMap {
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
-            .w_full()
-            .min_w(120.0)
-            .h(plot_h)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(theme.border_radius)
             .fill(if cache.globe_outline.is_some() {
                 if theme.dark {
@@ -3694,14 +3739,13 @@ impl DotMap {
             cx,
         ));
 
-        if let Some(pid) = ui.hover_pt.as_deref()
+        let tip_content = if let Some(pid) = ui.hover_pt.as_deref()
             && let Some(p) = self.points.iter().find(|pt| pt.id == pid)
         {
             let t = dot_value_norm(p.value, lo_v, hi_v);
             let swatch = p.color.unwrap_or_else(|| active_ramp.sample(t, theme.dark));
             let coord = format!("{:.2}°, {:.2}°", p.lon, p.lat);
-            let tip = build_gliding_tooltip_card(
-                format!("{}/tooltip", self.key),
+            let content = (
                 p.label.clone(),
                 vec![
                     ChartTooltipRow::new("Coord", coord, None),
@@ -3711,14 +3755,31 @@ impl DotMap {
                         Some(swatch),
                     ),
                 ],
-                &handles.live_tip_offset,
-                theme,
             );
-            let tip = self.parts.apply_part(GeoMapPart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
-
+            handles.mirror.borrow_mut().last_tip = Some(content.clone());
+            Some(content)
+        } else {
+            handles.mirror.borrow().last_tip.clone()
+        };
+        let tip = self.parts.apply_part(
+            GeoMapPart::Tooltip,
+            build_persistent_live_tooltip_card(
+                &self.key,
+                tip_content,
+                &handles.live_tip_offset,
+                &handles.live_tip_opacity,
+                theme,
+            ),
+            theme,
+        );
         let plot = self.parts.apply_part(GeoMapPart::Plot, plot, theme);
+        let plot_wrap = el()
+            .key(format!("{}/plot-wrap", self.key))
+            .w_full()
+            .min_w(120.0)
+            .h(plot_h)
+            .child(plot)
+            .child(tip);
         let ripple_labels = (
             if is_zh { "涟漪开" } else { "Ripple on" },
             if is_zh { "涟漪关" } else { "Ripple off" },
@@ -3772,7 +3833,7 @@ impl DotMap {
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
             .child(header)
-            .child(plot)
+            .child(plot_wrap)
             .child(legend);
 
         self.parts.apply_root(root, theme)

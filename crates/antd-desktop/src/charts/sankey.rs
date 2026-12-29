@@ -9,16 +9,15 @@ use std::rc::Rc;
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
+use antd_tokens::types::mix;
 use rune::{
     Color, Cursor, Drag, DragHandler, El, Phase, PointerEvent, PointerHandler, Shape, StateAccess,
     TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::{
-    ChartTooltipRow, build_chip_button, place_tooltip_x, sample_cubic_points,
-};
+use super::common::{ChartTooltipRow, build_chip_button, sample_cubic_points};
 use super::plot_kit::{
-    AnimateType, ChartAnimate, chart_enter_progress, render_gliding_tooltip,
+    AnimateType, ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed,
 };
 use super::theme::{chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number};
 use crate::locale::DesktopLocale;
@@ -33,6 +32,30 @@ pub enum SankeyAlign {
     Right,
     /// Sources flush left and sinks flush right (`@ant-design/plots` justified default).
     Justify,
+}
+
+/// Vertical ordering strategy for nodes within each Sankey column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SankeyNodeSort {
+    /// Preserve input declaration order.
+    #[default]
+    Input,
+    /// Sort nodes descending by flow magnitude inside each layer.
+    Descending,
+    /// Sort nodes ascending by flow magnitude inside each layer.
+    Ascending,
+}
+
+/// Ribbon color interpolation mode for [`SankeyChart`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SankeyEdgeColor {
+    /// Fill each flow ribbon using the source node's color.
+    #[default]
+    Source,
+    /// Fill each flow ribbon using the target node's color.
+    Target,
+    /// Smoothly interpolate each flow ribbon from source color to target color.
+    Gradient,
 }
 
 /// One node in [`SankeyChart`].
@@ -241,6 +264,8 @@ pub struct SankeyChart {
     align: Option<SankeyAlign>,
     default_align: SankeyAlign,
     show_align_toggle: bool,
+    node_sort: SankeyNodeSort,
+    edge_color: SankeyEdgeColor,
     height: f32,
     unit: String,
     decimals: usize,
@@ -260,6 +285,8 @@ impl SankeyChart {
             align: None,
             default_align: SankeyAlign::Left,
             show_align_toggle: false,
+            node_sort: SankeyNodeSort::Input,
+            edge_color: SankeyEdgeColor::Source,
             height: 260.0,
             unit: String::new(),
             decimals: 0,
@@ -287,6 +314,16 @@ impl SankeyChart {
 
     pub fn show_align_toggle(mut self, show: bool) -> Self {
         self.show_align_toggle = show;
+        self
+    }
+
+    pub fn node_sort(mut self, sort: SankeyNodeSort) -> Self {
+        self.node_sort = sort;
+        self
+    }
+
+    pub fn edge_color(mut self, edge_color: SankeyEdgeColor) -> Self {
+        self.edge_color = edge_color;
         self
     }
 
@@ -381,6 +418,27 @@ impl SankeyChart {
         let mut columns: Vec<Vec<usize>> = vec![Vec::new(); max_layer + 1];
         for (i, &l) in layer.iter().enumerate() {
             columns[l].push(i);
+        }
+        match self.node_sort {
+            SankeyNodeSort::Input => {}
+            SankeyNodeSort::Descending => {
+                for col_nodes in &mut columns {
+                    col_nodes.sort_by(|&a, &b| {
+                        node_val[b]
+                            .total_cmp(&node_val[a])
+                            .then_with(|| self.nodes[a].id.cmp(&self.nodes[b].id))
+                    });
+                }
+            }
+            SankeyNodeSort::Ascending => {
+                for col_nodes in &mut columns {
+                    col_nodes.sort_by(|&a, &b| {
+                        node_val[a]
+                            .total_cmp(&node_val[b])
+                            .then_with(|| self.nodes[a].id.cmp(&self.nodes[b].id))
+                    });
+                }
+            }
         }
 
         let plot_w = if ui.measured_w > 140.0 {
@@ -548,8 +606,17 @@ impl SankeyChart {
         // Build ribbon polygons once for both drawing and click hit-testing.
         let mut out_off = vec![0.0_f32; n_nodes];
         let mut in_off = vec![0.0_f32; n_nodes];
-        type RibbonPoly = (usize, usize, f64, Vec<[f32; 2]>, Color);
-        let mut ribbon_polys: Vec<RibbonPoly> =
+        struct RibbonGeom {
+            s: usize,
+            t: usize,
+            poly: Vec<[f32; 2]>,
+            top_curve: Vec<[f32; 2]>,
+            bot_curve_fwd: Vec<[f32; 2]>,
+            src_c: Color,
+            dst_c: Color,
+        }
+        let mut ribbon_polys: Vec<RibbonGeom> = Vec::with_capacity(valid_links.len());
+        let mut ribbon_hit_polys: Vec<(usize, usize, f64, Vec<[f32; 2]>)> =
             Vec::with_capacity(valid_links.len());
         for &(s, t, val) in &valid_links {
             let thick = ((val * px_per_val) as f32).max(2.0);
@@ -567,19 +634,31 @@ impl SankeyChart {
 
             let mx = (x0 + x1) * 0.5;
             let top_curve = sample_cubic_points([x0, y0_top], [mx, y0_top], [mx, y1_top], [x1, y1_top], 16);
-            let bot_curve = sample_cubic_points([x1, y1_bot], [mx, y1_bot], [mx, y0_bot], [x0, y0_bot], 16);
-            let mut poly = Vec::with_capacity(top_curve.len() + bot_curve.len());
+            let bot_curve_fwd = sample_cubic_points([x0, y0_bot], [mx, y0_bot], [mx, y1_bot], [x1, y1_bot], 16);
+            let mut poly = Vec::with_capacity(top_curve.len() + bot_curve_fwd.len());
             poly.extend_from_slice(&top_curve);
-            poly.extend_from_slice(&bot_curve);
-            let sc = self.nodes[s].color.unwrap_or(palette[s % palette.len()]);
-            ribbon_polys.push((s, t, val, poly, sc));
+            poly.extend(bot_curve_fwd.iter().rev().copied());
+            let src_c = self.nodes[s].color.unwrap_or(palette[s % palette.len()]);
+            let dst_c = self.nodes[t].color.unwrap_or(palette[t % palette.len()]);
+            ribbon_hit_polys.push((s, t, val, poly.clone()));
+            ribbon_polys.push(RibbonGeom {
+                s,
+                t,
+                poly,
+                top_curve,
+                bot_curve_fwd,
+                src_c,
+                dst_c,
+            });
         }
 
-        let draw_polys = ribbon_polys.clone();
+        let draw_polys = ribbon_polys;
         let draw_related_links = related_links.clone();
+        let edge_color_mode = self.edge_color;
         let ribbon_canvas = canvas_with(move |_sz: [f32; 2], _sc: f32| {
-            let mut shape = Shape::with_capacity(draw_polys.len());
-            for (li, (_, _, _, poly, sc)) in draw_polys.iter().enumerate() {
+            let mut shape = Shape::with_capacity(draw_polys.len() * 4);
+            for (li, rg) in draw_polys.iter().enumerate() {
+                let _ = (rg.s, rg.t);
                 let alpha = if !has_focus {
                     0.38
                 } else if active_link_idx == Some(li) {
@@ -589,7 +668,36 @@ impl SankeyChart {
                 } else {
                     0.12
                 };
-                shape = shape.fill(poly.clone(), scale_alpha(*sc, alpha));
+                match edge_color_mode {
+                    SankeyEdgeColor::Source => {
+                        shape = shape.fill(rg.poly.clone(), scale_alpha(rg.src_c, alpha));
+                    }
+                    SankeyEdgeColor::Target => {
+                        shape = shape.fill(rg.poly.clone(), scale_alpha(rg.dst_c, alpha));
+                    }
+                    SankeyEdgeColor::Gradient => {
+                        let segs = rg.top_curve.len().min(rg.bot_curve_fwd.len()).saturating_sub(1);
+                        if segs == 0 {
+                            shape = shape.fill(rg.poly.clone(), scale_alpha(rg.src_c, alpha));
+                        } else {
+                            for k in 0..segs {
+                                let t_mid = (k as f32 + 0.5) / segs as f32;
+                                let c = mix(rg.dst_c, rg.src_c, t_mid);
+                                // Overlap adjacent quad right edge slightly (0.45px) to eliminate hairline seams.
+                                let p_tr = rg.top_curve[k + 1];
+                                let p_br = rg.bot_curve_fwd[k + 1];
+                                let nudge = if k + 1 < segs { 0.45 } else { 0.0 };
+                                let quad = vec![
+                                    rg.top_curve[k],
+                                    [p_tr[0] + nudge, p_tr[1]],
+                                    [p_br[0] + nudge, p_br[1]],
+                                    rg.bot_curve_fwd[k],
+                                ];
+                                shape = shape.fill(quad, scale_alpha(c, alpha));
+                            }
+                        }
+                    }
+                }
             }
             shape
         })
@@ -600,9 +708,10 @@ impl SankeyChart {
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
         let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
         let (st_rclick, sc_rclick, k_rclick) = (store.clone(), scope.clone(), self.key.clone());
-        let mv_polys = ribbon_polys.clone();
+        let mv_polys = ribbon_hit_polys.clone();
         let mv_node_ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
-        let hit_polys = ribbon_polys;
+        let mv_node_rects = node_rect.clone();
+        let hit_polys = ribbon_hit_polys;
         let hit_node_ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
         let on_sel_link = self.on_select.clone();
 
@@ -618,24 +727,40 @@ impl SankeyChart {
             .on_pointer_move_local_handler(PointerHandler::from_erased(
                 move |_, ev: PointerEvent, _| {
                     let pt = [ev.x, ev.y];
-                    let next_link = mv_polys
+                    let hit_node = mv_node_rects
                         .iter()
-                        .rev()
-                        .find(|(_, _, _, poly, _)| point_in_polygon(pt, poly))
-                        .map(|&(s, t, _, _, _)| (mv_node_ids[s].clone(), mv_node_ids[t].clone()));
+                        .enumerate()
+                        .find(|(_, r)| {
+                            pt[0] >= r[0] - 2.0
+                                && pt[0] <= r[0] + r[2] + 2.0
+                                && pt[1] >= r[1] - 2.0
+                                && pt[1] <= r[1] + r[3] + 2.0
+                        })
+                        .map(|(i, _)| mv_node_ids[i].clone());
+                    let hit_link = if hit_node.is_some() {
+                        None
+                    } else {
+                        mv_polys
+                            .iter()
+                            .rev()
+                            .find(|(_, _, _, poly)| point_in_polygon(pt, poly))
+                            .map(|&(s, t, _, _)| (mv_node_ids[s].clone(), mv_node_ids[t].clone()))
+                    };
                     let cur = st_mv
                         .get::<SankeyUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
-                    let next_l = if cur.hover_node.is_some() {
-                        None
-                    } else {
-                        next_link
-                    };
                     let moved = (ev.x - cur.hover_pos[0]).abs() > 2.0
                         || (ev.y - cur.hover_pos[1]).abs() > 2.0;
-                    if cur.hover_link != next_l || moved {
+                    if hit_node.is_some() || hit_link.is_some() {
+                        if cur.hover_node != hit_node || cur.hover_link != hit_link || moved {
+                            st_mv.update(&sc_mv, &k_mv, SankeyUiState::default, |u| {
+                                u.hover_node = hit_node;
+                                u.hover_link = hit_link;
+                                u.hover_pos = pt;
+                            });
+                        }
+                    } else if moved && (cur.hover_node.is_some() || cur.hover_link.is_some()) {
                         st_mv.update(&sc_mv, &k_mv, SankeyUiState::default, |u| {
-                            u.hover_link = next_l;
                             u.hover_pos = pt;
                         });
                     }
@@ -659,10 +784,10 @@ impl SankeyChart {
                     return;
                 }
                 let pt = [d.x, d.y];
-                if let Some(&(s, t, val, _, _)) = hit_polys
+                if let Some(&(s, t, val, _)) = hit_polys
                     .iter()
                     .rev()
-                    .find(|(_, _, _, poly, _)| point_in_polygon(pt, poly))
+                    .find(|(_, _, _, poly)| point_in_polygon(pt, poly))
                 {
                     let sid = hit_node_ids[s].clone();
                     let tid = hit_node_ids[t].clone();
@@ -731,18 +856,17 @@ impl SankeyChart {
                     .keyboard_focus_only()
                     .press_on_return()
                     .on_hover_change_any(move |inside, _| {
-                        let cur = st_h
-                            .get::<SankeyUiState>(&sc_h, &k_h)
-                            .unwrap_or_default()
-                            .hover_node;
-                        if inside && cur.as_deref() != Some(nid_h.as_str()) {
-                            st_h.update(&sc_h, &k_h, SankeyUiState::default, |u| {
-                                u.hover_node = Some(nid_h.clone());
-                            });
-                        } else if !inside && cur.as_deref() == Some(nid_h.as_str()) {
-                            st_h.update(&sc_h, &k_h, SankeyUiState::default, |u| {
-                                u.hover_node = None;
-                            });
+                        if inside {
+                            let cur = st_h
+                                .get::<SankeyUiState>(&sc_h, &k_h)
+                                .unwrap_or_default()
+                                .hover_node;
+                            if cur.as_deref() != Some(nid_h.as_str()) {
+                                st_h.update(&sc_h, &k_h, SankeyUiState::default, |u| {
+                                    u.hover_node = Some(nid_h.clone());
+                                    u.hover_link = None;
+                                });
+                            }
                         }
                     })
                     .on_press(TxHandler::from_erased(move |sa, tx| {
@@ -835,13 +959,10 @@ impl SankeyChart {
             };
         }
 
-        let mut plot = el()
+        let plot = el()
             .key(format!("{}/plot", self.key))
-            .w_full()
-            .min_w(140.0)
-            .h(plot_h)
-            .clip_x()
-            .clip_y()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
                     .get::<SankeyUiState>(&sc_lay, &k_lay)
@@ -925,13 +1046,7 @@ impl SankeyChart {
             } else {
                 node_rect[hi][1]
             };
-            let tx_px = place_tooltip_x(anchor_x, plot_w, 196.0);
-            let ty_px = if anchor_y > plot_h * 0.58 {
-                (anchor_y - 110.0).max(6.0)
-            } else {
-                (anchor_y + 12.0).min((plot_h - 110.0).max(6.0))
-            };
-            Some((title, rows, [tx_px, ty_px]))
+            Some((title, rows, [anchor_x, anchor_y]))
         } else {
             active_link_idx.map(|li| {
                 let (s, t, val) = valid_links[li];
@@ -952,25 +1067,26 @@ impl SankeyChart {
                         None,
                     ),
                 ];
-                let tx_px = place_tooltip_x(ui.hover_pos[0], plot_w, 196.0);
-                let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
-                    (ui.hover_pos[1] - 88.0).max(6.0)
-                } else {
-                    (ui.hover_pos[1] + 12.0).min((plot_h - 88.0).max(6.0))
-                };
                 (
                     format!("{} → {}", self.nodes[s].label, self.nodes[t].label),
                     rows,
-                    [tx_px, ty_px],
+                    ui.hover_pos,
                 )
             })
         };
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(SankeyPart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
-
+        let tip = self.parts.apply_part(
+            SankeyPart::Tooltip,
+            render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]),
+            theme,
+        );
         let plot = self.parts.apply_part(SankeyPart::Plot, plot, theme);
+        let plot_wrap = el()
+            .key(format!("{}/plot-wrap", self.key))
+            .w_full()
+            .min_w(140.0)
+            .h(plot_h)
+            .child(plot)
+            .child(tip);
 
         let (st_esc, sc_esc, k_esc) = (store.clone(), scope.clone(), self.key.clone());
         let mut root = col()
@@ -1053,7 +1169,7 @@ impl SankeyChart {
             root = root.child(self.parts.apply_part(SankeyPart::Header, hdr, theme));
         }
 
-        root = root.child(plot);
+        root = root.child(plot_wrap);
         self.parts.apply_root(root, theme)
     }
 }
@@ -1096,6 +1212,40 @@ mod tests {
                 .show_align_toggle(true)
                 .build(&cx);
             let _ = SankeyChart::new("sk-empty", vec![], vec![]).build(&cx);
+        }
+    }
+
+    #[test]
+    fn sankey_node_sort_and_edge_color_modes_build() {
+        let nodes = vec![
+            SankeyNode::new("a", "A"),
+            SankeyNode::new("b", "B"),
+            SankeyNode::new("c", "C"),
+            SankeyNode::new("d", "D"),
+        ];
+        let links = vec![
+            SankeyLink::new("a", "c", 4.0),
+            SankeyLink::new("a", "d", 20.0),
+            SankeyLink::new("b", "d", 10.0),
+        ];
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            for sort in [
+                SankeyNodeSort::Input,
+                SankeyNodeSort::Descending,
+                SankeyNodeSort::Ascending,
+            ] {
+                for ec in [
+                    SankeyEdgeColor::Source,
+                    SankeyEdgeColor::Target,
+                    SankeyEdgeColor::Gradient,
+                ] {
+                    let _ = SankeyChart::new(format!("sk-{sort:?}-{ec:?}"), nodes.clone(), links.clone())
+                        .node_sort(sort)
+                        .edge_color(ec)
+                        .build(&cx);
+                }
+            }
         }
     }
 }

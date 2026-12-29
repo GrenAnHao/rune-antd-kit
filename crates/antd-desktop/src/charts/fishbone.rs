@@ -29,7 +29,7 @@ use super::graph_chrome::{
     graph_chain_opacity, sanitize_zoom, scaled_zoom_metrics, sync_graph_camera_transition,
     zoom_around_center,
 };
-use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed};
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
     format_chart_number,
@@ -1144,26 +1144,13 @@ impl FishboneGraph {
                 ));
             }
             let sc = tx_screen([hn.x + hn.w * 0.5, hn.y + hn.h * 0.5]);
-            let tip_w = 196.0_f32;
-            let tip_h = (44.0 + rows.len() as f32 * 20.0).min(128.0);
-            let tx = (if sc[0] > canvas_w * 0.58 {
-                sc[0] - tip_w - 12.0
-            } else {
-                sc[0] + 12.0
-            })
-            .clamp(6.0, (canvas_w - tip_w - 6.0).max(6.0));
-            let ty = (if sc[1] > canvas_h * 0.62 {
-                sc[1] - tip_h - 10.0
-            } else {
-                sc[1] + 10.0
-            })
-            .clamp(6.0, (canvas_h - tip_h - 6.0).max(6.0));
-            Some((hn.label.clone(), rows, [tx, ty]))
+            Some((hn.label.clone(), rows, sc))
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(FishbonePart::Tooltip, tip, theme);
-            canvas = canvas.child(tip);
-        }
+        let tip = self.parts.apply_part(
+            FishbonePart::Tooltip,
+            render_gliding_tooltip_placed(cx, &self.key, tip_content, [canvas_w, canvas_h]),
+            theme,
+        );
 
         // Interactive real-time minimap.
         if self.show_minimap && ui.vp.minimap_open {
@@ -1221,9 +1208,7 @@ impl FishboneGraph {
 
         let canvas = el()
             .key(format!("{}/canvas", self.key))
-            .w_full()
-            .min_w(180.0)
-            .h(canvas_h)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(theme.border_radius)
             .fill(rec)
             .clip_rounded(theme.border_radius)
@@ -1235,6 +1220,13 @@ impl FishboneGraph {
                     .inert(),
             );
         let canvas = self.parts.apply_part(FishbonePart::Canvas, canvas, theme);
+        let canvas_wrap = el()
+            .key(format!("{}/canvas-wrap", self.key))
+            .w_full()
+            .min_w(180.0)
+            .h(canvas_h)
+            .child(canvas)
+            .child(tip);
         let mut root = col()
             .key(self.key.clone())
             .w_full()
@@ -1245,7 +1237,7 @@ impl FishboneGraph {
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
             .child(self.parts.apply_part(FishbonePart::Header, header, theme))
-            .child(canvas);
+            .child(canvas_wrap);
 
         let has_active_view = (user_zoom - 1.0).abs() > 1e-3
             || pan[0].abs() > 0.5

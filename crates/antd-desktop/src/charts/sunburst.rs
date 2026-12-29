@@ -22,7 +22,7 @@ use super::common::{
     ChartTooltipRow, paint_annular_sector, paint_disc, paint_ring_stroke,
 };
 use super::plot_kit::{
-    ChartAnimate, chart_enter_progress, render_gliding_tooltip,
+    ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed,
 };
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
@@ -621,29 +621,6 @@ fn choose_sector_label(label: &str, b: ArcBounds) -> Option<(String, f32, f32, f
     }
 }
 
-fn place_clamped_tooltip(
-    anchor: [f32; 2],
-    plot_w: f32,
-    plot_h: f32,
-    tip_w: f32,
-    tip_h: f32,
-) -> (f32, f32) {
-    let tx = if anchor[0] > plot_w * 0.58 {
-        anchor[0] - tip_w - 12.0
-    } else {
-        anchor[0] + 12.0
-    };
-    let ty = if anchor[1] > plot_h * 0.62 {
-        anchor[1] - tip_h - 10.0
-    } else {
-        anchor[1] + 10.0
-    };
-    (
-        tx.clamp(4.0, (plot_w - tip_w - 4.0).max(4.0)),
-        ty.clamp(4.0, (plot_h - tip_h - 4.0).max(4.0)),
-    )
-}
-
 fn sunburst_center_bg(theme: &AntTheme, is_drilled: bool, bg: Color, rec: Color) -> Color {
     if is_drilled {
         if theme.dark {
@@ -957,8 +934,7 @@ impl SunburstChart {
                 .radius(theme.border_radius)
                 .fill(rec)
                 .center()
-                .clip_x()
-                .clip_y()
+                .clip_rounded(theme.border_radius)
                 .child(
                     text(empty_label)
                         .font(TextStyle::new(12.5, 400.0).lh(16.0))
@@ -1199,8 +1175,7 @@ impl SunburstChart {
                 .size(hole_d, hole_d)
                 .center()
                 .gap(1.0)
-                .clip_x()
-                .clip_y()
+                .clip_rounded(0.0)
                 .inert()
                 .child(
                     text(center_title)
@@ -1229,17 +1204,14 @@ impl SunburstChart {
                 .clone()
                 .unwrap_or_else(|| if is_zh { "旭日图".into() } else { "Sunburst chart".into() });
             let on_sel_cb = self.on_select.clone();
-            let mut plot = el()
+            let plot = el()
                 .key(format!("{}/plot", self.key))
                 .role("region")
                 .label(a11y_label)
-                .w_full()
-                .min_w(160.0)
-                .h(plot_h)
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .focusable(true)
                 .keyboard_focus_only()
-                .clip_x()
-                .clip_y()
+                .clip_rounded(0.0)
                 .cursor(
                     if hover_sector_idx.is_some()
                         || (is_drilled && ui.hover_center)
@@ -1407,20 +1379,22 @@ impl SunburstChart {
                         None,
                     ));
                 }
-                let tip_w = 224.0_f32.min((plot_w - 8.0).max(120.0));
-                let tip_h = 34.0 + rows.len() as f32 * 18.0;
-                let (tx, ty) = place_clamped_tooltip(ui.hover_pos, plot_w, plot_h, tip_w, tip_h);
-                (hs.path_labels.join(" / "), rows, [tx, ty])
+                (hs.path_labels.join(" / "), rows, ui.hover_pos)
             });
-            if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-                let tip_w = 224.0_f32.min((plot_w - 8.0).max(120.0));
-                let tip = self
-                    .parts
-                    .apply_part(SunburstPart::Tooltip, tip.max_w(tip_w).clip_x(), theme);
-                plot = plot.child(tip);
-            }
-
-            self.parts.apply_part(SunburstPart::Plot, plot, theme)
+            let tip_w = 224.0_f32.min((plot_w - 8.0).max(120.0));
+            let tip = self.parts.apply_part(
+                SunburstPart::Tooltip,
+                render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h])
+                    .max_w(tip_w),
+                theme,
+            );
+            let plot = self.parts.apply_part(SunburstPart::Plot, plot, theme);
+            el().key(format!("{}/plot-wrap", self.key))
+                .w_full()
+                .min_w(160.0)
+                .h(plot_h)
+                .child(plot)
+                .child(tip)
         };
 
         let st_esc = store;

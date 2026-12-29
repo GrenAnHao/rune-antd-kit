@@ -32,7 +32,7 @@ use super::graph_chrome::{
     graph_connector_neutral, sample_rounded_polyline, sanitize_zoom, scaled_zoom_metrics,
     sync_graph_camera_transition, zoom_around_center,
 };
-use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed};
 use super::theme::{
     chart_palette_10, chart_recessed, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
     format_chart_number,
@@ -1449,26 +1449,13 @@ impl DendrogramGraph {
                     None,
                 ));
             }
-            let tip_w = 186.0_f32;
-            let tip_h = (44.0 + rows.len() as f32 * 20.0).min(116.0);
-            let tx = (if pt[0] > canvas_w * 0.58 {
-                pt[0] - tip_w - 14.0
-            } else {
-                pt[0] + 14.0
-            })
-            .clamp(6.0, (canvas_w - tip_w - 6.0).max(6.0));
-            let ty = (if pt[1] > canvas_h * 0.62 {
-                pt[1] - tip_h - 10.0
-            } else {
-                pt[1] + 10.0
-            })
-            .clamp(6.0, (canvas_h - tip_h - 6.0).max(6.0));
-            Some((hn.label.clone(), rows, [tx, ty]))
+            Some((hn.label.clone(), rows, pt))
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(DendrogramPart::Tooltip, tip, theme);
-            canvas = canvas.child(tip);
-        }
+        let tip = self.parts.apply_part(
+            DendrogramPart::Tooltip,
+            render_gliding_tooltip_placed(cx, &self.key, tip_content, [canvas_w, canvas_h]),
+            theme,
+        );
 
         // Interactive minimap.
         if self.show_minimap && ui.vp.minimap_open {
@@ -1531,9 +1518,7 @@ impl DendrogramGraph {
 
         let canvas = el()
             .key(format!("{}/canvas", self.key))
-            .w_full()
-            .min_w(180.0)
-            .h(canvas_h)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(theme.border_radius)
             .fill(rec)
             .clip_rounded(theme.border_radius)
@@ -1545,6 +1530,13 @@ impl DendrogramGraph {
                     .inert(),
             );
         let canvas = self.parts.apply_part(DendrogramPart::Canvas, canvas, theme);
+        let canvas_wrap = el()
+            .key(format!("{}/canvas-wrap", self.key))
+            .w_full()
+            .min_w(180.0)
+            .h(canvas_h)
+            .child(canvas)
+            .child(tip);
         let mut root = col()
             .key(self.key.clone())
             .w_full()
@@ -1555,7 +1547,7 @@ impl DendrogramGraph {
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
             .child(self.parts.apply_part(DendrogramPart::Header, header, theme))
-            .child(canvas);
+            .child(canvas_wrap);
 
         let has_active_view = (user_zoom - 1.0).abs() > 1e-3
             || pan[0].abs() > 0.5
