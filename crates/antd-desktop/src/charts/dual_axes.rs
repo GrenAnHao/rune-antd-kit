@@ -11,22 +11,23 @@ use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::types::mix;
 use rune::{
-    Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape, Tx,
-    canvas_with, col, el, row, text,
+    BoolHandler, Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
+    Tx, canvas_with, col, el, row, text,
 };
 
 use super::bar::BarSeries;
 use super::common::{
-    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_tooltip_card, paint_dashed_segment,
-    paint_disc, place_tooltip_x, rounded_corners_poly, smooth_monotone_points,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, paint_dashed_segment, paint_disc,
+    place_tooltip_x, rounded_corners_poly, smooth_monotone_points,
 };
 use super::line_area::LineSeries;
 use super::plot_kit::{
-    AnnotationLayout, ChartAnnotation, ChartElementVisualState, ChartInteraction,
-    ChartLegendPosition, ChartSelectEvent, ChartSelectFn, CrosshairMode, CrosshairSpec,
-    LegendFilterState, build_positioned_legend, chart_select_cb, paint_annotations,
-    paint_axis_crosshair, render_annotation_badges, resolve_element_state, toggle_selection_key,
-    wrap_chart_with_legend,
+    AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn,
+    ChartInteraction, ChartLegendPosition, ChartLinkFocus, ChartLinkGroup, ChartSelectEvent,
+    ChartSelectFn, CrosshairMode, CrosshairSpec, ElementStateToken, HighlightMode,
+    LegendFilterState, build_positioned_legend, chart_enter_progress, chart_hover_cb,
+    chart_select_cb, paint_annotations, paint_axis_crosshair, render_annotation_badges,
+    render_gliding_tooltip, resolve_state_token, toggle_selection_key, wrap_chart_with_legend,
 };
 use super::theme::{
     chart_hover_band, chart_palette_10, chart_surface, compute_nice_bounds,
@@ -37,6 +38,8 @@ use super::theme::{
 struct DualAxesUiState {
     legend: LegendFilterState,
     selected_keys: HashSet<String>,
+    selected_initialized: bool,
+    tooltip_dismissed: bool,
     hover_idx: Option<usize>,
     hover_y: Option<f32>,
     measured_w: f32,
@@ -71,7 +74,13 @@ pub struct DualAxesChart {
     decimals: usize,
     height: f32,
     show_legend: bool,
+    animate: ChartAnimate,
+    replay_token: u64,
+    default_selected: Option<String>,
+    default_tooltip: Option<usize>,
+    link_group: Option<ChartLinkGroup>,
     on_select: Option<ChartSelectFn>,
+    on_hover: Option<ChartHoverFn>,
     parts: PartModifiers<DualAxesPart>,
 }
 
@@ -99,7 +108,13 @@ impl DualAxesChart {
             decimals: 1,
             height: 240.0,
             show_legend: true,
+            animate: ChartAnimate::grow_in_x(),
+            replay_token: 0,
+            default_selected: None,
+            default_tooltip: None,
+            link_group: None,
             on_select: None,
+            on_hover: None,
             parts: PartModifiers::new(),
         }
     }
@@ -152,6 +167,54 @@ impl DualAxesChart {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn default_selected(mut self, key: impl Into<String>) -> Self {
+        self.default_selected = Some(key.into());
+        self
+    }
+
+    pub fn default_tooltip(mut self, index: usize) -> Self {
+        self.default_tooltip = Some(index);
+        self
+    }
+
+    pub fn link_group(mut self, group: ChartLinkGroup) -> Self {
+        self.link_group = Some(group);
+        self
+    }
+
+    pub fn on_hover<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_hover = Some(chart_hover_cb(f));
+        self
+    }
+
+    pub fn on_hover_rc(mut self, cb: ChartHoverFn) -> Self {
+        self.on_hover = Some(cb);
+        self
+    }
+
     pub fn left_title(mut self, title: impl Into<String>) -> Self {
         self.left_title = Some(title.into());
         self
@@ -197,9 +260,28 @@ impl DualAxesChart {
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
-        let ui = store
+        let mut ui = store
             .get::<DualAxesUiState>(&scope, &self.key)
             .unwrap_or_default();
+        if !ui.selected_initialized {
+            if let Some(ref def_sel) = self.default_selected {
+                let resolved = if def_sel.contains(':') {
+                    def_sel.clone()
+                } else if let Some(ci) = self.categories.iter().position(|c| c == def_sel)
+                    && let Some(first_b) = self.bar_series.first()
+                {
+                    format!("b:{}:{ci}", first_b.id)
+                } else {
+                    def_sel.clone()
+                };
+                ui.selected_keys.insert(resolved);
+            }
+            ui.selected_initialized = true;
+            store.set_silent(&scope, &self.key, ui.clone());
+        }
+        let state_style = self.interaction.state_style;
+        let hl_mode = self.interaction.effective_highlight();
+        let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
@@ -282,7 +364,21 @@ impl DualAxesChart {
         } else {
             plot_w
         };
-        let hover_idx = ui.hover_idx.filter(|&i| i < cat_count);
+        let _link_rev = self.link_group.as_ref().map(|lg| lg.get());
+        let local_hover = ui.hover_idx.filter(|&i| i < cat_count);
+        let hover_idx = local_hover
+            .or_else(|| {
+                self.link_group
+                    .as_ref()
+                    .and_then(|lg| lg.resolve_index(&self.categories))
+            })
+            .or_else(|| {
+                if !ui.tooltip_dismissed {
+                    self.default_tooltip.filter(|&i| i < cat_count)
+                } else {
+                    None
+                }
+            });
         let focused = ui.legend.hovered_id.as_deref();
         let has_sel = !ui.selected_keys.is_empty();
 
@@ -333,15 +429,21 @@ impl DualAxesChart {
         let draw_focused = ui.legend.hovered_id.clone();
         let draw_hover_y = ui.hover_y;
         let draw_crosshair = self.crosshair;
-        let draw_highlight = self.interaction.element_highlight;
+        let draw_crosshair_c = if theme.dark {
+            Color::WHITE.alpha(0.28)
+        } else {
+            Color::BLACK.alpha(0.22)
+        };
+        let draw_cats_snap = self.categories.clone();
 
-        let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
+        let grid_theme = draw_theme.clone();
+        let grid_anns = draw_anns.clone();
+        let grid_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(16.0);
             let ch = sz[1].max(16.0);
             let ih = (ch - pad_top - pad_bot).max(16.0);
             let sw_slot = if cat_count > 0 { cw / cat_count as f32 } else { cw };
-            let mut shape = Shape::with_capacity(32);
-
+            let mut shape = Shape::with_capacity(16);
             let mut gv = 0.0_f64;
             let mut guard = 0usize;
             while gv <= l_hi + l_step * 0.01 && guard < 12 {
@@ -351,46 +453,53 @@ impl DualAxesChart {
                     [cw, py],
                     1.0,
                     LineCap::Butt,
-                    if gv == 0.0 { draw_theme.color_border } else { draw_theme.color_split },
+                    if gv == 0.0 { grid_theme.color_border } else { grid_theme.color_split },
                 );
                 gv += l_step;
                 guard += 1;
             }
-
             let layout = AnnotationLayout::categorical(0.0, pad_top, cw, ih, cat_count, 0.0, l_hi, true);
-            let (s_ann, _) = paint_annotations(shape, &draw_anns, layout, &draw_theme);
+            let (s_ann, _) = paint_annotations(shape, &grid_anns, layout, &grid_theme);
             shape = s_ann;
-
             if let Some(hi) = hover_idx {
                 let hx = hi as f32 * sw_slot;
                 shape = shape.fill(
                     vec![[hx, pad_top], [hx + sw_slot, pad_top], [hx + sw_slot, pad_top + ih], [hx, pad_top + ih]],
-                    chart_hover_band(&draw_theme),
+                    chart_hover_band(&grid_theme),
                 );
-                let (s_ch, _) = paint_axis_crosshair(
-                    shape,
-                    &CrosshairSpec {
-                        mode: draw_crosshair,
-                        x_px: Some(hx + sw_slot * 0.5),
-                        y_px: draw_hover_y,
-                        bounds: [0.0, pad_top, cw, ih],
-                        x_label: None,
-                        y_left_label: None,
-                        y_right_label: None,
-                    },
-                    &draw_theme,
-                );
-                shape = s_ch;
             }
+            shape
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
 
-            let nb = draw_bars.len().max(1);
+        let data_bars = draw_bars;
+        let data_lines = draw_lines.clone();
+        let data_selected = draw_selected.clone();
+        let data_focused = draw_focused.clone();
+        let data_theme = draw_theme.clone();
+        let data_cats = draw_cats_snap.clone();
+        let data_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(16.0);
+            let ch = sz[1].max(16.0);
+            let ih = (ch - pad_top - pad_bot).max(16.0);
+            let sw_slot = if cat_count > 0 { cw / cat_count as f32 } else { cw };
+            let mut shape = Shape::with_capacity(32);
+            let eff_hl = if data_focused.is_some() {
+                HighlightMode::ByColor
+            } else {
+                hl_mode
+            };
+
+            let nb = data_bars.len().max(1);
             for ci in 0..cat_count {
+                let cat_s = data_cats.get(ci).map(String::as_str).unwrap_or("");
                 let cx_slot = (ci as f32 + 0.5) * sw_slot;
                 let group_w = (sw_slot * 0.58).clamp(8.0, (nb as f32) * 32.0);
                 let gap = if nb > 1 { 3.0_f32 } else { 0.0 };
                 let bw = ((group_w - gap * (nb as f32 - 1.0)) / nb as f32).max(4.0);
                 let start_x = cx_slot - (bw * nb as f32 + gap * (nb as f32 - 1.0)) * 0.5;
-                for (bi, (sid, c, vals)) in draw_bars.iter().enumerate() {
+                for (bi, (sid, c, vals)) in data_bars.iter().enumerate() {
                     let val = vals.get(ci).copied().unwrap_or(0.0).max(0.0);
                     let bh = (val / l_hi).clamp(0.0, 1.0) as f32 * ih;
                     if bh < 0.5 {
@@ -398,22 +507,24 @@ impl DualAxesChart {
                     }
                     let lid = format!("b:{sid}");
                     let skey = format!("{lid}:{ci}");
-                    let is_sel = draw_selected.contains(&skey);
-                    let is_foc = draw_focused.as_deref() == Some(lid.as_str());
+                    let is_sel = data_selected.contains(&skey)
+                        || data_selected.contains(&format!("{sid}:{ci}"))
+                        || (!cat_s.is_empty() && data_selected.contains(cat_s));
+                    let is_foc = data_focused.as_deref() == Some(lid.as_str());
                     let is_hov = hover_idx == Some(ci);
-                    let vs = resolve_element_state(
+                    let tok = resolve_state_token(
                         is_sel,
                         has_sel,
                         is_foc || is_hov,
-                        draw_focused.is_some(),
-                        draw_highlight,
+                        hover_idx.is_some() || data_focused.is_some(),
+                        eff_hl,
                     );
-                    let alpha = if draw_focused.is_some() && !is_foc {
-                        0.55
-                    } else if matches!(vs, ChartElementVisualState::Dimmed) {
-                        0.58
-                    } else {
+                    let alpha = if data_focused.is_some() && !is_foc {
+                        state_style.inactive_opacity
+                    } else if matches!(tok, ElementStateToken::Default | ElementStateToken::Active) {
                         0.90
+                    } else {
+                        tok.opacity(&state_style)
                     };
                     let fill_c = if is_hov || is_sel {
                         mix(Color::WHITE, *c, 0.10)
@@ -436,21 +547,35 @@ impl DualAxesChart {
                         shape = shape.stroke_with(
                             poly,
                             true,
-                            1.5,
+                            state_style.selected_border_width,
                             LineCap::Round,
-                            if draw_theme.dark { Color::WHITE.alpha(0.80) } else { bg },
+                            if data_theme.dark { Color::WHITE.alpha(0.85) } else { Color::BLACK.alpha(0.65) },
                         );
                     }
                 }
             }
 
-            let ring_center = if draw_theme.dark { bg } else { Color::WHITE };
-            for (sid, c, sw_base, dashed, vals) in &draw_lines {
+            let ring_center = if data_theme.dark { bg } else { Color::WHITE };
+            for (sid, c, sw_base, dashed, vals) in &data_lines {
                 let lid = format!("l:{sid}");
-                let is_foc = draw_focused.as_deref() == Some(lid.as_str());
-                let dimmed = draw_focused.is_some() && !is_foc;
-                let lc = c.alpha(if dimmed { 0.45 } else { 1.0 });
-                let sw = if is_foc { sw_base + 0.9 } else { *sw_base };
+                let is_foc = data_focused.as_deref() == Some(lid.as_str());
+                let line_sel = data_selected
+                    .iter()
+                    .any(|k| k.starts_with(&format!("{lid}:")) || k == &lid || k == sid);
+                let tok = resolve_state_token(
+                    line_sel,
+                    has_sel,
+                    is_foc,
+                    data_focused.is_some(),
+                    eff_hl,
+                );
+                let l_alpha = if data_focused.is_some() && !is_foc {
+                    state_style.inactive_opacity
+                } else {
+                    tok.opacity(&state_style)
+                };
+                let lc = c.alpha(l_alpha);
+                let sw = if is_foc { sw_base + state_style.active_stroke_boost } else { *sw_base };
                 let pts: Vec<[f32; 2]> = vals
                     .iter()
                     .enumerate()
@@ -476,18 +601,66 @@ impl DualAxesChart {
                         shape = shape.stroke(draw_pts, sw, lc);
                     }
                 }
-                for (i, &[px, py]) in pts.iter().enumerate() {
-                    if hover_idx == Some(i) {
-                        shape = paint_disc(shape, px, py, 7.5, lc.alpha(0.22));
-                        shape = paint_disc(shape, px, py, 5.0, lc);
-                        shape = paint_disc(shape, px, py, 2.5, ring_center);
+                for &[px, py] in &pts {
+                    shape = paint_disc(shape, px, py, 3.2, lc);
+                    shape = paint_disc(shape, px, py, 1.6, ring_center);
+                }
+            }
+            shape
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+        let revealed_data = enter_anim.wrap_plot(&self.key, data_canvas);
+
+        let overlay_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(16.0);
+            let ch = sz[1].max(16.0);
+            let ih = (ch - pad_top - pad_bot).max(16.0);
+            let sw_slot = if cat_count > 0 { cw / cat_count as f32 } else { cw };
+            let mut shape = Shape::with_capacity(12);
+            if let Some(hi) = hover_idx {
+                let hx = (hi as f32 + 0.5) * sw_slot;
+                if matches!(draw_crosshair, CrosshairMode::X | CrosshairMode::XY) {
+                    shape = shape.segment(
+                        [hx, pad_top],
+                        [hx, pad_top + ih],
+                        1.0,
+                        LineCap::Butt,
+                        draw_crosshair_c,
+                    );
+                }
+                if matches!(draw_crosshair, CrosshairMode::Y | CrosshairMode::XY)
+                    && let Some(hy) = draw_hover_y
+                {
+                    let clamped_y = hy.clamp(pad_top, pad_top + ih);
+                    shape = shape.segment(
+                        [0.0, clamped_y],
+                        [cw, clamped_y],
+                        1.0,
+                        LineCap::Butt,
+                        draw_crosshair_c,
+                    );
+                }
+                let ring_center = if draw_theme.dark { bg } else { Color::WHITE };
+                for (sid, c, _, _, vals) in &draw_lines {
+                    let lid = format!("l:{sid}");
+                    let is_foc = draw_focused.as_deref() == Some(lid.as_str());
+                    let l_alpha = if draw_focused.is_some() && !is_foc {
+                        state_style.inactive_opacity
                     } else {
-                        shape = paint_disc(shape, px, py, 3.2, lc);
-                        shape = paint_disc(shape, px, py, 1.6, ring_center);
+                        1.0
+                    };
+                    if let Some(&v) = vals.get(hi)
+                        && v.is_finite()
+                    {
+                        let py = pad_top + ih * (1.0 - ((v - r_lo) / r_span).clamp(0.0, 1.0) as f32);
+                        let lc = c.alpha(l_alpha);
+                        shape = paint_disc(shape, hx, py, 8.0, lc.alpha(0.22));
+                        shape = paint_disc(shape, hx, py, 6.5, ring_center);
+                        shape = paint_disc(shape, hx, py, 4.5, lc);
                     }
                 }
             }
-
             shape
         })
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -540,6 +713,13 @@ impl DualAxesChart {
             .iter()
             .map(|&(_, s, _)| (s.id.clone(), s.values.clone()))
             .collect();
+        let lg_mv = self.link_group.clone();
+        let lg_ex = self.link_group.clone();
+        let on_hov_mv = self.on_hover.clone();
+        let on_hov_ex = self.on_hover.clone();
+        let hov_cats = self.categories.clone();
+        let hov_first_sid = bar_vis.first().map(|&(_, s, _)| s.id.clone());
+        let hov_first_vals = bar_vis.first().map(|&(_, s, _)| s.values.clone());
 
         let mut plot_box = el()
             .key(format!("{}/plot", self.key))
@@ -560,7 +740,7 @@ impl DualAxesChart {
                 }
             })
             .on_pointer_move_local_handler(PointerHandler::from_erased(
-                move |_, ev: PointerEvent, _tx| {
+                move |sa, ev: PointerEvent, tx| {
                     if cat_count == 0 {
                         return;
                     }
@@ -572,11 +752,39 @@ impl DualAxesChart {
                         .get::<DualAxesUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
                     let next_y = if want_y { Some(ev.y) } else { None };
-                    if cur.hover_idx != Some(idx) || (want_y && cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 2.5)) {
+                    let changed_idx = cur.hover_idx != Some(idx);
+                    if changed_idx || (want_y && cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 2.5)) {
                         st_mv.update(&sc_mv, &k_mv, DualAxesUiState::default, |u| {
                             u.hover_idx = Some(idx);
                             u.hover_y = next_y;
+                            u.tooltip_dismissed = true;
                         });
+                    }
+                    if changed_idx {
+                        let cat = hov_cats.get(idx).cloned().unwrap_or_default();
+                        let val = hov_first_vals.as_ref().and_then(|v| v.get(idx).copied());
+                        if let Some(ref lg) = lg_mv {
+                            lg.set(Some(ChartLinkFocus {
+                                source_chart: k_mv.clone(),
+                                index: idx,
+                                category: cat.clone(),
+                                series_id: hov_first_sid.clone(),
+                                value: val,
+                            }));
+                        }
+                        if let Some(ref cb) = on_hov_mv {
+                            cb(
+                                sa,
+                                Some(ChartHoverEvent {
+                                    chart_key: k_mv.clone(),
+                                    series_id: hov_first_sid.clone(),
+                                    category: cat,
+                                    index: idx,
+                                    value: val,
+                                }),
+                                tx,
+                            );
+                        }
                     }
                 },
             ))
@@ -601,20 +809,29 @@ impl DualAxesChart {
                     }
                 },
             ))
-            .on_hover_change_any(move |inside, _tx| {
+            .on_hover_change_handler(BoolHandler::from_erased(move |sa, inside, tx| {
                 if !inside {
                     let cur = st_ex
                         .get::<DualAxesUiState>(&sc_ex, &k_ex)
                         .unwrap_or_default();
-                    if cur.hover_idx.is_some() || cur.hover_y.is_some() {
+                    if cur.hover_idx.is_some() || cur.hover_y.is_some() || !cur.tooltip_dismissed {
                         st_ex.update(&sc_ex, &k_ex, DualAxesUiState::default, |u| {
                             u.hover_idx = None;
                             u.hover_y = None;
+                            u.tooltip_dismissed = true;
                         });
                     }
+                    if let Some(ref lg) = lg_ex {
+                        lg.clear_from(&k_ex);
+                    }
+                    if let Some(ref cb) = on_hov_ex {
+                        cb(sa, None, tx);
+                    }
                 }
-            })
-            .child(canvas_el);
+            }))
+            .child(grid_canvas)
+            .child(revealed_data)
+            .child(overlay_canvas);
 
         for badge_el in render_annotation_badges(&self.key, ann_badges, plot_w, plot_h, theme) {
             plot_box = plot_box.child(badge_el);
@@ -623,7 +840,7 @@ impl DualAxesChart {
             plot_box = plot_box.child(ch_el);
         }
 
-        if let Some(hi) = hover_idx {
+        let tip_content = hover_idx.map(|hi| {
             let cat_lbl = self
                 .categories
                 .get(hi)
@@ -648,10 +865,12 @@ impl DualAxesChart {
                     ));
                 }
             }
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), cat_lbl, rows, theme);
             let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 168.0);
+            (cat_lbl, rows, [tx_px, 8.0])
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
             let tip = self.parts.apply_part(DualAxesPart::Tooltip, tip, theme);
-            plot_box = plot_box.child(tip.pin(Some(tx_px), Some(8.0), None, None));
+            plot_box = plot_box.child(tip);
         }
 
         let plot_box = self.parts.apply_part(DualAxesPart::Plot, plot_box, theme);

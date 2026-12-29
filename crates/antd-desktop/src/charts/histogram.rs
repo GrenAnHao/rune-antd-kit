@@ -12,20 +12,22 @@ use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::types::mix;
 use rune::{
-    Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape, Tx,
-    TxHandler, canvas_with, col, el, row, text,
+    BoolHandler, Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
+    Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
 use super::common::{
-    ChartTooltipRow, build_chip_button, build_tooltip_card, paint_dashed_segment, place_tooltip_x,
+    ChartTooltipRow, build_chip_button, paint_dashed_segment, place_tooltip_x,
     rounded_corners_poly, smooth_monotone_points,
 };
 use super::plot_kit::{
-    AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
-    ChartSelectFn, CrosshairMode, CrosshairSpec, DataLabelPlacement, LabelCandidate,
+    AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn,
+    ChartInteraction, ChartLegendPosition, ChartLinkFocus, ChartLinkGroup, ChartSelectEvent,
+    ChartSelectFn, ChartStateStyle, CrosshairMode, CrosshairSpec, DataLabelPlacement,
+    ElementStateToken, HighlightMode, LabelCandidate, chart_enter_progress, chart_hover_cb,
     chart_select_cb, estimate_label_size, paint_annotations, paint_axis_crosshair,
-    place_non_overlapping_labels, render_annotation_badges, render_placed_labels,
-    resolve_element_state, toggle_selection_key,
+    place_non_overlapping_labels, render_annotation_badges, render_gliding_tooltip,
+    render_placed_labels, resolve_state_token, toggle_selection_key,
 };
 use super::theme::{
     chart_hover_band, chart_palette_10, chart_surface, compute_nice_bounds,
@@ -65,6 +67,8 @@ struct HistogramUiState {
     mode_override: Option<HistogramMode>,
     curve_override: Option<bool>,
     selected_keys: HashSet<String>,
+    selected_initialized: bool,
+    tooltip_dismissed: bool,
     hover_idx: Option<usize>,
     hover_y: Option<f32>,
     measured_w: f32,
@@ -76,6 +80,8 @@ impl Default for HistogramUiState {
             mode_override: None,
             curve_override: None,
             selected_keys: HashSet::new(),
+            selected_initialized: false,
+            tooltip_dismissed: false,
             hover_idx: None,
             hover_y: None,
             measured_w: 520.0,
@@ -280,7 +286,8 @@ struct HistogramCanvasCfg {
     hover_idx: Option<usize>,
     hover_y: Option<f32>,
     selected_keys: HashSet<String>,
-    highlight_enabled: bool,
+    highlight_mode: HighlightMode,
+    state_style: ChartStateStyle,
     annotations: Vec<ChartAnnotation>,
     theme: antd_tokens::theme::AntTheme,
     show_mean: bool,
@@ -291,6 +298,39 @@ struct HistogramCanvasCfg {
     axis_color: Color,
     mean_color: Color,
     hover_band: Color,
+}
+
+fn paint_histogram_grid(cw: f32, ch: f32, bins: &[HistogramBin], cfg: &HistogramCanvasCfg) -> Shape {
+    let inner_h = (ch - cfg.pad_t - cfg.pad_b).max(18.0);
+    let x_span = (cfg.x_hi - cfg.x_lo).max(1e-9);
+    let y_span = cfg.y_max.max(1e-9);
+    let to_x = |v: f64| -> f32 { ((v - cfg.x_lo) / x_span).clamp(0.0, 1.0) as f32 * cw };
+    let to_y = |v: f64| -> f32 { cfg.pad_t + inner_h * (1.0 - (v / y_span).clamp(0.0, 1.0) as f32) };
+
+    let mut shape = Shape::with_capacity(14);
+    let mut gv = 0.0_f64;
+    let mut guard = 0usize;
+    while gv <= cfg.y_max + cfg.y_step * 0.01 && guard < 12 {
+        let py = to_y(gv);
+        let col_c = if gv <= 1e-9 { cfg.axis_color } else { cfg.grid_color };
+        shape = shape.segment([0.0, py], [cw, py], 1.0, LineCap::Butt, col_c);
+        gv += cfg.y_step;
+        guard += 1;
+    }
+    let layout = AnnotationLayout::cartesian(0.0, cfg.pad_t, cw, inner_h, cfg.x_lo, cfg.x_hi, 0.0, cfg.y_max);
+    let (s_ann, _) = paint_annotations(shape, &cfg.annotations, layout, &cfg.theme);
+    shape = s_ann;
+    if let Some(hi) = cfg.hover_idx.filter(|&i| i < bins.len()) {
+        let bin = &bins[hi];
+        let bx0 = to_x(bin.start);
+        let bx1 = to_x(bin.end);
+        shape = shape.rounded_rect(
+            [bx0, cfg.pad_t, (bx1 - bx0).max(2.0), inner_h],
+            3.0,
+            cfg.hover_band,
+        );
+    }
+    shape
 }
 
 fn paint_histogram_canvas(
@@ -307,32 +347,7 @@ fn paint_histogram_canvas(
     let to_y = |v: f64| -> f32 { cfg.pad_t + inner_h * (1.0 - (v / y_span).clamp(0.0, 1.0) as f32) };
     let base_y = cfg.pad_t + inner_h;
 
-    let mut shape = Shape::with_capacity(bins.len() + 14);
-    let mut gv = 0.0_f64;
-    let mut guard = 0usize;
-    while gv <= cfg.y_max + cfg.y_step * 0.01 && guard < 12 {
-        let py = to_y(gv);
-        let col_c = if gv <= 1e-9 { cfg.axis_color } else { cfg.grid_color };
-        shape = shape.segment([0.0, py], [cw, py], 1.0, LineCap::Butt, col_c);
-        gv += cfg.y_step;
-        guard += 1;
-    }
-
-    let layout = AnnotationLayout::cartesian(0.0, cfg.pad_t, cw, inner_h, cfg.x_lo, cfg.x_hi, 0.0, cfg.y_max);
-    let (s_ann, _) = paint_annotations(shape, &cfg.annotations, layout, &cfg.theme);
-    shape = s_ann;
-
-    if let Some(hi) = cfg.hover_idx.filter(|&i| i < bins.len()) {
-        let bin = &bins[hi];
-        let bx0 = to_x(bin.start);
-        let bx1 = to_x(bin.end);
-        shape = shape.rounded_rect(
-            [bx0, cfg.pad_t, (bx1 - bx0).max(2.0), inner_h],
-            3.0,
-            cfg.hover_band,
-        );
-    }
-
+    let mut shape = Shape::with_capacity(bins.len() + 6);
     let has_sel = !cfg.selected_keys.is_empty();
     let has_hov = cfg.hover_idx.is_some();
     for (i, bin) in bins.iter().enumerate() {
@@ -349,25 +364,22 @@ fn paint_histogram_canvas(
         let bh = (base_y - top).max(if bin.count > 0 { 1.5 } else { 0.0 });
         if bh > 0.0 {
             let skey = format!("bin:{i}");
-            let is_sel = cfg.selected_keys.contains(&skey);
+            let is_sel = cfg.selected_keys.contains(&skey)
+                || cfg.selected_keys.contains(&format!("histogram:{i}"));
             let is_hov = cfg.hover_idx == Some(i);
-            let vs = resolve_element_state(is_sel, has_sel, is_hov, has_hov, cfg.highlight_enabled);
-            let dim = if matches!(vs, super::plot_kit::ChartElementVisualState::Dimmed) {
-                0.62
-            } else {
-                1.0
-            };
+            let tok = resolve_state_token(is_sel, has_sel, is_hov, has_hov, cfg.highlight_mode);
             let fill_c = if is_hov || is_sel {
-                mix(Color::WHITE, cfg.bar_color, 0.16)
+                mix(Color::WHITE, cfg.bar_color, 0.14)
             } else {
                 cfg.bar_color
             };
-            let alpha = if is_sel {
-                0.96
-            } else if is_hov {
-                0.94
-            } else {
-                0.82 * dim
+            let alpha = match tok {
+                ElementStateToken::Selected => 0.96,
+                ElementStateToken::Active => 0.94,
+                ElementStateToken::Default => 0.85,
+                ElementStateToken::Inactive | ElementStateToken::Unselected => {
+                    tok.opacity(&cfg.state_style)
+                }
             };
             let r = 2.0_f32.min(bw * 0.4).min(bh * 0.5);
             let poly = rounded_corners_poly([bx, top, bw, bh], [r, r, 0.0, 0.0]);
@@ -383,31 +395,12 @@ fn paint_histogram_canvas(
                 shape = shape.stroke_with(
                     poly,
                     true,
-                    1.4,
+                    cfg.state_style.selected_border_width,
                     LineCap::Round,
-                    cfg.bar_color,
+                    if cfg.theme.dark { Color::WHITE.alpha(0.85) } else { Color::BLACK.alpha(0.65) },
                 );
             }
         }
-    }
-
-    if let Some(hi) = cfg.hover_idx.filter(|&i| i < bins.len()) {
-        let bin = &bins[hi];
-        let mx = to_x((bin.start + bin.end) * 0.5);
-        let (s_ch, _) = paint_axis_crosshair(
-            shape,
-            &CrosshairSpec {
-                mode: cfg.crosshair,
-                x_px: Some(mx),
-                y_px: cfg.hover_y,
-                bounds: [0.0, cfg.pad_t, cw, inner_h],
-                x_label: None,
-                y_left_label: None,
-                y_right_label: None,
-            },
-            &cfg.theme,
-        );
-        shape = s_ch;
     }
 
     if cfg.show_mean && cfg.mean.is_finite() {
@@ -457,7 +450,13 @@ pub struct HistogramChart {
     height: f32,
     unit: String,
     decimals: usize,
+    animate: ChartAnimate,
+    replay_token: u64,
+    default_selected: Option<String>,
+    default_tooltip: Option<usize>,
+    link_group: Option<ChartLinkGroup>,
     on_select: Option<ChartSelectFn>,
+    on_hover: Option<ChartHoverFn>,
     parts: PartModifiers<HistogramPart>,
 }
 
@@ -484,7 +483,13 @@ impl HistogramChart {
             height: 240.0,
             unit: String::new(),
             decimals: 1,
+            animate: ChartAnimate::scale_in_y(),
+            replay_token: 0,
+            default_selected: None,
+            default_tooltip: None,
+            link_group: None,
             on_select: None,
+            on_hover: None,
             parts: PartModifiers::new(),
         }
     }
@@ -539,6 +544,54 @@ impl HistogramChart {
 
     pub fn on_select_rc(mut self, cb: ChartSelectFn) -> Self {
         self.on_select = Some(cb);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn default_selected(mut self, key: impl Into<String>) -> Self {
+        self.default_selected = Some(key.into());
+        self
+    }
+
+    pub fn default_tooltip(mut self, index: usize) -> Self {
+        self.default_tooltip = Some(index);
+        self
+    }
+
+    pub fn link_group(mut self, group: ChartLinkGroup) -> Self {
+        self.link_group = Some(group);
+        self
+    }
+
+    pub fn on_hover<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_hover = Some(chart_hover_cb(f));
+        self
+    }
+
+    pub fn on_hover_rc(mut self, cb: ChartHoverFn) -> Self {
+        self.on_hover = Some(cb);
         self
     }
 
@@ -613,9 +666,24 @@ impl HistogramChart {
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
-        let ui = store
+        let mut ui = store
             .get::<HistogramUiState>(&scope, &self.key)
             .unwrap_or_default();
+        if !ui.selected_initialized {
+            if let Some(ref def_sel) = self.default_selected {
+                let resolved = if def_sel.contains(':') {
+                    def_sel.clone()
+                } else {
+                    format!("bin:{def_sel}")
+                };
+                ui.selected_keys.insert(resolved);
+            }
+            ui.selected_initialized = true;
+            store.set_silent(&scope, &self.key, ui.clone());
+        }
+        let state_style = self.interaction.state_style;
+        let hl_mode = self.interaction.effective_highlight();
+        let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
@@ -772,7 +840,31 @@ impl HistogramChart {
             peak = peak.max(kv);
         }
         let (_, y_hi, y_step) = compute_nice_bounds(0.0, peak.max(1e-6), true, 4);
-        let hover_idx = ui.hover_idx.filter(|&i| i < bins.len());
+        let bin_labels: Vec<String> = bins
+            .iter()
+            .map(|b| {
+                format!(
+                    "[{}, {})",
+                    format_chart_number(b.start, self.decimals),
+                    format_chart_number(b.end, self.decimals)
+                )
+            })
+            .collect();
+        let _link_rev = self.link_group.as_ref().map(|lg| lg.get());
+        let local_hover = ui.hover_idx.filter(|&i| i < bins.len());
+        let hover_idx = local_hover
+            .or_else(|| {
+                self.link_group
+                    .as_ref()
+                    .and_then(|lg| lg.resolve_index(&bin_labels))
+            })
+            .or_else(|| {
+                if !ui.tooltip_dismissed {
+                    self.default_tooltip.filter(|&i| i < bins.len())
+                } else {
+                    None
+                }
+            });
         let plot_w = if ui.measured_w > 80.0 { ui.measured_w } else { 520.0 };
         let plot_h = self.height;
         let pad_t = 14.0_f32;
@@ -860,7 +952,8 @@ impl HistogramChart {
             hover_idx,
             hover_y: ui.hover_y,
             selected_keys: ui.selected_keys.clone(),
-            highlight_enabled: self.interaction.element_highlight,
+            highlight_mode: hl_mode,
+            state_style,
             annotations: self.annotations.clone(),
             theme: theme.clone(),
             show_mean: self.show_mean_line,
@@ -872,10 +965,48 @@ impl HistogramChart {
             mean_color: theme.warning.base,
             hover_band: chart_hover_band(theme),
         };
+        let grid_cfg = cfg.clone();
+        let overlay_cfg = cfg.clone();
         let draw_bins = bins.clone();
+        let grid_bins = bins.clone();
+        let overlay_bins = bins.clone();
         let draw_kde = kde_pts;
-        let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
+        let grid_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            paint_histogram_grid(sz[0].max(1.0), sz[1].max(1.0), &grid_bins, &grid_cfg)
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+        let data_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             paint_histogram_canvas(sz[0].max(1.0), sz[1].max(1.0), &draw_bins, &draw_kde, &cfg)
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+        let revealed_data = enter_anim.wrap_plot(&self.key, data_canvas);
+        let overlay_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(1.0);
+            let ch = sz[1].max(1.0);
+            let ih = (ch - overlay_cfg.pad_t - overlay_cfg.pad_b).max(18.0);
+            let xs = (overlay_cfg.x_hi - overlay_cfg.x_lo).max(1e-9);
+            let mut sh = Shape::with_capacity(4);
+            if let Some(hi) = overlay_cfg.hover_idx.filter(|&i| i < overlay_bins.len()) {
+                let bin = &overlay_bins[hi];
+                let mx = (((bin.start + bin.end) * 0.5 - overlay_cfg.x_lo) / xs).clamp(0.0, 1.0) as f32 * cw;
+                let (s_ch, _) = paint_axis_crosshair(
+                    sh,
+                    &CrosshairSpec {
+                        mode: overlay_cfg.crosshair,
+                        x_px: Some(mx),
+                        y_px: overlay_cfg.hover_y,
+                        bounds: [0.0, overlay_cfg.pad_t, cw, ih],
+                        x_label: None,
+                        y_left_label: None,
+                        y_right_label: None,
+                    },
+                    &overlay_cfg.theme,
+                );
+                sh = s_ch;
+            }
+            sh
         })
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
@@ -885,10 +1016,22 @@ impl HistogramChart {
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
         let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
         let (st_dn, sc_dn, k_dn) = (store, scope, self.key.clone());
+        let lg_mv = self.link_group.clone();
+        let lg_ex = self.link_group.clone();
+        let on_hov_mv = self.on_hover.clone();
+        let on_hov_ex = self.on_hover.clone();
         let enable_select = self.interaction.element_select;
         let multi = self.interaction.multi_select;
         let on_sel = self.on_select.clone();
         let pick_bins = bins.clone();
+        let hov_labels = bin_labels;
+        let hov_vals: Vec<f64> = bins
+            .iter()
+            .map(|b| match mode {
+                HistogramMode::Frequency => b.count as f64,
+                HistogramMode::Density => b.density,
+            })
+            .collect();
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
@@ -909,7 +1052,7 @@ impl HistogramChart {
                 }
             })
             .on_pointer_move_local_handler(PointerHandler::from_erased(
-                move |_, ev: PointerEvent, _| {
+                move |sa, ev: PointerEvent, tx| {
                     if n_bins == 0 {
                         return;
                     }
@@ -920,11 +1063,39 @@ impl HistogramChart {
                     let cur = st_mv
                         .get::<HistogramUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
-                    if cur.hover_idx != Some(idx) || (want_y && cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 2.5)) {
+                    let changed_idx = cur.hover_idx != Some(idx);
+                    if changed_idx || (want_y && cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 2.5)) {
                         st_mv.update(&sc_mv, &k_mv, HistogramUiState::default, |u| {
                             u.hover_idx = Some(idx);
                             u.hover_y = if want_y { Some(ev.y) } else { None };
+                            u.tooltip_dismissed = true;
                         });
+                    }
+                    if changed_idx {
+                        let cat = hov_labels.get(idx).cloned().unwrap_or_default();
+                        let val = hov_vals.get(idx).copied();
+                        if let Some(ref lg) = lg_mv {
+                            lg.set(Some(ChartLinkFocus {
+                                source_chart: k_mv.clone(),
+                                index: idx,
+                                category: cat.clone(),
+                                series_id: Some("histogram".into()),
+                                value: val,
+                            }));
+                        }
+                        if let Some(ref cb) = on_hov_mv {
+                            cb(
+                                sa,
+                                Some(ChartHoverEvent {
+                                    chart_key: k_mv.clone(),
+                                    series_id: Some("histogram".into()),
+                                    category: cat,
+                                    index: idx,
+                                    value: val,
+                                }),
+                                tx,
+                            );
+                        }
                     }
                 },
             ))
@@ -951,20 +1122,29 @@ impl HistogramChart {
                     }
                 },
             ))
-            .on_hover_change_any(move |inside, _| {
+            .on_hover_change_handler(BoolHandler::from_erased(move |sa, inside, tx| {
                 if !inside {
                     let cur = st_ex
                         .get::<HistogramUiState>(&sc_ex, &k_ex)
                         .unwrap_or_default();
-                    if cur.hover_idx.is_some() || cur.hover_y.is_some() {
+                    if cur.hover_idx.is_some() || cur.hover_y.is_some() || !cur.tooltip_dismissed {
                         st_ex.update(&sc_ex, &k_ex, HistogramUiState::default, |u| {
                             u.hover_idx = None;
                             u.hover_y = None;
+                            u.tooltip_dismissed = true;
                         });
                     }
+                    if let Some(ref lg) = lg_ex {
+                        lg.clear_from(&k_ex);
+                    }
+                    if let Some(ref cb) = on_hov_ex {
+                        cb(sa, None, tx);
+                    }
                 }
-            })
-            .child(canvas_el);
+            }))
+            .child(grid_canvas)
+            .child(revealed_data)
+            .child(overlay_canvas);
 
         for b in render_annotation_badges(&self.key, ann_badges, plot_w, plot_h, theme) {
             plot = plot.child(b);
@@ -976,9 +1156,8 @@ impl HistogramChart {
             plot = plot.child(ch);
         }
 
-        if let Some(hi) = hover_idx
-            && let Some(bin) = bins.get(hi)
-        {
+        let tip_content = hover_idx.and_then(|hi| {
+            let bin = bins.get(hi)?;
             let range_title = format!(
                 "[{}{}, {}{})",
                 format_chart_number(bin.start, self.decimals),
@@ -987,20 +1166,21 @@ impl HistogramChart {
                 self.unit
             );
             let dens_dec = if bin.density < 0.01 { 4 } else { 3 };
-            let tip = build_tooltip_card(
-                format!("{}/tooltip", self.key),
+            let mid_frac = (((bin.start + bin.end) * 0.5 - x_lo) / x_span).clamp(0.0, 1.0) as f32;
+            let tx_px = place_tooltip_x(mid_frac * plot_w, plot_w, 176.0);
+            Some((
                 range_title,
                 vec![
                     ChartTooltipRow::new(if is_zh { "频数" } else { "Count" }, bin.count.to_string(), Some(bar_color)),
                     ChartTooltipRow::new(if is_zh { "占比" } else { "Share" }, format!("{:.1}%", bin.share * 100.0), None),
                     ChartTooltipRow::new(if is_zh { "密度" } else { "Density" }, format!("{:.dens_dec$}", bin.density), None),
                 ],
-                theme,
-            );
-            let mid_frac = (((bin.start + bin.end) * 0.5 - x_lo) / x_span).clamp(0.0, 1.0) as f32;
-            let tx_px = place_tooltip_x(mid_frac * plot_w, plot_w, 176.0);
+                [tx_px, 8.0],
+            ))
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
             let tip = self.parts.apply_part(HistogramPart::Tooltip, tip, theme);
-            plot = plot.child(tip.pin(Some(tx_px), Some(8.0), None, None));
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(HistogramPart::Plot, plot, theme);

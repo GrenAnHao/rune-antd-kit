@@ -11,13 +11,18 @@ use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::types::{hex, mix};
 use rune::{
-    Color, Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
-    StateAccess, Tx, TxHandler, canvas_with, col, el, row, text,
+    BoolHandler, Color, Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent,
+    PointerHandler, Shape, StateAccess, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
 use super::common::{
-    ChartTooltipRow, build_chip_button, build_tooltip_card, paint_crosshair, place_tooltip_x,
-    rounded_corners_poly, smooth_monotone_points,
+    ChartTooltipRow, build_chip_button, paint_crosshair, place_tooltip_x, rounded_corners_poly,
+    smooth_monotone_points,
+};
+use super::plot_kit::{
+    ChartAnimate, ChartHoverEvent, ChartHoverFn, ChartInteraction, ChartLinkFocus, ChartLinkGroup,
+    HighlightMode, chart_enter_progress, chart_hover_cb, render_gliding_tooltip,
+    resolve_state_token,
 };
 use super::slider::{ChartSlider, ChartSliderChangeFn, ChartSliderRange};
 use super::theme::{
@@ -89,6 +94,8 @@ struct StockUiState {
     show_ma_override: Option<bool>,
     hover_idx: Option<usize>,
     selected_idx: Option<usize>,
+    selected_initialized: bool,
+    tooltip_dismissed: bool,
     slider_range: Option<ChartSliderRange>,
     measured_w: f32,
 }
@@ -100,6 +107,8 @@ impl Default for StockUiState {
             show_ma_override: None,
             hover_idx: None,
             selected_idx: None,
+            selected_initialized: false,
+            tooltip_dismissed: false,
             slider_range: None,
             measured_w: 580.0,
         }
@@ -148,8 +157,15 @@ pub struct StockChart {
     price_height: f32,
     volume_height: f32,
     decimals: usize,
+    interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
+    default_selected: Option<String>,
+    default_tooltip: Option<usize>,
+    link_group: Option<ChartLinkGroup>,
     on_slider_change: Option<ChartSliderChangeFn>,
     on_select: Option<StockSelectFn>,
+    on_hover: Option<ChartHoverFn>,
     parts: PartModifiers<StockPart>,
 }
 
@@ -168,8 +184,15 @@ impl StockChart {
             price_height: 196.0,
             volume_height: 62.0,
             decimals: 2,
+            interaction: ChartInteraction::default(),
+            animate: ChartAnimate::grow_in_x(),
+            replay_token: 0,
+            default_selected: None,
+            default_tooltip: None,
+            link_group: None,
             on_slider_change: None,
             on_select: None,
+            on_hover: None,
             parts: PartModifiers::new(),
         }
     }
@@ -239,6 +262,54 @@ impl StockChart {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn default_selected(mut self, key: impl Into<String>) -> Self {
+        self.default_selected = Some(key.into());
+        self
+    }
+
+    pub fn default_tooltip(mut self, index: usize) -> Self {
+        self.default_tooltip = Some(index);
+        self
+    }
+
+    pub fn link_group(mut self, group: ChartLinkGroup) -> Self {
+        self.link_group = Some(group);
+        self
+    }
+
+    pub fn on_hover<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_hover = Some(chart_hover_cb(f));
+        self
+    }
+
+    pub fn on_hover_rc(mut self, cb: ChartHoverFn) -> Self {
+        self.on_hover = Some(cb);
+        self
+    }
+
     pub fn parts(mut self, parts: PartModifiers<StockPart>) -> Self {
         self.parts = parts;
         self
@@ -250,9 +321,25 @@ impl StockChart {
         let loc = &cx.locale_ext::<DesktopLocale>().charts;
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
-        let ui = store
+        let mut ui = store
             .get::<StockUiState>(&scope, &self.key)
             .unwrap_or_default();
+        if !ui.selected_initialized {
+            if let Some(ref def_sel) = self.default_selected {
+                let idx_opt = def_sel
+                    .rsplit(':')
+                    .next()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|&i| i < self.bars.len())
+                    .or_else(|| self.bars.iter().position(|b| &b.date == def_sel));
+                ui.selected_idx = idx_opt;
+            }
+            ui.selected_initialized = true;
+            store.set_silent(&scope, &self.key, ui);
+        }
+        let state_style = self.interaction.state_style;
+        let hl_mode = self.interaction.effective_highlight();
+        let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let ctrl_scheme = self.scheme.is_some();
         let active_scheme = self
@@ -326,11 +413,27 @@ impl StockChart {
         let pad_t = 10.0_f32;
         let pad_b = 8.0_f32;
 
-        let hover_idx = ui.hover_idx.filter(|&i| i < n_vis);
+        let vis_dates: Vec<String> = vis_bars.iter().map(|b| b.date.clone()).collect();
+        let _link_rev = self.link_group.as_ref().map(|lg| lg.get());
+        let local_hover = ui.hover_idx.filter(|&i| i < n_vis);
+        let hover_idx = local_hover
+            .or_else(|| {
+                self.link_group
+                    .as_ref()
+                    .and_then(|lg| lg.resolve_index(&vis_dates))
+            })
+            .or_else(|| {
+                if !ui.tooltip_dismissed {
+                    self.default_tooltip.filter(|&i| i < n_vis)
+                } else {
+                    None
+                }
+            });
         let selected_idx = ui
             .selected_idx
             .filter(|&gi| gi >= lo_i && gi < hi_i)
             .map(|gi| gi - lo_i);
+        let has_sel = selected_idx.is_some();
         let active_vis_idx = hover_idx.or(selected_idx);
 
         let draw_bars = vis_bars.clone();
@@ -347,15 +450,13 @@ impl StockChart {
         let sel_bg_c = theme.primary.base.alpha(if theme.dark { 0.16 } else { 0.09 });
         let sel_line_c = theme.primary.base.alpha(0.65);
 
-        let price_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+        let price_grid_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
             let ch = sz[1].max(1.0);
             let inner_h = (ch - pad_t - pad_b).max(24.0);
             let to_y = |p: f64| pad_t + inner_h * (1.0 - ((p - y_lo) / y_span).clamp(0.0, 1.0) as f32);
             let slot_w = if n_vis > 0 { cw / n_vis as f32 } else { cw };
-            let body_w = (slot_w * 0.58).clamp(3.0, 18.0);
-
-            let mut sh = Shape::with_capacity(n_vis * 2 + 16);
+            let mut sh = Shape::with_capacity(16);
             let mut gv = y_lo;
             let mut guard = 0usize;
             while gv <= y_hi + y_step * 0.01 && guard < 12 {
@@ -364,32 +465,42 @@ impl StockChart {
                 gv += y_step;
                 guard += 1;
             }
-
             if let Some(si) = selected_idx {
                 let sx0 = si as f32 * slot_w;
                 sh = sh.rounded_rect([sx0, pad_t, slot_w, inner_h], 2.0, sel_bg_c);
                 sh = sh.segment([sx0 + slot_w * 0.5, pad_t], [sx0 + slot_w * 0.5, pad_t + inner_h], 1.0, LineCap::Butt, sel_line_c);
             }
-
-            if let Some(hi) = hover_idx
-                && let Some(hb) = draw_bars.get(hi)
-            {
+            if let Some(hi) = hover_idx {
                 let hx0 = hi as f32 * slot_w;
-                let hx = hx0 + slot_w * 0.5;
-                let hy = to_y(hb.close);
                 sh = sh.rounded_rect([hx0, pad_t, slot_w, inner_h], 2.0, hover_band_c);
-                sh = paint_crosshair(sh, Some(hx), Some(hy), [0.0, pad_t, cw, inner_h], cross_c);
             }
+            sh
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
 
+        let cross_bars = draw_bars.clone();
+        let price_data_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(1.0);
+            let ch = sz[1].max(1.0);
+            let inner_h = (ch - pad_t - pad_b).max(24.0);
+            let to_y = |p: f64| pad_t + inner_h * (1.0 - ((p - y_lo) / y_span).clamp(0.0, 1.0) as f32);
+            let slot_w = if n_vis > 0 { cw / n_vis as f32 } else { cw };
+            let body_w = (slot_w * 0.58).clamp(3.0, 18.0);
+
+            let mut sh = Shape::with_capacity(n_vis * 2 + 12);
             for (i, b) in draw_bars.iter().enumerate() {
                 let cx_b = (i as f32 + 0.5) * slot_w;
                 let is_up = b.close >= b.open;
                 let c = if is_up { up_c } else { down_c };
-                let alpha = if hover_idx.is_some() && hover_idx != Some(i) {
-                    0.78
-                } else {
-                    1.0
-                };
+                let tok = resolve_state_token(
+                    selected_idx == Some(i),
+                    has_sel,
+                    hover_idx == Some(i),
+                    hover_idx.is_some(),
+                    hl_mode,
+                );
+                let alpha = tok.opacity(&state_style);
                 sh = sh.segment([cx_b, to_y(b.high)], [cx_b, to_y(b.low)], 1.25, LineCap::Butt, c.alpha(alpha));
                 let yo = to_y(b.open);
                 let yc = to_y(b.close);
@@ -425,6 +536,26 @@ impl StockChart {
                         sh = sh.stroke(smooth, 1.5, mc);
                     }
                 }
+            }
+            sh
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+        let revealed_price = enter_anim.wrap_plot(&self.key, price_data_canvas);
+
+        let price_overlay_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let cw = sz[0].max(1.0);
+            let ch = sz[1].max(1.0);
+            let inner_h = (ch - pad_t - pad_b).max(24.0);
+            let to_y = |p: f64| pad_t + inner_h * (1.0 - ((p - y_lo) / y_span).clamp(0.0, 1.0) as f32);
+            let slot_w = if n_vis > 0 { cw / n_vis as f32 } else { cw };
+            let mut sh = Shape::with_capacity(4);
+            if let Some(hi) = hover_idx
+                && let Some(hb) = cross_bars.get(hi)
+            {
+                let hx = (hi as f32 + 0.5) * slot_w;
+                let hy = to_y(hb.close);
+                sh = paint_crosshair(sh, Some(hx), Some(hy), [0.0, pad_t, cw, inner_h], cross_c);
             }
             sh
         })
@@ -477,6 +608,12 @@ impl StockChart {
         let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
         let bars_dn = vis_bars.clone();
         let on_sel_cb = self.on_select.clone();
+        let lg_mv = self.link_group.clone();
+        let lg_ex = self.link_group.clone();
+        let on_hov_mv = self.on_hover.clone();
+        let on_hov_ex = self.on_hover.clone();
+        let hov_dates = vis_dates;
+        let hov_closes: Vec<f64> = vis_bars.iter().map(|b| b.close).collect();
 
         let mut price_box = el()
             .key(format!("{}/plot", self.key))
@@ -498,7 +635,7 @@ impl StockChart {
                 }
             })
             .on_pointer_move_local_handler(PointerHandler::from_erased(
-                move |_, ev: PointerEvent, _| {
+                move |sa, ev: PointerEvent, tx| {
                     if n_vis == 0 {
                         return;
                     }
@@ -512,23 +649,54 @@ impl StockChart {
                     if cur != Some(idx) {
                         st_mv.update(&sc_mv, &k_mv, StockUiState::default, |u| {
                             u.hover_idx = Some(idx);
+                            u.tooltip_dismissed = true;
                         });
+                        let cat = hov_dates.get(idx).cloned().unwrap_or_default();
+                        let val = hov_closes.get(idx).copied();
+                        if let Some(ref lg) = lg_mv {
+                            lg.set(Some(ChartLinkFocus {
+                                source_chart: k_mv.clone(),
+                                index: idx,
+                                category: cat.clone(),
+                                series_id: Some("close".into()),
+                                value: val,
+                            }));
+                        }
+                        if let Some(ref cb) = on_hov_mv {
+                            cb(
+                                sa,
+                                Some(ChartHoverEvent {
+                                    chart_key: k_mv.clone(),
+                                    series_id: Some("close".into()),
+                                    category: cat,
+                                    index: lo_i + idx,
+                                    value: val,
+                                }),
+                                tx,
+                            );
+                        }
                     }
                 },
             ))
-            .on_hover_change_any(move |inside, _| {
+            .on_hover_change_handler(BoolHandler::from_erased(move |sa, inside, tx| {
                 if !inside {
                     let cur = st_ex
                         .get::<StockUiState>(&sc_ex, &k_ex)
-                        .unwrap_or_default()
-                        .hover_idx;
-                    if cur.is_some() {
+                        .unwrap_or_default();
+                    if cur.hover_idx.is_some() || !cur.tooltip_dismissed {
                         st_ex.update(&sc_ex, &k_ex, StockUiState::default, |u| {
                             u.hover_idx = None;
+                            u.tooltip_dismissed = true;
                         });
                     }
+                    if let Some(ref lg) = lg_ex {
+                        lg.clear_from(&k_ex);
+                    }
+                    if let Some(ref cb) = on_hov_ex {
+                        cb(sa, None, tx);
+                    }
                 }
-            })
+            }))
             .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
                 if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 && n_vis > 0 {
                     let idx = ((d.x / d.w.max(1.0)) * n_vis as f32)
@@ -554,11 +722,12 @@ impl StockChart {
                     }
                 }
             }))
-            .child(price_canvas);
+            .child(price_grid_canvas)
+            .child(revealed_price)
+            .child(price_overlay_canvas);
 
-        if let Some(hi) = hover_idx
-            && let Some(b) = vis_bars.get(hi)
-        {
+        let tip_content = hover_idx.and_then(|hi| {
+            let b = vis_bars.get(hi)?;
             let c = if b.close >= b.open { up_c } else { down_c };
             let pct_chg = if b.open.abs() > 1e-9 {
                 ((b.close - b.open) / b.open) * 100.0
@@ -587,11 +756,13 @@ impl StockChart {
                     rows.push(ChartTooltipRow::new("MA20", format_chart_number(*m20, self.decimals), Some(ma20_c)));
                 }
             }
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), b.date.clone(), rows, theme);
             let slot_w = if n_vis > 0 { plot_w / n_vis as f32 } else { plot_w };
             let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 176.0);
+            Some((b.date.clone(), rows, [tx_px, 8.0]))
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
             let tip = self.parts.apply_part(StockPart::Tooltip, tip, theme);
-            price_box = price_box.child(tip.pin(Some(tx_px), Some(8.0), None, None));
+            price_box = price_box.child(tip);
         }
 
         let price_box = self.parts.apply_part(StockPart::Plot, price_box, theme);

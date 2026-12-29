@@ -13,20 +13,23 @@ use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::types::mix;
 use rune::{
-    Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape, TextStyle,
-    Tx, TxHandler, canvas_with, col, el, row, text,
+    BoolHandler, Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
+    TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
 use super::common::{
-    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, build_tooltip_card,
-    place_tooltip_x, rounded_corners_poly,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, place_tooltip_x,
+    rounded_corners_poly,
 };
 use super::plot_kit::{
-    AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
-    ChartSelectFn, CrosshairMode, CrosshairSpec, DataLabelPlacement, LabelCandidate,
-    LegendFilterState, build_positioned_legend, chart_select_cb, estimate_label_size,
-    paint_annotations, paint_axis_crosshair, place_non_overlapping_labels,
-    render_annotation_badges, render_placed_labels, toggle_selection_key, wrap_chart_with_legend,
+    AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn,
+    ChartInteraction, ChartLegendPosition, ChartLinkFocus, ChartLinkGroup, ChartSelectEvent,
+    ChartSelectFn, ChartStateStyle, CrosshairMode, CrosshairSpec, DataLabelPlacement,
+    HighlightMode, LabelCandidate, LegendFilterState, build_positioned_legend,
+    chart_enter_progress, chart_hover_cb, chart_select_cb, estimate_label_size, paint_annotations,
+    paint_axis_crosshair, place_non_overlapping_labels, render_annotation_badges,
+    render_gliding_tooltip, render_placed_labels, resolve_state_token, toggle_selection_key,
+    wrap_chart_with_legend,
 };
 use super::theme::{
     best_contrast_ink, chart_hover_band, chart_palette_10, chart_surface, compute_nice_bounds,
@@ -63,6 +66,8 @@ impl BidirectionalBarItem {
 struct BiBarUiState {
     legend: LegendFilterState,
     selected_keys: HashSet<String>,
+    selected_initialized: bool,
+    tooltip_dismissed: bool,
     orient_override: Option<BidirectionalOrientation>,
     hover_idx: Option<usize>,
     hover_x: Option<f32>,
@@ -74,6 +79,8 @@ impl Default for BiBarUiState {
         Self {
             legend: LegendFilterState::default(),
             selected_keys: HashSet::new(),
+            selected_initialized: false,
+            tooltip_dismissed: false,
             orient_override: None,
             hover_idx: None,
             hover_x: None,
@@ -141,6 +148,8 @@ struct BiBarCanvasCfg {
     right_alpha: f32,
     hover_idx: Option<usize>,
     selected_keys: HashSet<String>,
+    highlight_mode: HighlightMode,
+    state_style: ChartStateStyle,
     annotations: Vec<ChartAnnotation>,
     theme: antd_tokens::theme::AntTheme,
     grid_color: Color,
@@ -148,17 +157,10 @@ struct BiBarCanvasCfg {
     hover_band: Color,
 }
 
-fn paint_bibar_canvas(
-    cw: f32,
-    ch: f32,
-    values: &[(f64, f64)],
-    cfg: &BiBarCanvasCfg,
-) -> Shape {
-    let n = values.len().max(1);
+fn paint_bibar_grid(cw: f32, ch: f32, count: usize, cfg: &BiBarCanvasCfg) -> Shape {
+    let n = count.max(1);
     let max_v = cfg.max_val.max(1e-9);
-    let has_sel = !cfg.selected_keys.is_empty();
-    let mut shape = Shape::with_capacity(values.len() * 2 + 16);
-
+    let mut shape = Shape::with_capacity(16);
     match cfg.orientation {
         BidirectionalOrientation::Horizontal => {
             let pad_t = 4.0_f32;
@@ -168,7 +170,6 @@ fn paint_bibar_canvas(
             let half_w = ((cw - gap) * 0.5 - 8.0).max(12.0);
             let lx_axis = cw * 0.5 - gap * 0.5;
             let rx_axis = cw * 0.5 + gap * 0.5;
-
             let mut gv = cfg.step;
             let mut guard = 0usize;
             while gv <= max_v + cfg.step * 0.01 && guard < 10 {
@@ -180,40 +181,86 @@ fn paint_bibar_canvas(
             }
             shape = shape.segment([lx_axis, pad_t], [lx_axis, ch - pad_b], 1.2, LineCap::Butt, cfg.axis_color);
             shape = shape.segment([rx_axis, pad_t], [rx_axis, ch - pad_b], 1.2, LineCap::Butt, cfg.axis_color);
-
             let slot_h = inner_h / n as f32;
-            let bar_h = (slot_h * 0.58).clamp(8.0, 28.0);
-            if let Some(hi) = cfg.hover_idx.filter(|&i| i < values.len()) {
+            if let Some(hi) = cfg.hover_idx.filter(|&i| i < count) {
                 let ry = pad_t + hi as f32 * slot_h;
                 shape = shape.rounded_rect([0.0, ry + 1.0, cw, (slot_h - 2.0).max(2.0)], 4.0, cfg.hover_band);
-                let (s_ch, _) = paint_axis_crosshair(
-                    shape,
-                    &CrosshairSpec {
-                        mode: if cfg.crosshair == CrosshairMode::None { CrosshairMode::None } else { CrosshairMode::Y },
-                        x_px: None,
-                        y_px: Some(ry + slot_h * 0.5),
-                        bounds: [0.0, pad_t, cw, inner_h],
-                        x_label: None,
-                        y_left_label: None,
-                        y_right_label: None,
-                    },
-                    &cfg.theme,
-                );
-                shape = s_ch;
             }
+        }
+        BidirectionalOrientation::Vertical => {
+            let pad_x = 8.0_f32;
+            let inner_w = (cw - pad_x * 2.0).max(16.0);
+            let gap = vert_center_gap(ch);
+            let half_h = ((ch - gap) * 0.5 - 6.0).max(12.0);
+            let ty_axis = ch * 0.5 - gap * 0.5;
+            let by_axis = ch * 0.5 + gap * 0.5;
+            let mut gv = cfg.step;
+            let mut guard = 0usize;
+            while gv <= max_v + cfg.step * 0.01 && guard < 10 {
+                let off = (gv / max_v).clamp(0.0, 1.0) as f32 * half_h;
+                shape = shape.segment([pad_x, ty_axis - off], [cw - pad_x, ty_axis - off], 1.0, LineCap::Butt, cfg.grid_color);
+                shape = shape.segment([pad_x, by_axis + off], [cw - pad_x, by_axis + off], 1.0, LineCap::Butt, cfg.grid_color);
+                gv += cfg.step;
+                guard += 1;
+            }
+            shape = shape.segment([pad_x, ty_axis], [cw - pad_x, ty_axis], 1.2, LineCap::Butt, cfg.axis_color);
+            shape = shape.segment([pad_x, by_axis], [cw - pad_x, by_axis], 1.2, LineCap::Butt, cfg.axis_color);
+            let slot_w = inner_w / n as f32;
+            if let Some(hi) = cfg.hover_idx.filter(|&i| i < count) {
+                let rx = pad_x + hi as f32 * slot_w;
+                shape = shape.rounded_rect([rx + 1.0, 0.0, (slot_w - 2.0).max(2.0), ch], 4.0, cfg.hover_band);
+            }
+        }
+    }
+    if !cfg.annotations.is_empty() {
+        let layout = AnnotationLayout::categorical(0.0, 0.0, cw, ch, count, -max_v, max_v, true);
+        let (s_ann, _) = paint_annotations(shape, &cfg.annotations, layout, &cfg.theme);
+        shape = s_ann;
+    }
+    shape
+}
+
+fn paint_bibar_canvas(
+    cw: f32,
+    ch: f32,
+    values: &[(f64, f64)],
+    categories: &[String],
+    cfg: &BiBarCanvasCfg,
+) -> Shape {
+    let n = values.len().max(1);
+    let max_v = cfg.max_val.max(1e-9);
+    let has_sel = !cfg.selected_keys.is_empty();
+    let has_hov = cfg.hover_idx.is_some();
+    let sel_border_c = if cfg.theme.dark {
+        Color::WHITE.alpha(0.85)
+    } else {
+        Color::BLACK.alpha(0.65)
+    };
+    let mut shape = Shape::with_capacity(values.len() * 2 + 8);
+
+    match cfg.orientation {
+        BidirectionalOrientation::Horizontal => {
+            let pad_t = 4.0_f32;
+            let pad_b = 4.0_f32;
+            let inner_h = (ch - pad_t - pad_b).max(16.0);
+            let gap = horiz_center_gap(cw);
+            let half_w = ((cw - gap) * 0.5 - 8.0).max(12.0);
+            let lx_axis = cw * 0.5 - gap * 0.5;
+            let rx_axis = cw * 0.5 + gap * 0.5;
+            let slot_h = inner_h / n as f32;
+            let bar_h = (slot_h * 0.58).clamp(8.0, 28.0);
 
             for (i, &(lv, rv)) in values.iter().enumerate() {
                 let cy = pad_t + (i as f32 + 0.5) * slot_h;
-                let row_dim = if cfg.hover_idx.is_some() && cfg.hover_idx != Some(i) {
-                    0.60
-                } else {
-                    1.0
-                };
+                let cat_s = categories.get(i).map(String::as_str).unwrap_or("");
+                let is_hov = cfg.hover_idx == Some(i);
                 if cfg.show_left {
                     let bw = (lv.abs() / max_v).clamp(0.0, 1.0) as f32 * half_w;
-                    let is_sel = cfg.selected_keys.contains(&format!("left:{i}"));
-                    let dim = if has_sel && !is_sel { 0.55 } else { row_dim };
-                    let fill_c = if cfg.hover_idx == Some(i) {
+                    let is_sel = cfg.selected_keys.contains(&format!("left:{i}"))
+                        || (!cat_s.is_empty() && cfg.selected_keys.contains(cat_s));
+                    let tok = resolve_state_token(is_sel, has_sel, is_hov, has_hov, cfg.highlight_mode);
+                    let dim = tok.opacity(&cfg.state_style);
+                    let fill_c = if is_hov {
                         mix(Color::WHITE, cfg.left_color, 0.10)
                     } else {
                         cfg.left_color
@@ -236,18 +283,20 @@ fn paint_bibar_canvas(
                             shape = shape.stroke_with(
                                 poly,
                                 true,
-                                1.5,
+                                cfg.state_style.selected_border_width,
                                 LineCap::Round,
-                                cfg.left_color,
+                                sel_border_c,
                             );
                         }
                     }
                 }
                 if cfg.show_right {
                     let bw = (rv.abs() / max_v).clamp(0.0, 1.0) as f32 * half_w;
-                    let is_sel = cfg.selected_keys.contains(&format!("right:{i}"));
-                    let dim = if has_sel && !is_sel { 0.55 } else { row_dim };
-                    let fill_c = if cfg.hover_idx == Some(i) {
+                    let is_sel = cfg.selected_keys.contains(&format!("right:{i}"))
+                        || (!cat_s.is_empty() && cfg.selected_keys.contains(cat_s));
+                    let tok = resolve_state_token(is_sel, has_sel, is_hov, has_hov, cfg.highlight_mode);
+                    let dim = tok.opacity(&cfg.state_style);
+                    let fill_c = if is_hov {
                         mix(Color::WHITE, cfg.right_color, 0.10)
                     } else {
                         cfg.right_color
@@ -270,9 +319,9 @@ fn paint_bibar_canvas(
                             shape = shape.stroke_with(
                                 poly,
                                 true,
-                                1.5,
+                                cfg.state_style.selected_border_width,
                                 LineCap::Round,
-                                cfg.right_color,
+                                sel_border_c,
                             );
                         }
                     }
@@ -286,52 +335,20 @@ fn paint_bibar_canvas(
             let half_h = ((ch - gap) * 0.5 - 6.0).max(12.0);
             let ty_axis = ch * 0.5 - gap * 0.5;
             let by_axis = ch * 0.5 + gap * 0.5;
-
-            let mut gv = cfg.step;
-            let mut guard = 0usize;
-            while gv <= max_v + cfg.step * 0.01 && guard < 10 {
-                let off = (gv / max_v).clamp(0.0, 1.0) as f32 * half_h;
-                shape = shape.segment([pad_x, ty_axis - off], [cw - pad_x, ty_axis - off], 1.0, LineCap::Butt, cfg.grid_color);
-                shape = shape.segment([pad_x, by_axis + off], [cw - pad_x, by_axis + off], 1.0, LineCap::Butt, cfg.grid_color);
-                gv += cfg.step;
-                guard += 1;
-            }
-            shape = shape.segment([pad_x, ty_axis], [cw - pad_x, ty_axis], 1.2, LineCap::Butt, cfg.axis_color);
-            shape = shape.segment([pad_x, by_axis], [cw - pad_x, by_axis], 1.2, LineCap::Butt, cfg.axis_color);
-
             let slot_w = inner_w / n as f32;
             let bar_w = (slot_w * 0.52).clamp(10.0, 44.0);
-            if let Some(hi) = cfg.hover_idx.filter(|&i| i < values.len()) {
-                let rx = pad_x + hi as f32 * slot_w;
-                shape = shape.rounded_rect([rx + 1.0, 0.0, (slot_w - 2.0).max(2.0), ch], 4.0, cfg.hover_band);
-                let (s_ch, _) = paint_axis_crosshair(
-                    shape,
-                    &CrosshairSpec {
-                        mode: if cfg.crosshair == CrosshairMode::None { CrosshairMode::None } else { CrosshairMode::X },
-                        x_px: Some(rx + slot_w * 0.5),
-                        y_px: None,
-                        bounds: [pad_x, 0.0, inner_w, ch],
-                        x_label: None,
-                        y_left_label: None,
-                        y_right_label: None,
-                    },
-                    &cfg.theme,
-                );
-                shape = s_ch;
-            }
 
             for (i, &(lv, rv)) in values.iter().enumerate() {
                 let cx = pad_x + (i as f32 + 0.5) * slot_w;
-                let col_dim = if cfg.hover_idx.is_some() && cfg.hover_idx != Some(i) {
-                    0.60
-                } else {
-                    1.0
-                };
+                let cat_s = categories.get(i).map(String::as_str).unwrap_or("");
+                let is_hov = cfg.hover_idx == Some(i);
                 if cfg.show_left {
                     let bh = (lv.abs() / max_v).clamp(0.0, 1.0) as f32 * half_h;
-                    let is_sel = cfg.selected_keys.contains(&format!("left:{i}"));
-                    let dim = if has_sel && !is_sel { 0.55 } else { col_dim };
-                    let fill_c = if cfg.hover_idx == Some(i) {
+                    let is_sel = cfg.selected_keys.contains(&format!("left:{i}"))
+                        || (!cat_s.is_empty() && cfg.selected_keys.contains(cat_s));
+                    let tok = resolve_state_token(is_sel, has_sel, is_hov, has_hov, cfg.highlight_mode);
+                    let dim = tok.opacity(&cfg.state_style);
+                    let fill_c = if is_hov {
                         mix(Color::WHITE, cfg.left_color, 0.10)
                     } else {
                         cfg.left_color
@@ -342,14 +359,25 @@ fn paint_bibar_canvas(
                             [cx - bar_w * 0.5, ty_axis - bh, bar_w, bh],
                             [r, r, 0.0, 0.0],
                         );
-                        shape = shape.fill(poly, fill_c.alpha(cfg.left_alpha * dim));
+                        shape = shape.fill(poly.clone(), fill_c.alpha(cfg.left_alpha * dim));
+                        if is_sel {
+                            shape = shape.stroke_with(
+                                poly,
+                                true,
+                                cfg.state_style.selected_border_width,
+                                LineCap::Round,
+                                sel_border_c,
+                            );
+                        }
                     }
                 }
                 if cfg.show_right {
                     let bh = (rv.abs() / max_v).clamp(0.0, 1.0) as f32 * half_h;
-                    let is_sel = cfg.selected_keys.contains(&format!("right:{i}"));
-                    let dim = if has_sel && !is_sel { 0.55 } else { col_dim };
-                    let fill_c = if cfg.hover_idx == Some(i) {
+                    let is_sel = cfg.selected_keys.contains(&format!("right:{i}"))
+                        || (!cat_s.is_empty() && cfg.selected_keys.contains(cat_s));
+                    let tok = resolve_state_token(is_sel, has_sel, is_hov, has_hov, cfg.highlight_mode);
+                    let dim = tok.opacity(&cfg.state_style);
+                    let fill_c = if is_hov {
                         mix(Color::WHITE, cfg.right_color, 0.10)
                     } else {
                         cfg.right_color
@@ -360,17 +388,20 @@ fn paint_bibar_canvas(
                             [cx - bar_w * 0.5, by_axis, bar_w, bh],
                             [0.0, 0.0, r, r],
                         );
-                        shape = shape.fill(poly, fill_c.alpha(cfg.right_alpha * dim));
+                        shape = shape.fill(poly.clone(), fill_c.alpha(cfg.right_alpha * dim));
+                        if is_sel {
+                            shape = shape.stroke_with(
+                                poly,
+                                true,
+                                cfg.state_style.selected_border_width,
+                                LineCap::Round,
+                                sel_border_c,
+                            );
+                        }
                     }
                 }
             }
         }
-    }
-
-    if !cfg.annotations.is_empty() {
-        let layout = AnnotationLayout::categorical(0.0, 0.0, cw, ch, values.len(), -max_v, max_v, true);
-        let (s_ann, _) = paint_annotations(shape, &cfg.annotations, layout, &cfg.theme);
-        shape = s_ann;
     }
     shape
 }
@@ -397,7 +428,13 @@ pub struct BidirectionalBarChart {
     height: f32,
     unit: String,
     decimals: usize,
+    animate: Option<ChartAnimate>,
+    replay_token: u64,
+    default_selected: Option<String>,
+    default_tooltip: Option<usize>,
+    link_group: Option<ChartLinkGroup>,
     on_select: Option<ChartSelectFn>,
+    on_hover: Option<ChartHoverFn>,
     parts: PartModifiers<BidirectionalBarPart>,
 }
 
@@ -424,7 +461,13 @@ impl BidirectionalBarChart {
             height: 260.0,
             unit: String::new(),
             decimals: 0,
+            animate: None,
+            replay_token: 0,
+            default_selected: None,
+            default_tooltip: None,
+            link_group: None,
             on_select: None,
+            on_hover: None,
             parts: PartModifiers::new(),
         }
     }
@@ -479,6 +522,54 @@ impl BidirectionalBarChart {
 
     pub fn on_select_rc(mut self, cb: ChartSelectFn) -> Self {
         self.on_select = Some(cb);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = Some(animate);
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn default_selected(mut self, key: impl Into<String>) -> Self {
+        self.default_selected = Some(key.into());
+        self
+    }
+
+    pub fn default_tooltip(mut self, index: usize) -> Self {
+        self.default_tooltip = Some(index);
+        self
+    }
+
+    pub fn link_group(mut self, group: ChartLinkGroup) -> Self {
+        self.link_group = Some(group);
+        self
+    }
+
+    pub fn on_hover<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_hover = Some(chart_hover_cb(f));
+        self
+    }
+
+    pub fn on_hover_rc(mut self, cb: ChartHoverFn) -> Self {
+        self.on_hover = Some(cb);
         self
     }
 
@@ -553,9 +644,18 @@ impl BidirectionalBarChart {
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
-        let ui = store
+        let mut ui = store
             .get::<BiBarUiState>(&scope, &self.key)
             .unwrap_or_default();
+        if !ui.selected_initialized {
+            if let Some(ref def_sel) = self.default_selected {
+                ui.selected_keys.insert(def_sel.clone());
+            }
+            ui.selected_initialized = true;
+            store.set_silent(&scope, &self.key, ui.clone());
+        }
+        let state_style = self.interaction.state_style;
+        let hl_mode = self.interaction.effective_highlight();
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
@@ -571,6 +671,11 @@ impl BidirectionalBarChart {
         let orientation = self
             .orientation
             .unwrap_or_else(|| ui.orient_override.unwrap_or(self.default_orientation));
+        let eff_anim = self.animate.unwrap_or_else(|| match orientation {
+            BidirectionalOrientation::Horizontal => ChartAnimate::scale_in_x(),
+            BidirectionalOrientation::Vertical => ChartAnimate::scale_in_y(),
+        });
+        let enter_anim = chart_enter_progress(cx, &self.key, eff_anim, self.replay_token);
 
         let show_left = ui.legend.is_visible("left", true);
         let show_right = ui.legend.is_visible("right", true);
@@ -650,7 +755,22 @@ impl BidirectionalBarChart {
                 }
             }
             let (_, nice_hi, nice_step) = compute_nice_bounds(0.0, max_abs.max(1e-6), true, 3);
-            let hover_idx = ui.hover_idx.filter(|&i| i < self.items.len());
+            let item_cats: Vec<String> = self.items.iter().map(|it| it.category.clone()).collect();
+            let _link_rev = self.link_group.as_ref().map(|lg| lg.get());
+            let local_hover = ui.hover_idx.filter(|&i| i < self.items.len());
+            let hover_idx = local_hover
+                .or_else(|| {
+                    self.link_group
+                        .as_ref()
+                        .and_then(|lg| lg.resolve_index(&item_cats))
+                })
+                .or_else(|| {
+                    if !ui.tooltip_dismissed {
+                        self.default_tooltip.filter(|&i| i < self.items.len())
+                    } else {
+                        None
+                    }
+                });
             let plot_w = if ui.measured_w > 80.0 { ui.measured_w } else { 540.0 };
             let plot_h = self.height;
             let n = self.items.len();
@@ -672,14 +792,75 @@ impl BidirectionalBarChart {
                 right_alpha,
                 hover_idx,
                 selected_keys: ui.selected_keys.clone(),
+                highlight_mode: hl_mode,
+                state_style,
                 annotations: self.annotations.clone(),
                 theme: theme.clone(),
                 grid_color: theme.color_split,
                 axis_color: theme.color_border,
                 hover_band: chart_hover_band(theme),
             };
-            let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
-                paint_bibar_canvas(sz[0].max(1.0), sz[1].max(1.0), &draw_vals, &cfg)
+            let grid_cfg = cfg.clone();
+            let overlay_cfg = cfg.clone();
+            let draw_cats = item_cats.clone();
+            let grid_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+                paint_bibar_grid(sz[0].max(1.0), sz[1].max(1.0), n, &grid_cfg)
+            })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+            let data_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+                paint_bibar_canvas(sz[0].max(1.0), sz[1].max(1.0), &draw_vals, &draw_cats, &cfg)
+            })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+            let revealed_data = enter_anim.wrap_plot(&self.key, data_canvas);
+            let overlay_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+                let cw = sz[0].max(1.0);
+                let ch = sz[1].max(1.0);
+                let mut sh = Shape::with_capacity(4);
+                if let Some(hi) = overlay_cfg.hover_idx.filter(|&i| i < n)
+                    && overlay_cfg.crosshair != CrosshairMode::None
+                {
+                    match overlay_cfg.orientation {
+                        BidirectionalOrientation::Horizontal => {
+                            let inner_h = (ch - 8.0).max(16.0);
+                            let slot_h = inner_h / n.max(1) as f32;
+                            let (s_ch, _) = paint_axis_crosshair(
+                                sh,
+                                &CrosshairSpec {
+                                    mode: CrosshairMode::Y,
+                                    x_px: None,
+                                    y_px: Some(4.0 + (hi as f32 + 0.5) * slot_h),
+                                    bounds: [0.0, 4.0, cw, inner_h],
+                                    x_label: None,
+                                    y_left_label: None,
+                                    y_right_label: None,
+                                },
+                                &overlay_cfg.theme,
+                            );
+                            sh = s_ch;
+                        }
+                        BidirectionalOrientation::Vertical => {
+                            let inner_w = (cw - 16.0).max(16.0);
+                            let slot_w = inner_w / n.max(1) as f32;
+                            let (s_ch, _) = paint_axis_crosshair(
+                                sh,
+                                &CrosshairSpec {
+                                    mode: CrosshairMode::X,
+                                    x_px: Some(8.0 + (hi as f32 + 0.5) * slot_w),
+                                    y_px: None,
+                                    bounds: [8.0, 0.0, inner_w, ch],
+                                    x_label: None,
+                                    y_left_label: None,
+                                    y_right_label: None,
+                                },
+                                &overlay_cfg.theme,
+                            );
+                            sh = s_ch;
+                        }
+                    }
+                }
+                sh
             })
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .inert();
@@ -688,10 +869,15 @@ impl BidirectionalBarChart {
             let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
             let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
             let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
+            let lg_mv = self.link_group.clone();
+            let lg_ex = self.link_group.clone();
+            let on_hov_mv = self.on_hover.clone();
+            let on_hov_ex = self.on_hover.clone();
             let enable_select = self.interaction.element_select;
             let multi = self.interaction.multi_select;
             let on_sel = self.on_select.clone();
             let pick_items = self.items.clone();
+            let hov_items = self.items.clone();
 
             let mut plot = el()
                 .key(format!("{}/plot", self.key))
@@ -712,7 +898,7 @@ impl BidirectionalBarChart {
                     }
                 })
                 .on_pointer_move_local_handler(PointerHandler::from_erased(
-                    move |_, ev: PointerEvent, _| {
+                    move |sa, ev: PointerEvent, tx| {
                         if n == 0 {
                             return;
                         }
@@ -733,13 +919,39 @@ impl BidirectionalBarChart {
                         let cur = st_mv
                             .get::<BiBarUiState>(&sc_mv, &k_mv)
                             .unwrap_or_default();
-                        if cur.hover_idx != Some(idx)
-                            || cur.hover_x.is_none_or(|px| (px - ev.x).abs() > 8.0)
-                        {
+                        let changed_idx = cur.hover_idx != Some(idx);
+                        if changed_idx || cur.hover_x.is_none_or(|px| (px - ev.x).abs() > 8.0) {
                             st_mv.update(&sc_mv, &k_mv, BiBarUiState::default, |u| {
                                 u.hover_idx = Some(idx);
                                 u.hover_x = Some(ev.x);
+                                u.tooltip_dismissed = true;
                             });
+                        }
+                        if changed_idx
+                            && let Some(it) = hov_items.get(idx)
+                        {
+                            if let Some(ref lg) = lg_mv {
+                                lg.set(Some(ChartLinkFocus {
+                                    source_chart: k_mv.clone(),
+                                    index: idx,
+                                    category: it.category.clone(),
+                                    series_id: None,
+                                    value: Some(it.right - it.left),
+                                }));
+                            }
+                            if let Some(ref cb) = on_hov_mv {
+                                cb(
+                                    sa,
+                                    Some(ChartHoverEvent {
+                                        chart_key: k_mv.clone(),
+                                        series_id: None,
+                                        category: it.category.clone(),
+                                        index: idx,
+                                        value: Some(it.right - it.left),
+                                    }),
+                                    tx,
+                                );
+                            }
                         }
                     },
                 ))
@@ -776,21 +988,29 @@ impl BidirectionalBarChart {
                         }
                     },
                 ))
-                .on_hover_change_any(move |inside, _| {
+                .on_hover_change_handler(BoolHandler::from_erased(move |sa, inside, tx| {
                     if !inside {
                         let cur = st_ex
                             .get::<BiBarUiState>(&sc_ex, &k_ex)
-                            .unwrap_or_default()
-                            .hover_idx;
-                        if cur.is_some() {
+                            .unwrap_or_default();
+                        if cur.hover_idx.is_some() || !cur.tooltip_dismissed {
                             st_ex.update(&sc_ex, &k_ex, BiBarUiState::default, |u| {
                                 u.hover_idx = None;
                                 u.hover_x = None;
+                                u.tooltip_dismissed = true;
                             });
                         }
+                        if let Some(ref lg) = lg_ex {
+                            lg.clear_from(&k_ex);
+                        }
+                        if let Some(ref cb) = on_hov_ex {
+                            cb(sa, None, tx);
+                        }
                     }
-                })
-                .child(canvas_el);
+                }))
+                .child(grid_canvas)
+                .child(revealed_data)
+                .child(overlay_canvas);
 
             let max_label_dec = if nice_step < 1.0 { 1 } else { 0 };
             match orientation {
@@ -939,21 +1159,9 @@ impl BidirectionalBarChart {
                 plot = plot.child(b);
             }
 
-            if let Some(hi) = hover_idx
-                && let Some(item) = self.items.get(hi)
-            {
+            let tip_content = hover_idx.and_then(|hi| {
+                let item = self.items.get(hi)?;
                 let delta = item.right - item.left;
-                let tip = build_tooltip_card(
-                    format!("{}/tooltip", self.key),
-                    item.category.clone(),
-                    vec![
-                        ChartTooltipRow::new(left_lbl.clone(), format!("{}{}", format_chart_number(item.left, self.decimals), self.unit), Some(left_color)),
-                        ChartTooltipRow::new(right_lbl.clone(), format!("{}{}", format_chart_number(item.right, self.decimals), self.unit), Some(right_color)),
-                        ChartTooltipRow::new(if is_zh { "差值 (右-左)" } else { "Delta (R-L)" }, format_signed_delta(delta, self.decimals, &self.unit), None),
-                        ChartTooltipRow::new(if is_zh { "比值 (右/左)" } else { "Ratio (R/L)" }, format_ratio(item.left, item.right), None),
-                    ],
-                    theme,
-                );
                 let anchor_x = match orientation {
                     BidirectionalOrientation::Horizontal => ui.hover_x.unwrap_or(plot_w * 0.5),
                     BidirectionalOrientation::Vertical => {
@@ -969,8 +1177,20 @@ impl BidirectionalBarChart {
                     }
                     BidirectionalOrientation::Vertical => 8.0,
                 };
+                Some((
+                    item.category.clone(),
+                    vec![
+                        ChartTooltipRow::new(left_lbl.clone(), format!("{}{}", format_chart_number(item.left, self.decimals), self.unit), Some(left_color)),
+                        ChartTooltipRow::new(right_lbl.clone(), format!("{}{}", format_chart_number(item.right, self.decimals), self.unit), Some(right_color)),
+                        ChartTooltipRow::new(if is_zh { "差值 (右-左)" } else { "Delta (R-L)" }, format_signed_delta(delta, self.decimals, &self.unit), None),
+                        ChartTooltipRow::new(if is_zh { "比值 (右/左)" } else { "Ratio (R/L)" }, format_ratio(item.left, item.right), None),
+                    ],
+                    [tx_px, ty_px],
+                ))
+            });
+            if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
                 let tip = self.parts.apply_part(BidirectionalBarPart::Tooltip, tip, theme);
-                plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+                plot = plot.child(tip);
             }
 
             let plot = self.parts.apply_part(BidirectionalBarPart::Plot, plot, theme);
