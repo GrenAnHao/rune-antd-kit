@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::icons::AntIcon;
@@ -11,24 +12,46 @@ use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::theme::AntTheme;
 use antd_tokens::types::{ComponentSize, alpha_over, mix};
 use rune::{
-    Anim, Color, Curve, Easing, El, PointerEvent, PointerHandler, Transition, Tx, TxHandler, col,
-    el, row, text,
+    Anim, Color, Cursor, Curve, Easing, El, PointerEvent, PointerHandler, Transition, Tx,
+    TxHandler, col, el, row, text,
 };
 
 use crate::feedback::message::{NoticeKind, build_notice_icon, notice_color};
 use crate::general::Button;
 use crate::theme::AntThemeExt;
 
+use super::ProgressLiveMap;
 use super::types::{
-    NotificationAskSpec, NotificationBeforeCloseFn, NotificationEntry, NotificationPart,
-    NotificationPlacement, NotificationStackConfig, NotificationTransition, NotificationVariant,
+    NotificationAskSpec, NotificationBeforeCloseFn, NotificationEntry, NotificationFill,
+    NotificationPart, NotificationPlacement, NotificationStackConfig, NotificationTokens,
+    NotificationTransition, NotificationTypeBgs, NotificationVariant,
 };
+
+const DEFAULT_ESTIMATED_CARD_HEIGHT: f32 = 108.0;
+const STACK_PEEK_STEP: f32 = 8.0;
+const STACK_EXPANDED_GAP: f32 = 16.0;
+const STACK_VISIBLE_LAYERS: usize = 3;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NotificationStackExpanded(pub(crate) bool);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NotificationCardHovered(pub(crate) bool);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct NotificationCardHeight(f32);
+
+pub(crate) struct RenderConfig<'a> {
+    pub last_now: f64,
+    pub width: f32,
+    pub top: f32,
+    pub bottom: f32,
+    pub rtl: bool,
+    pub progress_bg: Option<&'a NotificationFill>,
+    pub type_bgs: Option<&'a NotificationTypeBgs>,
+    pub stack: NotificationStackConfig,
+    pub progress_lives: &'a ProgressLiveMap,
+}
 
 pub(crate) enum RenderSurface {
     Window,
@@ -91,27 +114,55 @@ impl RenderSurface {
         }
     }
 
-    fn card_width(&self, theme: &AntTheme) -> f32 {
+    fn max_allowed_width(&self, theme: &AntTheme) -> f32 {
         match self {
-            Self::Window => 384.0_f32.min((theme.viewport_width - 32.0).max(240.0)),
+            Self::Window => (theme.viewport_width - 32.0).max(240.0),
             Self::Canvas {
                 padding,
-                max_card_width,
                 available_width,
                 ..
             } => {
-                let avail = available_width.unwrap_or_else(|| (theme.viewport_width - 32.0).max(240.0));
-                max_card_width.min((avail - *padding * 2.0).max(200.0))
+                let avail =
+                    available_width.unwrap_or_else(|| (theme.viewport_width - 32.0).max(240.0));
+                (avail - *padding * 2.0).max(200.0)
             }
             Self::DesktopOverlay { card_width, .. } => *card_width,
             Self::DesktopPreview {
-                card_width,
-                available_width,
-                ..
+                available_width, ..
             } => {
-                let avail = available_width.unwrap_or_else(|| (theme.viewport_width - 32.0).max(220.0));
-                card_width.min((avail - 24.0).max(200.0))
+                let avail =
+                    available_width.unwrap_or_else(|| (theme.viewport_width - 32.0).max(220.0));
+                (avail - 24.0).max(200.0)
             }
+        }
+    }
+
+    fn base_card_width(&self, theme: &AntTheme, config_width: f32, token_width: f32) -> f32 {
+        let max_avail = self.max_allowed_width(theme);
+        match self {
+            Self::Window => {
+                let configured = if (config_width - 384.0).abs() > f32::EPSILON {
+                    config_width
+                } else {
+                    token_width
+                };
+                configured.max(200.0).min(max_avail)
+            }
+            Self::Canvas { max_card_width, .. } => max_card_width.min(max_avail),
+            Self::DesktopOverlay { card_width, .. } => *card_width,
+            Self::DesktopPreview { card_width, .. } => card_width.min(max_avail),
+        }
+    }
+
+    fn item_card_width(
+        &self,
+        theme: &AntTheme,
+        base_w: f32,
+        override_w: Option<f32>,
+    ) -> f32 {
+        match override_w {
+            Some(w) => w.max(200.0).min(self.max_allowed_width(theme)),
+            None => base_w,
         }
     }
 
@@ -145,12 +196,20 @@ pub(crate) struct RenderCardData<'a> {
     pub show_date_time: bool,
     pub timestamp_text: Option<&'a str>,
     pub custom_icon: Option<IconSource>,
+    pub close_icon: Option<IconSource>,
+    pub width: Option<f32>,
     pub actions: Option<&'a Slot>,
     pub ask: Option<&'a NotificationAskSpec>,
     pub bg: Option<Color>,
+    pub bg_fill: Option<&'a NotificationFill>,
+    pub progress_bg: Option<&'a NotificationFill>,
     pub on_before_close: Option<NotificationBeforeCloseFn>,
+    pub on_click_handler: Option<TxHandler>,
+    pub on_close_handler: Option<TxHandler>,
+    pub on_close_notify: Option<Arc<dyn Fn() + Send + Sync>>,
     pub on_confirm_handler: Option<TxHandler>,
     pub on_cancel_handler: Option<TxHandler>,
+    pub parts: Option<&'a PartModifiers<NotificationPart>>,
 }
 
 impl<'a> RenderCardData<'a> {
@@ -175,12 +234,20 @@ impl<'a> RenderCardData<'a> {
             show_date_time: entry.show_date_time,
             timestamp_text: entry.timestamp_text.as_deref(),
             custom_icon: entry.custom_icon.clone(),
+            close_icon: entry.close_icon.clone(),
+            width: entry.width,
             actions: entry.actions.as_ref(),
             ask: entry.ask.as_ref(),
             bg: entry.bg,
+            bg_fill: entry.bg_fill.as_ref(),
+            progress_bg: entry.progress_bg.as_ref(),
             on_before_close: entry.on_before_close.clone(),
+            on_click_handler: entry.on_click_handler.clone(),
+            on_close_handler: entry.on_close_handler.clone(),
+            on_close_notify: entry.on_close_notify.clone(),
             on_confirm_handler: entry.on_confirm_handler.clone(),
             on_cancel_handler: entry.on_cancel_handler.clone(),
+            parts: entry.parts.as_ref(),
         }
     }
 }
@@ -199,8 +266,13 @@ impl NotificationActionRole {
 }
 
 type MakeNotificationActionFn = Rc<
-    dyn Fn(u64, NotificationActionRole, Option<NotificationBeforeCloseFn>, Option<TxHandler>)
-        -> TxHandler,
+    dyn Fn(
+        u64,
+        NotificationActionRole,
+        Option<NotificationBeforeCloseFn>,
+        Option<TxHandler>,
+        Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> TxHandler,
 >;
 type NotificationStackHoverFn = Rc<dyn Fn(NotificationPlacement, bool, &mut Tx)>;
 
@@ -213,12 +285,10 @@ pub(crate) struct RenderCallbacks {
     pub clear_on_right_click_global: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_placement_stacks(
     cx: &UiCtx,
     items: &[RenderCardData<'_>],
-    last_now: f64,
-    stack_cfg: NotificationStackConfig,
+    config: &RenderConfig<'_>,
     surface: &RenderSurface,
     callbacks: &RenderCallbacks,
     parts: &PartModifiers<NotificationPart>,
@@ -227,8 +297,19 @@ pub(crate) fn build_placement_stacks(
     let theme = cx.theme();
     let store = cx.store();
     let scope = cx.scope();
-    let card_w = surface.card_width(theme);
+    let ntf_tokens = theme.ext::<NotificationTokens>();
+    let base_w = surface.base_card_width(theme, config.width, ntf_tokens.width);
     let prefix = surface.key_prefix();
+    let stack_anim: Anim = if theme.motion {
+        Curve::tween(0.24, Easing::EASE_IN_OUT).into()
+    } else {
+        Anim::INSTANT
+    };
+    let stack_op_anim: Anim = if theme.motion {
+        Curve::tween(0.20, Easing::EASE_IN_OUT).into()
+    } else {
+        Anim::INSTANT
+    };
 
     for placement in NotificationPlacement::ALL {
         let group: Vec<&RenderCardData<'_>> =
@@ -238,131 +319,327 @@ pub(crate) fn build_placement_stacks(
         }
         let stack_key = surface.stack_key(placement);
         let exp_key = format!("{stack_key}-expanded");
-        let is_stacked = stack_cfg.enabled && group.len() > stack_cfg.threshold;
+        let is_stacked = config.stack.enabled && group.len() > config.stack.threshold;
         let expanded = !is_stacked
             || store
                 .get::<NotificationStackExpanded>(scope, &exp_key)
                 .is_some_and(|st| st.0);
+        let is_bottom = matches!(
+            placement,
+            NotificationPlacement::Bottom
+                | NotificationPlacement::BottomLeft
+                | NotificationPlacement::BottomRight
+        );
+        let is_right = matches!(
+            placement,
+            NotificationPlacement::TopRight | NotificationPlacement::BottomRight
+        );
+        let is_center = matches!(
+            placement,
+            NotificationPlacement::Top | NotificationPlacement::Bottom
+        );
 
-        let mut stack = col()
-            .key(stack_key)
-            .gap(if is_stacked && !expanded { 6.0 } else { 16.0 })
-            .transition(Transition::none())
-            .transition_motion(Anim::INSTANT, Anim::INSTANT);
+        let card_widths: Vec<f32> = group
+            .iter()
+            .map(|item| surface.item_card_width(theme, base_w, item.width))
+            .collect();
+        let max_card_w = card_widths
+            .iter()
+            .copied()
+            .fold(base_w, f32::max);
+
+        let show_clear = surface.show_clear_bar() && group.len() >= 2;
+        let clear_bar_el = show_clear.then(|| {
+            callbacks.on_clear_group.as_ref().map(|clear_h| {
+                build_clear_bar(
+                    cx,
+                    &format!("{prefix}-clear-{}", placement.index()),
+                    group.len(),
+                    clear_h.clone(),
+                    surface.is_desktop_overlay(),
+                    parts,
+                )
+            })
+        }).flatten();
 
         let has_timed_pausable = group
             .iter()
             .any(|item| !item.stays_open && item.duration > 0.0 && item.pause_on_hover);
+
+        let mut stack = if is_stacked {
+            // Order newest -> oldest so `depth == 0` is always the front card.
+            let mut ordered: Vec<(usize, &RenderCardData<'_>, f32)> = group
+                .iter()
+                .zip(card_widths.iter().copied())
+                .enumerate()
+                .map(|(i, (item, cw))| (i, *item, cw))
+                .collect();
+            ordered.sort_by(|a, b| b.1.id.cmp(&a.1.id));
+
+            let heights: Vec<f32> = ordered
+                .iter()
+                .map(|(_, item, _)| {
+                    let hk = format!("{prefix}-h-{}", item.id);
+                    store
+                        .get::<NotificationCardHeight>(scope, &hk)
+                        .map_or(DEFAULT_ESTIMATED_CARD_HEIGHT, |h| h.0)
+                })
+                .collect();
+            let front_h = heights
+                .first()
+                .copied()
+                .unwrap_or(DEFAULT_ESTIMATED_CARD_HEIGHT);
+            let visible_layers = ordered.len().min(STACK_VISIBLE_LAYERS);
+            let deck_h = if !expanded {
+                front_h + (visible_layers.saturating_sub(1) as f32) * STACK_PEEK_STEP
+            } else {
+                heights.iter().sum::<f32>()
+                    + (ordered.len().saturating_sub(1) as f32) * STACK_EXPANDED_GAP
+            };
+
+            let mut deck = el()
+                .key(format!("{stack_key}-deck"))
+                .w(max_card_w)
+                .h(deck_h)
+                .frame_motion(stack_anim)
+                .transition(Transition::none())
+                .transition_motion(Anim::INSTANT, Anim::INSTANT);
+
+            let mut cumulative_y = 0.0_f32;
+            for (depth, (_, item, cw)) in ordered.iter().enumerate() {
+                let nat_h = heights[depth];
+                let collapsed_back = !expanded && depth >= 1;
+                let (scale, opacity, edge_off, p_order, inert, constrain_h) = if !expanded {
+                    match depth {
+                        0 => (1.0_f32, 1.0_f32, 0.0_f32, 100_i16, false, None),
+                        1 => (
+                            0.94_f32,
+                            1.0_f32,
+                            STACK_PEEK_STEP,
+                            99_i16,
+                            true,
+                            Some(front_h),
+                        ),
+                        2 => (
+                            0.88_f32,
+                            1.0_f32,
+                            STACK_PEEK_STEP * 2.0,
+                            98_i16,
+                            true,
+                            Some(front_h),
+                        ),
+                        _ => (
+                            0.88_f32,
+                            0.0_f32,
+                            STACK_PEEK_STEP * 2.0,
+                            97_i16.saturating_sub(depth.min(90) as i16),
+                            true,
+                            Some(front_h),
+                        ),
+                    }
+                } else {
+                    let y = cumulative_y;
+                    cumulative_y += nat_h + STACK_EXPANDED_GAP;
+                    (
+                        1.0_f32,
+                        1.0_f32,
+                        y,
+                        100_i16.saturating_sub(depth.min(90) as i16),
+                        false,
+                        Some(nat_h),
+                    )
+                };
+
+                let stack_depth = if collapsed_back {
+                    depth.min(2) as f32
+                } else {
+                    0.0
+                };
+                let card = build_card(
+                    cx,
+                    item,
+                    *cw,
+                    config,
+                    &ntf_tokens,
+                    stack_depth,
+                    constrain_h.filter(|_| collapsed_back),
+                    stack_anim,
+                    surface,
+                    callbacks,
+                    parts,
+                );
+                let slot = wrap_motion_slot(
+                    item,
+                    prefix,
+                    *cw,
+                    theme.motion,
+                    card,
+                );
+                let left_off = if is_center {
+                    ((max_card_w - *cw) * 0.5).max(0.0)
+                } else if is_right {
+                    (max_card_w - *cw).max(0.0)
+                } else {
+                    0.0
+                };
+                let mut slot = if is_bottom {
+                    slot.origin(0.5, 0.0)
+                        .pin(Some(left_off), None, None, Some(edge_off))
+                } else {
+                    slot.origin(0.5, 1.0)
+                        .pin(Some(left_off), Some(edge_off), None, None)
+                };
+                if let Some(sh) = constrain_h {
+                    slot = slot.h(sh);
+                }
+                slot = slot
+                    .scale(scale)
+                    .opacity(opacity)
+                    .paint_order(p_order)
+                    .frame_motion(stack_anim)
+                    .opacity_motion(stack_op_anim);
+                if inert {
+                    slot = slot.inert();
+                }
+                deck = deck.child(slot);
+            }
+
+            let mut container = col()
+                .key(stack_key.clone())
+                .w(max_card_w)
+                .gap(8.0)
+                .transition(Transition::none())
+                .transition_motion(Anim::INSTANT, Anim::INSTANT);
+            if let Some(bar) = clear_bar_el {
+                container = container.child(bar);
+            }
+            container.child(deck)
+        } else {
+            let mut container = col()
+                .key(stack_key.clone())
+                .w(max_card_w)
+                .gap(STACK_EXPANDED_GAP)
+                .transition(Transition::none())
+                .transition_motion(Anim::INSTANT, Anim::INSTANT);
+            container = if is_center {
+                container.items_center()
+            } else if is_right {
+                container.items_end()
+            } else {
+                container.items_start()
+            };
+            if let Some(bar) = clear_bar_el {
+                container = container.child(bar);
+            }
+            for (item, cw) in group.iter().zip(card_widths.iter().copied()) {
+                let card = build_card(
+                    cx,
+                    item,
+                    cw,
+                    config,
+                    &ntf_tokens,
+                    0.0,
+                    None,
+                    stack_anim,
+                    surface,
+                    callbacks,
+                    parts,
+                );
+                let slot = wrap_motion_slot(item, prefix, cw, theme.motion, card)
+                    .frame_motion(stack_anim)
+                    .opacity_motion(stack_op_anim);
+                container = container.child(slot);
+            }
+            container
+        };
+
         if is_stacked || has_timed_pausable {
             let st_h = store.clone();
             let sc_h = scope.to_owned();
             let ek = exp_key;
             let on_sh = Rc::clone(&callbacks.on_stack_hover);
-            stack = stack.on_hover_change_any(move |inside, tx| {
+            stack = stack.hit().on_hover_change_any(move |inside, tx| {
                 if is_stacked {
                     st_h.set(&sc_h, &ek, NotificationStackExpanded(inside));
+                } else {
+                    tx.live_only();
                 }
                 on_sh(placement, inside, tx);
             });
         }
 
-        stack = match surface {
+        let stack = parts.apply_part(NotificationPart::Stack, stack, theme);
+        let positioned = match surface {
             RenderSurface::Window => {
-                let top_inset = (cx.titlebar_top_inset() + 12.0).max(24.0);
-                position_pinned_stack(stack, placement, card_w, 24.0, top_inset)
+                let top_inset = (cx.titlebar_top_inset() + 12.0).max(config.top);
+                let bottom_inset = config.bottom.max(0.0);
+                position_pinned_stack(stack, &stack_key, placement, 24.0, top_inset, bottom_inset)
             }
             RenderSurface::Canvas { padding, .. } => {
-                position_pinned_stack(stack, placement, card_w, *padding, *padding)
+                position_pinned_stack(stack, &stack_key, placement, *padding, *padding, *padding)
             }
             RenderSurface::DesktopPreview { .. } => {
-                position_pinned_stack(stack, placement, card_w, 12.0, 12.0)
+                position_pinned_stack(stack, &stack_key, placement, 12.0, 12.0, 12.0)
             }
-            RenderSurface::DesktopOverlay { .. } => match placement {
-                NotificationPlacement::Top | NotificationPlacement::Bottom => stack.items_center(),
-                _ => stack.w(card_w),
-            },
+            RenderSurface::DesktopOverlay { .. } => stack,
         };
-
-        let hidden_count = if is_stacked && !expanded {
-            group.len().saturating_sub(stack_cfg.threshold)
-        } else {
-            0
-        };
-        let visible_group = if hidden_count > 0 {
-            &group[hidden_count..]
-        } else {
-            &group[..]
-        };
-
-        if surface.show_clear_bar() && group.len() >= 2
-            && let Some(ref clear_h) = callbacks.on_clear_group
-        {
-            stack = stack.child(build_clear_bar(
-                cx,
-                &format!("{prefix}-clear-{}", placement.index()),
-                group.len(),
-                clear_h.clone(),
-                surface.is_desktop_overlay(),
-                parts,
-            ));
-        }
-
-        for (idx, item) in visible_group.iter().enumerate() {
-            let stack_depth = if is_stacked && !expanded && idx + 1 < visible_group.len() {
-                (visible_group.len() - 1 - idx) as f32
-            } else {
-                0.0
-            };
-            let mut card = build_card(
-                cx,
-                item,
-                card_w,
-                last_now,
-                is_stacked && !expanded && idx == 0,
-                hidden_count,
-                stack_depth,
-                surface,
-                callbacks,
-                parts,
-            );
-            if stack_depth > 0.0 {
-                card = card.scale((1.0 - stack_depth * 0.03).max(0.88));
-            }
-            stack = stack.child(card);
-        }
-
-        let stack = parts.apply_part(NotificationPart::Stack, stack, theme);
-        out.push((placement, stack));
+        out.push((placement, positioned));
     }
     out
 }
 
+fn wrap_motion_slot(
+    item: &RenderCardData<'_>,
+    prefix: &str,
+    card_w: f32,
+    motion_enabled: bool,
+    card: El,
+) -> El {
+    let motion = item
+        .transition
+        .to_rune_transition(item.placement, motion_enabled);
+    let (enter_anim, exit_anim): (Anim, Anim) = if motion_enabled {
+        (
+            Curve::tween(0.24, Easing::EASE_OUT).into(),
+            Curve::tween(0.20, Easing::EASE_IN).into(),
+        )
+    } else {
+        (Anim::INSTANT, Anim::INSTANT)
+    };
+    el().key(format!("{prefix}-slot-{}", item.id))
+        .w(card_w)
+        .transition(motion)
+        .transition_motion(enter_anim, exit_anim)
+        .child(card)
+}
+
 fn position_pinned_stack(
     stack: El,
+    stack_key: &str,
     placement: NotificationPlacement,
-    card_w: f32,
-    inset: f32,
+    edge_inset: f32,
     top_inset: f32,
+    bottom_inset: f32,
 ) -> El {
     match placement {
-        NotificationPlacement::TopRight => {
-            stack.w(card_w).pin(None, Some(top_inset), Some(inset), None)
-        }
-        NotificationPlacement::TopLeft => {
-            stack.w(card_w).pin(Some(inset), Some(top_inset), None, None)
-        }
-        NotificationPlacement::Top => stack
-            .items_center()
-            .pin(Some(inset), Some(top_inset), Some(inset), None),
+        NotificationPlacement::TopRight => stack.pin(None, Some(top_inset), Some(edge_inset), None),
+        NotificationPlacement::TopLeft => stack.pin(Some(edge_inset), Some(top_inset), None, None),
+        NotificationPlacement::Top => row()
+            .key(format!("{stack_key}-center"))
+            .justify_center()
+            .pin(Some(edge_inset), Some(top_inset), Some(edge_inset), None)
+            .child(stack),
         NotificationPlacement::BottomRight => {
-            stack.w(card_w).pin(None, None, Some(inset), Some(inset))
+            stack.pin(None, None, Some(edge_inset), Some(bottom_inset))
         }
         NotificationPlacement::BottomLeft => {
-            stack.w(card_w).pin(Some(inset), None, None, Some(inset))
+            stack.pin(Some(edge_inset), None, None, Some(bottom_inset))
         }
-        NotificationPlacement::Bottom => stack
-            .items_center()
-            .pin(Some(inset), None, Some(inset), Some(inset)),
+        NotificationPlacement::Bottom => row()
+            .key(format!("{stack_key}-center"))
+            .justify_center()
+            .pin(Some(edge_inset), None, Some(edge_inset), Some(bottom_inset))
+            .child(stack),
     }
 }
 
@@ -389,11 +666,22 @@ fn build_clear_bar(
     if hit_region {
         bar_btn = bar_btn.hit();
     }
-    let bar = row()
-        .w_full()
-        .justify_end()
-        .child(bar_btn);
+    let bar = row().w_full().justify_end().child(bar_btn);
     parts.apply_part(NotificationPart::ClearBar, bar, theme)
+}
+
+fn apply_both_parts(
+    part: NotificationPart,
+    el: El,
+    global_parts: &PartModifiers<NotificationPart>,
+    item_parts: Option<&PartModifiers<NotificationPart>>,
+    theme: &AntTheme,
+) -> El {
+    let out = global_parts.apply_part(part, el, theme);
+    match item_parts {
+        Some(ip) => ip.apply_part(part, out, theme),
+        None => out,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -401,10 +689,11 @@ fn build_card(
     cx: &UiCtx,
     item: &RenderCardData<'_>,
     card_w: f32,
-    last_now: f64,
-    show_stack_badge: bool,
-    hidden_count: usize,
+    config: &RenderConfig<'_>,
+    ntf_tokens: &NotificationTokens,
     stack_depth: f32,
+    clipped_height: Option<f32>,
+    stack_anim: Anim,
     surface: &RenderSurface,
     callbacks: &RenderCallbacks,
     parts: &PartModifiers<NotificationPart>,
@@ -413,11 +702,10 @@ fn build_card(
     let store = cx.store();
     let scope = cx.scope();
     let id = item.id;
+    let rtl = config.rtl;
     let prefix = surface.key_prefix();
     let sel_tint = theme.primary.base.alpha(0.22);
-    let motion = item
-        .transition
-        .to_rune_transition(item.placement, theme.motion);
+    let item_parts = item.parts;
 
     let hov_key = format!("{prefix}-hov-{id}");
     let card_hovered = if item.close_on_hover {
@@ -429,7 +717,7 @@ fn build_card(
     };
 
     let mut header_row = row().w_full().gap(12.0).items_start();
-    if item.show_icon {
+    let icon_el = item.show_icon.then(|| {
         let ic = if let Some(ref src) = item.custom_icon {
             src.render(cx, 24.0, notice_color(item.kind, theme))
         } else if item.variant == NotificationVariant::Ask {
@@ -445,34 +733,52 @@ fn build_card(
         } else {
             build_notice_icon(item.kind, 24.0, cx)
         };
-        header_row = header_row.child(parts.apply_part(NotificationPart::Icon, ic, theme));
-    }
+        apply_both_parts(NotificationPart::Icon, ic, parts, item_parts, theme)
+    });
 
-    let title_el = parts.apply_part(
-        NotificationPart::Title,
-        text(item.title.to_owned())
-            .font(theme.font_lg())
-            .color(theme.color_text)
-            .selectable(true)
-            .selection_color(sel_tint)
-            .wrap(),
-        theme,
-    );
+    let close_pad = if item.closable { 28.0 } else { 0.0 };
+    let mut title_el = text(item.title.to_owned())
+        .font(theme.font_lg_strong())
+        .color(theme.color_text)
+        .selectable(true)
+        .selection_color(sel_tint)
+        .wrap();
+    if close_pad > 0.0 {
+        title_el = if rtl {
+            title_el.pl(close_pad)
+        } else {
+            title_el.pr(close_pad)
+        };
+    }
+    let title_el = apply_both_parts(NotificationPart::Title, title_el, parts, item_parts, theme);
+
     let mut text_col = col()
         .grow(1.0)
         .min_w(0.0)
         .selection_group(true)
-        .gap(8.0)
-        .child(title_el);
+        .gap(8.0);
+    if !item.title.is_empty() {
+        text_col = text_col.child(title_el);
+    }
     if !item.description.is_empty() {
-        let desc_el = parts.apply_part(
+        let mut desc_el = text(item.description.to_owned())
+            .font(theme.font_base())
+            .color(theme.color_text)
+            .selectable(true)
+            .selection_color(sel_tint)
+            .wrap();
+        if item.title.is_empty() && close_pad > 0.0 {
+            desc_el = if rtl {
+                desc_el.pl(close_pad)
+            } else {
+                desc_el.pr(close_pad)
+            };
+        }
+        let desc_el = apply_both_parts(
             NotificationPart::Description,
-            text(item.description.to_owned())
-                .font(theme.font_base())
-                .color(theme.color_text)
-                .selectable(true)
-                .selection_color(sel_tint)
-                .wrap(),
+            desc_el,
+            parts,
+            item_parts,
             theme,
         );
         text_col = text_col.child(desc_el);
@@ -481,138 +787,60 @@ fn build_card(
         && let Some(ts) = item.timestamp_text
         && !ts.is_empty()
     {
-        let ts_el = parts.apply_part(
+        let ts_el = apply_both_parts(
             NotificationPart::Timestamp,
             text(ts.to_owned())
                 .font(theme.font_tabular(theme.font_size_sm))
                 .color(theme.color_text_tertiary)
                 .selectable(true)
                 .selection_color(sel_tint),
+            parts,
+            item_parts,
             theme,
         );
         text_col = text_col.child(ts_el);
     }
-    if show_stack_badge && hidden_count > 0 {
-        text_col = text_col.child(
-            text(format!("+{hidden_count} more notifications"))
-                .font(theme.font_sm())
-                .color(theme.color_text_tertiary),
-        );
-    }
-    header_row = header_row.child(text_col);
 
-    if item.closable {
-        let close_handler = (callbacks.make_action)(
-            id,
-            NotificationActionRole::Close,
-            item.on_before_close.clone(),
-            None,
-        );
-        let close_btn = CloseIconButton::new()
-            .key(format!("{prefix}-close-{id}"))
-            .label("Close notification")
-            .size(22.0)
-            .icon_size(12.0)
-            .on_press(close_handler)
-            .build(cx)
-            .opacity(if !item.close_on_hover || card_hovered {
-                1.0
-            } else {
-                0.0
-            });
-        header_row = header_row.child(parts.apply_part(
-            NotificationPart::CloseButton,
-            close_btn,
-            theme,
-        ));
-    }
-
-    let is_fatal = item.variant == NotificationVariant::Fatal;
-    let elevated = Color {
-        a: 1.0,
-        ..alpha_over(theme.color_bg_elevated, theme.color_bg_container)
-    };
-    let raw_bg = item.bg.unwrap_or_else(|| {
-        if is_fatal {
-            mix(
-                elevated,
-                theme.error.bg,
-                if theme.dark { 0.42 } else { 0.55 },
-            )
-        } else {
-            elevated
+    if rtl {
+        header_row = header_row.child(text_col);
+        if let Some(ic) = icon_el {
+            header_row = header_row.child(ic);
         }
-    });
-    let mut card_bg = Color {
-        a: 1.0,
-        ..alpha_over(raw_bg, elevated)
-    };
-    if stack_depth > 0.0 {
-        let w = (1.0 - stack_depth * 0.12).max(0.76);
-        card_bg = Color {
-            a: 1.0,
-            ..mix(card_bg, theme.color_bg_container, w)
-        };
+    } else {
+        if let Some(ic) = icon_el {
+            header_row = header_row.child(ic);
+        }
+        header_row = header_row.child(text_col);
     }
 
-    let (enter_anim, exit_anim) = if theme.motion {
-        (
-            Curve::tween(0.20, Easing::EASE_OUT).into(),
-            Curve::tween(0.16, Easing::EASE_IN).into(),
-        )
-    } else {
-        (Anim::INSTANT, Anim::INSTANT)
-    };
-    let card = col()
-        .key(format!("{prefix}-{id}"))
-        .role("alert")
-        .w(card_w)
+    let st_lay = store.clone();
+    let sc_lay = scope.to_owned();
+    let hk_lay = format!("{prefix}-h-{id}");
+    let mut body_col = col()
+        .w_full()
+        .shrink_by(0.0)
+        .transition(Transition::none())
+        .transition_motion(Anim::INSTANT, Anim::INSTANT)
+        .frame_motion(Anim::INSTANT)
         .px(24.0)
         .py(20.0)
         .gap(12.0)
-        .radius(theme.border_radius_lg)
-        .fill(card_bg)
-        .hit()
-        .transition(motion)
-        .transition_motion(enter_anim, exit_anim);
-    let mut card = card;
-
-    if is_fatal {
-        let accent = el()
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .radius(theme.border_radius_lg)
-            .clip_soft(0.0)
-            .child(
-                el().pin(Some(0.0), Some(0.0), None, Some(0.0))
-                    .w(4.0)
-                    .fill(theme.error.base),
-            );
-        card = card.child(accent);
-    }
-
-    card = card.child(header_row);
-
-    let timed_hover = !item.stays_open && item.pause_on_hover && item.duration > 0.0;
-    if timed_hover || item.close_on_hover {
-        let hov = Rc::clone(&callbacks.hovered_ids);
-        let st_h = store.clone();
-        let sc_h = scope.to_owned();
-        let hk = hov_key;
-        let track_close = item.close_on_hover;
-        card = card.on_hover_change_any(move |inside, _tx| {
-            if timed_hover {
-                let mut set = hov.borrow_mut();
-                if inside {
-                    set.insert(id);
+        .child(header_row)
+        .on_layout_any(move |rect, tx| {
+            let h = rect[3];
+            if h.is_finite() && h > 1.0 {
+                let prev = st_lay
+                    .get::<NotificationCardHeight>(&sc_lay, &hk_lay)
+                    .map(|v| v.0);
+                if prev.is_none_or(|p| (p - h).abs() > 0.5) {
+                    st_lay.set(&sc_lay, &hk_lay, NotificationCardHeight(h));
                 } else {
-                    set.remove(&id);
+                    tx.live_only();
                 }
-            }
-            if track_close {
-                st_h.set(&sc_h, &hk, NotificationCardHovered(inside));
+            } else {
+                tx.live_only();
             }
         });
-    }
 
     if item.variant == NotificationVariant::Ask {
         let loc = &cx.locale().common;
@@ -631,23 +859,27 @@ fn build_card(
             NotificationActionRole::Cancel,
             item.on_before_close.clone(),
             item.on_cancel_handler.clone(),
+            None,
         );
         let confirm_h = (callbacks.make_action)(
             id,
             NotificationActionRole::Confirm,
             item.on_before_close.clone(),
             item.on_confirm_handler.clone(),
+            None,
         );
-        let cancel_btn = parts.apply_part(
+        let cancel_btn = apply_both_parts(
             NotificationPart::CancelButton,
             Button::new(cancel_label)
                 .key(format!("{prefix}-cancel-{id}"))
                 .size(ComponentSize::Small)
                 .on_press_handler(cancel_h)
                 .build(cx),
+            parts,
+            item_parts,
             theme,
         );
-        let confirm_btn = parts.apply_part(
+        let confirm_btn = apply_both_parts(
             NotificationPart::ConfirmButton,
             Button::new(confirm_label)
                 .key(format!("{prefix}-confirm-{id}"))
@@ -655,47 +887,244 @@ fn build_card(
                 .size(ComponentSize::Small)
                 .on_press_handler(confirm_h)
                 .build(cx),
+            parts,
+            item_parts,
             theme,
         );
-        let ask_row = parts.apply_part(
+        let mut ask_row = row().w_full().gap(8.0).child(cancel_btn).child(confirm_btn);
+        ask_row = if rtl {
+            ask_row.justify_start()
+        } else {
+            ask_row.justify_end()
+        };
+        body_col = body_col.child(apply_both_parts(
             NotificationPart::AskActions,
-            row()
-                .w_full()
-                .justify_end()
-                .gap(8.0)
-                .child(cancel_btn)
-                .child(confirm_btn),
+            ask_row,
+            parts,
+            item_parts,
             theme,
-        );
-        card = card.child(ask_row);
+        ));
     }
 
     if let Some(actions_slot) = item.actions {
-        let act_row = row().w_full().justify_end().child(actions_slot.render_el(cx));
-        card = card.child(parts.apply_part(NotificationPart::Actions, act_row, theme));
+        let mut act_row = row().w_full().child(actions_slot.render_el(cx));
+        act_row = if rtl {
+            act_row.justify_start()
+        } else {
+            act_row.justify_end()
+        };
+        body_col = body_col.child(apply_both_parts(
+            NotificationPart::Actions,
+            act_row,
+            parts,
+            item_parts,
+            theme,
+        ));
+    }
+
+    let is_fatal = item.variant == NotificationVariant::Fatal;
+    let elevated = Color {
+        a: 1.0,
+        ..alpha_over(theme.color_bg_elevated, theme.color_bg_container)
+    };
+    let resolved_fill: Option<&NotificationFill> = item.bg_fill.or_else(|| {
+        if item.bg.is_some() {
+            None
+        } else {
+            config
+                .type_bgs
+                .and_then(|tb| tb.for_kind(item.kind))
+                .or_else(|| match item.kind {
+                    NoticeKind::Success => ntf_tokens.color_success_bg.as_ref(),
+                    NoticeKind::Info => ntf_tokens.color_info_bg.as_ref(),
+                    NoticeKind::Warning => ntf_tokens.color_warning_bg.as_ref(),
+                    NoticeKind::Error => ntf_tokens.color_error_bg.as_ref(),
+                    NoticeKind::Loading => None,
+                })
+        }
+    });
+
+    let mut card = col()
+        .key(format!("{prefix}-{id}"))
+        .role("alert")
+        .w(card_w)
+        .radius(theme.border_radius_lg)
+        .transition(Transition::none())
+        .transition_motion(Anim::INSTANT, Anim::INSTANT)
+        .frame_motion(stack_anim);
+
+    if let Some(h) = clipped_height {
+        card = card.h(h);
+    }
+
+    if let Some(fill) = resolved_fill {
+        card = fill.apply_opaque_over(card, elevated);
+    } else {
+        let raw_bg = item.bg.unwrap_or_else(|| {
+            if is_fatal {
+                mix(
+                    elevated,
+                    theme.error.bg,
+                    if theme.dark { 0.42 } else { 0.55 },
+                )
+            } else {
+                elevated
+            }
+        });
+        let mut card_bg = Color {
+            a: 1.0,
+            ..alpha_over(raw_bg, elevated)
+        };
+        if stack_depth > 0.0 && item.bg.is_none() {
+            let w = (1.0 - stack_depth * 0.12).max(0.76);
+            card_bg = Color {
+                a: 1.0,
+                ..mix(card_bg, theme.color_bg_container, w)
+            };
+        }
+        card = card.fill(card_bg);
+    }
+
+    card = if let Some(click_h) = item.on_click_handler.clone() {
+        card.cursor(Cursor::Pointer).on_press(click_h)
+    } else {
+        card.hit()
+    };
+
+    if is_fatal {
+        let accent_bar = if rtl {
+            el().pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .w(4.0)
+                .fill(theme.error.base)
+        } else {
+            el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+                .w(4.0)
+                .fill(theme.error.base)
+        };
+        let accent = el()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .radius(theme.border_radius_lg)
+            .clip_rounded(theme.border_radius_lg)
+            .child(accent_bar);
+        card = card.child(accent);
+    }
+
+    // Keep fixed topology across front/expanded and collapsed-back states; clip inner content
+    // only while a back card is height-constrained so outer box shadows stay unclipped.
+    let mut clip_wrap = col()
+        .w_full()
+        .transition(Transition::none())
+        .transition_motion(Anim::INSTANT, Anim::INSTANT)
+        .frame_motion(stack_anim)
+        .child(body_col);
+    if let Some(h) = clipped_height {
+        clip_wrap = clip_wrap.h(h).clip_rounded(theme.border_radius_lg);
+    }
+    card = card.child(clip_wrap);
+
+    if item.closable {
+        let close_handler = (callbacks.make_action)(
+            id,
+            NotificationActionRole::Close,
+            item.on_before_close.clone(),
+            item.on_close_handler.clone(),
+            item.on_close_notify.clone(),
+        );
+        let mut close_builder = CloseIconButton::new()
+            .key(format!("{prefix}-close-{id}"))
+            .label("Close notification")
+            .size(22.0)
+            .icon_size(12.0)
+            .on_press(close_handler);
+        if let Some(ref ci) = item.close_icon {
+            close_builder = close_builder.icon(ci.clone());
+        }
+        let close_btn = close_builder
+            .build(cx)
+            .opacity(if !item.close_on_hover || card_hovered {
+                1.0
+            } else {
+                0.0
+            });
+        let close_btn = if rtl {
+            close_btn.pin(Some(24.0), Some(20.0), None, None)
+        } else {
+            close_btn.pin(None, Some(20.0), Some(24.0), None)
+        }
+        .frame_motion(Anim::INSTANT);
+        card = card.child(apply_both_parts(
+            NotificationPart::CloseButton,
+            close_btn,
+            parts,
+            item_parts,
+            theme,
+        ));
+    }
+
+    let timed_hover = !item.stays_open && item.pause_on_hover && item.duration > 0.0;
+    if timed_hover || item.close_on_hover {
+        let hov = Rc::clone(&callbacks.hovered_ids);
+        let st_h = store.clone();
+        let sc_h = scope.to_owned();
+        let hk = hov_key;
+        let track_close = item.close_on_hover;
+        card = card.on_hover_change_any(move |inside, tx| {
+            if timed_hover {
+                let mut set = hov.borrow_mut();
+                if inside {
+                    set.insert(id);
+                } else {
+                    set.remove(&id);
+                }
+                tx.wake_at(tx.clock());
+            }
+            if track_close {
+                st_h.set(&sc_h, &hk, NotificationCardHovered(inside));
+            } else {
+                tx.live_only();
+            }
+        });
     }
 
     if item.show_progress && !item.stays_open && item.duration > 0.0 {
-        let frac = if let Some(rem) = item.paused_remaining {
+        let initial_frac = if let Some(rem) = item.paused_remaining {
             (rem / item.duration).clamp(0.0, 1.0) as f32
         } else {
             match item.expires_at {
-                Some(due) => ((due - last_now) / item.duration).clamp(0.0, 1.0) as f32,
+                Some(due) => ((due - config.last_now) / item.duration).clamp(0.0, 1.0) as f32,
                 None => 1.0,
             }
         };
-        let bar_el = parts.apply_part(
-            NotificationPart::ProgressBar,
-            el().w_frac(frac).h(2.0).radius(1.0).linear_gradient(
+        let prog_live = config.progress_lives.get_or_init(id, initial_frac);
+        let mut bar = el()
+            .w_full()
+            .h(2.5)
+            .radius(1.25)
+            .origin(0.0, 0.5)
+            .live_w_frac(&prog_live);
+        if let Some(fill) = item
+            .progress_bg
+            .or(config.progress_bg)
+            .or(ntf_tokens.progress_bg.as_ref())
+        {
+            bar = fill.apply(bar);
+        } else {
+            bar = bar.linear_gradient(
                 std::f32::consts::FRAC_PI_2,
                 [
                     (0.0, theme.primary.border_hover),
                     (1.0, theme.primary.base),
                 ],
-            ),
+            );
+        }
+        let bar_el = apply_both_parts(
+            NotificationPart::ProgressBar,
+            bar,
+            parts,
+            item_parts,
             theme,
         );
-        let track = parts.apply_part(
+        let track = apply_both_parts(
             NotificationPart::ProgressTrack,
             el().key(format!("{prefix}-prog-{id}"))
                 .pin(
@@ -704,11 +1133,13 @@ fn build_card(
                     Some(theme.border_radius_lg),
                     Some(0.0),
                 )
-                .h(2.0)
-                .radius(1.0)
+                .h(2.5)
+                .radius(1.25)
                 .fill(theme.color_fill_tertiary)
-                .clip_soft(0.0)
+                .clip_rounded(1.25)
                 .child(bar_el),
+            parts,
+            item_parts,
             theme,
         );
         card = card.child(track);
@@ -731,5 +1162,9 @@ fn build_card(
         card = card.border(1.0, theme.color_border_secondary);
     }
     card = theme.apply_shadow(card, &theme.box_shadow);
-    parts.apply_part(NotificationPart::Card, card, theme)
+    card = apply_both_parts(NotificationPart::Card, card, parts, item_parts, theme);
+    if let Some(ip) = item_parts {
+        card = ip.apply_root(card, theme);
+    }
+    card
 }

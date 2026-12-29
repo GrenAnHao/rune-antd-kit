@@ -3,10 +3,12 @@
 use std::fmt;
 use std::sync::Arc;
 
+use antd_tokens::theme::{AntTheme, CustomToken};
+use antd_tokens::types::alpha_over;
 use rune::time::LocalTime;
-use rune::{Align, Color, OverlayPlacement, ScreenEdge, Transition, Tx, TxHandler};
+use rune::{Align, Color, El, OverlayPlacement, ScreenEdge, Transition, Tx, TxHandler};
 
-use crate::primitives::{IconSource, Slot};
+use crate::primitives::{IconSource, PartModifiers, Slot};
 
 use crate::feedback::message::NoticeKind;
 
@@ -17,6 +19,128 @@ pub type NotificationBeforeCloseFn = Arc<dyn Fn(bool) -> bool + Send + Sync>;
 
 /// Default notification duration in seconds matching Ant Design (`4.5s`).
 pub const DEFAULT_NOTIFICATION_DURATION_SECS: f64 = 4.5;
+
+/// Surface fill supporting solid colors or sRGB linear gradients for notification cards and
+/// countdown progress bars.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotificationFill {
+    Solid(Color),
+    LinearGradient {
+        angle_rad: f32,
+        stops: Vec<(f32, Color)>,
+    },
+}
+
+impl NotificationFill {
+    /// Constructs a solid notification fill.
+    pub fn solid(color: Color) -> Self {
+        Self::Solid(color)
+    }
+
+    /// Constructs a CSS-angle linear gradient fill (degrees converted to radians; stops are
+    /// passed directly in sRGB space to Rune's [`El::linear_gradient`]).
+    pub fn linear_gradient(angle_deg: f32, stops: impl Into<Vec<(f32, Color)>>) -> Self {
+        Self::LinearGradient {
+            angle_rad: angle_deg.to_radians(),
+            stops: stops.into(),
+        }
+    }
+
+    /// Applies this fill directly onto `el` (used for progress bars and raw backgrounds).
+    pub fn apply(&self, el: El) -> El {
+        match self {
+            Self::Solid(color) => el.fill(*color),
+            Self::LinearGradient { angle_rad, stops } => {
+                if stops.is_empty() {
+                    el
+                } else {
+                    el.linear_gradient(*angle_rad, stops.clone())
+                }
+            }
+        }
+    }
+
+    /// Applies this fill onto a notification card ensuring solid fills and gradient stops are
+    /// composited opaque (`a == 1.0`) over `backdrop`.
+    pub fn apply_opaque_over(&self, el: El, backdrop: Color) -> El {
+        match self {
+            Self::Solid(color) => {
+                let opaque = Color {
+                    a: 1.0,
+                    ..alpha_over(*color, backdrop)
+                };
+                el.fill(opaque)
+            }
+            Self::LinearGradient { angle_rad, stops } => {
+                if stops.is_empty() {
+                    el.fill(backdrop)
+                } else {
+                    let opaque_stops: Vec<(f32, Color)> = stops
+                        .iter()
+                        .map(|(t, c)| {
+                            let oc = if c.a < 1.0 {
+                                Color {
+                                    a: 1.0,
+                                    ..alpha_over(*c, backdrop)
+                                }
+                            } else {
+                                *c
+                            };
+                            (*t, oc)
+                        })
+                        .collect();
+                    el.fill(backdrop).linear_gradient(*angle_rad, opaque_stops)
+                }
+            }
+        }
+    }
+}
+
+/// Optional per-status background fills (`notification/demo/component-token.tsx`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NotificationTypeBgs {
+    pub success: Option<NotificationFill>,
+    pub info: Option<NotificationFill>,
+    pub warning: Option<NotificationFill>,
+    pub error: Option<NotificationFill>,
+}
+
+impl NotificationTypeBgs {
+    /// Looks up the background fill configured for `kind`.
+    pub fn for_kind(&self, kind: NoticeKind) -> Option<&NotificationFill> {
+        match kind {
+            NoticeKind::Success => self.success.as_ref(),
+            NoticeKind::Info => self.info.as_ref(),
+            NoticeKind::Warning => self.warning.as_ref(),
+            NoticeKind::Error => self.error.as_ref(),
+            NoticeKind::Loading => None,
+        }
+    }
+}
+
+/// Official Ant Design `Notification` component tokens (`CustomToken`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NotificationTokens {
+    pub width: f32,
+    pub progress_bg: Option<NotificationFill>,
+    pub color_success_bg: Option<NotificationFill>,
+    pub color_info_bg: Option<NotificationFill>,
+    pub color_warning_bg: Option<NotificationFill>,
+    pub color_error_bg: Option<NotificationFill>,
+}
+
+impl CustomToken for NotificationTokens {
+    fn derive(_theme: &AntTheme) -> Self {
+        Self {
+            width: 384.0,
+            progress_bg: None,
+            color_success_bg: None,
+            color_info_bg: None,
+            color_warning_bg: None,
+            color_error_bg: None,
+        }
+    }
+}
 
 /// Semantic sub-parts of [`super::NotificationState`] and [`super::NotificationContainer`]
 /// customizable via [`crate::primitives::PartModifiers<NotificationPart>`].
@@ -114,7 +238,7 @@ pub struct NotificationStackConfig {
 impl Default for NotificationStackConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             threshold: 3,
         }
     }
@@ -196,11 +320,13 @@ impl NotificationTransition {
         }
         match self {
             Self::Auto => {
+                // Keep Auto entrance/exit opaque (pure directional slide) so Rune's inherited
+                // `ElementInfo::opacity` stays `1.0` mid-slide (matching `notification_desktop.rs`).
                 let (dx, dy) = match placement {
-                    NotificationPlacement::TopLeft | NotificationPlacement::BottomLeft => (-32.0, 0.0),
-                    NotificationPlacement::TopRight | NotificationPlacement::BottomRight => (32.0, 0.0),
-                    NotificationPlacement::Top => (0.0, -24.0),
-                    NotificationPlacement::Bottom => (0.0, 24.0),
+                    NotificationPlacement::TopLeft | NotificationPlacement::BottomLeft => (-64.0, 0.0),
+                    NotificationPlacement::TopRight | NotificationPlacement::BottomRight => (64.0, 0.0),
+                    NotificationPlacement::Top => (0.0, -48.0),
+                    NotificationPlacement::Bottom => (0.0, 48.0),
                 };
                 Transition::offset(dx, dy)
             }
@@ -278,8 +404,12 @@ pub struct NotificationEntry {
     pub show_icon: bool,
     pub closable: bool,
     pub custom_icon: Option<IconSource>,
+    pub close_icon: Option<IconSource>,
+    pub width: Option<f32>,
     pub actions: Option<Slot>,
     pub bg: Option<Color>,
+    pub bg_fill: Option<NotificationFill>,
+    pub progress_bg: Option<NotificationFill>,
     pub target: NotificationTarget,
     pub variant: NotificationVariant,
     pub transition: NotificationTransition,
@@ -290,8 +420,12 @@ pub struct NotificationEntry {
     pub stays_open: bool,
     pub ask: Option<NotificationAskSpec>,
     pub on_before_close: Option<NotificationBeforeCloseFn>,
+    pub on_click_handler: Option<TxHandler>,
+    pub on_close_handler: Option<TxHandler>,
+    pub on_close_notify: Option<Arc<dyn Fn() + Send + Sync>>,
     pub on_confirm_handler: Option<TxHandler>,
     pub on_cancel_handler: Option<TxHandler>,
+    pub parts: Option<PartModifiers<NotificationPart>>,
 }
 
 impl fmt::Debug for NotificationEntry {
@@ -305,6 +439,7 @@ impl fmt::Debug for NotificationEntry {
             .field("placement", &self.placement)
             .field("transition", &self.transition)
             .field("title", &self.title)
+            .field("width", &self.width)
             .field("duration", &self.duration)
             .field("stays_open", &self.stays_open)
             .field("show_progress", &self.show_progress)
@@ -331,8 +466,12 @@ pub struct NotificationSpec {
     pub show_icon: bool,
     pub closable: bool,
     pub custom_icon: Option<IconSource>,
+    pub close_icon: Option<IconSource>,
+    pub width: Option<f32>,
     pub actions: Option<Slot>,
     pub bg: Option<Color>,
+    pub bg_fill: Option<NotificationFill>,
+    pub progress_bg: Option<NotificationFill>,
     pub target: NotificationTarget,
     pub variant: NotificationVariant,
     pub transition: NotificationTransition,
@@ -342,8 +481,12 @@ pub struct NotificationSpec {
     pub stays_open: bool,
     pub ask: Option<NotificationAskSpec>,
     pub on_before_close: Option<NotificationBeforeCloseFn>,
+    pub on_click_handler: Option<TxHandler>,
+    pub on_close_handler: Option<TxHandler>,
+    pub on_close_notify: Option<Arc<dyn Fn() + Send + Sync>>,
     pub on_confirm_handler: Option<TxHandler>,
     pub on_cancel_handler: Option<TxHandler>,
+    pub parts: Option<PartModifiers<NotificationPart>>,
 }
 
 impl fmt::Debug for NotificationSpec {
@@ -355,6 +498,7 @@ impl fmt::Debug for NotificationSpec {
             .field("variant", &self.variant)
             .field("placement", &self.placement)
             .field("title", &self.title)
+            .field("width", &self.width)
             .field("duration_secs", &self.duration_secs)
             .field("stays_open", &self.stays_open)
             .finish()
@@ -375,8 +519,12 @@ impl NotificationSpec {
             show_icon: true,
             closable: true,
             custom_icon: None,
+            close_icon: None,
+            width: None,
             actions: None,
             bg: None,
+            bg_fill: None,
+            progress_bg: None,
             target: NotificationTarget::Window,
             variant: NotificationVariant::Standard,
             transition: NotificationTransition::Auto,
@@ -386,8 +534,12 @@ impl NotificationSpec {
             stays_open: false,
             ask: None,
             on_before_close: None,
+            on_click_handler: None,
+            on_close_handler: None,
+            on_close_notify: None,
             on_confirm_handler: None,
             on_cancel_handler: None,
+            parts: None,
         }
     }
 
@@ -445,8 +597,12 @@ impl NotificationSpec {
     pub fn show_icon(mut self, show: bool) -> Self { self.show_icon = show; self }
     pub fn closable(mut self, closable: bool) -> Self { self.closable = closable; self }
     pub fn icon(mut self, icon: impl Into<IconSource>) -> Self { self.custom_icon = Some(icon.into()); self }
+    pub fn close_icon(mut self, icon: impl Into<IconSource>) -> Self { self.close_icon = Some(icon.into()); self }
+    pub fn width(mut self, width: f32) -> Self { self.width = Some(width.max(200.0)); self }
     pub fn actions(mut self, btn: impl Into<Slot>) -> Self { self.actions = Some(btn.into()); self }
     pub fn bg(mut self, color: Color) -> Self { self.bg = Some(color); self }
+    pub fn bg_fill(mut self, fill: NotificationFill) -> Self { self.bg_fill = Some(fill); self }
+    pub fn progress_bg(mut self, fill: NotificationFill) -> Self { self.progress_bg = Some(fill); self }
 
     pub fn target(mut self, target: NotificationTarget) -> Self { self.target = target; self }
     pub fn in_window(mut self, window_key: impl Into<String>) -> Self {
@@ -519,6 +675,49 @@ impl NotificationSpec {
     }
     pub fn on_cancel_handler(mut self, handler: TxHandler) -> Self {
         self.on_cancel_handler = Some(handler);
+        self
+    }
+    pub fn on_click<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.on_click_handler = Some(TxHandler::new(f));
+        self
+    }
+    pub fn on_click_handler(mut self, handler: TxHandler) -> Self {
+        self.on_click_handler = Some(handler);
+        self
+    }
+    pub fn on_close<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.on_close_handler = Some(TxHandler::new(f));
+        self
+    }
+    pub fn on_close_handler(mut self, handler: TxHandler) -> Self {
+        self.on_close_handler = Some(handler);
+        self
+    }
+    pub fn on_close_notify(mut self, f: impl Fn() + Send + Sync + 'static) -> Self {
+        self.on_close_notify = Some(Arc::new(f));
+        self
+    }
+    pub fn parts(mut self, parts: PartModifiers<NotificationPart>) -> Self {
+        match self.parts {
+            Some(ref mut existing) => existing.extend_from(parts),
+            None => self.parts = Some(parts),
+        }
+        self
+    }
+    pub fn map_part(
+        mut self,
+        part: NotificationPart,
+        f: impl Fn(El, &AntTheme) -> El + 'static,
+    ) -> Self {
+        self.parts
+            .get_or_insert_with(PartModifiers::new)
+            .push_part(part, f);
+        self
+    }
+    pub fn map_root(mut self, f: impl Fn(El, &AntTheme) -> El + 'static) -> Self {
+        self.parts
+            .get_or_insert_with(PartModifiers::new)
+            .push_root(f);
         self
     }
 }

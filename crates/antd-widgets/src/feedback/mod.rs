@@ -38,9 +38,10 @@ pub use notification::{
     DesktopNotificationEventKind, DesktopNotificationHost, DesktopNotificationItem,
     DesktopOverlayConfig, DesktopOverlayEntry, DesktopOverlayState, DesktopThemeSnapshot,
     NotificationAskSpec, NotificationBeforeCloseFn, NotificationContainer, NotificationEntry,
-    NotificationPart, NotificationPlacement, NotificationShowMode, NotificationSpec,
-    NotificationStackConfig, NotificationState, NotificationTarget, NotificationTransition,
-    NotificationVariant, format_local_timestamp, format_utc_offset_timestamp,
+    NotificationFill, NotificationPart, NotificationPlacement, NotificationShowMode,
+    NotificationSpec, NotificationStackConfig, NotificationState, NotificationTarget,
+    NotificationTokens, NotificationTransition, NotificationTypeBgs, NotificationVariant,
+    format_local_timestamp, format_utc_offset_timestamp,
 };
 pub use popconfirm::{
     Popconfirm, PopconfirmButtonProps, PopconfirmPart, PopconfirmStyleInfo, PopconfirmStyles,

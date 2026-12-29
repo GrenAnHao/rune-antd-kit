@@ -93,7 +93,7 @@ impl DesktopNotificationHost {
                 wake_main,
                 show_mode: NotificationShowMode::Append,
                 stack: NotificationStackConfig::default(),
-                max_count: 4,
+                max_count: 0,
                 theme_snapshot: DesktopThemeSnapshot::default(),
                 events: Arc::new(Mutex::new(Vec::new())),
                 slots: [const { None }; 6],
@@ -146,7 +146,7 @@ impl DesktopNotificationHost {
                 wake_main: Arc::new(|| {}),
                 show_mode: NotificationShowMode::Append,
                 stack: NotificationStackConfig::default(),
-                max_count: 4,
+                max_count: 0,
                 theme_snapshot: DesktopThemeSnapshot::default(),
                 events: Arc::new(Mutex::new(Vec::new())),
                 slots: [const { None }; 6],
@@ -192,7 +192,12 @@ impl DesktopNotificationHost {
         let idx = placement.index();
         if guard.spawner.is_some() {
             if let Some(handle) = Self::get_or_spawn_slot(&mut guard, placement).cloned() {
-                guard.slot_counts[idx] = (guard.slot_counts[idx] + 1).min(guard.max_count.max(1));
+                let next_count = guard.slot_counts[idx] + 1;
+                guard.slot_counts[idx] = if guard.max_count > 0 {
+                    next_count.min(guard.max_count)
+                } else {
+                    next_count
+                };
                 handle.update(move |st, tx| st.push_item(item, tx.clock(), tx));
                 handle.show();
             }
@@ -209,28 +214,30 @@ impl DesktopNotificationHost {
                 existing.id = id;
                 return;
             }
-            let cap = guard.max_count.max(1);
             match guard.show_mode {
                 NotificationShowMode::Append => guard.headless_items.push(item),
                 NotificationShowMode::Prepend => guard.headless_items.insert(0, item),
             }
-            while guard
-                .headless_items
-                .iter()
-                .filter(|n| n.placement == placement)
-                .count()
-                > cap
-            {
-                if let Some((pos, _)) = guard
+            if guard.max_count > 0 {
+                let cap = guard.max_count;
+                while guard
                     .headless_items
                     .iter()
-                    .enumerate()
-                    .filter(|(_, n)| n.placement == placement)
-                    .min_by_key(|(_, n)| n.id)
+                    .filter(|n| n.placement == placement)
+                    .count()
+                    > cap
                 {
-                    guard.headless_items.remove(pos);
-                } else {
-                    break;
+                    if let Some((pos, _)) = guard
+                        .headless_items
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, n)| n.placement == placement)
+                        .min_by_key(|(_, n)| n.id)
+                    {
+                        guard.headless_items.remove(pos);
+                    } else {
+                        break;
+                    }
                 }
             }
             guard.slot_counts[idx] = guard
@@ -340,7 +347,6 @@ impl DesktopNotificationHost {
         let Ok(mut guard) = self.inner.lock() else {
             return;
         };
-        let max_count = max_count.max(1);
         if guard.show_mode == show_mode
             && guard.stack == stack
             && guard.max_count == max_count

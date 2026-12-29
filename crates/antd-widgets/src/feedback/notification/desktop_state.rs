@@ -21,8 +21,10 @@ use rune::{
 
 use crate::feedback::message::NoticeKind;
 
+use super::ProgressLiveMap;
 use super::render::{
-    NotificationActionRole, RenderCallbacks, RenderCardData, RenderSurface, build_placement_stacks,
+    NotificationActionRole, RenderCallbacks, RenderCardData, RenderConfig, RenderSurface,
+    build_placement_stacks,
 };
 use super::types::{
     DesktopNotificationEvent, DesktopNotificationEventKind, NotificationAskSpec,
@@ -265,6 +267,7 @@ pub struct DesktopOverlayState {
     pub(crate) items: Vec<DesktopOverlayEntry>,
     hovered_ids: Rc<RefCell<HashSet<u64>>>,
     stack_hovered: Rc<RefCell<bool>>,
+    progress_lives: ProgressLiveMap,
     events: Arc<Mutex<Vec<DesktopNotificationEvent>>>,
     wake_main: Arc<dyn Fn() + Send + Sync>,
 }
@@ -285,7 +288,7 @@ impl DesktopOverlayState {
             config: init.config,
             show_mode: init.show_mode,
             stack: init.stack,
-            max_count: init.max_count.max(1),
+            max_count: init.max_count,
             theme_snapshot: init.theme_snapshot,
             cached_ui: RefCell::new(None),
             store: WidgetStore::new(),
@@ -293,6 +296,7 @@ impl DesktopOverlayState {
             items: Vec::new(),
             hovered_ids: Rc::new(RefCell::new(HashSet::new())),
             stack_hovered: Rc::new(RefCell::new(false)),
+            progress_lives: ProgressLiveMap::default(),
             events: init.events,
             wake_main: init.wake_main,
         }
@@ -311,7 +315,7 @@ impl DesktopOverlayState {
             config,
             show_mode: NotificationShowMode::Append,
             stack: NotificationStackConfig::default(),
-            max_count: 4,
+            max_count: 0,
             theme_snapshot,
             events,
             wake_main,
@@ -340,7 +344,12 @@ impl DesktopOverlayState {
         };
         let expires = if dur > 0.0 {
             let due = now + dur;
-            tx.wake_at(due);
+            let wake = if item.show_progress {
+                (now + 1.0 / 60.0).min(due)
+            } else {
+                due
+            };
+            tx.wake_at(wake);
             Some(due)
         } else {
             None
@@ -356,7 +365,15 @@ impl DesktopOverlayState {
             existing.item.id = keep_id;
             existing.expires_at = expires;
             existing.paused_remaining = None;
+            if existing.item.show_progress && dur > 0.0 {
+                self.progress_lives.reset(keep_id, 1.0);
+            } else {
+                self.progress_lives.remove(keep_id);
+            }
             return;
+        }
+        if item.show_progress && dur > 0.0 {
+            self.progress_lives.reset(item.id, 1.0);
         }
         let entry = DesktopOverlayEntry {
             item,
@@ -367,23 +384,27 @@ impl DesktopOverlayState {
             NotificationShowMode::Append => self.items.push(entry),
             NotificationShowMode::Prepend => self.items.insert(0, entry),
         }
-        while self.items.len() > self.max_count.max(1) {
-            if let Some((oldest_idx, _)) = self
-                .items
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, e)| e.item.id)
-            {
-                let removed = self.items.remove(oldest_idx);
-                self.hovered_ids.borrow_mut().remove(&removed.item.id);
-            } else {
-                break;
+        if self.max_count > 0 {
+            while self.items.len() > self.max_count {
+                if let Some((oldest_idx, _)) = self
+                    .items
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, e)| e.item.id)
+                {
+                    let removed = self.items.remove(oldest_idx);
+                    self.hovered_ids.borrow_mut().remove(&removed.item.id);
+                    self.progress_lives.remove(removed.item.id);
+                } else {
+                    break;
+                }
             }
         }
     }
 
     pub fn dismiss_item(&mut self, id: u64) -> bool {
         self.hovered_ids.borrow_mut().remove(&id);
+        self.progress_lives.remove(id);
         let before = self.items.len();
         self.items.retain(|e| e.item.id != id);
         self.items.len() != before
@@ -395,11 +416,14 @@ impl DesktopOverlayState {
         self.hovered_ids
             .borrow_mut()
             .retain(|id| self.items.iter().any(|e| e.item.id == *id));
+        self.progress_lives
+            .retain_by(|id| self.items.iter().any(|e| e.item.id == id));
         self.items.len() != before
     }
 
     pub fn clear_all(&mut self) {
         self.hovered_ids.borrow_mut().clear();
+        self.progress_lives.clear();
         *self.stack_hovered.borrow_mut() = false;
         self.items.clear();
     }
@@ -465,12 +489,20 @@ impl DesktopOverlayState {
                 show_date_time: e.item.show_date_time,
                 timestamp_text: e.item.timestamp_text.as_deref(),
                 custom_icon,
+                close_icon: None,
+                width: None,
                 actions: None,
                 ask: e.item.ask.as_ref(),
                 bg: e.item.bg,
+                bg_fill: None,
+                progress_bg: None,
                 on_before_close: e.item.on_before_close.clone(),
+                on_click_handler: None,
+                on_close_handler: None,
+                on_close_notify: None,
                 on_confirm_handler: None,
                 on_cancel_handler: None,
+                parts: None,
             })
             .collect();
 
@@ -478,7 +510,8 @@ impl DesktopOverlayState {
             |id: u64,
              role: NotificationActionRole,
              before_close: Option<NotificationBeforeCloseFn>,
-             _extra: Option<TxHandler>| {
+             _extra: Option<TxHandler>,
+             _notify: Option<Arc<dyn Fn() + Send + Sync>>| {
                 TxHandler::new(move |st: &mut DesktopOverlayState, tx: &mut Tx| {
                     if !before_close.as_ref().is_none_or(|f| f(role.is_confirm())) {
                         return;
@@ -488,6 +521,7 @@ impl DesktopOverlayState {
                     };
                     let removed = st.items.remove(pos);
                     st.hovered_ids.borrow_mut().remove(&id);
+                    st.progress_lives.remove(id);
                     let kind = match role {
                         NotificationActionRole::Confirm => DesktopNotificationEventKind::Confirmed,
                         NotificationActionRole::Cancel => DesktopNotificationEventKind::Cancelled,
@@ -526,8 +560,9 @@ impl DesktopOverlayState {
         ));
 
         let stack_hov = Rc::clone(&st.stack_hovered);
-        let on_stack_hover = Rc::new(move |_pl: NotificationPlacement, inside: bool, _tx: &mut Tx| {
+        let on_stack_hover = Rc::new(move |_pl: NotificationPlacement, inside: bool, tx: &mut Tx| {
             *stack_hov.borrow_mut() = inside;
+            tx.wake_at(tx.clock());
         });
 
         let surface = RenderSurface::DesktopOverlay {
@@ -543,11 +578,21 @@ impl DesktopOverlayState {
             clear_on_right_click_global: st.config.right_click_clear,
         };
         let parts = PartModifiers::new();
+        let render_cfg = RenderConfig {
+            last_now: st.last_now,
+            width: st.config.card_width,
+            top: 0.0,
+            bottom: 0.0,
+            rtl: false,
+            progress_bg: None,
+            type_bgs: None,
+            stack: st.stack,
+            progress_lives: &st.progress_lives,
+        };
         let stacks = build_placement_stacks(
             &ui,
             &cards,
-            st.last_now,
-            st.stack,
+            &render_cfg,
             &surface,
             &callbacks,
             &parts,
@@ -575,6 +620,7 @@ impl DesktopOverlayState {
     pub fn poll(st: &mut DesktopOverlayState, now: f64, tx: &mut Tx) -> bool {
         if st.items.is_empty() {
             st.hovered_ids.borrow_mut().clear();
+            st.progress_lives.clear();
             *st.stack_hovered.borrow_mut() = false;
             return false;
         }
@@ -599,6 +645,12 @@ impl DesktopOverlayState {
                     entry.paused_remaining = Some(rem);
                 }
                 entry.expires_at = None;
+                if entry.item.show_progress
+                    && let Some(rem) = entry.paused_remaining
+                {
+                    st.progress_lives
+                        .snap(entry.item.id, (rem / dur).clamp(0.0, 1.0) as f32);
+                }
                 continue;
             }
             if let Some(rem) = entry.paused_remaining.take() {
@@ -609,6 +661,8 @@ impl DesktopOverlayState {
                 next_deadline = Some(next_deadline.map_or(due, |d| d.min(due)));
                 if entry.item.show_progress {
                     has_progress = true;
+                    st.progress_lives
+                        .snap(entry.item.id, ((due - now) / dur).clamp(0.0, 1.0) as f32);
                 }
             }
         }
@@ -632,6 +686,8 @@ impl DesktopOverlayState {
         st.hovered_ids
             .borrow_mut()
             .retain(|id| st.items.iter().any(|e| e.item.id == *id));
+        st.progress_lives
+            .retain_by(|id| st.items.iter().any(|e| e.item.id == id));
 
         let expired_any = !expired_events.is_empty();
         for ev in expired_events {
@@ -643,15 +699,18 @@ impl DesktopOverlayState {
             tx.close_window();
             return expired_any;
         }
+        if expired_any {
+            tx.animated();
+        }
         if let Some(due) = next_deadline {
             let wake = if has_progress {
-                (now + 0.08).min(due)
+                (now + 1.0 / 60.0).min(due)
             } else {
                 due
             };
             tx.wake_at(wake);
         }
-        expired_any || has_progress
+        expired_any
     }
 }
 
