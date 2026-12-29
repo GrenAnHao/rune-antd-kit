@@ -80,6 +80,62 @@ fn scale_alpha(c: Color, mul: f32) -> Color {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct CalendarWeekHeader {
+    week_index: usize,
+    label: String,
+    x: f32,
+    width: f32,
+}
+
+fn is_iso_year_month(date: &str) -> bool {
+    let bytes = date.as_bytes();
+    bytes.len() >= 7 && bytes[4] == b'-' && bytes[5].is_ascii_digit()
+}
+
+fn calendar_week_label(week: usize, cal: &[CalendarCell]) -> Option<String> {
+    let first = cal.get(week * 7)?;
+    if is_iso_year_month(&first.date) {
+        Some(first.date[..7].to_owned())
+    } else {
+        Some(format!("W{:02}", week + 1))
+    }
+}
+
+fn compute_calendar_week_headers(
+    weeks: usize,
+    cal: &[CalendarCell],
+    cell_sz: f32,
+    cell_gap: f32,
+) -> Vec<CalendarWeekHeader> {
+    if weeks == 0 {
+        return Vec::new();
+    }
+    let pitch = (cell_sz + cell_gap).max(1.0);
+    let total_w = weeks as f32 * cell_sz + weeks.saturating_sub(1) as f32 * cell_gap;
+    let is_iso_month = (0..weeks).any(|w| cal.get(w * 7).is_some_and(|c| is_iso_year_month(&c.date)));
+    let label_w = if is_iso_month { 48.0 } else { 38.0 };
+    let stride = (((label_w + 8.0) / pitch).ceil() as usize).max(2);
+
+    let mut out = Vec::new();
+    let mut w = 0usize;
+    while w < weeks {
+        if let Some(label) = calendar_week_label(w, cal) {
+            let x = w as f32 * pitch;
+            if x + label_w <= total_w + 0.5 || out.is_empty() {
+                out.push(CalendarWeekHeader {
+                    week_index: w,
+                    label,
+                    x,
+                    width: label_w,
+                });
+            }
+        }
+        w += stride;
+    }
+    out
+}
+
 #[derive(Clone, Debug)]
 struct HeatmapUiState {
     hovered: Option<(usize, usize)>,
@@ -713,6 +769,7 @@ impl Heatmap {
                     .unwrap_or_else(|| effective_cal.len().div_ceil(7).max(4));
                 let cell_sz = 15.0_f32;
                 let cell_gap = 3.0_f32;
+                let header_h = 15.0_f32;
                 let day_names = if is_zh {
                     ["", "一", "", "三", "", "五", ""]
                 } else {
@@ -720,7 +777,7 @@ impl Heatmap {
                 };
                 let day_col = col()
                     .w(28.0)
-                    .pt(16.0)
+                    .pt(header_h + cell_gap)
                     .gap(cell_gap)
                     .shrink_by(0.0)
                     .children(day_names.into_iter().map(|d| {
@@ -735,32 +792,32 @@ impl Heatmap {
                 } else {
                     Color::BLACK.alpha(0.08)
                 };
+                let grid_cols_w = weeks as f32 * cell_sz + weeks.saturating_sub(1) as f32 * cell_gap;
+                let week_headers = compute_calendar_week_headers(weeks, &effective_cal, cell_sz, cell_gap);
+                let mut header_strip = el()
+                    .key(format!("{}/cal-week-headers", self.key))
+                    .w(grid_cols_w)
+                    .h(header_h)
+                    .shrink_by(0.0);
+                for hdr in week_headers {
+                    header_strip = header_strip.child(
+                        row()
+                            .key(format!("{}/cal-wh-{}", self.key, hdr.week_index))
+                            .pin(Some(hdr.x), Some(0.0), None, None)
+                            .w(hdr.width)
+                            .h(header_h)
+                            .center_y()
+                            .inert()
+                            .child(
+                                text(hdr.label)
+                                    .font(theme.font_tabular(9.5).lh(12.0))
+                                    .color(sec_fg),
+                            ),
+                    );
+                }
                 let mut wk_cols = Vec::with_capacity(weeks);
                 for w in 0..weeks {
-                    // Compact month / week header aligned cleanly above every 4th week column.
-                    let hdr_lbl = if w % 4 == 0 {
-                        if let Some(first) = effective_cal.get(w * 7) {
-                            if first.date.len() >= 7 && first.date.as_bytes()[4] == b'-'
-                                && first.date.as_bytes()[5].is_ascii_digit()
-                            {
-                                first.date[..7].to_owned()
-                            } else {
-                                format!("W{:02}", w + 1)
-                            }
-                        } else {
-                            String::new()
-                        }
-                    } else {
-                        String::new()
-                    };
-                    let mut day_els = Vec::with_capacity(8);
-                    day_els.push(
-                        el().h(13.0).w(cell_sz).clip_x().items_start().child(
-                            text(hdr_lbl)
-                                .font(theme.font_tabular(9.0).lh(11.0))
-                                .color(sec_fg),
-                        ),
-                    );
+                    let mut day_els = Vec::with_capacity(7);
                     for d in 0..7 {
                         let idx = w * 7 + d;
                         let Some(entry) = effective_cal.get(idx) else {
@@ -842,7 +899,7 @@ impl Heatmap {
                     }
                     wk_cols.push(col().gap(cell_gap).shrink_by(0.0).children(day_els));
                 }
-                let cal_h = 16.0 + 7.0 * (cell_sz + cell_gap);
+                let cal_h = header_h + cell_gap + 7.0 * (cell_sz + cell_gap);
                 let grid_w = ui.measured_w.max(240.0);
                 let (st_l, sc_l, k_l) = (store.clone(), scope.clone(), self.key.clone());
                 let (st_m, sc_m, k_m) = (store.clone(), scope.clone(), self.key.clone());
@@ -885,7 +942,13 @@ impl Heatmap {
                             .items_start()
                             .clip_x()
                             .child(day_col)
-                            .child(row().gap(cell_gap).flex_wrap().children(wk_cols)),
+                            .child(
+                                col()
+                                    .gap(cell_gap)
+                                    .shrink_by(0.0)
+                                    .child(header_strip)
+                                    .child(row().gap(cell_gap).children(wk_cols)),
+                            ),
                     );
                 if let Some(ci) = ui.hovered_cal
                     && let Some(entry) = effective_cal.get(ci)
@@ -1006,6 +1069,57 @@ mod tests {
         assert!(st.band_matches(0.1) && !st.band_matches(0.5) && !st.band_matches(0.9));
         st.scale_band_mask = 0b101;
         assert!(st.band_matches(0.1) && !st.band_matches(0.5) && st.band_matches(0.9));
+    }
+
+    #[test]
+    fn calendar_week_headers_have_wide_boxes_and_zero_overlap() {
+        let week_cal: Vec<CalendarCell> = (0..112)
+            .map(|i| CalendarCell::new(format!("2026-W{:02}-D{}", i / 7 + 1, i % 7 + 1), (i % 9) as f64))
+            .collect();
+        let headers = compute_calendar_week_headers(16, &week_cal, 15.0, 3.0);
+        let labels: Vec<&str> = headers.iter().map(|h| h.label.as_str()).collect();
+        assert_eq!(labels, vec!["W01", "W04", "W07", "W10", "W13"]);
+        let total_w = 16.0 * 15.0 + 15.0 * 3.0;
+        for h in &headers {
+            assert!(h.width >= 36.0);
+            assert!(h.x + h.width <= total_w + 0.5);
+        }
+        for pair in headers.windows(2) {
+            assert!(pair[1].x >= pair[0].x + pair[0].width + 8.0);
+        }
+
+        let iso_cal: Vec<CalendarCell> = (0..112)
+            .map(|i| CalendarCell::new(format!("2026-{:02}-{:02}", (i / 28) + 1, (i % 28) + 1), (i % 7) as f64))
+            .collect();
+        let iso_headers = compute_calendar_week_headers(16, &iso_cal, 15.0, 3.0);
+        assert!(!iso_headers.is_empty());
+        for h in &iso_headers {
+            assert!(h.width >= 48.0);
+            assert!(h.x + h.width <= total_w + 0.5);
+        }
+        for pair in iso_headers.windows(2) {
+            assert!(pair[1].x >= pair[0].x + pair[0].width + 8.0);
+        }
+
+        for (cell_sz, cell_gap) in [(10.0, 2.0), (22.0, 4.0)] {
+            let hs = compute_calendar_week_headers(16, &week_cal, cell_sz, cell_gap);
+            let tw = 16.0 * cell_sz + 15.0 * cell_gap;
+            for h in &hs {
+                assert!(h.width >= 36.0);
+                assert!(h.x + h.width <= tw + 0.5);
+            }
+            for pair in hs.windows(2) {
+                assert!(pair[1].x >= pair[0].x + pair[0].width + 8.0);
+            }
+        }
+
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = Heatmap::new("cal-hdr-t", Vec::new(), Vec::new(), Vec::new())
+                .default_mode(HeatmapMode::Calendar)
+                .calendar_data(week_cal.clone())
+                .build(&cx);
+        }
     }
 
     #[test]

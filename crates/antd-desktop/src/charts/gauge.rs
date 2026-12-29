@@ -16,7 +16,7 @@ use rune::{
 };
 
 use super::common::{
-    ChartTooltipRow, build_chip_button, build_tooltip_card, paint_disc, place_tooltip_x,
+    ChartTooltipRow, build_chip_button, build_tooltip_card, paint_disc,
 };
 use super::theme::{chart_surface, ensure_chart_aa_contrast, format_chart_number};
 
@@ -38,7 +38,7 @@ pub enum GaugePointerStyle {
     /// Traditional center-pivoted tapered needle with concentric hub.
     #[default]
     ClassicNeedle,
-    /// Modern floating triangle marker riding just inside the arc band.
+    /// Modern center-anchored tapered triangle pointer extending smoothly from the hub to the arc.
     ModernTriangle,
     /// Minimalist concentric dot marker anchored directly on the active band.
     MinimalDot,
@@ -130,7 +130,7 @@ fn gauge_geometry(cw: f32, ch: f32) -> GaugeGeometry {
     let w = cw.max(1.0);
     let h = ch.max(1.0);
     let outer_r = ((w - 28.0) * 0.5).min((h - 18.0) / 1.72).clamp(40.0, 178.0);
-    let top = ((h - outer_r * 1.66) * 0.5 + 4.0).max(8.0);
+    let top = ((h - outer_r * 1.66) * 0.5).max(6.0);
     let band_w = (outer_r * 0.115).clamp(8.0, 14.0);
     let inner_band_r = (outer_r - band_w).max(20.0);
     let tick_gap = (outer_r * 0.055).clamp(5.0, 8.0);
@@ -146,6 +146,103 @@ fn gauge_geometry(cw: f32, ch: f32) -> GaugeGeometry {
         tick_outer_r,
         tick_inner_major_r,
         num_r,
+    }
+}
+
+const GAUGE_TOOLTIP_EST_W: f32 = 168.0;
+const GAUGE_TOOLTIP_EST_H: f32 = 96.0;
+
+#[inline]
+fn gauge_hub_radius(outer_r: f32) -> f32 {
+    (outer_r * 0.088).clamp(6.2, 9.5)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TriangleNeedleGeom {
+    hub_r: f32,
+    poly: [[f32; 2]; 4],
+}
+
+fn triangle_needle_geometry(geom: GaugeGeometry, val_angle: f32) -> TriangleNeedleGeom {
+    let dir = [val_angle.cos(), val_angle.sin()];
+    let perp = [-dir[1], dir[0]];
+    let hub_r = gauge_hub_radius(geom.outer_r);
+    let tip_r = (geom.inner_band_r * 0.78).max(20.0);
+    let base_hw = (hub_r * 0.78).clamp(4.4, 7.6).min(hub_r * 0.90);
+    let tip_hw = 0.65_f32;
+    let tip = [geom.cx + dir[0] * tip_r, geom.cy + dir[1] * tip_r];
+    let base = [geom.cx, geom.cy];
+    let poly = [
+        [tip[0] + perp[0] * tip_hw, tip[1] + perp[1] * tip_hw],
+        [base[0] + perp[0] * base_hw, base[1] + perp[1] * base_hw],
+        [base[0] - perp[0] * base_hw, base[1] - perp[1] * base_hw],
+        [tip[0] - perp[0] * tip_hw, tip[1] - perp[1] * tip_hw],
+    ];
+    TriangleNeedleGeom { hub_r, poly }
+}
+
+fn gauge_center_kpi_rect(
+    geom: GaugeGeometry,
+    plot_w: f32,
+    plot_h: f32,
+    has_subtitle: bool,
+) -> [f32; 4] {
+    let center_w = (geom.outer_r * 1.15).max(96.0).min((plot_w - 8.0).max(96.0));
+    let center_h = if has_subtitle { 65.0 } else { 49.0 };
+    let hub_r = gauge_hub_radius(geom.outer_r);
+    let center_top = (geom.cy + hub_r + 10.0).min((plot_h - center_h - 2.0).max(8.0));
+    let center_x = ((plot_w - center_w) * 0.5).max(4.0);
+    [center_x, center_top, center_w, center_h]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GaugeTooltipPlacement {
+    x: f32,
+    y: f32,
+    anchor_right: bool,
+}
+
+#[inline]
+fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1]
+}
+
+fn place_gauge_tooltip(
+    hover_pos: [f32; 2],
+    plot_w: f32,
+    plot_h: f32,
+    kpi_rect: [f32; 4],
+    tip_size: [f32; 2],
+) -> GaugeTooltipPlacement {
+    let [tip_w, tip_h] = tip_size;
+    let pad = 6.0_f32;
+    let top_pad = 4.0_f32;
+    let max_x = (plot_w - tip_w - pad).max(pad);
+    let max_y = (plot_h - tip_h - top_pad).max(top_pad);
+
+    let prefer_right = hover_pos[0] <= plot_w * 0.5;
+    let primary_x = if prefer_right { max_x } else { pad };
+    let alt_x = if prefer_right { pad } else { max_x };
+    let y = if top_pad + tip_h + 4.0 <= kpi_rect[1] {
+        top_pad
+    } else {
+        (kpi_rect[1] - tip_h - 4.0).clamp(top_pad, max_y)
+    };
+
+    let primary_rect = [primary_x, y, tip_w, tip_h];
+    let alt_rect = [alt_x, y, tip_w, tip_h];
+    let (x, anchor_right) = if !rects_overlap(primary_rect, kpi_rect) {
+        (primary_x, prefer_right)
+    } else if !rects_overlap(alt_rect, kpi_rect) {
+        (alt_x, !prefer_right)
+    } else {
+        (primary_x, prefer_right)
+    };
+
+    GaugeTooltipPlacement {
+        x: x.clamp(pad, max_x),
+        y: y.clamp(top_pad, max_y),
+        anchor_right: anchor_right && plot_w >= tip_w + pad * 2.0,
     }
 }
 
@@ -436,9 +533,10 @@ fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> S
     let perp = [-dir[1], dir[0]];
     match spec.pointer_style {
         GaugePointerStyle::ClassicNeedle => {
+            let hub_r = gauge_hub_radius(geom.outer_r);
             let tip_len = (geom.inner_band_r * 0.78).max(20.0);
-            let tail_len = (geom.outer_r * 0.14).clamp(7.0, 14.0);
-            let base_hw = (geom.outer_r * 0.036).clamp(2.4, 4.2);
+            let tail_len = (hub_r * 1.22).clamp(7.5, 11.5);
+            let base_hw = (geom.outer_r * 0.036).clamp(2.4, 3.8);
             let tip_hw = 0.65_f32;
             let tip = [geom.cx + dir[0] * tip_len, geom.cy + dir[1] * tip_len];
             let tail = [geom.cx - dir[0] * tail_len, geom.cy - dir[1] * tail_len];
@@ -450,34 +548,23 @@ fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> S
                 [geom.cx - perp[0] * base_hw, geom.cy - perp[1] * base_hw],
                 [tip[0] - perp[0] * tip_hw, tip[1] - perp[1] * tip_hw],
             ];
+            // Underlay halo before the shaft so the background ring never slices the needle.
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r + 2.0, spec.bg);
             shape = shape.fill(needle_poly, spec.needle_ink);
 
             // Even-parity concentric borderless disks for the pivot hub (zero `.border(...)` circles).
-            let hub_r = (geom.outer_r * 0.095).clamp(7.0, 10.5);
-            shape = paint_disc(shape, geom.cx, geom.cy, hub_r + 2.2, spec.bg);
             shape = paint_disc(shape, geom.cx, geom.cy, hub_r, spec.active_color);
             shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.56, spec.bg);
             shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.28, spec.hub_dot);
         }
         GaugePointerStyle::ModernTriangle => {
-            let tri_tip_r = (geom.inner_band_r * 0.78).max(20.0);
-            let tri_len = (geom.outer_r * 0.20).clamp(12.0, 22.0);
-            let tri_hw = tri_len * 0.42;
-            let base_r = (tri_tip_r - tri_len).max(6.0);
-            let apex = [geom.cx + dir[0] * tri_tip_r, geom.cy + dir[1] * tri_tip_r];
-            let bl = [
-                geom.cx + dir[0] * base_r + perp[0] * tri_hw,
-                geom.cy + dir[1] * base_r + perp[1] * tri_hw,
-            ];
-            let br = [
-                geom.cx + dir[0] * base_r - perp[0] * tri_hw,
-                geom.cy + dir[1] * base_r - perp[1] * tri_hw,
-            ];
-            shape = shape.fill(vec![apex, bl, br], spec.active_color);
-            let hub_r = (geom.outer_r * 0.075).clamp(5.5, 8.5);
-            shape = paint_disc(shape, geom.cx, geom.cy, hub_r + 1.8, spec.bg);
-            shape = paint_disc(shape, geom.cx, geom.cy, hub_r, spec.needle_ink);
-            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.42, spec.bg);
+            let tri = triangle_needle_geometry(geom, val_angle);
+            // Underlay halo before the tapered shaft so edges fuse seamlessly into the hub cap.
+            shape = paint_disc(shape, geom.cx, geom.cy, tri.hub_r + 1.8, spec.bg);
+            shape = shape.fill(tri.poly.to_vec(), spec.active_color);
+            shape = paint_disc(shape, geom.cx, geom.cy, tri.hub_r, spec.active_color);
+            shape = paint_disc(shape, geom.cx, geom.cy, tri.hub_r * 0.52, spec.bg);
+            shape = paint_disc(shape, geom.cx, geom.cy, tri.hub_r * 0.24, spec.needle_ink);
         }
         GaugePointerStyle::MinimalDot => {
             let mx = geom.cx + dir[0] * r_mid;
@@ -651,7 +738,7 @@ impl GaugeChart {
         let active_band = find_active_band(&bands, finite_val);
         let active_color = active_band.map_or(theme.primary.base, |b| b.color);
 
-        let plot_h = (self.size * 0.90).clamp(156.0, 320.0);
+        let plot_h = (self.size * 0.90).clamp(172.0, 320.0);
         let plot_w = if ui.measured_w > 120.0 {
             ui.measured_w
         } else {
@@ -739,6 +826,7 @@ impl GaugeChart {
                             .truncate(),
                     ),
             );
+        let has_subtitle = self.subtitle.is_some();
         if let Some(sub) = self.subtitle {
             center_col = center_col.child(
                 text(sub)
@@ -748,9 +836,9 @@ impl GaugeChart {
             );
         }
         let center_col = self.parts.apply_part(GaugePart::Center, center_col, theme);
-        let center_w = (geom.outer_r * 1.15).max(96.0);
-        let hub_r = (geom.outer_r * 0.095).clamp(7.0, 10.5);
-        let center_top = (geom.cy + hub_r + 12.0).min((plot_h - 68.0).max(8.0));
+        let kpi_rect = gauge_center_kpi_rect(geom, plot_w, plot_h, has_subtitle);
+        let center_w = kpi_rect[2];
+        let center_top = kpi_rect[1];
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
@@ -877,9 +965,19 @@ impl GaugeChart {
                 theme,
             );
             let tip = self.parts.apply_part(GaugePart::Tooltip, tip, theme);
-            let tx_px = place_tooltip_x(ui.hover_pos[0], plot_w, 168.0);
-            let ty_px = (ui.hover_pos[1] - 78.0).clamp(4.0, (plot_h - 76.0).max(4.0));
-            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+            let placement = place_gauge_tooltip(
+                ui.hover_pos,
+                plot_w,
+                plot_h,
+                kpi_rect,
+                [GAUGE_TOOLTIP_EST_W, GAUGE_TOOLTIP_EST_H],
+            );
+            let pinned = if placement.anchor_right {
+                tip.pin(None, Some(placement.y), Some(6.0), None)
+            } else {
+                tip.pin(Some(placement.x), Some(placement.y), None, None)
+            };
+            plot = plot.child(pinned);
         }
 
         let plot = self.parts.apply_part(GaugePart::Plot, plot, theme);
@@ -1003,6 +1101,76 @@ mod tests {
         }
         let poly = annular_sector_poly(140.0, 120.0, 70.0, 88.0, START_RAD, START_RAD + SWEEP_RAD);
         assert!(poly.iter().all(|p| p[0].is_finite() && p[1].is_finite()));
+    }
+
+    #[test]
+    fn triangle_needle_anchors_to_hub_and_reaches_inner_arc_radius() {
+        for (cw, ch) in [(220.0, 172.0), (280.0, 205.2), (400.0, 240.0)] {
+            let geom = gauge_geometry(cw, ch);
+            let expected_tip_r = (geom.inner_band_r * 0.78).max(20.0);
+            for frac in [0.0_f32, 0.5, 0.64, 1.0] {
+                let angle = START_RAD + SWEEP_RAD * frac;
+                let tri = triangle_needle_geometry(geom, angle);
+                let base_mid = [
+                    (tri.poly[1][0] + tri.poly[2][0]) * 0.5,
+                    (tri.poly[1][1] + tri.poly[2][1]) * 0.5,
+                ];
+                let base_hw =
+                    (tri.poly[1][0] - tri.poly[2][0]).hypot(tri.poly[1][1] - tri.poly[2][1]) * 0.5;
+                let tip_hw =
+                    (tri.poly[0][0] - tri.poly[3][0]).hypot(tri.poly[0][1] - tri.poly[3][1]) * 0.5;
+                assert!((base_mid[0] - geom.cx).hypot(base_mid[1] - geom.cy) < 1e-4);
+                assert!(base_hw < tri.hub_r);
+                assert!(tip_hw < base_hw);
+
+                for base_v in [tri.poly[1], tri.poly[2]] {
+                    let dist = (base_v[0] - geom.cx).hypot(base_v[1] - geom.cy);
+                    assert!(
+                        dist <= tri.hub_r + 1e-4,
+                        "base vertex {base_v:?} must sit inside hub_r={} (dist={dist})",
+                        tri.hub_r
+                    );
+                }
+
+                let tip_mid = [
+                    (tri.poly[0][0] + tri.poly[3][0]) * 0.5,
+                    (tri.poly[0][1] + tri.poly[3][1]) * 0.5,
+                ];
+                let expected = [
+                    geom.cx + angle.cos() * expected_tip_r,
+                    geom.cy + angle.sin() * expected_tip_r,
+                ];
+                assert!((tip_mid[0] - expected[0]).hypot(tip_mid[1] - expected[1]) < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn gauge_tooltip_clears_center_kpi_rect_across_cursor_positions() {
+        let tip_size = [GAUGE_TOOLTIP_EST_W, GAUGE_TOOLTIP_EST_H];
+        for (plot_w, plot_h) in [(240.0, 172.0), (280.0, 198.0), (400.0, 205.2)] {
+            let geom = gauge_geometry(plot_w, plot_h);
+            for has_subtitle in [false, true] {
+                let kpi = gauge_center_kpi_rect(geom, plot_w, plot_h, has_subtitle);
+                for cursor_x in [12.0, plot_w * 0.5, plot_w - 12.0] {
+                    let p = place_gauge_tooltip(
+                        [cursor_x, plot_h * 0.55],
+                        plot_w,
+                        plot_h,
+                        kpi,
+                        tip_size,
+                    );
+                    let tip_rect = [p.x, p.y, tip_size[0], tip_size[1]];
+                    assert!(
+                        !rects_overlap(tip_rect, kpi),
+                        "tooltip {tip_rect:?} overlaps KPI {kpi:?} at ({plot_w}x{plot_h}, sub={has_subtitle}, cx={cursor_x})"
+                    );
+                    assert!(p.x >= 6.0 && p.x + tip_size[0] <= plot_w - 5.9);
+                    assert!(p.y >= 4.0 && p.y + tip_size[1] <= plot_h - 3.9);
+                    assert_eq!(p.anchor_right, cursor_x <= plot_w * 0.5);
+                }
+            }
+        }
     }
 
     #[test]

@@ -875,24 +875,6 @@ impl RadialBarChart {
                 }
             }));
 
-        if let Some(hid) = ui.hovered_id.as_deref()
-            && let Some((_, it, c)) = vis_items.iter().find(|(_, x, _)| x.id == hid)
-        {
-            let tip = build_tooltip_card(
-                format!("{}/tooltip", self.key),
-                self.title.clone().unwrap_or_else(|| it.label.clone()),
-                vec![ChartTooltipRow::new(
-                    it.label.clone(),
-                    format_chart_number(it.value, self.decimals),
-                    Some(*c),
-                )],
-                theme,
-            );
-            let tx_px = place_tooltip_x(ui.hover_pos[0], sz, 138.0);
-            let ty_px = (ui.hover_pos[1] - 46.0).clamp(4.0, (sz - 52.0).max(4.0));
-            rings = rings.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
-        }
-
         if self.show_center_summary && !vis_items.is_empty() {
             let (summary_lbl, summary_val) = if let Some(fid) = focused
                 && let Some((_, it, _)) = vis_items.iter().find(|(_, x, _)| x.id == fid)
@@ -944,6 +926,24 @@ impl RadialBarChart {
                             .truncate(),
                     ),
             );
+        }
+
+        if let Some(hid) = ui.hovered_id.as_deref()
+            && let Some((_, it, c)) = vis_items.iter().find(|(_, x, _)| x.id == hid)
+        {
+            let tip = build_tooltip_card(
+                format!("{}/tooltip", self.key),
+                self.title.clone().unwrap_or_else(|| it.label.clone()),
+                vec![ChartTooltipRow::new(
+                    it.label.clone(),
+                    format_chart_number(it.value, self.decimals),
+                    Some(*c),
+                )],
+                theme,
+            );
+            let tx_px = place_tooltip_x(ui.hover_pos[0], sz, 138.0);
+            let ty_px = (ui.hover_pos[1] - 46.0).clamp(4.0, (sz - 52.0).max(4.0));
+            rings = rings.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
         }
 
         let rings = self.parts.apply_part(RadialBarPart::Rings, rings, theme);
