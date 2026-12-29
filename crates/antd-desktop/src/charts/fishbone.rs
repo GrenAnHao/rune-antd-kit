@@ -109,25 +109,13 @@ pub enum FishbonePart {
     FishHead,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct FishboneUiState {
     collapsed_ribs: HashSet<String>,
     hover_idx: Option<usize>,
     selected_idx: Option<usize>,
     is_dragging: bool,
     vp: GraphViewportState,
-}
-
-impl Default for FishboneUiState {
-    fn default() -> Self {
-        Self {
-            collapsed_ribs: HashSet::new(),
-            hover_idx: None,
-            selected_idx: None,
-            is_dragging: false,
-            vp: GraphViewportState::default(),
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
