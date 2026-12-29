@@ -7,13 +7,18 @@ use std::rc::Rc;
 
 use antd_primitives::store::WidgetStore;
 use antd_tokens::theme::AntTheme;
+#[cfg(test)]
 use antd_tokens::types::hex;
+#[cfg(test)]
+use rune::{Shadow, col};
 use rune::{
-    Color, Cursor, El, FillRule, LineCap, LineJoin, Path, Shadow, Shape, StrokeStyle, TextStyle,
-    Tx, TxHandler, col, el, row, text,
+    Color, Cursor, El, FillRule, LineCap, LineJoin, Path, Shape, StrokeStyle, TextStyle, Tx,
+    TxHandler, el, row, text,
 };
 
-use super::theme::{chart_recessed, chart_tooltip_surface, ensure_chart_aa_contrast};
+use super::theme::{chart_recessed, ensure_chart_aa_contrast};
+#[cfg(test)]
+use super::theme::chart_tooltip_surface;
 
 /// One key-value metric row rendered inside an opaque chart tooltip card.
 #[derive(Clone, Debug)]
@@ -34,6 +39,7 @@ impl ChartTooltipRow {
 }
 
 /// Builds an opaque elevated AntV G2 floating tooltip card with WCAG AA contrast.
+#[cfg(test)]
 pub(crate) fn build_tooltip_card(
     key: String,
     title: impl Into<String>,

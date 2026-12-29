@@ -103,8 +103,9 @@ pub use funnel::{
 pub use gauge::{GaugeChart, GaugePart, GaugePointerStyle, GaugeRange, GaugeStyle};
 pub use geo_data::{GeoFeature, GeoMapData, GeoRegionScope};
 pub use geo_map::{
-    ChoroplethMap, GeoClassifyMode, GeoColorRamp, GeoFlyLine, GeoMapPart, GeoPointDatum,
-    GeoRegionDatum, GeoRegionSelectEvent, GeoRegionSelectFn, GeoScatterMap,
+    ChoroplethMap, DotMap, GeoClassifyMode, GeoColorRamp, GeoFlyLine, GeoMapPart, GeoPointDatum,
+    GeoPointSelectEvent, GeoPointSelectFn, GeoRegionDatum, GeoRegionSelectEvent,
+    GeoRegionSelectFn, GeoScatterMap,
 };
 pub use geo_projection::MapProjection;
 pub use graph_chrome::{
@@ -157,9 +158,9 @@ pub use plot_kit::{
 };
 pub use radar::{RadarChart, RadarGridShape, RadarPart, RadarSeries};
 pub use relation_graph::{
-    FlowAnalysisGraph, FlowDirectionGraph, GraphDirection, MindMap, MindMapDirection,
-    OrganizationChart, RelationEdge, RelationGraph, RelationGraphMode, RelationGraphPart,
-    RelationNode, compute_active_chain,
+    FlowAnalysisGraph, FlowDirectionGraph, FlowGraph, FlowNodeStatus, GraphDirection, MindMap,
+    MindMapDirection, MindMapStyle, OrganizationChart, RelationEdge, RelationGraph,
+    RelationGraphMode, RelationGraphPart, RelationNode, compute_active_chain,
 };
 pub use rose::{RoseChart, RoseLayoutMode, RosePart, RoseSelectEvent, RoseSelectFn, RoseSeries};
 pub use sankey::{
