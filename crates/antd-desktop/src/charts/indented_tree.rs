@@ -23,21 +23,32 @@ use rune::{
 use super::common::build_chip_button;
 use super::graph_chrome::{
     DetailCardSpec, GraphMinimapSpec, GraphToolbarCallbacks, GraphToolbarSpec, GraphViewportState,
-    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, build_detail_card,
-    build_graph_minimap, build_graph_toolbar, center_on_node, clamp_pan, collect_match_ids,
-    compute_visible_world_rect, count_descendants, fit_view_transform, sanitize_zoom,
-    zoom_around_center,
+    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, blend_opaque,
+    build_detail_card, build_graph_minimap, build_graph_toolbar, build_zoom_toggle_pill,
+    center_on_node, clamp_pan, collect_match_ids, compute_visible_world_rect, count_descendants,
+    estimate_label_width, fit_view_transform, graph_connector_neutral, sample_rounded_polyline,
+    sanitize_zoom, scaled_zoom_metrics, zoom_around_center,
 };
-use super::theme::{
-    best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
-};
+use super::theme::{chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast};
 
-const NODE_W: f32 = 156.0;
-const NODE_H: f32 = 44.0;
+const MIN_NODE_W: f32 = 196.0;
+const MAX_NODE_W: f32 = 288.0;
+const NODE_H: f32 = 48.0;
 const DEFAULT_INDENT: f32 = 34.0;
 const DEFAULT_ROW_GAP: f32 = 10.0;
 const TRUNK_OFFSET: f32 = 18.0;
-const TOGGLE_SIZE: f32 = 16.0;
+
+/// Computes an auto-sized card width so mixed CJK/Latin titles (e.g. `antd-rune 工作空间`,
+/// `UI Kit & Widgets`, `RenderFrame`) fit comfortably without truncation at `100%` zoom.
+fn compute_node_card_width(node: &IndentedTreeNode) -> f32 {
+    let title_w = estimate_label_width(&node.title, 11.0);
+    let sub_w = node
+        .subtitle
+        .as_deref()
+        .map(|s| estimate_label_width(s, 9.5))
+        .unwrap_or(0.0);
+    (title_w.max(sub_w) + 34.0).clamp(MIN_NODE_W, MAX_NODE_W)
+}
 
 /// Expansion direction for [`IndentedTree`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -215,10 +226,11 @@ impl WalkConfig<'_> {
         } else {
             0
         };
+        let node_w = compute_node_card_width(node);
         let x = if side >= 0 {
             anchor_x + depth as f32 * self.indent_step
         } else {
-            anchor_x - depth as f32 * self.indent_step - NODE_W
+            anchor_x - depth as f32 * self.indent_step - node_w
         };
         let y = self.cursor_y;
         self.cursor_y += NODE_H + self.row_gap;
@@ -238,7 +250,7 @@ impl WalkConfig<'_> {
             branch_side: side,
             x,
             y,
-            w: NODE_W,
+            w: node_w,
             h: NODE_H,
         });
 
@@ -246,7 +258,7 @@ impl WalkConfig<'_> {
             let trunk_x = if side >= 0 {
                 x + TRUNK_OFFSET
             } else {
-                x + NODE_W - TRUNK_OFFSET
+                x + node_w - TRUNK_OFFSET
             };
             let trunk_start_y = y + NODE_H;
             for child in &node.children {
@@ -255,7 +267,7 @@ impl WalkConfig<'_> {
                 let cx = if side >= 0 {
                     self.nodes[c_idx].x
                 } else {
-                    self.nodes[c_idx].x + NODE_W
+                    self.nodes[c_idx].x + self.nodes[c_idx].w
                 };
                 self.edges.push(OrthoEdge {
                     parent_idx: idx,
@@ -311,6 +323,7 @@ fn compute_indented_layout(
             } else {
                 0
             };
+            let root_w = compute_node_card_width(root);
             cfg.nodes.push(PlacedNode {
                 node_idx: 0,
                 parent_idx: None,
@@ -322,9 +335,9 @@ fn compute_indented_layout(
                 hidden_count,
                 depth: 0,
                 branch_side: 0,
-                x: -NODE_W * 0.5,
+                x: -root_w * 0.5,
                 y: 0.0,
-                w: NODE_W,
+                w: root_w,
                 h: NODE_H,
             });
             if !is_collapsed && !root.children.is_empty() {
@@ -368,7 +381,7 @@ fn compute_indented_layout(
                 for ch in left_children {
                     let c_idx = cfg.push_subtree(ch, Some(0), 0, -1, left_anchor - 14.0, ch.color);
                     let cy = cfg.nodes[c_idx].y + NODE_H * 0.5;
-                    let cx = cfg.nodes[c_idx].x + NODE_W;
+                    let cx = cfg.nodes[c_idx].x + cfg.nodes[c_idx].w;
                     cfg.edges.push(OrthoEdge {
                         parent_idx: 0,
                         child_idx: c_idx,
@@ -695,16 +708,18 @@ impl IndentedTree {
 
         let layout_draw = Arc::clone(&layout);
         let chain_draw = chain.clone();
-        let border_default = theme.color_border;
+        let border_default = graph_connector_neutral(theme);
+        let zm_view = scaled_zoom_metrics(eff_z);
 
         let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
             let ch = sz[1].max(1.0);
             let (dz, dcenter) = fit_view_transform(layout_draw.bounds, cw, ch, 22.0, user_zoom);
-            let mut sh = Shape::with_capacity(layout_draw.edges.len() + 2);
+            let mut sh = Shape::with_capacity(layout_draw.edges.len() * 2 + 2);
             let style = StrokeStyle::new()
                 .with_cap(LineCap::Round)
                 .with_join(LineJoin::Round);
+            let corner_r = (6.0 * dz).clamp(1.5, 14.0);
             for e in &layout_draw.edges {
                 let on_chain = chain_draw
                     .as_ref()
@@ -720,23 +735,31 @@ impl IndentedTree {
                         ]
                     })
                     .collect();
-                let c = e
-                    .explicit_color
-                    .unwrap_or(palette[e.color_idx % palette.len()]);
+                let rounded = sample_rounded_polyline(&pts, corner_r, 6);
+                let base_c = if on_chain {
+                    e.explicit_color
+                        .unwrap_or(palette[e.color_idx % palette.len()])
+                } else {
+                    border_default
+                };
                 let alpha = if dimmed {
-                    0.18
+                    0.35
                 } else if on_chain {
                     1.0
                 } else {
-                    0.72
+                    0.95
                 };
-                let sw = if on_chain { 2.6 } else { 1.5 };
+                let sw = if on_chain {
+                    (2.3 * dz).clamp(1.2, 4.2)
+                } else {
+                    (1.5 * dz).clamp(0.85, 3.0)
+                };
                 sh = sh.stroke_styled(
-                    pts,
+                    rounded,
                     false,
                     sw,
                     style.clone(),
-                    if c.a > 0.1 { c.alpha(alpha) } else { border_default.alpha(alpha) },
+                    blend_opaque(base_c, alpha, rec),
                 );
             }
             sh
@@ -749,14 +772,8 @@ impl IndentedTree {
         let (st_wh, sc_wh, k_wh) = (store.clone(), scope.clone(), self.key.clone());
 
         let mut canvas = el()
-            .key(format!("{}/canvas", self.key))
-            .grow(1.0)
-            .min_w(180.0)
-            .h(canvas_h)
-            .radius(theme.border_radius)
-            .fill(rec)
-            .border(1.0, theme.color_border_secondary)
-            .clip_rounded(theme.border_radius)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .cursor(Cursor::Grab)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
@@ -822,10 +839,11 @@ impl IndentedTree {
             .child(canvas_el);
 
         let mut mini_nodes = Vec::with_capacity(layout.nodes.len());
+        let stripe_w = (3.0 * eff_z).clamp(1.0, 7.0);
         for pn in &layout.nodes {
             let tl = tx_pt([pn.x, pn.y]);
-            let w = (pn.w * eff_z).max(96.0);
-            let h = (pn.h * eff_z).max(32.0);
+            let w = pn.w * eff_z;
+            let h = pn.h * eff_z;
             let accent = pn.color.unwrap_or(palette[pn.depth % palette.len()]);
             let is_sel = ui.selected_id.as_deref() == Some(pn.id.as_str());
             let is_match = match_set.contains(pn.id.as_str());
@@ -855,28 +873,33 @@ impl IndentedTree {
             let (st_s, sc_s, k_s) = (store.clone(), scope.clone(), self.key.clone());
             let (st_h, sc_h, k_h) = (store.clone(), scope.clone(), self.key.clone());
 
-            let stripe = el().w(3.0).h_full().shrink_by(0.0).fill(accent);
+            let stripe = el().w(stripe_w).h_full().shrink_by(0.0).fill(accent);
             let mut text_col = col()
                 .grow(1.0)
                 .min_w(0.0)
                 .justify_center()
-                .gap(1.0)
-                .px(7.0)
+                .gap((1.5 * eff_z).clamp(0.5, 4.0))
+                .px(zm_view.pad_x)
                 .child(
-                    row().w_full().min_w(0.0).gap(4.0).center_y().child(
+                    row().w_full().min_w(0.0).gap((4.0 * eff_z).clamp(1.0, 8.0)).center_y().child(
                         text(pn.title.clone())
                             .grow(1.0)
                             .min_w(0.0)
-                            .font(TextStyle::new(11.0, 600.0).lh(14.0))
+                            .font(TextStyle::new(zm_view.font_size, 600.0).lh(zm_view.line_height))
                             .color(theme.color_text)
                             .truncate(),
                     ),
                 );
-            if let Some(ref sub) = pn.subtitle {
+            if zm_view.show_secondary
+                && let Some(ref sub) = pn.subtitle
+            {
                 text_col = text_col.child(
                     text(sub.clone())
                         .min_w(0.0)
-                        .font(TextStyle::new(9.5, 400.0).lh(12.0))
+                        .font(
+                            TextStyle::new(zm_view.secondary_font_size, 400.0)
+                                .lh(zm_view.secondary_line_height),
+                        )
                         .color(sec_fg)
                         .truncate(),
                 );
@@ -894,11 +917,15 @@ impl IndentedTree {
             } else if is_sel || (chain.is_some() && on_chain) {
                 accent
             } else if is_match {
-                theme.warning.base.alpha(0.85)
+                theme.warning.base
             } else {
-                accent.alpha(0.55)
+                blend_opaque(accent, 0.45, bg)
             };
-            let border_w = if is_sel || is_active_match { 2.0 } else { 1.0 };
+            let border_w = if is_sel || is_active_match {
+                (2.0 * eff_z).clamp(1.2, 3.6)
+            } else {
+                zm_view.border_w
+            };
 
             let card = el()
                 .key(format!("{}/node-{}", self.key, pn.node_idx))
@@ -906,11 +933,11 @@ impl IndentedTree {
                 .label(pn.title.clone())
                 .pin(Some(tl[0]), Some(tl[1]), None, None)
                 .size(w, h)
-                .radius(6.0)
+                .radius(zm_view.radius)
                 .fill(bg)
                 .border(border_w, border_c)
                 .opacity(op)
-                .clip_rounded(6.0)
+                .clip_rounded(zm_view.radius)
                 .cursor(Cursor::Pointer)
                 .focusable(true)
                 .keyboard_focus_only()
@@ -942,21 +969,20 @@ impl IndentedTree {
             if has_ch {
                 let nid_t = pn.id.clone();
                 let (st_t, sc_t, k_t) = (store.clone(), scope.clone(), self.key.clone());
-                let (bx, by) = if pn.branch_side == 0 {
-                    (
-                        tl[0] + w * 0.5 - TOGGLE_SIZE * 0.5,
-                        tl[1] + h - TOGGLE_SIZE * 0.45,
-                    )
-                } else if pn.branch_side < 0 {
-                    (
-                        tl[0] + w - TRUNK_OFFSET * eff_z - TOGGLE_SIZE * 0.5,
-                        tl[1] + h - TOGGLE_SIZE * 0.45,
-                    )
+                let btn_h = zm_view.badge_r * 2.0;
+                let pill_w_est = if is_col {
+                    let txt = format!("+{}", pn.hidden_count);
+                    let fs = (9.5 * zm_view.scale).clamp(3.8, 22.0);
+                    (estimate_label_width(&txt, fs) + zm_view.pad_x * 0.9).max(btn_h * 1.45)
                 } else {
-                    (
-                        tl[0] + TRUNK_OFFSET * eff_z - TOGGLE_SIZE * 0.5,
-                        tl[1] + h - TOGGLE_SIZE * 0.45,
-                    )
+                    btn_h
+                };
+                let (cx_b, cy_b) = if pn.branch_side == 0 {
+                    (tl[0] + w * 0.5, tl[1] + h)
+                } else if pn.branch_side < 0 {
+                    (tl[0] + w - TRUNK_OFFSET * eff_z, tl[1] + h)
+                } else {
+                    (tl[0] + TRUNK_OFFSET * eff_z, tl[1] + h)
                 };
                 let label_verb = if is_col {
                     if is_zh { "展开" } else { "Expand" }
@@ -965,43 +991,34 @@ impl IndentedTree {
                 } else {
                     "Collapse"
                 };
-                let pill_w = if is_col { 28.0 } else { TOGGLE_SIZE };
-                let pill_x = if is_col { bx - 6.0 } else { bx };
-                let pill_text = if is_col {
-                    format!("+{}", pn.hidden_count)
-                } else {
-                    "−".to_owned()
-                };
-                canvas = canvas.child(
-                    el().key(format!("{}/toggle-{}", self.key, pn.node_idx))
-                        .role("button")
-                        .label(format!("{label_verb} {}", pn.title))
-                        .pin(Some(pill_x), Some(by), None, None)
-                        .size(pill_w, TOGGLE_SIZE)
-                        .radius(TOGGLE_SIZE * 0.5)
-                        .fill(accent)
-                        .cursor(Cursor::Pointer)
-                        .focusable(true)
-                        .keyboard_focus_only()
-                        .press_on_return()
-                        .center()
-                        .on_press(TxHandler::from_erased(move |_, _| {
-                            st_t.update(&sc_t, &k_t, IndentedUiState::default, |u| {
-                                u.collapsed_initialized = true;
-                                u.hover_idx = None;
-                                if u.collapsed_ids.contains(&nid_t) {
-                                    u.collapsed_ids.remove(&nid_t);
-                                } else {
-                                    u.collapsed_ids.insert(nid_t.clone());
-                                }
-                            });
-                        }))
-                        .child(
-                            text(pill_text)
-                                .font(theme.font_tabular(9.5).lh(11.0))
-                                .color(best_contrast_ink(accent)),
-                        ),
+                let pill = build_zoom_toggle_pill(
+                    format!("{}/toggle-{}", self.key, pn.node_idx),
+                    format!("{label_verb} {}", pn.title),
+                    is_col,
+                    pn.hidden_count,
+                    accent,
+                    bg,
+                    border_default,
+                    eff_z,
+                    theme,
+                    TxHandler::from_erased(move |_, _| {
+                        st_t.update(&sc_t, &k_t, IndentedUiState::default, |u| {
+                            u.collapsed_initialized = true;
+                            u.hover_idx = None;
+                            if u.collapsed_ids.contains(&nid_t) {
+                                u.collapsed_ids.remove(&nid_t);
+                            } else {
+                                u.collapsed_ids.insert(nid_t.clone());
+                            }
+                        });
+                    }),
                 );
+                canvas = canvas.child(pill.pin(
+                    Some(cx_b - pill_w_est * 0.5),
+                    Some(cy_b - btn_h * 0.5),
+                    None,
+                    None,
+                ));
             }
         }
 
@@ -1047,6 +1064,21 @@ impl IndentedTree {
             canvas = canvas.child(mm.pin(None, None, Some(10.0), Some(10.0)));
         }
 
+        let canvas = el()
+            .key(format!("{}/canvas", self.key))
+            .grow(1.0)
+            .min_w(180.0)
+            .h(canvas_h)
+            .radius(theme.border_radius)
+            .fill(rec)
+            .clip_rounded(theme.border_radius)
+            .child(canvas)
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radius(theme.border_radius)
+                    .border(1.0, theme.color_border_secondary)
+                    .inert(),
+            );
         let canvas = self
             .parts
             .apply_part(IndentedTreePart::Canvas, canvas, theme);
@@ -1379,6 +1411,73 @@ mod tests {
         assert_eq!(chain.len(), 4);
         assert!(chain.contains(&0));
         assert!(chain.contains(&deep));
+    }
+
+    #[test]
+    fn zero_overlap_and_title_fit_across_proportional_zooms() {
+        let root = IndentedTreeNode::new("ws", "antd-rune 工作空间")
+            .subtitle("6 Crate 单向依赖")
+            .children(vec![
+                IndentedTreeNode::new("ui", "UI Kit & Widgets")
+                    .subtitle("Components")
+                    .children(vec![IndentedTreeNode::new("rf", "RenderFrame").subtitle("DX12")]),
+                IndentedTreeNode::new("core", "antd-primitives")
+                    .subtitle("UiCtx & Store")
+                    .children(vec![IndentedTreeNode::new("pf", "PopupFrame")]),
+            ]);
+        for dir in [
+            IndentedDirection::LR,
+            IndentedDirection::RL,
+            IndentedDirection::H,
+        ] {
+            let lay = compute_indented_layout(&root, dir, 34.0, 10.0, &HashSet::new());
+            // Auto-sized cards comfortably fit titles at 100% zoom without truncation.
+            for pn in &lay.nodes {
+                let inner_w = pn.w - 3.0 - 16.0;
+                assert!(
+                    estimate_label_width(&pn.title, 11.0) <= inner_w,
+                    "title '{}' truncated inside width {:.1}",
+                    pn.title,
+                    pn.w
+                );
+            }
+            for zoom in [0.4_f32, 0.7, 1.0, 1.5, 2.0] {
+                let zm = scaled_zoom_metrics(zoom);
+                assert_eq!(zm.show_secondary, zoom >= 0.55);
+                for (i, a) in lay.nodes.iter().enumerate() {
+                    let aw = a.w * zoom;
+                    let ah = a.h * zoom;
+                    let ax0 = a.x * zoom;
+                    let ay0 = a.y * zoom;
+                    let line_h = if zm.show_secondary && a.subtitle.is_some() {
+                        zm.line_height + zm.secondary_line_height + 1.5 * zoom
+                    } else {
+                        zm.line_height
+                    };
+                    assert!(
+                        line_h <= ah + 1e-3,
+                        "dir={dir:?} zoom={zoom} node={} text_h={line_h:.2} > card_h={ah:.2}",
+                        a.id
+                    );
+                    for b in lay.nodes.iter().skip(i + 1) {
+                        let bw = b.w * zoom;
+                        let bh = b.h * zoom;
+                        let bx0 = b.x * zoom;
+                        let by0 = b.y * zoom;
+                        let overlap = ax0 < bx0 + bw - 0.1
+                            && ax0 + aw > bx0 + 0.1
+                            && ay0 < by0 + bh - 0.1
+                            && ay0 + ah > by0 + 0.1;
+                        assert!(
+                            !overlap,
+                            "dir={dir:?} zoom={zoom} overlap between '{}' and '{}'",
+                            a.id,
+                            b.id
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

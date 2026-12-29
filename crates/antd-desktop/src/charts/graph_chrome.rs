@@ -12,6 +12,7 @@ use antd_primitives::core_icons::{
 };
 use antd_primitives::icons::AntIcon;
 use antd_primitives::primitives::FieldClearButton;
+use antd_tokens::alpha_over;
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::theme::AntTheme;
 use rune::{
@@ -30,10 +31,226 @@ pub const GRAPH_MIN_ZOOM: f32 = 0.35;
 pub const GRAPH_MAX_ZOOM: f32 = 2.6;
 /// Maximum allowed absolute pan offset in logical pixels.
 pub const GRAPH_MAX_PAN: f32 = 2400.0;
+/// Minimum effective zoom threshold at which secondary subtitle / metric lines remain visible.
+pub const GRAPH_SECONDARY_TEXT_ZOOM: f32 = 0.55;
 /// Default minimap width in logical points.
 pub const MINIMAP_DEFAULT_W: f32 = 152.0;
 /// Default minimap height in logical points.
 pub const MINIMAP_DEFAULT_H: f32 = 104.0;
+
+/// Proportionally scaled typography, padding, corner radius, and handle dimensions derived
+/// from an effective viewport zoom factor so graph cards behave as true vector geometry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScaledZoomMetrics {
+    /// Sanitized positive effective zoom scale factor.
+    pub scale: f32,
+    /// Primary title font size in logical points.
+    pub font_size: f32,
+    /// Primary title line height in logical points.
+    pub line_height: f32,
+    /// Secondary subtitle / metric font size in logical points.
+    pub secondary_font_size: f32,
+    /// Secondary subtitle / metric line height in logical points.
+    pub secondary_line_height: f32,
+    /// Horizontal inner padding in logical points.
+    pub pad_x: f32,
+    /// Vertical inner padding in logical points.
+    pub pad_y: f32,
+    /// Node card corner radius in logical points.
+    pub radius: f32,
+    /// Circular expand/collapse junction handle radius in logical points.
+    pub badge_r: f32,
+    /// Card border width in logical points.
+    pub border_w: f32,
+    /// Connector stroke width scaled proportionally with zoom.
+    pub stroke_w: f32,
+    /// Whether secondary subtitle / metric lines remain visible (`eff_zoom >= 0.55`).
+    pub show_secondary: bool,
+}
+
+/// Computes proportional vector-zoom metrics for a graph/tree node at `eff_zoom`.
+///
+/// Non-finite or non-positive zoom inputs fall back safely to `1.0`. Secondary labels hide
+/// gracefully below [`GRAPH_SECONDARY_TEXT_ZOOM`] (`0.55`) to prevent clutter or overflow.
+#[inline]
+pub fn scaled_zoom_metrics(eff_zoom: f32) -> ScaledZoomMetrics {
+    let raw = if eff_zoom.is_finite() && eff_zoom > 0.0 {
+        eff_zoom
+    } else {
+        1.0
+    };
+    let s = raw.clamp(0.22, 3.0);
+    ScaledZoomMetrics {
+        scale: s,
+        font_size: (11.0 * s).clamp(4.0, 28.0),
+        line_height: (14.0 * s).clamp(5.0, 34.0),
+        secondary_font_size: (9.5 * s).clamp(3.5, 24.0),
+        secondary_line_height: (12.0 * s).clamp(4.5, 29.0),
+        pad_x: (8.0 * s).clamp(1.5, 24.0),
+        pad_y: (4.0 * s).clamp(1.0, 14.0),
+        radius: (6.0 * s).clamp(1.5, 18.0),
+        badge_r: (8.0 * s).clamp(3.0, 20.0),
+        border_w: (1.0 * s).clamp(0.75, 2.5),
+        stroke_w: (1.5 * s).clamp(0.85, 3.2),
+        show_secondary: raw >= GRAPH_SECONDARY_TEXT_ZOOM,
+    }
+}
+
+/// Estimates single-line rendered width in logical points for mixed CJK/Latin text.
+/// Used to auto-size graph/tree node cards so common titles never truncate at `100%` zoom.
+#[inline]
+pub fn estimate_label_width(label: &str, font_size: f32) -> f32 {
+    let fs = if font_size.is_finite() && font_size > 0.0 {
+        font_size
+    } else {
+        11.0
+    };
+    let mut w = 0.0_f32;
+    for ch in label.chars() {
+        let adv = if ch.is_ascii() {
+            if matches!(
+                ch,
+                'i' | 'l' | 'I' | '.' | ',' | ':' | ';' | '!' | '|' | ' ' | '-' | '\'' | '(' | ')'
+            ) {
+                0.38
+            } else if ch.is_ascii_uppercase() || matches!(ch, 'm' | 'w' | 'M' | 'W' | '&' | '%' | '@')
+            {
+                0.72
+            } else {
+                0.56
+            }
+        } else if ('\u{1100}'..='\u{11FF}').contains(&ch)
+            || ('\u{2E80}'..='\u{A4CF}').contains(&ch)
+            || ('\u{AC00}'..='\u{D7A3}').contains(&ch)
+            || ('\u{F900}'..='\u{FAFF}').contains(&ch)
+            || ('\u{FE30}'..='\u{FE6F}').contains(&ch)
+            || ('\u{FF00}'..='\u{FFEF}').contains(&ch)
+            || ('\u{20000}'..='\u{2FFFF}').contains(&ch)
+        {
+            1.05
+        } else {
+            0.65
+        };
+        w += adv * fs;
+    }
+    w
+}
+
+/// Blends `fg` at effective opacity `opacity * fg.a` onto opaque `surface`, returning an
+/// opaque (`a = 1.0`) color safe for Rune's fast segment/stroke paths and avoiding the
+/// `Color::alpha` replacement trap on translucent tokens.
+#[inline]
+pub(crate) fn blend_opaque(fg: Color, opacity: f32, surface: Color) -> Color {
+    let eff_a = (fg.a * opacity).clamp(0.0, 1.0);
+    Color {
+        a: 1.0,
+        ..alpha_over(fg.alpha(eff_a), surface)
+    }
+}
+
+/// Rounds sharp corners of an orthogonal polyline with quadratic arc bevels of radius `corner_r`.
+pub(crate) fn sample_rounded_polyline(
+    points: &[[f32; 2]],
+    corner_r: f32,
+    segs_per_corner: usize,
+) -> Vec<[f32; 2]> {
+    if points.len() < 3 || !corner_r.is_finite() || corner_r <= 0.25 {
+        return points.to_vec();
+    }
+    let segs = segs_per_corner.max(2);
+    let mut out = Vec::with_capacity(points.len() * (segs + 1));
+    out.push(points[0]);
+    for i in 1..(points.len() - 1) {
+        let prev = points[i - 1];
+        let curr = points[i];
+        let next = points[i + 1];
+        let v0 = [prev[0] - curr[0], prev[1] - curr[1]];
+        let v1 = [next[0] - curr[0], next[1] - curr[1]];
+        let l0 = v0[0].hypot(v0[1]);
+        let l1 = v1[0].hypot(v1[1]);
+        if !l0.is_finite() || !l1.is_finite() || l0 < 1.0 || l1 < 1.0 {
+            out.push(curr);
+            continue;
+        }
+        let r = corner_r.min(l0 * 0.45).min(l1 * 0.45);
+        let p_in = [curr[0] + v0[0] / l0 * r, curr[1] + v0[1] / l0 * r];
+        let p_out = [curr[0] + v1[0] / l1 * r, curr[1] + v1[1] / l1 * r];
+        out.push(p_in);
+        for s in 1..=segs {
+            let t = s as f32 / segs as f32;
+            let mt = 1.0 - t;
+            out.push([
+                mt * mt * p_in[0] + 2.0 * mt * t * curr[0] + t * t * p_out[0],
+                mt * mt * p_in[1] + 2.0 * mt * t * curr[1] + t * t * p_out[1],
+            ]);
+        }
+    }
+    out.push(*points.last().unwrap());
+    out
+}
+
+/// Returns the subtle connector line tone matching `@ant-design/graphs` (`#D9D9D9` light).
+#[inline]
+pub(crate) fn graph_connector_neutral(theme: &AntTheme) -> Color {
+    if theme.dark {
+        antd_tokens::types::hex(0x434343)
+    } else {
+        antd_tokens::types::hex(0xD9D9D9)
+    }
+}
+
+/// Builds a crisp circular/pill expand-or-collapse junction button scaled proportionally by `eff_zoom`.
+pub(crate) fn build_zoom_toggle_pill(
+    key: String,
+    a11y_label: String,
+    is_collapsed: bool,
+    hidden_count: usize,
+    accent: Color,
+    surface: Color,
+    neutral_border: Color,
+    eff_zoom: f32,
+    theme: &AntTheme,
+    on_press: TxHandler,
+) -> El {
+    let zm = scaled_zoom_metrics(eff_zoom);
+    let btn_h = zm.badge_r * 2.0;
+    let label_txt = if is_collapsed {
+        format!("+{hidden_count}")
+    } else {
+        "−".to_owned()
+    };
+    let pill_fs = (9.5 * zm.scale).clamp(3.8, 22.0);
+    let pill_lh = (11.0 * zm.scale).clamp(4.5, 24.0);
+    let pill_w = if is_collapsed {
+        (estimate_label_width(&label_txt, pill_fs) + zm.pad_x * 0.9).max(btn_h * 1.45)
+    } else {
+        btn_h
+    };
+    let (fill_c, border_c, ink_c) = if is_collapsed {
+        (accent, accent, best_contrast_ink(accent))
+    } else {
+        (surface, neutral_border, ensure_chart_aa_contrast(accent, surface, theme.dark))
+    };
+    el().key(key)
+        .role("button")
+        .label(a11y_label)
+        .size(pill_w, btn_h)
+        .radius(btn_h * 0.5)
+        .fill(fill_c)
+        .border(zm.border_w, border_c)
+        .clip_rounded(btn_h * 0.5)
+        .cursor(Cursor::Pointer)
+        .focusable(true)
+        .keyboard_focus_only()
+        .press_on_return()
+        .center()
+        .on_press(on_press)
+        .child(
+            text(label_txt)
+                .font(theme.font_tabular(pill_fs).lh(pill_lh))
+                .color(ink_c),
+        )
+}
 
 /// Shared viewport, minimap, and search state stored inside `WidgetStore`.
 #[derive(Clone, Debug)]
@@ -771,9 +988,9 @@ pub fn build_graph_minimap(spec: GraphMinimapSpec, cx: &UiCtx) -> El {
 
         for e in &edges {
             let c = if e.color.a > 0.05 {
-                e.color.alpha(0.55)
+                blend_opaque(e.color, 0.55, map_bg)
             } else {
-                edge_fallback.alpha(0.55)
+                blend_opaque(edge_fallback, 0.55, map_bg)
             };
             sh = sh.segment(mp(e.p0), mp(e.p1), 1.0, LineCap::Butt, c);
         }
@@ -796,7 +1013,7 @@ pub fn build_graph_minimap(spec: GraphMinimapSpec, cx: &UiCtx) -> El {
             let fill_c = if nd.active || nd.matched {
                 nd.color
             } else {
-                nd.color.alpha(0.85)
+                blend_opaque(nd.color, 0.85, map_bg)
             };
             sh = sh.fill(
                 vec![tl, [tl[0] + w, tl[1]], [tl[0] + w, tl[1] + h], [tl[0], tl[1] + h]],
@@ -1082,6 +1299,37 @@ mod tests {
         struct N(Vec<N>);
         let root = N(vec![N(vec![N(vec![]), N(vec![])]), N(vec![])]);
         assert_eq!(count_descendants(&root.0, |n| &n.0), 4);
+    }
+
+    #[test]
+    fn scaled_zoom_metrics_scale_linearly_and_hide_secondary_below_threshold() {
+        let z04 = scaled_zoom_metrics(0.4);
+        let z07 = scaled_zoom_metrics(0.7);
+        let z10 = scaled_zoom_metrics(1.0);
+        let z15 = scaled_zoom_metrics(1.5);
+        let z20 = scaled_zoom_metrics(2.0);
+
+        assert!(!z04.show_secondary);
+        assert!(!scaled_zoom_metrics(0.549).show_secondary);
+        assert!(scaled_zoom_metrics(0.55).show_secondary);
+        assert!(z07.show_secondary && z10.show_secondary && z15.show_secondary && z20.show_secondary);
+
+        assert!(z04.font_size < z07.font_size);
+        assert!(z07.font_size < z10.font_size);
+        assert!(z10.font_size < z15.font_size);
+        assert!(z15.font_size < z20.font_size);
+        assert!(z04.line_height < z10.line_height && z10.line_height < z20.line_height);
+        assert!(z04.pad_x < z10.pad_x && z10.pad_x < z20.pad_x);
+        assert!(z04.badge_r < z10.badge_r && z10.badge_r < z20.badge_r);
+        assert!((z10.font_size - 11.0).abs() < 1e-4);
+        assert!((z20.font_size - 22.0).abs() < 1e-4);
+        assert!((z04.font_size - 4.4).abs() < 1e-4);
+
+        let z_nan = scaled_zoom_metrics(f32::NAN);
+        assert!((z_nan.scale - 1.0).abs() < 1e-4);
+        assert!(estimate_label_width("antd-rune 工作空间", 11.0) > 80.0);
+        let rounded = sample_rounded_polyline(&[[0.0, 0.0], [0.0, 40.0], [40.0, 40.0]], 6.0, 4);
+        assert!(rounded.len() >= 6);
     }
 
     #[test]

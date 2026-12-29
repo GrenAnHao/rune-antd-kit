@@ -35,9 +35,9 @@ use super::common::{
 };
 use super::graph_chrome::{
     GraphMinimapSpec, GraphToolbarCallbacks, GraphToolbarSpec, GraphViewportState,
-    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, build_graph_minimap,
-    build_graph_toolbar, center_on_node, clamp_pan, collect_match_ids, compute_visible_world_rect,
-    sanitize_zoom, zoom_around_center,
+    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, blend_opaque,
+    build_graph_minimap, build_graph_toolbar, center_on_node, clamp_pan, collect_match_ids,
+    compute_visible_world_rect, sanitize_zoom, zoom_around_center,
 };
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, chart_tooltip_surface,
@@ -416,7 +416,7 @@ fn compute_tarjan_bridges(n: usize, edges: &[(usize, usize)]) -> Vec<bool> {
     is_bridge
 }
 
-fn recompute_halos(nodes: &[NormNode], visible_nodes: &[bool], group_count: usize, cw: f32, ch: f32) -> Vec<(usize, [f32; 2], f32)> {
+fn recompute_halos(nodes: &[NormNode], visible_nodes: &[bool], group_count: usize, _cw: f32, _ch: f32) -> Vec<(usize, [f32; 2], f32)> {
     let mut halos = Vec::new();
     for gidx in 0..group_count {
         let members: Vec<&NormNode> = nodes
@@ -430,10 +430,35 @@ fn recompute_halos(nodes: &[NormNode], visible_nodes: &[bool], group_count: usiz
                 .iter()
                 .map(|m| (m.pos[0] - cx_g).hypot(m.pos[1] - cy_g) + m.radius + 14.0)
                 .fold(0.0_f32, f32::max);
-            halos.push((gidx, [cx_g, cy_g], max_d.min(cw.min(ch) * 0.48)));
+            if max_d.is_finite() {
+                halos.push((gidx, [cx_g, cy_g], max_d.min(2000.0)));
+            }
         }
     }
     halos
+}
+
+fn apply_offsets_and_recompute_halos(
+    net: &mut ComputedNetwork,
+    offsets: &HashMap<String, [f32; 2]>,
+    cw: f32,
+    ch: f32,
+) {
+    if !offsets.is_empty() {
+        for nd in &mut net.nodes {
+            if let Some(&off) = offsets.get(&nd.id)
+                && off[0].is_finite()
+                && off[1].is_finite()
+            {
+                nd.pos[0] += off[0];
+                nd.pos[1] += off[1];
+            }
+        }
+        if net.layout == NetworkLayout::ForceDirected {
+            net.community_halos =
+                recompute_halos(&net.nodes, &net.visible_nodes, net.groups.len(), cw, ch);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -957,11 +982,47 @@ fn dist_to_polyline(pt: [f32; 2], line: &[[f32; 2]]) -> f32 {
     best
 }
 
-fn to_screen(p: [f32; 2], center: [f32; 2], zoom: f32, pan: [f32; 2]) -> [f32; 2] {
+/// Single unified world-to-screen transform shared across node discs, node labels,
+/// community hulls, regular edges, self-loops, Tarjan dashed bridges, and pointer hit-testing.
+#[inline]
+fn world_to_screen(p: [f32; 2], center: [f32; 2], zoom: f32, pan: [f32; 2]) -> [f32; 2] {
+    let z = sanitize_zoom(zoom);
+    let safe_pan = clamp_pan(pan, 2400.0);
     [
-        (p[0] - center[0]) * zoom + center[0] + pan[0],
-        (p[1] - center[1]) * zoom + center[1] + pan[1],
+        (p[0] - center[0]) * z + center[0] + safe_pan[0],
+        (p[1] - center[1]) * z + center[1] + safe_pan[1],
     ]
+}
+
+/// Computes finite screen-space `(p0, ctrl, p1)` for a non-self-loop edge under the single
+/// unified [`world_to_screen`] transform.
+#[inline]
+fn network_edge_screen_pts(
+    net: &ComputedNetwork,
+    edge: &NormEdge,
+    center: [f32; 2],
+    zoom: f32,
+    pan: [f32; 2],
+) -> Option<([f32; 2], [f32; 2], [f32; 2])> {
+    let z = sanitize_zoom(zoom);
+    let p0 = world_to_screen(net.nodes[edge.src].pos, center, z, pan);
+    let p1 = world_to_screen(net.nodes[edge.tgt].pos, center, z, pan);
+    if !p0[0].is_finite() || !p0[1].is_finite() || !p1[0].is_finite() || !p1[1].is_finite() {
+        return None;
+    }
+    if (p1[0] - p0[0]).hypot(p1[1] - p0[1]) < 0.5 {
+        return None;
+    }
+    let ctrl = edge_control_point(p0, p1, edge.curve_offset * z);
+    if !ctrl[0].is_finite() || !ctrl[1].is_finite() {
+        return None;
+    }
+    Some((p0, ctrl, p1))
+}
+
+#[inline]
+fn scaled_node_radius(base_r: f32, zoom: f32) -> f32 {
+    (base_r * sanitize_zoom(zoom)).max(4.0)
 }
 
 fn hit_test_network(
@@ -971,12 +1032,13 @@ fn hit_test_network(
     zoom: f32,
     pan: [f32; 2],
 ) -> (Option<usize>, Option<usize>) {
+    let z = sanitize_zoom(zoom);
     for nd in net.nodes.iter().rev() {
         if !net.visible_nodes[nd.idx] {
             continue;
         }
-        let sp = to_screen(nd.pos, center, zoom, pan);
-        let hit_r = (nd.radius * zoom.sqrt()).max(11.0) + 5.0;
+        let sp = world_to_screen(nd.pos, center, z, pan);
+        let hit_r = scaled_node_radius(nd.radius, z) + 5.0;
         if (pt[0] - sp[0]).hypot(pt[1] - sp[1]) <= hit_r {
             return (Some(nd.idx), None);
         }
@@ -988,16 +1050,19 @@ fn hit_test_network(
             continue;
         }
         let d = if e.is_self_loop {
-            let sp = to_screen(net.nodes[e.src].pos, center, zoom, pan);
-            let nr = net.nodes[e.src].radius * zoom.sqrt();
-            let pts = sample_self_loop(sp, nr, e.curve_offset * 0.65 * zoom.sqrt());
+            let sp = world_to_screen(net.nodes[e.src].pos, center, z, pan);
+            let nr = scaled_node_radius(net.nodes[e.src].radius, z);
+            let pts = sample_self_loop(sp, nr, (e.curve_offset * 0.65 * z).max(6.0));
             dist_to_polyline(pt, &pts)
+        } else if let Some((p0, ctrl, p1)) = network_edge_screen_pts(net, e, center, z, pan) {
+            if e.curve_offset.abs() < 0.5 {
+                dist_to_polyline(pt, &[p0, p1])
+            } else {
+                let pts = sample_quad_curve(p0, ctrl, p1, 16);
+                dist_to_polyline(pt, &pts)
+            }
         } else {
-            let p0 = to_screen(net.nodes[e.src].pos, center, zoom, pan);
-            let p1 = to_screen(net.nodes[e.tgt].pos, center, zoom, pan);
-            let ctrl = edge_control_point(p0, p1, e.curve_offset * zoom);
-            let pts = sample_quad_curve(p0, ctrl, p1, 14);
-            dist_to_polyline(pt, &pts)
+            f32::INFINITY
         };
         if d < best_d {
             best_d = d;
@@ -1230,26 +1295,7 @@ impl NetworkGraph {
         );
 
         // Apply interactive per-node drag offsets live before computing halos, hit tests, edges, and minimap.
-        if !ui.node_offsets.is_empty() {
-            for nd in &mut net_val.nodes {
-                if let Some(&off) = ui.node_offsets.get(&nd.id)
-                    && off[0].is_finite()
-                    && off[1].is_finite()
-                {
-                    nd.pos[0] += off[0];
-                    nd.pos[1] += off[1];
-                }
-            }
-            if active_layout == NetworkLayout::ForceDirected {
-                net_val.community_halos = recompute_halos(
-                    &net_val.nodes,
-                    &net_val.visible_nodes,
-                    net_val.groups.len(),
-                    canvas_w,
-                    canvas_h,
-                );
-            }
-        }
+        apply_offsets_and_recompute_halos(&mut net_val, &ui.node_offsets, canvas_w, canvas_h);
 
         let net = Arc::new(net_val);
         let center = [canvas_w * 0.5, canvas_h * 0.5];
@@ -1313,42 +1359,32 @@ impl NetworkGraph {
         let dark = theme.dark;
         let match_ids_draw: HashSet<String> = match_ids.iter().cloned().collect();
 
-        let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
-            let cw = sz[0].max(1.0);
-            let ch = sz[1].max(1.0);
-            let dcenter = [cw * 0.5, ch * 0.5];
-            let sx = cw / canvas_w.max(1.0);
-            let sy = ch / canvas_h.max(1.0);
-            let s_iso = sx.min(sy);
-            let map_n = |p: [f32; 2]| -> [f32; 2] {
-                let adj = [
-                    dcenter[0] + (p[0] - center[0]) * s_iso,
-                    dcenter[1] + (p[1] - center[1]) * s_iso,
-                ];
-                to_screen(adj, dcenter, user_zoom, pan)
-            };
+        let canvas_el = canvas_with(move |_sz: [f32; 2], _sc: f32| {
+            // Single unified coordinate space matching labels, hit_test_network, and drag handlers.
+            let map_n = |p: [f32; 2]| -> [f32; 2] { world_to_screen(p, center, user_zoom, pan) };
 
             let mut sh =
-                Shape::with_capacity(net_draw.edges.len() * 3 + net_draw.nodes.len() * 3 + 12);
+                Shape::with_capacity(net_draw.edges.len() * 3 + net_draw.nodes.len() * 4 + 12);
 
             if net_draw.layout == NetworkLayout::ForceDirected {
                 for &(gidx, cpos, rad) in &net_draw.community_halos {
                     let gc = palette[gidx % palette.len()];
                     let sc = map_n(cpos);
+                    let hr = (rad * user_zoom).max(8.0);
                     sh = paint_disc(
                         sh,
                         sc[0],
                         sc[1],
-                        rad * s_iso * user_zoom,
+                        hr,
                         gc.alpha(if dark { 0.08 } else { 0.07 }),
                     );
                     sh = paint_ring_stroke(
                         sh,
                         sc[0],
                         sc[1],
-                        rad * s_iso * user_zoom,
-                        1.0,
-                        gc.alpha(if dark { 0.22 } else { 0.18 }),
+                        hr,
+                        (1.0 * user_zoom).clamp(0.75, 2.0),
+                        blend_opaque(gc, if dark { 0.28 } else { 0.24 }, rec),
                     );
                 }
             } else if net_draw.layout == NetworkLayout::Radial {
@@ -1358,9 +1394,9 @@ impl NetworkGraph {
                         sh,
                         rc[0],
                         rc[1],
-                        rr * s_iso * user_zoom,
-                        1.0,
-                        ring_color.alpha(0.45),
+                        (rr * user_zoom).max(4.0),
+                        (1.0 * user_zoom).clamp(0.75, 1.8),
+                        blend_opaque(ring_color, 0.55, rec),
                     );
                 }
             }
@@ -1382,15 +1418,15 @@ impl NetworkGraph {
                 let dimmed = (hop_draw.is_some() && edge_hop_tier.is_none() && !is_hov_e)
                     || (hover_edge_idx.is_some() && !is_hov_e && hop_draw.is_none());
                 let alpha = if dimmed {
-                    0.14
+                    0.18
                 } else if is_hov_e || edge_hop_tier == Some(1) {
-                    0.96
+                    1.0
                 } else if edge_hop_tier == Some(2) {
-                    0.68
+                    0.72
                 } else if show_bridges && e.is_bridge {
-                    0.92
+                    0.96
                 } else {
-                    0.56
+                    0.62
                 };
 
                 let base_c = e.explicit_color.unwrap_or(if show_bridges && e.is_bridge {
@@ -1400,66 +1436,73 @@ impl NetworkGraph {
                 } else {
                     edge_base_color
                 });
-                let stroke_w = ((0.9 + (e.weight.clamp(0.5, 8.0) as f32).sqrt() * 0.55)
+                let stroke_w = ((0.9 + (e.weight.clamp(0.5, 8.0) as f32).sqrt() * 0.52)
                     + if is_hov_e {
-                        1.4
+                        1.3
                     } else if show_bridges && e.is_bridge {
-                        0.85
+                        0.75
                     } else if edge_hop_tier == Some(1) {
-                        0.6
+                        0.55
                     } else {
                         0.0
                     })
-                .min(4.8);
+                .min(4.6);
+                let scaled_sw = (stroke_w * user_zoom.clamp(0.55, 1.8)).clamp(0.85, 5.2);
+                let edge_color = blend_opaque(base_c, alpha, rec);
 
                 if e.is_self_loop {
                     let sp = map_n(net_draw.nodes[e.src].pos);
-                    let nr = net_draw.nodes[e.src].radius * user_zoom.sqrt();
-                    let pts = sample_self_loop(sp, nr, e.curve_offset * 0.65 * user_zoom.sqrt());
-                    sh = sh.stroke_with(pts, false, stroke_w, LineCap::Round, base_c.alpha(alpha));
+                    let nr = scaled_node_radius(net_draw.nodes[e.src].radius, user_zoom);
+                    let pts = sample_self_loop(sp, nr, (e.curve_offset * 0.65 * user_zoom).max(6.0));
+                    sh = sh.stroke_with(pts, false, scaled_sw, LineCap::Round, edge_color);
                     continue;
                 }
 
-                let p0 = map_n(net_draw.nodes[e.src].pos);
-                let p1 = map_n(net_draw.nodes[e.tgt].pos);
-                let r_tgt = net_draw.nodes[e.tgt].radius * user_zoom.sqrt();
-                let ctrl = edge_control_point(p0, p1, e.curve_offset * s_iso * user_zoom);
-                let pts = sample_quad_curve(p0, ctrl, p1, 16);
+                let Some((p0, ctrl, p1)) =
+                    network_edge_screen_pts(&net_draw, e, center, user_zoom, pan)
+                else {
+                    continue;
+                };
+                let r_tgt = scaled_node_radius(net_draw.nodes[e.tgt].radius, user_zoom);
+                let pts = if e.curve_offset.abs() < 0.5 {
+                    vec![p0, p1]
+                } else {
+                    sample_quad_curve(p0, ctrl, p1, 18)
+                };
                 if show_bridges && e.is_bridge {
                     sh = sh.stroke_styled(
-                        pts.clone(),
+                        pts,
                         false,
-                        stroke_w,
+                        scaled_sw,
                         bridge_style.clone(),
-                        base_c.alpha(alpha),
+                        edge_color,
                     );
                 } else {
-                    sh = sh.stroke_with(
-                        pts.clone(),
-                        false,
-                        stroke_w,
-                        LineCap::Round,
-                        base_c.alpha(alpha),
-                    );
+                    sh = sh.stroke_with(pts, false, scaled_sw, LineCap::Round, edge_color);
                 }
 
-                if e.directed && pts.len() >= 2 {
+                if e.directed {
                     let dx = p1[0] - ctrl[0];
                     let dy = p1[1] - ctrl[1];
-                    let len = dx.hypot(dy).max(1.0);
-                    let ux = dx / len;
-                    let uy = dy / len;
-                    let tip = [p1[0] - ux * (r_tgt + 2.0), p1[1] - uy * (r_tgt + 2.0)];
-                    let aw = 7.5_f32;
-                    let ah = 4.2_f32;
-                    sh = sh.fill(
-                        vec![
-                            tip,
-                            [tip[0] - ux * aw - uy * ah, tip[1] - uy * aw + ux * ah],
-                            [tip[0] - ux * aw + uy * ah, tip[1] - uy * aw - ux * ah],
-                        ],
-                        base_c.alpha(alpha),
-                    );
+                    let len = dx.hypot(dy);
+                    if len.is_finite() && len > 0.5 {
+                        let ux = dx / len;
+                        let uy = dy / len;
+                        let tip = [
+                            p1[0] - ux * (r_tgt + 2.0 * user_zoom),
+                            p1[1] - uy * (r_tgt + 2.0 * user_zoom),
+                        ];
+                        let aw = (7.5 * user_zoom).clamp(3.2, 14.0);
+                        let ah = (4.2 * user_zoom).clamp(1.8, 8.0);
+                        sh = sh.fill(
+                            vec![
+                                tip,
+                                [tip[0] - ux * aw - uy * ah, tip[1] - uy * aw + ux * ah],
+                                [tip[0] - ux * aw + uy * ah, tip[1] - uy * aw - ux * ah],
+                            ],
+                            edge_color,
+                        );
+                    }
                 }
             }
 
@@ -1468,7 +1511,7 @@ impl NetworkGraph {
                     continue;
                 }
                 let sp = map_n(nd.pos);
-                let r = nd.radius * user_zoom.sqrt();
+                let r = scaled_node_radius(nd.radius, user_zoom);
                 let base_c = nd
                     .explicit_color
                     .unwrap_or(palette[nd.group_idx % palette.len()]);
@@ -1477,29 +1520,86 @@ impl NetworkGraph {
                 let is_sel = sel_idx_draw == Some(nd.idx);
                 let in_focus = hop_draw.is_none() || tier.is_some() || is_match;
                 let alpha = if !in_focus {
-                    0.18
+                    0.22
                 } else if tier == Some(2) {
-                    0.78
+                    0.82
                 } else {
                     1.0
                 };
 
-                if is_match {
-                    sh = paint_disc(sh, sp[0], sp[1], r + 6.0, warn_c.alpha(0.32));
-                    sh = paint_ring_stroke(sh, sp[0], sp[1], r + 4.0, 2.0, warn_c);
-                } else if is_sel {
-                    sh = paint_disc(sh, sp[0], sp[1], r + 5.0, base_c.alpha(0.3));
-                    sh = paint_ring_stroke(sh, sp[0], sp[1], r + 3.0, 2.0, border_hi);
-                } else if focus_node == Some(nd.idx) {
-                    sh = paint_disc(sh, sp[0], sp[1], r + 4.0, base_c.alpha(0.28));
-                } else if tier == Some(2) {
-                    sh = paint_ring_stroke(sh, sp[0], sp[1], r + 2.5, 1.3, base_c.alpha(0.55));
+                // Subtle soft node elevation ring halo under active/visible nodes.
+                if in_focus {
+                    sh = paint_disc(
+                        sh,
+                        sp[0],
+                        sp[1] + 1.2 * user_zoom,
+                        r + 2.0 * user_zoom,
+                        blend_opaque(Color::BLACK, if dark { 0.24 } else { 0.08 }, rec),
+                    );
                 }
-                sh = paint_disc(sh, sp[0], sp[1], r, base_c.alpha(alpha));
+
+                if is_match {
+                    sh = paint_disc(
+                        sh,
+                        sp[0],
+                        sp[1],
+                        r + 6.0 * user_zoom,
+                        blend_opaque(warn_c, 0.28, rec),
+                    );
+                    sh = paint_ring_stroke(
+                        sh,
+                        sp[0],
+                        sp[1],
+                        r + 3.6 * user_zoom,
+                        (2.0 * user_zoom).clamp(1.0, 3.4),
+                        warn_c,
+                    );
+                } else if is_sel {
+                    sh = paint_disc(
+                        sh,
+                        sp[0],
+                        sp[1],
+                        r + 5.0 * user_zoom,
+                        blend_opaque(base_c, 0.26, rec),
+                    );
+                    sh = paint_ring_stroke(
+                        sh,
+                        sp[0],
+                        sp[1],
+                        r + 2.8 * user_zoom,
+                        (2.0 * user_zoom).clamp(1.0, 3.4),
+                        border_hi,
+                    );
+                } else if focus_node == Some(nd.idx) {
+                    sh = paint_disc(
+                        sh,
+                        sp[0],
+                        sp[1],
+                        r + 4.2 * user_zoom,
+                        blend_opaque(base_c, 0.24, rec),
+                    );
+                } else if tier == Some(2) {
+                    sh = paint_ring_stroke(
+                        sh,
+                        sp[0],
+                        sp[1],
+                        r + 2.5 * user_zoom,
+                        (1.3 * user_zoom).clamp(0.8, 2.4),
+                        blend_opaque(base_c, 0.58, rec),
+                    );
+                }
+                sh = paint_disc(sh, sp[0], sp[1], r, blend_opaque(base_c, alpha, rec));
                 if !in_focus {
                     continue;
                 }
-                sh = paint_ring_stroke(sh, sp[0], sp[1], r, 1.5, bg);
+                sh = paint_ring_stroke(
+                    sh,
+                    sp[0],
+                    sp[1],
+                    r,
+                    (1.5 * user_zoom).clamp(0.8, 2.6),
+                    bg,
+                );
             }
             sh
         })
@@ -1623,6 +1723,29 @@ impl NetworkGraph {
                             st_dr.update(&sc_dr, &k_dr, NetworkUiState::default, |u| {
                                 u.selected_id = hit_n.map(|i| net_dr.nodes[i].id.clone());
                             });
+                        } else if is_node > 0.5 {
+                            let ni = idx_f.round().max(0.0) as usize;
+                            if let Some(nd) = net_dr.nodes.get(ni) {
+                                let id = nd.id.clone();
+                                let cur_z = sanitize_zoom(
+                                    st_dr
+                                        .get::<NetworkUiState>(&sc_dr, &k_dr)
+                                        .unwrap_or_default()
+                                        .vp
+                                        .zoom,
+                                );
+                                let next_off =
+                                    apply_node_drag_offset(nd.pos, [s0, s1], [d.dx, d.dy], cur_z);
+                                st_dr.update(&sc_dr, &k_dr, NetworkUiState::default, |u| {
+                                    u.node_offsets.insert(id, next_off);
+                                });
+                                tx.instant();
+                            }
+                        } else {
+                            st_dr.update(&sc_dr, &k_dr, NetworkUiState::default, |u| {
+                                u.vp.pan = clamp_pan([s0 + d.dx, s1 + d.dy], 2400.0);
+                            });
+                            tx.instant();
                         }
                     }
                 },
@@ -1666,15 +1789,11 @@ impl NetworkGraph {
             })
             .child(canvas_el);
 
-        let mut canvas = el()
-            .key(format!("{}/canvas", self.key))
-            .grow(1.0)
-            .min_w(180.0)
-            .h(canvas_h)
-            .radius(theme.border_radius)
-            .fill(rec)
-            .border(1.0, theme.color_border_secondary)
-            .clip_rounded(theme.border_radius)
+        // Inner strict-clipped coordinate frame matching `[canvas_w, canvas_h]` identically
+        // with zero border inset discrepancy between `canvas_el`, labels, and pointer hit tests.
+        let mut canvas_inner = el()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
                     .get::<NetworkUiState>(&sc_lay, &k_lay)
@@ -1694,6 +1813,12 @@ impl NetworkGraph {
         let mut by0 = 0.0_f32;
         let mut bx1 = canvas_w;
         let mut by1 = canvas_h;
+        let lbl_fs = (9.5 * user_zoom).clamp(4.2, 22.0);
+        let lbl_lh = (12.0 * user_zoom).clamp(5.2, 26.0);
+        let lbl_w = (96.0 * user_zoom).clamp(32.0, 220.0);
+        let lbl_h = (16.0 * user_zoom).max(lbl_lh + 1.5).min(36.0);
+        let lbl_px = (4.0 * user_zoom).clamp(1.0, 10.0);
+        let lbl_rad = (3.0 * user_zoom).clamp(1.0, 8.0);
 
         for nd in &net.nodes {
             if !net.visible_nodes[nd.idx] {
@@ -1721,42 +1846,47 @@ impl NetworkGraph {
                 matched: is_match,
             });
 
-            let sp = to_screen(nd.pos, center, user_zoom, pan);
-            let r = nd.radius * user_zoom.sqrt();
+            let sp = world_to_screen(nd.pos, center, user_zoom, pan);
+            let r = scaled_node_radius(nd.radius, user_zoom);
             let fg = ensure_chart_aa_contrast(
                 if is_active_match { theme.warning.base } else { theme.color_text },
                 bg,
                 theme.dark,
             );
-            canvas = canvas.child(
+            canvas_inner = canvas_inner.child(
                 el().key(format!("{}/lbl-{}", self.key, nd.idx))
-                    .pin(Some(sp[0] - 48.0), Some(sp[1] + r + 3.0), None, None)
-                    .w(96.0)
-                    .h(16.0)
-                    .px(4.0)
-                    .radius(3.0)
+                    .pin(
+                        Some(sp[0] - lbl_w * 0.5),
+                        Some(sp[1] + r + (3.0 * user_zoom).clamp(1.0, 6.0)),
+                        None,
+                        None,
+                    )
+                    .w(lbl_w)
+                    .h(lbl_h)
+                    .px(lbl_px)
+                    .radius(lbl_rad)
                     .fill(bg)
                     .border(
-                        if is_match { 1.0 } else { 0.0 },
+                        if is_match { (1.0 * user_zoom).clamp(0.75, 2.0) } else { 0.0 },
                         if is_match { theme.warning.base } else { Color::TRANSPARENT },
                     )
                     .opacity(if in_focus { 1.0 } else { 0.25 })
                     .center()
-                    .clip_x()
+                    .clip_rounded(lbl_rad)
                     .inert()
                     .child(
                         text(nd.label.clone())
                             .min_w(0.0)
                             .font(
                                 TextStyle::new(
-                                    9.5,
+                                    lbl_fs,
                                     if sel_idx == Some(nd.idx) || is_active_match {
                                         700.0
                                     } else {
                                         500.0
                                     },
                                 )
-                                .lh(12.0),
+                                .lh(lbl_lh),
                             )
                             .color(fg)
                             .truncate(),
@@ -1801,7 +1931,7 @@ impl NetworkGraph {
                 theme,
             );
             let (tx, ty) = place_tooltip(ui.hover_pos, canvas_w, canvas_h, 196.0, 96.0);
-            canvas = canvas.child(
+            canvas_inner = canvas_inner.child(
                 self.parts
                     .apply_part(NetworkGraphPart::Tooltip, tip, theme)
                     .pin(Some(tx), Some(ty), None, None),
@@ -1842,7 +1972,7 @@ impl NetworkGraph {
                 theme,
             );
             let (tx, ty) = place_tooltip(ui.hover_pos, canvas_w, canvas_h, 210.0, 96.0);
-            canvas = canvas.child(
+            canvas_inner = canvas_inner.child(
                 self.parts
                     .apply_part(NetworkGraphPart::Tooltip, tip, theme)
                     .pin(Some(tx), Some(ty), None, None),
@@ -1887,8 +2017,24 @@ impl NetworkGraph {
                 },
                 cx,
             );
-            canvas = canvas.child(mm.pin(None, None, Some(10.0), Some(10.0)));
+            canvas_inner = canvas_inner.child(mm.pin(None, None, Some(10.0), Some(10.0)));
         }
+
+        let canvas = el()
+            .key(format!("{}/canvas", self.key))
+            .grow(1.0)
+            .min_w(180.0)
+            .h(canvas_h)
+            .radius(theme.border_radius)
+            .fill(rec)
+            .clip_rounded(theme.border_radius)
+            .child(canvas_inner)
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radius(theme.border_radius)
+                    .border(1.0, theme.color_border_secondary)
+                    .inert(),
+            );
 
         let header = self.build_toolbar(
             cx,
@@ -2720,6 +2866,90 @@ mod tests {
 
         assert!(net.hidden_by_collapse.contains(&1));
         assert!(!net.hidden_by_collapse.contains(&3));
+    }
+
+    #[test]
+    fn dragged_node_edges_bridges_and_halos_align_under_unified_transform() {
+        let (nodes, edges) = sample_graph();
+        let (cw, ch) = (680.0_f32, 430.0_f32);
+        let center = [cw * 0.5, ch * 0.5];
+        for (zoom, pan) in [
+            (0.4_f32, [0.0, 0.0]),
+            (0.7, [-45.0, 32.0]),
+            (1.0, [24.0, -18.0]),
+            (1.5, [80.0, 40.0]),
+            (2.0, [-120.0, 90.0]),
+        ] {
+            let mut net = build_computed_network(
+                &nodes,
+                &edges,
+                NetworkLayout::ForceDirected,
+                19,
+                100,
+                None,
+                &HashSet::new(),
+                &HashSet::new(),
+                cw,
+                ch,
+            );
+            // Drag node "c" (index 2, incident to Tarjan bridge c->d AND core cycle a-b-c).
+            let c_idx = net.nodes.iter().position(|n| n.id == "c").unwrap();
+            let base_pos = net.nodes[c_idx].pos;
+            let off = apply_node_drag_offset(base_pos, [0.0, 0.0], [180.0, -140.0], zoom);
+            let mut offsets = HashMap::new();
+            offsets.insert("c".to_owned(), off);
+            apply_offsets_and_recompute_halos(&mut net, &offsets, cw, ch);
+
+            let expected_c_screen = world_to_screen(net.nodes[c_idx].pos, center, zoom, pan);
+            let expected_c_pos = [base_pos[0] + off[0], base_pos[1] + off[1]];
+            assert!((net.nodes[c_idx].pos[0] - expected_c_pos[0]).abs() < 1e-4);
+            assert!((net.nodes[c_idx].pos[1] - expected_c_pos[1]).abs() < 1e-4);
+
+            // Hit-test directly on dragged screen position must resolve to node "c".
+            let (hit_n, _) = hit_test_network(&net, expected_c_screen, center, zoom, pan);
+            assert_eq!(hit_n, Some(c_idx), "zoom={zoom} pan={pan:?} hit miss on dragged node");
+
+            // Every incident regular edge and Tarjan bridge must share exact screen endpoints.
+            let mut saw_bridge = false;
+            let mut saw_regular = false;
+            for e in &net.edges {
+                if e.is_self_loop || (e.src != c_idx && e.tgt != c_idx) {
+                    continue;
+                }
+                let (p0, ctrl, p1) =
+                    network_edge_screen_pts(&net, e, center, zoom, pan).expect("finite edge");
+                assert!(ctrl[0].is_finite() && ctrl[1].is_finite());
+                if e.src == c_idx {
+                    assert!((p0[0] - expected_c_screen[0]).abs() < 1e-3);
+                    assert!((p0[1] - expected_c_screen[1]).abs() < 1e-3);
+                } else {
+                    assert!((p1[0] - expected_c_screen[0]).abs() < 1e-3);
+                    assert!((p1[1] - expected_c_screen[1]).abs() < 1e-3);
+                }
+                if e.is_bridge {
+                    saw_bridge = true;
+                } else {
+                    saw_regular = true;
+                }
+            }
+            assert!(saw_bridge && saw_regular);
+
+            // Recomputed community halo must strictly contain dragged node "c" in screen space.
+            let gidx = net.nodes[c_idx].group_idx;
+            let &(_, hcenter, hrad) = net
+                .community_halos
+                .iter()
+                .find(|(gi, _, _)| *gi == gidx)
+                .expect("halo for core community");
+            let hc_screen = world_to_screen(hcenter, center, zoom, pan);
+            let dist = (expected_c_screen[0] - hc_screen[0])
+                .hypot(expected_c_screen[1] - hc_screen[1]);
+            assert!(
+                dist + scaled_node_radius(net.nodes[c_idx].radius, zoom) <= hrad * zoom + 1e-2,
+                "zoom={zoom} dragged node escaped community halo: dist={dist:.2} r={:.2}",
+                hrad * zoom
+            );
+        }
     }
 
     #[test]
