@@ -31,14 +31,16 @@ use rune::{
 };
 
 use super::common::{
-    ChartTooltipRow, build_chip_button, build_tooltip_card, paint_disc, paint_ring_stroke,
+    ChartTooltipRow, build_chip_button, paint_disc, paint_ring_stroke,
 };
 use super::graph_chrome::{
     GraphMinimapSpec, GraphToolbarCallbacks, GraphToolbarSpec, GraphViewportState,
-    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, blend_opaque,
-    build_graph_minimap, build_graph_toolbar, center_on_node, clamp_pan, collect_match_ids,
-    compute_visible_world_rect, sanitize_zoom, zoom_around_center,
+    MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, apply_graph_node_motion,
+    blend_opaque, build_graph_minimap, build_graph_toolbar, center_on_node, clamp_pan,
+    collect_match_ids, compute_graph_active_neighbors, compute_visible_world_rect,
+    graph_chain_opacity, sanitize_zoom, sync_graph_camera_transition, zoom_around_center,
 };
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, chart_tooltip_surface,
     ensure_chart_aa_contrast, format_chart_number,
@@ -196,6 +198,7 @@ struct NetworkUiState {
     node_offsets: HashMap<String, [f32; 2]>,
     hops_override: Option<NeighborhoodHops>,
     bridge_override: Option<bool>,
+    is_dragging: bool,
     vp: GraphViewportState,
 }
 
@@ -212,6 +215,7 @@ impl Default for NetworkUiState {
             node_offsets: HashMap::new(),
             hops_override: None,
             bridge_override: None,
+            is_dragging: false,
             vp: GraphViewportState::default(),
         }
     }
@@ -1091,6 +1095,8 @@ pub struct NetworkGraph {
     seed: u64,
     iterations: usize,
     height: f32,
+    animate: ChartAnimate,
+    replay_token: u64,
     parts: PartModifiers<NetworkGraphPart>,
 }
 
@@ -1114,6 +1120,8 @@ impl NetworkGraph {
             seed: DEFAULT_SEED,
             iterations: DEFAULT_ITERATIONS,
             height: 430.0,
+            animate: ChartAnimate::graph_tween(),
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -1199,6 +1207,16 @@ impl NetworkGraph {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
         let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
@@ -1229,6 +1247,9 @@ impl NetworkGraph {
         let pan = clamp_pan(ui.vp.pan, 2400.0);
         let canvas_w = ui.vp.measured_w;
         let canvas_h = self.height;
+        let anim_on = self.animate.is_active(theme);
+        let node_anim_on = anim_on && !ui.is_dragging;
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         if self.nodes.is_empty() {
             let header = self.build_toolbar(
@@ -1299,6 +1320,7 @@ impl NetworkGraph {
 
         let net = Arc::new(net_val);
         let center = [canvas_w * 0.5, canvas_h * 0.5];
+        let cam = sync_graph_camera_transition(cx, &self.key, pan, user_zoom, ui.is_dragging || !anim_on);
 
         let sel_idx = ui
             .selected_id
@@ -1313,6 +1335,15 @@ impl NetworkGraph {
             .hover_node
             .filter(|&i| i < net.nodes.len() && net.visible_nodes[i]));
 
+        let vis_edge_pairs: Vec<(String, String)> = net
+            .edges
+            .iter()
+            .filter(|e| !e.is_self_loop && net.visible_nodes[e.src] && net.visible_nodes[e.tgt])
+            .map(|e| (net.nodes[e.src].id.clone(), net.nodes[e.tgt].id.clone()))
+            .collect();
+        let active_neighbors = focus_node.map(|fi| {
+            compute_graph_active_neighbors(&net.nodes[fi].id, &vis_edge_pairs, active_hops.count())
+        });
         let hop_dist: Option<HashMap<usize, usize>> =
             focus_node.map(|fi| compute_hop_distances(&net.edges, &net.visible_nodes, fi, active_hops.count()));
 
@@ -1349,6 +1380,7 @@ impl NetworkGraph {
 
         let net_draw = Arc::clone(&net);
         let hop_draw = hop_dist.clone();
+        let nb_draw = active_neighbors.clone();
         let hover_edge_idx = ui.hover_edge;
         let sel_idx_draw = sel_idx;
         let ring_color = theme.color_border;
@@ -1359,9 +1391,10 @@ impl NetworkGraph {
         let dark = theme.dark;
         let match_ids_draw: HashSet<String> = match_ids.iter().cloned().collect();
 
+        // Render geometry at unscaled world coords (zoom=1.0, pan=[0,0]); GPU `cam.apply_transform`
+        // smoothly tweens pan & zoom over `250ms EaseOutCubic` and settles to `0 FPS` idle.
         let canvas_el = canvas_with(move |_sz: [f32; 2], _sc: f32| {
-            // Single unified coordinate space matching labels, hit_test_network, and drag handlers.
-            let map_n = |p: [f32; 2]| -> [f32; 2] { world_to_screen(p, center, user_zoom, pan) };
+            let map_n = |p: [f32; 2]| -> [f32; 2] { p };
 
             let mut sh =
                 Shape::with_capacity(net_draw.edges.len() * 3 + net_draw.nodes.len() * 4 + 12);
@@ -1370,7 +1403,7 @@ impl NetworkGraph {
                 for &(gidx, cpos, rad) in &net_draw.community_halos {
                     let gc = palette[gidx % palette.len()];
                     let sc = map_n(cpos);
-                    let hr = (rad * user_zoom).max(8.0);
+                    let hr = rad.max(8.0);
                     sh = paint_disc(
                         sh,
                         sc[0],
@@ -1383,7 +1416,7 @@ impl NetworkGraph {
                         sc[0],
                         sc[1],
                         hr,
-                        (1.0 * user_zoom).clamp(0.75, 2.0),
+                        1.0,
                         blend_opaque(gc, if dark { 0.28 } else { 0.24 }, rec),
                     );
                 }
@@ -1394,8 +1427,8 @@ impl NetworkGraph {
                         sh,
                         rc[0],
                         rc[1],
-                        (rr * user_zoom).max(4.0),
-                        (1.0 * user_zoom).clamp(0.75, 1.8),
+                        rr.max(4.0),
+                        1.0,
                         blend_opaque(ring_color, 0.55, rec),
                     );
                 }
@@ -1415,10 +1448,14 @@ impl NetworkGraph {
                     let dt = hd.get(&e.tgt).copied()?;
                     Some(ds.max(dt))
                 });
-                let dimmed = (hop_draw.is_some() && edge_hop_tier.is_none() && !is_hov_e)
-                    || (hover_edge_idx.is_some() && !is_hov_e && hop_draw.is_none());
+                let in_nb = nb_draw.as_ref().is_none_or(|nb| {
+                    nb.nodes.contains(&net_draw.nodes[e.src].id)
+                        && nb.nodes.contains(&net_draw.nodes[e.tgt].id)
+                });
+                let dimmed = (nb_draw.is_some() && !in_nb && !is_hov_e)
+                    || (hover_edge_idx.is_some() && !is_hov_e && nb_draw.is_none());
                 let alpha = if dimmed {
-                    0.18
+                    graph_chain_opacity(false, true) * 0.72
                 } else if is_hov_e || edge_hop_tier == Some(1) {
                     1.0
                 } else if edge_hop_tier == Some(2) {
@@ -1447,23 +1484,23 @@ impl NetworkGraph {
                         0.0
                     })
                 .min(4.6);
-                let scaled_sw = (stroke_w * user_zoom.clamp(0.55, 1.8)).clamp(0.85, 5.2);
+                let scaled_sw = stroke_w.clamp(0.85, 5.2);
                 let edge_color = blend_opaque(base_c, alpha, rec);
 
                 if e.is_self_loop {
                     let sp = map_n(net_draw.nodes[e.src].pos);
-                    let nr = scaled_node_radius(net_draw.nodes[e.src].radius, user_zoom);
-                    let pts = sample_self_loop(sp, nr, (e.curve_offset * 0.65 * user_zoom).max(6.0));
+                    let nr = net_draw.nodes[e.src].radius.max(4.0);
+                    let pts = sample_self_loop(sp, nr, (e.curve_offset * 0.65).max(6.0));
                     sh = sh.stroke_with(pts, false, scaled_sw, LineCap::Round, edge_color);
                     continue;
                 }
 
                 let Some((p0, ctrl, p1)) =
-                    network_edge_screen_pts(&net_draw, e, center, user_zoom, pan)
+                    network_edge_screen_pts(&net_draw, e, center, 1.0, [0.0, 0.0])
                 else {
                     continue;
                 };
-                let r_tgt = scaled_node_radius(net_draw.nodes[e.tgt].radius, user_zoom);
+                let r_tgt = net_draw.nodes[e.tgt].radius.max(4.0);
                 let pts = if e.curve_offset.abs() < 0.5 {
                     vec![p0, p1]
                 } else {
@@ -1489,11 +1526,11 @@ impl NetworkGraph {
                         let ux = dx / len;
                         let uy = dy / len;
                         let tip = [
-                            p1[0] - ux * (r_tgt + 2.0 * user_zoom),
-                            p1[1] - uy * (r_tgt + 2.0 * user_zoom),
+                            p1[0] - ux * (r_tgt + 2.0),
+                            p1[1] - uy * (r_tgt + 2.0),
                         ];
-                        let aw = (7.5 * user_zoom).clamp(3.2, 14.0);
-                        let ah = (4.2 * user_zoom).clamp(1.8, 8.0);
+                        let aw = 7.5_f32;
+                        let ah = 4.2_f32;
                         sh = sh.fill(
                             vec![
                                 tip,
@@ -1511,16 +1548,16 @@ impl NetworkGraph {
                     continue;
                 }
                 let sp = map_n(nd.pos);
-                let r = scaled_node_radius(nd.radius, user_zoom);
+                let r = nd.radius.max(4.0);
                 let base_c = nd
                     .explicit_color
                     .unwrap_or(palette[nd.group_idx % palette.len()]);
                 let tier = hop_draw.as_ref().and_then(|hd| hd.get(&nd.idx).copied());
                 let is_match = match_ids_draw.contains(&nd.id);
                 let is_sel = sel_idx_draw == Some(nd.idx);
-                let in_focus = hop_draw.is_none() || tier.is_some() || is_match;
+                let in_focus = nb_draw.as_ref().is_none_or(|nb| nb.nodes.contains(&nd.id)) || is_match;
                 let alpha = if !in_focus {
-                    0.22
+                    graph_chain_opacity(false, true)
                 } else if tier == Some(2) {
                     0.82
                 } else {
@@ -1532,8 +1569,8 @@ impl NetworkGraph {
                     sh = paint_disc(
                         sh,
                         sp[0],
-                        sp[1] + 1.2 * user_zoom,
-                        r + 2.0 * user_zoom,
+                        sp[1] + 1.2,
+                        r + 2.0,
                         blend_opaque(Color::BLACK, if dark { 0.24 } else { 0.08 }, rec),
                     );
                 }
@@ -1543,39 +1580,25 @@ impl NetworkGraph {
                         sh,
                         sp[0],
                         sp[1],
-                        r + 6.0 * user_zoom,
+                        r + 6.0,
                         blend_opaque(warn_c, 0.28, rec),
                     );
-                    sh = paint_ring_stroke(
-                        sh,
-                        sp[0],
-                        sp[1],
-                        r + 3.6 * user_zoom,
-                        (2.0 * user_zoom).clamp(1.0, 3.4),
-                        warn_c,
-                    );
+                    sh = paint_ring_stroke(sh, sp[0], sp[1], r + 3.6, 2.0, warn_c);
                 } else if is_sel {
                     sh = paint_disc(
                         sh,
                         sp[0],
                         sp[1],
-                        r + 5.0 * user_zoom,
+                        r + 5.0,
                         blend_opaque(base_c, 0.26, rec),
                     );
-                    sh = paint_ring_stroke(
-                        sh,
-                        sp[0],
-                        sp[1],
-                        r + 2.8 * user_zoom,
-                        (2.0 * user_zoom).clamp(1.0, 3.4),
-                        border_hi,
-                    );
+                    sh = paint_ring_stroke(sh, sp[0], sp[1], r + 2.8, 2.0, border_hi);
                 } else if focus_node == Some(nd.idx) {
                     sh = paint_disc(
                         sh,
                         sp[0],
                         sp[1],
-                        r + 4.2 * user_zoom,
+                        r + 4.2,
                         blend_opaque(base_c, 0.24, rec),
                     );
                 } else if tier == Some(2) {
@@ -1583,8 +1606,8 @@ impl NetworkGraph {
                         sh,
                         sp[0],
                         sp[1],
-                        r + 2.5 * user_zoom,
-                        (1.3 * user_zoom).clamp(0.8, 2.4),
+                        r + 2.5,
+                        1.3,
                         blend_opaque(base_c, 0.58, rec),
                     );
                 }
@@ -1592,14 +1615,7 @@ impl NetworkGraph {
                 if !in_focus {
                     continue;
                 }
-                sh = paint_ring_stroke(
-                    sh,
-                    sp[0],
-                    sp[1],
-                    r,
-                    (1.5 * user_zoom).clamp(0.8, 2.6),
-                    bg,
-                );
+                sh = paint_ring_stroke(sh, sp[0], sp[1], r, 1.5, bg);
             }
             sh
         })
@@ -1614,10 +1630,101 @@ impl NetworkGraph {
         let net_dr = Arc::clone(&net);
         let net_mv = Arc::clone(&net);
 
+        let mut visual_layer = el()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
+            .child(canvas_el);
+
+        let mut mini_nodes = Vec::with_capacity(net.nodes.len());
+        let mut bx0 = 0.0_f32;
+        let mut by0 = 0.0_f32;
+        let mut bx1 = canvas_w;
+        let mut by1 = canvas_h;
+
+        for nd in &net.nodes {
+            if !net.visible_nodes[nd.idx] {
+                continue;
+            }
+            bx0 = bx0.min(nd.pos[0] - 32.0);
+            by0 = by0.min(nd.pos[1] - 32.0);
+            bx1 = bx1.max(nd.pos[0] + 32.0);
+            by1 = by1.max(nd.pos[1] + 32.0);
+
+            let is_match = match_set.contains(nd.id.as_str());
+            let is_active_match = active_match_id == Some(nd.id.as_str());
+            let in_focus = active_neighbors.as_ref().is_none_or(|nb| nb.nodes.contains(&nd.id)) || is_match;
+            let accent = nd
+                .explicit_color
+                .unwrap_or(palette[nd.group_idx % palette.len()]);
+            mini_nodes.push(MinimapNodeBox {
+                id: nd.id.clone(),
+                x: nd.pos[0] - nd.radius * 0.6,
+                y: nd.pos[1] - nd.radius * 0.6,
+                w: nd.radius * 1.2,
+                h: nd.radius * 1.2,
+                color: accent,
+                active: sel_idx == Some(nd.idx),
+                matched: is_match,
+            });
+
+            let sp = nd.pos;
+            let r = nd.radius.max(4.0);
+            let fg = ensure_chart_aa_contrast(
+                if is_active_match { theme.warning.base } else { theme.color_text },
+                bg,
+                theme.dark,
+            );
+            let lbl_el = el()
+                .key(format!("{}/lbl-{}", self.key, nd.idx))
+                .pin(Some(sp[0] - 48.0), Some(sp[1] + r + 3.0), None, None)
+                .w(96.0)
+                .h(16.0)
+                .px(4.0)
+                .radius(3.0)
+                .fill(bg)
+                .border(
+                    if is_match { 1.0 } else { 0.0 },
+                    if is_match { theme.warning.base } else { Color::TRANSPARENT },
+                )
+                .opacity(graph_chain_opacity(in_focus, active_neighbors.is_some()))
+                .center()
+                .clip_rounded(3.0)
+                .inert()
+                .child(
+                    text(nd.label.clone())
+                        .min_w(0.0)
+                        .font(
+                            TextStyle::new(
+                                9.5,
+                                if sel_idx == Some(nd.idx) || is_active_match {
+                                    700.0
+                                } else {
+                                    500.0
+                                },
+                            )
+                            .lh(12.0),
+                        )
+                        .color(fg)
+                        .truncate(),
+                );
+            visual_layer = visual_layer.child(apply_graph_node_motion(lbl_el, theme, node_anim_on));
+        }
+
+        let mut transformed = cam.apply_transform(visual_layer, theme);
+        if enter.is_active()
+            && let Some(tw) = enter.progress_tween()
+        {
+            transformed = transformed.live_opacity(tw);
+        }
+
         let interactive = el()
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .cursor(Cursor::Grab)
-            .on_wheel_handler(WheelHandler::from_erased(move |_, ev: WheelEvent, tx| {
+            .cursor(if ui.hover_node.is_some() || ui.hover_edge.is_some() {
+                Cursor::Pointer
+            } else {
+                Cursor::Grab
+            })
+            .on_wheel_handler(WheelHandler::from_erased(move |_, ev: WheelEvent, _| {
                 if !ev.dy.is_finite() || ev.dy.abs() <= 1e-4 {
                     return false;
                 }
@@ -1637,8 +1744,8 @@ impl NetworkGraph {
                     let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, factor);
                     u.vp.zoom = nz;
                     u.vp.pan = np;
+                    u.is_dragging = false;
                 });
-                tx.instant();
                 true
             }))
             .on_drag_handler(DragHandler::from_erased(
@@ -1678,12 +1785,14 @@ impl NetworkGraph {
                                     apply_node_drag_offset(nd.pos, [s0, s1], [d.dx, d.dy], cur_z);
                                 st_dr.update(&sc_dr, &k_dr, NetworkUiState::default, |u| {
                                     u.node_offsets.insert(id, next_off);
+                                    u.is_dragging = true;
                                 });
                                 tx.instant();
                             }
                         } else if d.dx.hypot(d.dy) > 2.0 {
                             st_dr.update(&sc_dr, &k_dr, NetworkUiState::default, |u| {
                                 u.vp.pan = clamp_pan([s0 + d.dx, s1 + d.dy], 2400.0);
+                                u.is_dragging = true;
                             });
                             tx.instant();
                         }
@@ -1701,11 +1810,13 @@ impl NetworkGraph {
                                         } else {
                                             u.node_offsets.insert(id, [s0, s1]);
                                         }
+                                        u.is_dragging = false;
                                     });
                                 }
                             } else {
                                 st_dr.update(&sc_dr, &k_dr, NetworkUiState::default, |u| {
                                     u.vp.pan = [s0, s1];
+                                    u.is_dragging = false;
                                 });
                             }
                             tx.instant();
@@ -1722,6 +1833,7 @@ impl NetworkGraph {
                             );
                             st_dr.update(&sc_dr, &k_dr, NetworkUiState::default, |u| {
                                 u.selected_id = hit_n.map(|i| net_dr.nodes[i].id.clone());
+                                u.is_dragging = false;
                             });
                         } else if is_node > 0.5 {
                             let ni = idx_f.round().max(0.0) as usize;
@@ -1738,14 +1850,14 @@ impl NetworkGraph {
                                     apply_node_drag_offset(nd.pos, [s0, s1], [d.dx, d.dy], cur_z);
                                 st_dr.update(&sc_dr, &k_dr, NetworkUiState::default, |u| {
                                     u.node_offsets.insert(id, next_off);
+                                    u.is_dragging = false;
                                 });
-                                tx.instant();
                             }
                         } else {
                             st_dr.update(&sc_dr, &k_dr, NetworkUiState::default, |u| {
                                 u.vp.pan = clamp_pan([s0 + d.dx, s1 + d.dy], 2400.0);
+                                u.is_dragging = false;
                             });
-                            tx.instant();
                         }
                     }
                 },
@@ -1755,6 +1867,9 @@ impl NetworkGraph {
                     let cur = st_mv
                         .get::<NetworkUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
+                    if cur.is_dragging {
+                        return;
+                    }
                     let (hn, he) = hit_test_network(
                         &net_mv,
                         [ev.x, ev.y],
@@ -1787,7 +1902,7 @@ impl NetworkGraph {
                     }
                 }
             })
-            .child(canvas_el);
+            .child(transformed);
 
         // Inner strict-clipped coordinate frame matching `[canvas_w, canvas_h]` identically
         // with zero border inset discrepancy between `canvas_el`, labels, and pointer hit tests.
@@ -1808,94 +1923,8 @@ impl NetworkGraph {
             })
             .child(interactive);
 
-        let mut mini_nodes = Vec::with_capacity(net.nodes.len());
-        let mut bx0 = 0.0_f32;
-        let mut by0 = 0.0_f32;
-        let mut bx1 = canvas_w;
-        let mut by1 = canvas_h;
-        let lbl_fs = (9.5 * user_zoom).clamp(4.2, 22.0);
-        let lbl_lh = (12.0 * user_zoom).clamp(5.2, 26.0);
-        let lbl_w = (96.0 * user_zoom).clamp(32.0, 220.0);
-        let lbl_h = (16.0 * user_zoom).max(lbl_lh + 1.5).min(36.0);
-        let lbl_px = (4.0 * user_zoom).clamp(1.0, 10.0);
-        let lbl_rad = (3.0 * user_zoom).clamp(1.0, 8.0);
-
-        for nd in &net.nodes {
-            if !net.visible_nodes[nd.idx] {
-                continue;
-            }
-            bx0 = bx0.min(nd.pos[0] - 32.0);
-            by0 = by0.min(nd.pos[1] - 32.0);
-            bx1 = bx1.max(nd.pos[0] + 32.0);
-            by1 = by1.max(nd.pos[1] + 32.0);
-
-            let is_match = match_set.contains(nd.id.as_str());
-            let is_active_match = active_match_id == Some(nd.id.as_str());
-            let in_focus = hop_dist.as_ref().is_none_or(|hd| hd.contains_key(&nd.idx)) || is_match;
-            let accent = nd
-                .explicit_color
-                .unwrap_or(palette[nd.group_idx % palette.len()]);
-            mini_nodes.push(MinimapNodeBox {
-                id: nd.id.clone(),
-                x: nd.pos[0] - nd.radius * 0.6,
-                y: nd.pos[1] - nd.radius * 0.6,
-                w: nd.radius * 1.2,
-                h: nd.radius * 1.2,
-                color: accent,
-                active: sel_idx == Some(nd.idx),
-                matched: is_match,
-            });
-
-            let sp = world_to_screen(nd.pos, center, user_zoom, pan);
-            let r = scaled_node_radius(nd.radius, user_zoom);
-            let fg = ensure_chart_aa_contrast(
-                if is_active_match { theme.warning.base } else { theme.color_text },
-                bg,
-                theme.dark,
-            );
-            canvas_inner = canvas_inner.child(
-                el().key(format!("{}/lbl-{}", self.key, nd.idx))
-                    .pin(
-                        Some(sp[0] - lbl_w * 0.5),
-                        Some(sp[1] + r + (3.0 * user_zoom).clamp(1.0, 6.0)),
-                        None,
-                        None,
-                    )
-                    .w(lbl_w)
-                    .h(lbl_h)
-                    .px(lbl_px)
-                    .radius(lbl_rad)
-                    .fill(bg)
-                    .border(
-                        if is_match { (1.0 * user_zoom).clamp(0.75, 2.0) } else { 0.0 },
-                        if is_match { theme.warning.base } else { Color::TRANSPARENT },
-                    )
-                    .opacity(if in_focus { 1.0 } else { 0.25 })
-                    .center()
-                    .clip_rounded(lbl_rad)
-                    .inert()
-                    .child(
-                        text(nd.label.clone())
-                            .min_w(0.0)
-                            .font(
-                                TextStyle::new(
-                                    lbl_fs,
-                                    if sel_idx == Some(nd.idx) || is_active_match {
-                                        700.0
-                                    } else {
-                                        500.0
-                                    },
-                                )
-                                .lh(lbl_lh),
-                            )
-                            .color(fg)
-                            .truncate(),
-                    ),
-            );
-        }
-
-        // Clamped opaque hover tooltip.
-        if let Some(hn) = ui.hover_node.and_then(|i| net.nodes.get(i))
+        // Gliding `.g2-tooltip` pinned in crisp unscaled screen coordinates.
+        let tip_content = if let Some(hn) = ui.hover_node.and_then(|i| net.nodes.get(i))
             && net.visible_nodes[hn.idx]
         {
             let gc = hn
@@ -1924,18 +1953,8 @@ impl NetworkGraph {
             if let Some((mk, mv)) = hn.metrics.first() {
                 rows.push(ChartTooltipRow::new(mk.clone(), mv.clone(), None));
             }
-            let tip = build_tooltip_card(
-                format!("{}/tooltip-node", self.key),
-                hn.label.clone(),
-                rows,
-                theme,
-            );
             let (tx, ty) = place_tooltip(ui.hover_pos, canvas_w, canvas_h, 196.0, 96.0);
-            canvas_inner = canvas_inner.child(
-                self.parts
-                    .apply_part(NetworkGraphPart::Tooltip, tip, theme)
-                    .pin(Some(tx), Some(ty), None, None),
-            );
+            Some((hn.label.clone(), rows, [tx, ty]))
         } else if let Some(he) = ui.hover_edge.and_then(|i| net.edges.get(i)) {
             let s_lbl = &net.nodes[he.src].label;
             let t_lbl = &net.nodes[he.tgt].label;
@@ -1965,18 +1984,14 @@ impl NetworkGraph {
                 },
                 if he.is_bridge { Some(bridge_accent) } else { None },
             ));
-            let tip = build_tooltip_card(
-                format!("{}/tooltip-edge", self.key),
-                format!("{s_lbl} {arrow} {t_lbl}"),
-                rows,
-                theme,
-            );
             let (tx, ty) = place_tooltip(ui.hover_pos, canvas_w, canvas_h, 210.0, 96.0);
-            canvas_inner = canvas_inner.child(
-                self.parts
-                    .apply_part(NetworkGraphPart::Tooltip, tip, theme)
-                    .pin(Some(tx), Some(ty), None, None),
-            );
+            Some((format!("{s_lbl} {arrow} {t_lbl}"), rows, [tx, ty]))
+        } else {
+            None
+        };
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+            canvas_inner =
+                canvas_inner.child(self.parts.apply_part(NetworkGraphPart::Tooltip, tip, theme));
         }
 
         // Interactive real-time minimap.
@@ -2174,14 +2189,14 @@ impl NetworkGraph {
                     lbl,
                     active_layout == lay,
                     theme,
-                    TxHandler::from_erased(move |_, tx| {
+                    TxHandler::from_erased(move |_, _| {
                         if !ctrl_layout {
                             st_l.update(&sc_l, &k_l, NetworkUiState::default, |u| {
                                 u.layout_override = Some(lay);
                                 u.node_offsets.clear();
+                                u.is_dragging = false;
                                 u.vp.reset_view();
                             });
-                            tx.instant();
                         }
                     }),
                 ));
@@ -2246,62 +2261,62 @@ impl NetworkGraph {
                 search_match_count: match_count,
                 search_active_idx: active_match_idx,
                 callbacks: GraphToolbarCallbacks {
-                    on_zoom_in: TxHandler::from_erased(move |_, tx| {
+                    on_zoom_in: TxHandler::from_erased(move |_, _| {
                         st_zi.update(&sc_zi, &k_zi, NetworkUiState::default, |u| {
                             let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, 1.18);
                             u.vp.zoom = nz;
                             u.vp.pan = np;
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
-                    on_zoom_out: TxHandler::from_erased(move |_, tx| {
+                    on_zoom_out: TxHandler::from_erased(move |_, _| {
                         st_zo.update(&sc_zo, &k_zo, NetworkUiState::default, |u| {
                             let (nz, np) = zoom_around_center(u.vp.zoom, u.vp.pan, 1.0 / 1.18);
                             u.vp.zoom = nz;
                             u.vp.pan = np;
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
-                    on_fit_view: TxHandler::from_erased(move |_, tx| {
+                    on_fit_view: TxHandler::from_erased(move |_, _| {
                         st_ft.update(&sc_ft, &k_ft, NetworkUiState::default, |u| {
                             u.vp.reset_view();
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
-                    on_reset: TxHandler::from_erased(move |_, tx| {
+                    on_reset: TxHandler::from_erased(move |_, _| {
                         st_rs.update(&sc_rs, &k_rs, NetworkUiState::default, |u| {
                             u.vp.reset_view();
                             u.vp.sync_search_query(String::new());
                             u.collapsed_neighbors_of.clear();
                             u.node_offsets.clear();
+                            u.is_dragging = false;
                         });
-                        tx.instant();
                     }),
                     on_expand_all: None,
                     on_collapse_all: None,
-                    on_toggle_minimap: Some(TxHandler::from_erased(move |_, tx| {
+                    on_toggle_minimap: Some(TxHandler::from_erased(move |_, _| {
                         st_mm.update(&sc_mm, &k_mm, NetworkUiState::default, |u| {
                             u.vp.minimap_open = !u.vp.minimap_open;
                         });
-                        tx.instant();
                     })),
-                    on_search_change: Some(Rc::new(move |q, tx| {
+                    on_search_change: Some(Rc::new(move |q, _| {
                         let ms = collect_match_ids(
                             tg_sq.iter().map(|(id, t)| (id.as_str(), t.as_str())),
                             &q,
                         );
                         st_sq.update(&sc_sq, &k_sq, NetworkUiState::default, |u| {
                             u.vp.sync_search_query(q);
+                            u.is_dragging = false;
                             if let Some(first) = ms.first()
                                 && let Some(&nc) = nc_sq.get(first)
                             {
                                 u.vp.pan = center_on_node(nc, content_center, eff_z);
                             }
                         });
-                        tx.instant();
                     })),
-                    on_search_step: Some(Rc::new(move |delta, tx| {
+                    on_search_step: Some(Rc::new(move |delta, _| {
                         st_ss.update(&sc_ss, &k_ss, NetworkUiState::default, |u| {
+                            u.is_dragging = false;
                             let ms = collect_match_ids(
                                 tg_ss.iter().map(|(id, t)| (id.as_str(), t.as_str())),
                                 &u.vp.search_query,
@@ -2313,7 +2328,6 @@ impl NetworkGraph {
                                 u.vp.pan = center_on_node(nc, content_center, eff_z);
                             }
                         });
-                        tx.instant();
                     })),
                 },
             },
