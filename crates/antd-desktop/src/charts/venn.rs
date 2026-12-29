@@ -19,8 +19,11 @@ use rune::{
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button,
-    build_interactive_legend, build_tooltip_card, paint_disc, paint_ring_stroke, place_tooltip_x,
+    build_interactive_legend, paint_disc, paint_ring_stroke, place_tooltip_x,
     update_hover_series,
+};
+use super::plot_kit::{
+    ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress, render_gliding_tooltip,
 };
 use super::theme::{chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number};
 
@@ -630,6 +633,9 @@ pub struct VennChart {
     decimals: usize,
     show_legend: bool,
     show_jaccard_breakdown: bool,
+    interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
     on_select: Option<VennSelectFn>,
     parts: PartModifiers<VennPart>,
 }
@@ -650,6 +656,9 @@ impl VennChart {
             decimals: 0,
             show_legend: true,
             show_jaccard_breakdown: true,
+            interaction: ChartInteraction::default().element_select(true),
+            animate: ChartAnimate::zoom_in(),
+            replay_token: 0,
             on_select: None,
             parts: PartModifiers::new(),
         }
@@ -685,6 +694,36 @@ impl VennChart {
         self
     }
 
+    pub fn interaction(mut self, interaction: ChartInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn on_select<S: 'static>(
         mut self,
         f: impl Fn(&mut S, VennSelectEvent, &mut Tx) + 'static,
@@ -709,6 +748,8 @@ impl VennChart {
         let ui = store
             .get::<VennUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let enable_select = self.interaction.element_select;
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
@@ -950,6 +991,9 @@ impl VennChart {
                 let on_sel_cb = self.on_select.clone();
                 let inters_ev = self.intersections.clone();
                 DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                    if !enable_select {
+                        return;
+                    }
                     if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 {
                         let refs: Vec<(&VennSet, Color)> =
                             sets_for_dn.iter().map(|(s, c)| (s, *c)).collect();
@@ -992,7 +1036,11 @@ impl VennChart {
                         }
                     }
                 })
-            })
+            });
+        let mut visual_layer = el()
+            .key(format!("{}/visual", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
             .child(canvas_el);
 
         // Compute exact non-overlapping anchors for all exclusive regions and intersections.
@@ -1036,7 +1084,7 @@ impl VennChart {
             };
             let fg = ensure_chart_aa_contrast(theme.color_text, tinted_bg, theme.dark);
             let lw = (c.r * 0.96).clamp(46.0, 96.0);
-            plot = plot.child(
+            visual_layer = visual_layer.child(
                 col()
                     .key(format!("{}/lbl-{i}", self.key))
                     .w(lw)
@@ -1070,7 +1118,7 @@ impl VennChart {
                 let pill_bg = bg;
                 let pill_fg = ensure_chart_aa_contrast(theme.color_text, pill_bg, theme.dark);
                 let bw = (badge.chars().count() as f32 * 6.5 + 10.0).max(28.0);
-                plot = plot.child(
+                visual_layer = visual_layer.child(
                     el().key(format!("{}/inter-{m}", self.key))
                         .w(bw)
                         .h(17.0)
@@ -1095,8 +1143,10 @@ impl VennChart {
             }
         }
 
-        // Opaque tooltip card for hovered or selected set / intersection.
-        if active_mask != 0 {
+        plot = plot.child(enter.wrap_plot(&self.key, visual_layer));
+
+        // Gliding opaque tooltip card for hovered or selected set / intersection.
+        let tip_content = (active_mask != 0).then(|| {
             let union_total = estimate_union_size(&circles, &self.intersections).max(1e-9);
             let title = mask_title(&circles, active_mask);
             let mut rows = Vec::new();
@@ -1140,8 +1190,6 @@ impl VennChart {
                     None,
                 ));
             }
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme);
-            let tip = self.parts.apply_part(VennPart::Tooltip, tip, theme);
             let anchor = if ui.hover_mask != 0 {
                 ui.hover_pos
             } else {
@@ -1155,7 +1203,11 @@ impl VennChart {
             } else {
                 (anchor[1] + 14.0).min((plot_h - 94.0).max(4.0))
             };
-            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+            (title, rows, [tx_px, ty_px])
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+            let tip = self.parts.apply_part(VennPart::Tooltip, tip, theme);
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(VennPart::Plot, plot, theme);

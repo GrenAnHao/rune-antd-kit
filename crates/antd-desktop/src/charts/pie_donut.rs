@@ -16,9 +16,11 @@ use rune::{
     StateAccess, TextStyle, Tx, TxHandler, col, el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_tooltip_card, paint_disc, place_tooltip_x};
+use super::common::{ChartTooltipRow, paint_disc, place_tooltip_x};
 use super::plot_kit::{
-    ChartInteraction, ChartLegendPosition, ChartSelectEvent, ChartSelectFn, chart_select_cb,
+    ChartAnimate, ChartHoverEvent, ChartHoverFn, ChartInteraction, ChartLegendPosition,
+    ChartSelectEvent, ChartSelectFn, HighlightMode, chart_enter_progress, chart_hover_cb,
+    chart_select_cb, render_gliding_tooltip, resolve_state_token, sync_chart_live_vec2,
     wrap_chart_with_legend,
 };
 use super::theme::{
@@ -73,6 +75,8 @@ struct PieUiState {
     hidden_ids: HashSet<String>,
     hovered_id: Option<String>,
     selected_id: Option<String>,
+    selected_initialized: bool,
+    tooltip_dismissed: bool,
     hover_pos: [f32; 2],
 }
 
@@ -240,8 +244,13 @@ pub struct PieDonutChart {
     legend_position: ChartLegendPosition,
     label_mode: PieLabelMode,
     interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
+    default_selected: Option<String>,
+    default_tooltip: Option<usize>,
     on_toggle_slice: Option<PieSliceToggleFn>,
     on_select: Option<ChartSelectFn>,
+    on_hover: Option<ChartHoverFn>,
     parts: PartModifiers<PieDonutChartPart>,
 }
 
@@ -260,8 +269,13 @@ impl PieDonutChart {
             legend_position: ChartLegendPosition::Right,
             label_mode: PieLabelMode::Spider,
             interaction: ChartInteraction::default().element_select(true),
+            animate: ChartAnimate::sector_in(),
+            replay_token: 0,
+            default_selected: None,
+            default_tooltip: None,
             on_toggle_slice: None,
             on_select: None,
+            on_hover: None,
             parts: PartModifiers::new(),
         }
     }
@@ -344,6 +358,49 @@ impl PieDonutChart {
         self
     }
 
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn default_selected(mut self, key: impl Into<String>) -> Self {
+        self.default_selected = Some(key.into());
+        self
+    }
+
+    pub fn default_tooltip(mut self, index: usize) -> Self {
+        self.default_tooltip = Some(index);
+        self
+    }
+
+    pub fn on_hover<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_hover = Some(chart_hover_cb(f));
+        self
+    }
+
+    pub fn on_hover_rc(mut self, cb: ChartHoverFn) -> Self {
+        self.on_hover = Some(cb);
+        self
+    }
+
     pub fn on_select<S: 'static>(
         mut self,
         f: impl Fn(&mut S, ChartSelectEvent, &mut Tx) + 'static,
@@ -378,9 +435,32 @@ impl PieDonutChart {
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
-        let ui = store
+        let mut ui = store
             .get::<PieUiState>(&scope, &self.key)
             .unwrap_or_default();
+
+        if !ui.selected_initialized {
+            if let Some(ref def_sel) = self.default_selected {
+                let matched = self
+                    .slices
+                    .iter()
+                    .enumerate()
+                    .find(|(i, s)| {
+                        s.id == *def_sel || s.label == *def_sel || i.to_string() == *def_sel
+                    })
+                    .map(|(_, s)| s.id.clone());
+                ui.selected_id = matched;
+            }
+            ui.selected_initialized = true;
+            store.set_silent(&scope, &self.key, ui.clone());
+        }
+
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let pull_anim = ChartAnimate::fade_in()
+            .enabled(self.animate.enabled)
+            .update_duration_ms(220)
+            .respect_reduced_motion(self.animate.respect_reduced_motion);
+        let hl_mode = self.interaction.effective_highlight();
 
         let bg = chart_surface(theme);
         let rec = chart_recessed(theme);
@@ -448,18 +528,20 @@ impl PieDonutChart {
         };
         let stroke_w = (outer_r - inner_r).max(8.0).min(sz * 0.44);
 
-        let active_id_ref = ui
+        let hovered_id_valid = ui
             .hovered_id
             .as_deref()
-            .filter(|id| geoms.iter().any(|g| g.id == *id))
-            .or_else(|| {
-                ui.selected_id
-                    .as_deref()
-                    .filter(|id| geoms.iter().any(|g| g.id == *id))
-            });
+            .filter(|id| geoms.iter().any(|g| g.id == *id));
+        let selected_id_valid = ui
+            .selected_id
+            .as_deref()
+            .filter(|id| geoms.iter().any(|g| g.id == *id));
+        let has_hover = hovered_id_valid.is_some();
+        let has_selection = selected_id_valid.is_some();
+        let active_id_ref = hovered_id_valid.or(selected_id_valid);
         let pullout_for = |id: &str| -> f32 {
-            let is_hov = ui.hovered_id.as_deref() == Some(id);
-            let is_sel = ui.selected_id.as_deref() == Some(id);
+            let is_hov = hovered_id_valid == Some(id);
+            let is_sel = selected_id_valid == Some(id);
             if is_sel && is_hov {
                 (self.offset_pullout * 1.25).min(20.0)
             } else if is_sel || is_hov {
@@ -474,7 +556,13 @@ impl PieDonutChart {
             .size(box_w, box_h)
             .shrink_by(0.0)
             .role("img")
-            .label(self.title.clone().unwrap_or_else(|| self.key.clone()));
+            .label(self.title.clone().unwrap_or_else(|| self.key.clone()))
+            .cursor(Cursor::Pointer);
+
+        let mut visual_layer = el()
+            .key(format!("{}/visual", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
 
         if geoms.is_empty() {
             let empty_arc = build_circular_arc_ctx(
@@ -494,22 +582,20 @@ impl PieDonutChart {
                     gradient_stops: None,
                 },
             );
-            ring_box = ring_box.child(
+            visual_layer = visual_layer.child(
                 el().pin(Some(origin_x), Some(origin_y), None, None)
                     .child(empty_arc),
             );
         } else {
             let is_solid_pie = self.inner_ratio <= 0.01;
             for g in &geoms {
-                let is_active = active_id_ref == Some(g.id.as_str());
+                let is_hov = hovered_id_valid == Some(g.id.as_str());
+                let is_sel = selected_id_valid == Some(g.id.as_str());
                 let explode = pullout_for(&g.id);
                 let ox = g.mid_rad.cos() * explode;
                 let oy = g.mid_rad.sin() * explode;
-                let alpha = if active_id_ref.is_some() && !is_active {
-                    0.46
-                } else {
-                    1.0
-                };
+                let tok = resolve_state_token(is_sel, has_selection, is_hov, has_hover, hl_mode);
+                let alpha = tok.opacity(&self.interaction.state_style);
                 let slice_color = scale_alpha(g.color, alpha);
                 let arc_el = build_circular_arc_ctx(
                     cx,
@@ -528,10 +614,17 @@ impl PieDonutChart {
                         gradient_stops: None,
                     },
                 );
+                let pull_off = sync_chart_live_vec2(
+                    cx,
+                    &format!("{}/slice-pull-{}", self.key, g.id),
+                    [ox, oy],
+                    &pull_anim,
+                );
                 let mut holder = el()
                     .key(format!("{}/slice-{}", self.key, g.id))
-                    .pin(Some(origin_x + ox), Some(origin_y + oy), None, None)
+                    .pin(Some(origin_x), Some(origin_y), None, None)
                     .size(sz, sz)
+                    .live_offset(pull_off)
                     .inert()
                     .child(arc_el);
                 if is_solid_pie {
@@ -550,7 +643,7 @@ impl PieDonutChart {
                             .shape(Shape::with_capacity(1).view_box(sz, sz).fill(pts, slice_color)),
                     );
                 }
-                ring_box = ring_box.child(holder);
+                visual_layer = visual_layer.child(holder);
             }
 
             if geoms.len() > 1 {
@@ -568,7 +661,7 @@ impl PieDonutChart {
                         bg,
                     );
                 }
-                ring_box = ring_box.child(
+                visual_layer = visual_layer.child(
                     el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                         .inert()
                         .shape(div_shape),
@@ -620,14 +713,9 @@ impl PieDonutChart {
                     } else {
                         side_w - 10.0
                     };
-                    let lc = scale_alpha(
-                        g.color,
-                        if active_id_ref.is_some() && !is_active {
-                            0.28
-                        } else {
-                            0.88
-                        },
-                    );
+                    let is_dim_leader = has_selection && selected_id_valid != Some(g.id.as_str())
+                        || (hl_mode != HighlightMode::None && has_hover && !is_active);
+                    let lc = scale_alpha(g.color, if is_dim_leader { 0.30 } else { 0.88 });
                     // Anchor dot + crisp radial-to-horizontal leader line
                     spider_shape = paint_disc(spider_shape, p0[0], p0[1], 2.2, lc);
                     spider_shape = spider_shape.stroke_with(
@@ -665,7 +753,7 @@ impl PieDonutChart {
                     } else {
                         lbl_el.justify_start()
                     };
-                    ring_box = ring_box.child(
+                    visual_layer = visual_layer.child(
                         lbl_el.child(
                             text(lbl_txt)
                                 .font(theme.font_tabular(10.0).lh(13.0))
@@ -675,7 +763,7 @@ impl PieDonutChart {
                     );
                 }
             }
-            ring_box = ring_box.child(
+            visual_layer = visual_layer.child(
                 el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .inert()
                     .shape(spider_shape),
@@ -693,7 +781,7 @@ impl PieDonutChart {
                 let explode = pullout_for(&g.id);
                 let tx = cx_p + g.mid_rad.cos() * (mid_r + explode) - 18.0;
                 let ty = cy_p + g.mid_rad.sin() * (mid_r + explode) - 7.0;
-                ring_box = ring_box.child(
+                visual_layer = visual_layer.child(
                     el().key(format!("{}/inlbl-{}", self.key, g.id))
                         .pin(Some(tx), Some(ty), None, None)
                         .w(36.0)
@@ -711,7 +799,16 @@ impl PieDonutChart {
             }
         }
 
-        // Donut center label
+        ring_box = ring_box.child(enter.wrap_sector_plot(
+            cx,
+            &self.key,
+            visual_layer,
+            bg,
+            -FRAC_PI_2,
+            TAU,
+        ));
+
+        // Donut center label (kept upright and crisp above the sweep mask)
         if self.inner_ratio > 0.01 {
             let default_lbl = self
                 .center_label
@@ -762,10 +859,19 @@ impl PieDonutChart {
             );
         }
 
-        // Unified cursor-tracking tooltip card on slice hover.
-        if let Some(hid) = ui.hovered_id.as_deref()
-            && let Some(hg) = geoms.iter().find(|g| g.id == hid)
-        {
+        // Gliding .g2-tooltip on slice hover or active default_tooltip.
+        let tip_slice = hovered_id_valid
+            .and_then(|hid| geoms.iter().find(|g| g.id == hid).map(|g| (g, true)))
+            .or_else(|| {
+                if !ui.tooltip_dismissed {
+                    self.default_tooltip
+                        .and_then(|idx| geoms.iter().find(|g| g.index == idx).or_else(|| geoms.get(idx)))
+                        .map(|g| (g, false))
+                } else {
+                    None
+                }
+            });
+        let tip_content = tip_slice.map(|(hg, is_hov)| {
             let tip_rows = vec![ChartTooltipRow::new(
                 hg.label.clone(),
                 format!(
@@ -775,19 +881,30 @@ impl PieDonutChart {
                 ),
                 Some(hg.color),
             )];
-            let tip = build_tooltip_card(
-                format!("{}/tooltip", self.key),
+            let anchor = if is_hov {
+                ui.hover_pos
+            } else {
+                let mr = if self.inner_ratio > 0.01 {
+                    (inner_r + outer_r) * 0.5
+                } else {
+                    outer_r * 0.65
+                };
+                [cx_p + hg.mid_rad.cos() * mr, cy_p + hg.mid_rad.sin() * mr]
+            };
+            let tx_px = place_tooltip_x(anchor[0], box_w, 152.0);
+            let ty_px = if anchor[1] > box_h * 0.58 {
+                (anchor[1] - 58.0).max(4.0)
+            } else {
+                (anchor[1] + 12.0).min((box_h - 58.0).max(4.0))
+            };
+            (
                 self.title.clone().unwrap_or_else(|| loc.total.clone()),
                 tip_rows,
-                theme,
-            );
-            let tx_px = place_tooltip_x(ui.hover_pos[0], box_w, 152.0);
-            let ty_px = if ui.hover_pos[1] > box_h * 0.58 {
-                (ui.hover_pos[1] - 58.0).max(4.0)
-            } else {
-                (ui.hover_pos[1] + 12.0).min((box_h - 58.0).max(4.0))
-            };
-            ring_box = ring_box.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+                [tx_px, ty_px],
+            )
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+            ring_box = ring_box.child(tip);
         }
 
         // Polar hover & click-to-select hit-testing
@@ -801,15 +918,16 @@ impl PieDonutChart {
         let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
         let enable_select = self.interaction.element_select;
         let on_sel = self.on_select.clone();
+        let on_hov_mv = self.on_hover.clone();
 
         ring_box = ring_box
             .on_pointer_move_local_handler(PointerHandler::from_erased(
-                move |_, ev: PointerEvent, _tx| {
+                move |sa, ev: PointerEvent, tx| {
                     let cur = st_mv
                         .get::<PieUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
                     let active_pull = cur.hovered_id.as_deref().or(cur.selected_id.as_deref());
-                    let next_id = hit_slice_at(
+                    let hit_idx = hit_slice_at(
                         ev.x,
                         ev.y,
                         ev.w,
@@ -819,16 +937,31 @@ impl PieDonutChart {
                         &geoms_hit,
                         active_pull,
                         pullout_val,
-                    )
-                    .map(|idx| geoms_hit[idx].id.clone());
+                    );
+                    let next_id = hit_idx.map(|idx| geoms_hit[idx].id.clone());
+                    let changed = cur.hovered_id != next_id;
                     let moved = next_id.is_some()
                         && ((ev.x - cur.hover_pos[0]).abs() > 2.0
                             || (ev.y - cur.hover_pos[1]).abs() > 2.0);
-                    if cur.hovered_id != next_id || moved {
+                    if changed || moved {
                         st_mv.update(&sc_mv, &k_mv, PieUiState::default, |u| {
-                            u.hovered_id = next_id;
+                            u.hovered_id = next_id.clone();
+                            u.tooltip_dismissed = true;
                             u.hover_pos = [ev.x, ev.y];
                         });
+                        if changed && let Some(ref cb) = on_hov_mv {
+                            let ev_out = hit_idx.map(|idx| {
+                                let g = &geoms_hit[idx];
+                                ChartHoverEvent {
+                                    chart_key: k_mv.clone(),
+                                    series_id: Some(g.id.clone()),
+                                    category: g.label.clone(),
+                                    index: g.index,
+                                    value: Some(g.value),
+                                }
+                            });
+                            cb(sa, ev_out, tx);
+                        }
                     }
                 },
             ))
@@ -866,7 +999,7 @@ impl PieDonutChart {
                     }
                 },
             ))
-            .on_hover_change_any(move |inside, _tx| {
+            .on_hover_change_any(move |inside, _| {
                 if !inside {
                     let cur = st_ex
                         .get::<PieUiState>(&sc_ex, &k_ex)
@@ -875,6 +1008,7 @@ impl PieDonutChart {
                     if cur.is_some() {
                         st_ex.update(&sc_ex, &k_ex, PieUiState::default, |u| {
                             u.hovered_id = None;
+                            u.tooltip_dismissed = true;
                         });
                     }
                 }

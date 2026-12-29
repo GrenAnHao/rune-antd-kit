@@ -14,10 +14,11 @@ use rune::{
     col, el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_chip_button, build_tooltip_card, place_tooltip_x};
+use super::common::{ChartTooltipRow, build_chip_button, place_tooltip_x};
 use super::plot_kit::{
-    AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
-    ChartSelectFn, chart_select_cb, paint_annotations, render_annotation_badges,
+    AnimateType, AnnotationLayout, ChartAnimate, ChartAnnotation, ChartInteraction,
+    ChartLegendPosition, ChartSelectEvent, ChartSelectFn, HighlightMode, chart_enter_progress,
+    chart_select_cb, paint_annotations, render_annotation_badges, render_gliding_tooltip,
     toggle_selection_key, wrap_chart_with_legend,
 };
 use super::theme::{
@@ -208,6 +209,8 @@ pub struct Heatmap {
     show_values_toggle: bool,
     legend_position: ChartLegendPosition,
     interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
     scale: HeatmapScale,
     min_value: Option<f64>,
     max_value: Option<f64>,
@@ -241,6 +244,8 @@ impl Heatmap {
             show_values_toggle: true,
             legend_position: ChartLegendPosition::Bottom,
             interaction: ChartInteraction::default(),
+            animate: ChartAnimate::fade_in(),
+            replay_token: 0,
             scale: HeatmapScale::SequentialBlue,
             min_value: None,
             max_value: None,
@@ -281,6 +286,26 @@ impl Heatmap {
 
     pub fn element_select(mut self, enabled: bool) -> Self {
         self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
         self
     }
 
@@ -377,6 +402,7 @@ impl Heatmap {
         let ui = store
             .get::<HeatmapUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
         let ctrl_mode = self.mode.is_some();
         let active_mode = self
             .mode
@@ -593,7 +619,7 @@ impl Heatmap {
                         let cell_op = if !matched {
                             0.18
                         } else if has_sel && !is_sel {
-                            0.45
+                            self.interaction.state_style.unselected_opacity
                         } else {
                             1.0
                         };
@@ -699,6 +725,27 @@ impl Heatmap {
                 } else {
                     g = g.child(rows_wrap);
                 }
+                // Apply finite enter animation WITHOUT `.inert()` so heatmap cells stay clickable.
+                if enter.is_active()
+                    && let Some(tw) = enter.progress_tween()
+                {
+                    g = match enter.enter_type() {
+                        AnimateType::ZoomIn | AnimateType::SectorIn | AnimateType::WaveIn => {
+                            if let Some(stw) = enter.sync_rotation_tween(
+                                cx,
+                                &format!("{}/enter-scale", self.key),
+                                0.84,
+                                1.0,
+                            ) {
+                                g.origin(0.5, 0.5).live_scale(&stw).live_opacity(tw)
+                            } else {
+                                g.live_opacity(tw)
+                            }
+                        }
+                        AnimateType::None => g,
+                        _ => g.live_opacity(tw),
+                    };
+                }
                 let grid_w = ui.measured_w.max(220.0);
                 let grid_h = (row_count as f32 * (self.cell_height + 3.0) + 22.0).max(60.0);
                 let (st_l, sc_l, k_l) = (store.clone(), scope.clone(), self.key.clone());
@@ -733,7 +780,7 @@ impl Heatmap {
                         },
                     ))
                     .child(g);
-                if let Some((hr, hc)) = ui.hovered {
+                let tip_content = ui.hovered.map(|(hr, hc)| {
                     let rlbl = self.row_labels.get(hr).map_or("", String::as_str);
                     let clbl = self.col_labels.get(hc).map_or("", String::as_str);
                     let val = self
@@ -743,23 +790,24 @@ impl Heatmap {
                         .copied()
                         .unwrap_or(f64::NAN);
                     let t = ((val - lo) / span).clamp(0.0, 1.0) as f32;
-                    let tip = build_tooltip_card(
-                        format!("{}/tooltip", self.key),
-                        format!("{rlbl} · {clbl}"),
-                        vec![ChartTooltipRow::new(
-                            if is_zh { "数值" } else { "Value" },
-                            format_chart_number(val, self.decimals),
-                            Some(self.scale.sample(t, theme.dark)),
-                        )],
-                        theme,
-                    );
                     let tx_px = place_tooltip_x(ui.hover_pos[0], grid_w, 136.0);
                     let ty_px = if ui.hover_pos[1] > grid_h * 0.58 {
                         (ui.hover_pos[1] - 58.0).max(4.0)
                     } else {
                         (ui.hover_pos[1] + 12.0).min((grid_h - 58.0).max(4.0))
                     };
-                    wrap = wrap.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+                    (
+                        format!("{rlbl} · {clbl}"),
+                        vec![ChartTooltipRow::new(
+                            if is_zh { "数值" } else { "Value" },
+                            format_chart_number(val, self.decimals),
+                            Some(self.scale.sample(t, theme.dark)),
+                        )],
+                        [tx_px, ty_px],
+                    )
+                });
+                if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+                    wrap = wrap.child(tip);
                 }
                 wrap
             }
@@ -903,6 +951,41 @@ impl Heatmap {
                 let grid_w = ui.measured_w.max(240.0);
                 let (st_l, sc_l, k_l) = (store.clone(), scope.clone(), self.key.clone());
                 let (st_m, sc_m, k_m) = (store.clone(), scope.clone(), self.key.clone());
+                let mut cal_body = row()
+                    .w_full()
+                    .min_w(0.0)
+                    .center()
+                    .gap(6.0)
+                    .items_start()
+                    .clip_x()
+                    .child(day_col)
+                    .child(
+                        col()
+                            .gap(cell_gap)
+                            .shrink_by(0.0)
+                            .child(header_strip)
+                            .child(row().gap(cell_gap).children(wk_cols)),
+                    );
+                if enter.is_active()
+                    && let Some(tw) = enter.progress_tween()
+                {
+                    cal_body = match enter.enter_type() {
+                        AnimateType::ZoomIn | AnimateType::SectorIn | AnimateType::WaveIn => {
+                            if let Some(stw) = enter.sync_rotation_tween(
+                                cx,
+                                &format!("{}/enter-scale", self.key),
+                                0.84,
+                                1.0,
+                            ) {
+                                cal_body.origin(0.5, 0.5).live_scale(&stw).live_opacity(tw)
+                            } else {
+                                cal_body.live_opacity(tw)
+                            }
+                        }
+                        AnimateType::None => cal_body,
+                        _ => cal_body.live_opacity(tw),
+                    };
+                }
                 let mut cal_wrap = el()
                     .w_full()
                     .min_w(0.0)
@@ -933,50 +1016,36 @@ impl Heatmap {
                             }
                         },
                     ))
-                    .child(
-                        row()
-                            .w_full()
-                            .min_w(0.0)
-                            .center()
-                            .gap(6.0)
-                            .items_start()
-                            .clip_x()
-                            .child(day_col)
-                            .child(
-                                col()
-                                    .gap(cell_gap)
-                                    .shrink_by(0.0)
-                                    .child(header_strip)
-                                    .child(row().gap(cell_gap).children(wk_cols)),
-                            ),
-                    );
-                if let Some(ci) = ui.hovered_cal
-                    && let Some(entry) = effective_cal.get(ci)
-                {
-                    let t = ((entry.value - lo) / span).clamp(0.0, 1.0) as f32;
-                    let swatch_c = if entry.value <= 0.0 || t < 0.01 {
-                        rec
-                    } else {
-                        let qt = (t * 4.0).ceil().clamp(1.0, 4.0) / 4.0;
-                        self.scale.sample(qt, theme.dark)
-                    };
-                    let tip = build_tooltip_card(
-                        format!("{}/tooltip", self.key),
-                        entry.date.clone(),
-                        vec![ChartTooltipRow::new(
-                            if is_zh { "计数" } else { "Count" },
-                            format_chart_number(entry.value, self.decimals),
-                            Some(swatch_c),
-                        )],
-                        theme,
-                    );
-                    let tx_px = place_tooltip_x(ui.hover_pos[0], grid_w, 136.0);
-                    let ty_px = if ui.hover_pos[1] > cal_h * 0.58 {
-                        (ui.hover_pos[1] - 58.0).max(4.0)
-                    } else {
-                        (ui.hover_pos[1] + 12.0).min((cal_h - 48.0).max(4.0))
-                    };
-                    cal_wrap = cal_wrap.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+                    .child(cal_body);
+                let tip_content = ui
+                    .hovered_cal
+                    .and_then(|ci| effective_cal.get(ci))
+                    .map(|entry| {
+                        let t = ((entry.value - lo) / span).clamp(0.0, 1.0) as f32;
+                        let swatch_c = if entry.value <= 0.0 || t < 0.01 {
+                            rec
+                        } else {
+                            let qt = (t * 4.0).ceil().clamp(1.0, 4.0) / 4.0;
+                            self.scale.sample(qt, theme.dark)
+                        };
+                        let tx_px = place_tooltip_x(ui.hover_pos[0], grid_w, 136.0);
+                        let ty_px = if ui.hover_pos[1] > cal_h * 0.58 {
+                            (ui.hover_pos[1] - 58.0).max(4.0)
+                        } else {
+                            (ui.hover_pos[1] + 12.0).min((cal_h - 48.0).max(4.0))
+                        };
+                        (
+                            entry.date.clone(),
+                            vec![ChartTooltipRow::new(
+                                if is_zh { "计数" } else { "Count" },
+                                format_chart_number(entry.value, self.decimals),
+                                Some(swatch_c),
+                            )],
+                            [tx_px, ty_px],
+                        )
+                    });
+                if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+                    cal_wrap = cal_wrap.child(tip);
                 }
                 cal_wrap
             }

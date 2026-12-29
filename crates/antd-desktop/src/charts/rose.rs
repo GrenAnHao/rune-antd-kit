@@ -16,8 +16,13 @@ use rune::{
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button,
-    build_interactive_legend, build_tooltip_card, paint_annular_sector, paint_ring_stroke,
-    place_tooltip_x, update_hover_series,
+    build_interactive_legend, paint_annular_sector, paint_ring_stroke, place_tooltip_x,
+    update_hover_series,
+};
+use super::plot_kit::{
+    ChartAnimate, ChartHoverEvent, ChartHoverFn, ChartInteraction, HighlightMode,
+    chart_enter_progress, chart_hover_cb, render_gliding_tooltip, resolve_state_token,
+    sync_chart_live_vec2,
 };
 use super::theme::{
     chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number,
@@ -86,6 +91,8 @@ struct RoseUiState {
     mode_override: Option<RoseLayoutMode>,
     hover_cat: Option<usize>,
     selected_cat: Option<usize>,
+    selected_initialized: bool,
+    tooltip_dismissed: bool,
     hover_pos: [f32; 2],
 }
 
@@ -178,7 +185,13 @@ pub struct RoseChart {
     show_mode_toggle: bool,
     show_legend: bool,
     decimals: usize,
+    interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
+    default_selected: Option<String>,
+    default_tooltip: Option<usize>,
     on_select: Option<RoseSelectFn>,
+    on_hover: Option<ChartHoverFn>,
     parts: PartModifiers<RosePart>,
 }
 
@@ -196,7 +209,13 @@ impl RoseChart {
             show_mode_toggle: false,
             show_legend: true,
             decimals: 0,
+            interaction: ChartInteraction::default().element_select(true),
+            animate: ChartAnimate::sector_in(),
+            replay_token: 0,
+            default_selected: None,
+            default_tooltip: None,
             on_select: None,
+            on_hover: None,
             parts: PartModifiers::new(),
         }
     }
@@ -245,6 +264,59 @@ impl RoseChart {
         self
     }
 
+    pub fn interaction(mut self, interaction: ChartInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn default_selected(mut self, key: impl Into<String>) -> Self {
+        self.default_selected = Some(key.into());
+        self
+    }
+
+    pub fn default_tooltip(mut self, index: usize) -> Self {
+        self.default_tooltip = Some(index);
+        self
+    }
+
+    pub fn on_hover<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_hover = Some(chart_hover_cb(f));
+        self
+    }
+
+    pub fn on_hover_rc(mut self, cb: ChartHoverFn) -> Self {
+        self.on_hover = Some(cb);
+        self
+    }
+
     pub fn on_select<S: 'static>(
         mut self,
         f: impl Fn(&mut S, RoseSelectEvent, &mut Tx) + 'static,
@@ -266,9 +338,29 @@ impl RoseChart {
         let palette = chart_palette_10(theme);
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
-        let ui = store
+        let mut ui = store
             .get::<RoseUiState>(&scope, &self.key)
             .unwrap_or_default();
+
+        if !ui.selected_initialized {
+            if let Some(ref def_sel) = self.default_selected {
+                ui.selected_cat = self
+                    .categories
+                    .iter()
+                    .enumerate()
+                    .find(|(i, c)| *c == def_sel || i.to_string() == *def_sel)
+                    .map(|(i, _)| i);
+            }
+            ui.selected_initialized = true;
+            store.set_silent(&scope, &self.key, ui.clone());
+        }
+
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let pull_anim = ChartAnimate::fade_in()
+            .enabled(self.animate.enabled)
+            .update_duration_ms(220)
+            .respect_reduced_motion(self.animate.respect_reduced_motion);
+        let hl_mode = self.interaction.effective_highlight();
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
@@ -312,44 +404,80 @@ impl RoseChart {
         let outer_r = canvas_sz * 0.41;
         let inner_r_ratio = self.inner_ratio;
         let cat_sweep = TAU / n_cats as f32;
-        let hover_cat = ui.hover_cat.filter(|&i| i < n_cats);
-        let selected_cat = ui.selected_cat.filter(|&i| i < n_cats);
+        let hover_cat = ui.hover_cat.filter(|&i| i < self.categories.len());
+        let selected_cat = ui.selected_cat.filter(|&i| i < self.categories.len());
+        let has_hover = hover_cat.is_some();
+        let has_sel = selected_cat.is_some();
         let active_cat = hover_cat.or(selected_cat);
 
-        let draw_series = vis_series.clone();
         let split_c = theme.color_split;
         let sel_outline_c = theme.primary.base;
         let focus_owned = ui.hovered_series_id.clone();
 
-        let rose_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+        let grid_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
             let ch = sz[1].max(1.0);
             let cx_p = cw * 0.5;
             let cy_p = ch * 0.5;
             let r_out = cw.min(ch).max(80.0) * 0.41;
             let r_in = r_out * inner_r_ratio;
-
-            let mut shape = Shape::with_capacity(28 + draw_series.len() * n_cats * 2);
+            let mut shape = Shape::with_capacity(4);
             for k in 1..=3 {
                 let rr = r_in + (r_out - r_in) * (k as f32 / 3.0);
                 shape = paint_ring_stroke(shape, cx_p, cy_p, rr, 1.0, split_c);
             }
+            shape
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
 
-            for ci in 0..n_cats {
-                let a0 = -FRAC_PI_2 + ci as f32 * cat_sweep;
-                let cat_dim = active_cat.is_some() && active_cat != Some(ci);
-                let is_sel_cat = selected_cat == Some(ci);
+        let mut visual_layer = el()
+            .key(format!("{}/visual", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
+            .child(grid_canvas);
+
+        for ci in 0..self.categories.len() {
+            let a0 = -FRAC_PI_2 + ci as f32 * cat_sweep;
+            let mid_rad = a0 + cat_sweep * 0.5;
+            let is_hov_cat = hover_cat == Some(ci);
+            let is_sel_cat = selected_cat == Some(ci);
+            let pull = if is_sel_cat && is_hov_cat {
+                8.5_f32
+            } else if is_sel_cat || is_hov_cat {
+                6.0_f32
+            } else {
+                0.0_f32
+            };
+            let pull_off = sync_chart_live_vec2(
+                cx,
+                &format!("{}/cat-pull-{ci}", self.key),
+                [mid_rad.cos() * pull, mid_rad.sin() * pull],
+                &pull_anim,
+            );
+            let cat_tok = resolve_state_token(is_sel_cat, has_sel, is_hov_cat, has_hover, hl_mode);
+            let cat_op = cat_tok.opacity(&self.interaction.state_style);
+            let cat_series = vis_series.clone();
+            let focus_c = focus_owned.clone();
+            let cat_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+                let cw = sz[0].max(1.0);
+                let ch = sz[1].max(1.0);
+                let cx_p = cw * 0.5;
+                let cy_p = ch * 0.5;
+                let r_out = cw.min(ch).max(80.0) * 0.41;
+                let r_in = r_out * inner_r_ratio;
+                let mut shape = Shape::with_capacity(cat_series.len() * 2 + 2);
                 match active_mode {
                     RoseLayoutMode::Grouped => {
-                        let ns = draw_series.len().max(1);
+                        let ns = cat_series.len().max(1);
                         let sub_sweep = cat_sweep / ns as f32;
-                        for (si, (_, s, sc)) in draw_series.iter().enumerate() {
+                        for (si, (_, s, sc)) in cat_series.iter().enumerate() {
                             let raw_v = s.values.get(ci).copied().unwrap_or(0.0);
                             let v = if raw_v.is_finite() { raw_v.max(0.0) } else { 0.0 };
                             let r1 = r_in + (r_out - r_in) * ((v / max_v).clamp(0.0, 1.0) as f32);
                             let c = if single_series { palette[ci % palette.len()] } else { *sc };
-                            let s_dim = focus_owned.as_deref().is_some_and(|fid| fid != s.id);
-                            let alpha = if cat_dim || s_dim { 0.30 } else { 0.92 };
+                            let s_dim = focus_c.as_deref().is_some_and(|fid| fid != s.id);
+                            let alpha = (if s_dim { 0.30 } else { 0.92 }) * cat_op;
                             let sa0 = a0 + si as f32 * sub_sweep;
                             let sa1 = sa0 + sub_sweep;
                             shape = paint_rose_wedge(
@@ -367,7 +495,7 @@ impl RoseChart {
                     }
                     RoseLayoutMode::Stacked => {
                         let mut acc = 0.0_f64;
-                        for (_, s, sc) in &draw_series {
+                        for (_, s, sc) in &cat_series {
                             let raw_v = s.values.get(ci).copied().unwrap_or(0.0);
                             let v = if raw_v.is_finite() { raw_v.max(0.0) } else { 0.0 };
                             let r0 = r_in + (r_out - r_in) * ((acc / max_v).clamp(0.0, 1.0) as f32);
@@ -377,8 +505,8 @@ impl RoseChart {
                                 continue;
                             }
                             let c = if single_series { palette[ci % palette.len()] } else { *sc };
-                            let s_dim = focus_owned.as_deref().is_some_and(|fid| fid != s.id);
-                            let alpha = if cat_dim || s_dim { 0.30 } else { 0.92 };
+                            let s_dim = focus_c.as_deref().is_some_and(|fid| fid != s.id);
+                            let alpha = (if s_dim { 0.30 } else { 0.92 }) * cat_op;
                             shape = paint_rose_wedge(
                                 shape,
                                 [cx_p, cy_p],
@@ -393,18 +521,51 @@ impl RoseChart {
                         }
                     }
                 }
-            }
-            shape
-        })
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .inert();
+                shape
+            })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .live_offset(pull_off)
+            .inert();
+            visual_layer = visual_layer.child(cat_canvas);
+        }
 
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
         let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
         let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
+        let cats_mv = self.categories.clone();
         let cats_dn = self.categories.clone();
         let series_dn = vis_series.clone();
         let on_sel_cb = self.on_select;
+        let on_hov_mv = self.on_hover.clone();
+        let enable_select = self.interaction.element_select;
+
+        for (ci, lbl) in self.categories.iter().enumerate() {
+            let mid = -FRAC_PI_2 + (ci as f32 + 0.5) * cat_sweep;
+            let lx = center + mid.cos() * (outer_r + 16.0) - 24.0;
+            let ly = center + mid.sin() * (outer_r + 16.0) - 7.0;
+            visual_layer = visual_layer.child(
+                el().pin(
+                    Some(lx.clamp(2.0, (canvas_sz - 50.0).max(2.0))),
+                    Some(ly.clamp(2.0, (canvas_sz - 16.0).max(2.0))),
+                    None,
+                    None,
+                )
+                .w(48.0)
+                .h(14.0)
+                .center()
+                .inert()
+                .child(
+                    text(lbl.clone())
+                        .font(theme.font_tabular(9.5).lh(12.0))
+                        .color(if active_cat == Some(ci) {
+                            theme.color_text
+                        } else {
+                            sec_fg
+                        })
+                        .truncate(),
+                ),
+            );
+        }
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
@@ -414,19 +575,31 @@ impl RoseChart {
             .label(self.title.clone().unwrap_or_else(|| self.key.clone()))
             .cursor(Cursor::Pointer)
             .on_pointer_move_local_handler(PointerHandler::from_erased(
-                move |_, ev: PointerEvent, _tx| {
+                move |sa, ev: PointerEvent, tx| {
                     let next = hit_rose_category(ev.x, ev.y, ev.w, ev.h, inner_r_ratio, n_cats);
                     let cur = st_mv
                         .get::<RoseUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
+                    let changed = cur.hover_cat != next;
                     let moved = next.is_some()
                         && ((ev.x - cur.hover_pos[0]).abs() > 2.0
                             || (ev.y - cur.hover_pos[1]).abs() > 2.0);
-                    if cur.hover_cat != next || moved {
+                    if changed || moved {
                         st_mv.update(&sc_mv, &k_mv, RoseUiState::default, |u| {
                             u.hover_cat = next;
+                            u.tooltip_dismissed = true;
                             u.hover_pos = [ev.x, ev.y];
                         });
+                        if changed && let Some(ref cb) = on_hov_mv {
+                            let ev_out = next.map(|ci| ChartHoverEvent {
+                                chart_key: k_mv.clone(),
+                                series_id: None,
+                                category: cats_mv.get(ci).cloned().unwrap_or_default(),
+                                index: ci,
+                                value: None,
+                            });
+                            cb(sa, ev_out, tx);
+                        }
                     }
                 },
             ))
@@ -439,11 +612,15 @@ impl RoseChart {
                     if cur.is_some() {
                         st_ex.update(&sc_ex, &k_ex, RoseUiState::default, |u| {
                             u.hover_cat = None;
+                            u.tooltip_dismissed = true;
                         });
                     }
                 }
             })
             .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                if !enable_select {
+                    return;
+                }
                 if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 {
                     let hit = hit_rose_category(d.x, d.y, d.w, d.h, inner_r_ratio, n_cats);
                     st_dn.update(&sc_dn, &k_dn, RoseUiState::default, |u| {
@@ -470,37 +647,23 @@ impl RoseChart {
                     }
                 }
             }))
-            .child(rose_canvas);
+            .child(enter.wrap_sector_plot(
+                cx,
+                &self.key,
+                visual_layer,
+                bg,
+                -FRAC_PI_2,
+                TAU,
+            ));
 
-        for (ci, lbl) in self.categories.iter().enumerate() {
-            let mid = -FRAC_PI_2 + (ci as f32 + 0.5) * cat_sweep;
-            let lx = center + mid.cos() * (outer_r + 16.0) - 24.0;
-            let ly = center + mid.sin() * (outer_r + 16.0) - 7.0;
-            plot = plot.child(
-                el().pin(
-                    Some(lx.clamp(2.0, (canvas_sz - 50.0).max(2.0))),
-                    Some(ly.clamp(2.0, (canvas_sz - 16.0).max(2.0))),
-                    None,
-                    None,
-                )
-                .w(48.0)
-                .h(14.0)
-                .center()
-                .inert()
-                .child(
-                    text(lbl.clone())
-                        .font(theme.font_tabular(9.5).lh(12.0))
-                        .color(if active_cat == Some(ci) {
-                            theme.color_text
-                        } else {
-                            sec_fg
-                        })
-                        .truncate(),
-                ),
-            );
-        }
-
-        if let Some(hi) = active_cat {
+        let tip_idx = hover_cat.or_else(|| {
+            if !ui.tooltip_dismissed {
+                self.default_tooltip.filter(|&i| i < self.categories.len())
+            } else {
+                None
+            }
+        });
+        let tip_content = tip_idx.map(|hi| {
             let title = self
                 .categories
                 .get(hi)
@@ -515,15 +678,23 @@ impl RoseChart {
                     })
                 })
                 .collect();
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme);
-            let tip = self.parts.apply_part(RosePart::Tooltip, tip, theme);
-            let tx_px = place_tooltip_x(ui.hover_pos[0], canvas_sz, 148.0);
-            let ty_px = if ui.hover_pos[1] > canvas_sz * 0.58 {
-                (ui.hover_pos[1] - 74.0).max(4.0)
+            let anchor = if hover_cat.is_some() {
+                ui.hover_pos
             } else {
-                (ui.hover_pos[1] + 12.0).min((canvas_sz - 74.0).max(4.0))
+                let mid = -FRAC_PI_2 + (hi as f32 + 0.5) * cat_sweep;
+                [center + mid.cos() * outer_r * 0.55, center + mid.sin() * outer_r * 0.55]
             };
-            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+            let tx_px = place_tooltip_x(anchor[0], canvas_sz, 148.0);
+            let ty_px = if anchor[1] > canvas_sz * 0.58 {
+                (anchor[1] - 74.0).max(4.0)
+            } else {
+                (anchor[1] + 12.0).min((canvas_sz - 74.0).max(4.0))
+            };
+            (title, rows, [tx_px, ty_px])
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+            let tip = self.parts.apply_part(RosePart::Tooltip, tip, theme);
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(RosePart::Plot, plot, theme);

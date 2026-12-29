@@ -11,14 +11,18 @@ use std::rc::Rc;
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
-use antd_tokens::types::mix;
+use antd_tokens::theme::AntTheme;
+use antd_tokens::types::{hex, mix};
 use rune::{
     Color, Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
     StateAccess, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
 use super::common::{
-    ChartTooltipRow, build_tooltip_card, paint_annular_sector, paint_disc, paint_ring_stroke,
+    ChartTooltipRow, paint_annular_sector, paint_disc, paint_ring_stroke,
+};
+use super::plot_kit::{
+    ChartAnimate, chart_enter_progress, render_gliding_tooltip,
 };
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
@@ -640,6 +644,45 @@ fn place_clamped_tooltip(
     )
 }
 
+fn sunburst_center_bg(theme: &AntTheme, is_drilled: bool, bg: Color, rec: Color) -> Color {
+    if is_drilled {
+        if theme.dark {
+            hex(0x181B22)
+        } else {
+            rec
+        }
+    } else {
+        bg
+    }
+}
+
+fn sunburst_center_inks(theme: &AntTheme, is_drilled: bool, center_bg: Color) -> (Color, Color, Color) {
+    if is_drilled && theme.dark {
+        let fg = ensure_chart_aa_contrast(Color::WHITE, center_bg, true);
+        let back_fg = ensure_chart_aa_contrast(theme.primary.hover, center_bg, true);
+        (fg, fg, back_fg)
+    } else {
+        (
+            ensure_chart_aa_contrast(theme.color_text_secondary, center_bg, theme.dark),
+            ensure_chart_aa_contrast(theme.color_text, center_bg, theme.dark),
+            ensure_chart_aa_contrast(theme.primary.text, center_bg, theme.dark),
+        )
+    }
+}
+
+fn hash_drill_replay_token(base: u64, active_drill: &[String]) -> u64 {
+    let mut h = base.wrapping_add(0xcbf2_9ce4_8422_2325);
+    for seg in active_drill {
+        for b in seg.bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
 /// Interactive multi-level concentric [`SunburstChart`] with drilldown, center return disc,
 /// breadcrumbs, `Esc` pop-up navigation, ancestor-to-descendant hover highlight, and tooltips.
 pub struct SunburstChart {
@@ -651,6 +694,8 @@ pub struct SunburstChart {
     decimals: usize,
     inner_ratio: f32,
     max_depth: Option<usize>,
+    animate: ChartAnimate,
+    replay_token: u64,
     on_select: Option<SunburstSelectFn>,
     parts: PartModifiers<SunburstPart>,
 }
@@ -667,6 +712,8 @@ impl SunburstChart {
             decimals: 0,
             inner_ratio: 0.28,
             max_depth: None,
+            animate: ChartAnimate::sector_in(),
+            replay_token: 0,
             on_select: None,
             parts: PartModifiers::new(),
         }
@@ -705,6 +752,16 @@ impl SunburstChart {
     /// Caps visible concentric ring depth relative to the active drill root.
     pub fn max_depth(mut self, depth: usize) -> Self {
         self.max_depth = Some(depth.max(1));
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
         self
     }
 
@@ -773,6 +830,11 @@ impl SunburstChart {
                 .position(|s| s.path_ids.as_slice() == hp)
         });
         let is_drilled = !layout.active_drill.is_empty();
+        let effective_replay = hash_drill_replay_token(self.replay_token, &layout.active_drill);
+        let enter = chart_enter_progress(cx, &self.key, self.animate, effective_replay);
+        let center_bg_resolved = sunburst_center_bg(theme, is_drilled, bg, rec);
+        let (center_title_fg, center_val_fg, center_back_fg) =
+            sunburst_center_inks(theme, is_drilled, center_bg_resolved);
 
         // Build breadcrumb bar
         let mut bc = row().min_w(0.0).gap(4.0).flex_wrap().center_y();
@@ -915,7 +977,8 @@ impl SunburstChart {
             let draw_outline_c = theme.primary.base;
             let draw_drilled_c = layout.drilled_color;
             let draw_bg = bg;
-            let draw_center_bg = if is_drilled { rec } else { bg };
+            let draw_center_bg = center_bg_resolved;
+            let draw_dark = theme.dark;
 
             let ring_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
                 let cw = sz[0].max(1.0);
@@ -931,7 +994,7 @@ impl SunburstChart {
                     let related = draw_hover
                         .as_deref()
                         .is_none_or(|hp| is_path_related(&s.path_ids, hp));
-                    let fill = if related { s.color } else { scale_alpha(s.color, 0.24) };
+                    let fill = if related { s.color } else { scale_alpha(s.color, 0.32) };
                     shape = paint_annular_sector_arc(
                         shape,
                         [cx_p, cy_p],
@@ -996,7 +1059,7 @@ impl SunburstChart {
                         cy_p,
                         (in_r - 2.0).max(4.0),
                         1.75,
-                        scale_alpha(dc, 0.78),
+                        scale_alpha(dc, if draw_dark { 0.96 } else { 0.82 }),
                     );
                 }
 
@@ -1047,6 +1110,10 @@ impl SunburstChart {
                 .key(format!("{}/stage", self.key))
                 .size(stage_sz, stage_sz)
                 .shrink_by(0.0)
+                .inert();
+            let mut ring_visual = el()
+                .key(format!("{}/ring-visual", self.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .inert()
                 .child(ring_canvas);
 
@@ -1070,7 +1137,7 @@ impl SunburstChart {
                     let lx = (cx_p + rx - bw * 0.5).clamp(2.0, (stage_sz - bw - 2.0).max(2.0));
                     let ly = (cy_p + ry - LABEL_LINE_H * 0.5)
                         .clamp(2.0, (stage_sz - LABEL_LINE_H - 2.0).max(2.0));
-                    stage = stage.child(
+                    ring_visual = ring_visual.child(
                         el().key(format!("{}/lbl-{idx}", self.key))
                             .pin(Some(lx), Some(ly), None, None)
                             .w(bw)
@@ -1088,10 +1155,18 @@ impl SunburstChart {
                 }
             }
 
-            // Center readout / return indicator
+            stage = stage.child(enter.wrap_sector_plot(
+                cx,
+                &self.key,
+                ring_visual,
+                bg,
+                -FRAC_PI_2,
+                TAU,
+            ));
+
+            // Center readout / return indicator (kept upright and crisp above sweep mask)
             let in_r = inner_radius(outer_r, layout.inner_ratio);
             let hole_d = (in_r * 1.72).max(28.0);
-            let center_bg = if is_drilled { rec } else { bg };
             let center_title = if let Some(hi) = hover_sector_idx {
                 layout.sectors[hi].label.clone()
             } else {
@@ -1130,32 +1205,20 @@ impl SunburstChart {
                 .child(
                     text(center_title)
                         .font(TextStyle::new(10.0, 500.0).lh(13.0))
-                        .color(ensure_chart_aa_contrast(
-                            theme.color_text_secondary,
-                            center_bg,
-                            theme.dark,
-                        ))
+                        .color(center_title_fg)
                         .truncate(),
                 )
                 .child(
                     text(center_val)
                         .font(theme.font_tabular((in_r * 0.25).clamp(11.0, 15.0)).lh(17.0))
-                        .color(ensure_chart_aa_contrast(
-                            theme.color_text,
-                            center_bg,
-                            theme.dark,
-                        ))
+                        .color(center_val_fg)
                         .truncate(),
                 );
             if is_drilled && hole_d >= 54.0 {
                 center_col = center_col.child(
                     text(if is_zh { "← 返回" } else { "← Back" })
                         .font(TextStyle::new(9.5, 500.0).lh(12.0))
-                        .color(ensure_chart_aa_contrast(
-                            theme.primary.text,
-                            center_bg,
-                            theme.dark,
-                        ))
+                        .color(center_back_fg)
                         .truncate(),
                 );
             }
@@ -1178,7 +1241,7 @@ impl SunburstChart {
                 .clip_x()
                 .clip_y()
                 .cursor(
-                    if hover_sector_idx.is_some_and(|i| layout.sectors[i].has_children)
+                    if hover_sector_idx.is_some()
                         || (is_drilled && ui.hover_center)
                     {
                         Cursor::Pointer
@@ -1301,8 +1364,8 @@ impl SunburstChart {
                         .child(stage),
                 );
 
-            // Opaque hover tooltip clamped inside canvas bounds
-            if let Some(hi) = hover_sector_idx {
+            // Gliding opaque hover tooltip clamped inside canvas bounds
+            let tip_content = hover_sector_idx.map(|hi| {
                 let hs = &layout.sectors[hi];
                 let parent_pct = if hs.parent_value > 0.0 {
                     (hs.value / hs.parent_value) * 100.0
@@ -1347,16 +1410,14 @@ impl SunburstChart {
                 let tip_w = 224.0_f32.min((plot_w - 8.0).max(120.0));
                 let tip_h = 34.0 + rows.len() as f32 * 18.0;
                 let (tx, ty) = place_clamped_tooltip(ui.hover_pos, plot_w, plot_h, tip_w, tip_h);
-                let tip = build_tooltip_card(
-                    format!("{}/tooltip", self.key),
-                    hs.path_labels.join(" / "),
-                    rows,
-                    theme,
-                )
-                .max_w(tip_w)
-                .clip_x();
-                let tip = self.parts.apply_part(SunburstPart::Tooltip, tip, theme);
-                plot = plot.child(tip.pin(Some(tx), Some(ty), None, None));
+                (hs.path_labels.join(" / "), rows, [tx, ty])
+            });
+            if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+                let tip_w = 224.0_f32.min((plot_w - 8.0).max(120.0));
+                let tip = self
+                    .parts
+                    .apply_part(SunburstPart::Tooltip, tip.max_w(tip_w).clip_x(), theme);
+                plot = plot.child(tip);
             }
 
             self.parts.apply_part(SunburstPart::Plot, plot, theme)
@@ -1798,5 +1859,31 @@ mod tests {
         render_and_check(shape_240, a0, a_240, false, "opaque-240deg");
         render_and_check(shape_240_dim, a0, a_240, false, "dimmed-24pct-240deg");
         render_and_check(shape_360, a0, a_360, true, "opaque-360deg");
+    }
+
+    #[test]
+    fn dark_mode_drilled_center_hole_meets_wcag_aa_contrast() {
+        let dark = AntTheme::dark();
+        let bg = chart_surface(&dark);
+        let rec = chart_recessed(&dark);
+        let center_bg = sunburst_center_bg(&dark, true, bg, rec);
+        assert_eq!(center_bg, hex(0x181B22));
+        let (title_fg, val_fg, back_fg) = sunburst_center_inks(&dark, true, center_bg);
+        assert!(contrast_ratio(title_fg, center_bg) >= 4.5, "title contrast failed");
+        assert!(contrast_ratio(val_fg, center_bg) >= 4.5, "value contrast failed");
+        assert!(contrast_ratio(back_fg, center_bg) >= 4.5, "back link contrast failed");
+        assert_eq!(sunburst_center_bg(&dark, false, bg, rec), bg);
+    }
+
+    #[test]
+    fn drill_replay_token_hash_is_deterministic_and_distinct() {
+        let h_root = hash_drill_replay_token(0, &[]);
+        let h_a = hash_drill_replay_token(0, &["eng".into()]);
+        let h_ab = hash_drill_replay_token(0, &["eng".into(), "be".into()]);
+        let h_b = hash_drill_replay_token(0, &["ops".into()]);
+        assert_eq!(h_a, hash_drill_replay_token(0, &["eng".into()]));
+        assert_ne!(h_root, h_a);
+        assert_ne!(h_a, h_ab);
+        assert_ne!(h_a, h_b);
     }
 }

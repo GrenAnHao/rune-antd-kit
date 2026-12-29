@@ -15,9 +15,8 @@ use rune::{
     col, el, row, text,
 };
 
-use super::common::{
-    ChartTooltipRow, build_chip_button, build_tooltip_card, paint_disc,
-};
+use super::common::{ChartTooltipRow, build_chip_button, paint_disc};
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
 use super::theme::{chart_surface, ensure_chart_aa_contrast, format_chart_number};
 
 const START_RAD: f32 = 150.0 * PI / 180.0;
@@ -159,6 +158,7 @@ fn gauge_hub_radius(outer_r: f32) -> f32 {
 
 #[derive(Clone, Copy, Debug)]
 struct TriangleNeedleGeom {
+    #[cfg(test)]
     hub_r: f32,
     poly: [[f32; 2]; 4],
 }
@@ -178,7 +178,11 @@ fn triangle_needle_geometry(geom: GaugeGeometry, val_angle: f32) -> TriangleNeed
         [base[0] - perp[0] * base_hw, base[1] - perp[1] * base_hw],
         [tip[0] - perp[0] * tip_hw, tip[1] - perp[1] * tip_hw],
     ];
-    TriangleNeedleGeom { hub_r, poly }
+    TriangleNeedleGeom {
+        #[cfg(test)]
+        hub_r,
+        poly,
+    }
 }
 
 fn gauge_center_kpi_rect(
@@ -411,7 +415,7 @@ fn stroke_arc_rounded(
     shape.stroke_with(pts, false, width, LineCap::Round, color)
 }
 
-fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> Shape {
+fn paint_gauge_arcs(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> Shape {
     let span = (spec.hi - spec.lo).max(1e-9);
     let val_angle = START_RAD + SWEEP_RAD * spec.frac.clamp(0.0, 1.0);
     let band_w = (geom.outer_r - geom.inner_band_r).max(6.0);
@@ -498,8 +502,10 @@ fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> S
             }
         }
     }
+    shape
+}
 
-    // Major (5) and minor (16) radial ticks neatly INSIDE the arc with clear radial margin.
+fn paint_gauge_ticks(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> Shape {
     if spec.show_ticks {
         let major_count = 4usize;
         let minor_per = 4usize;
@@ -527,8 +533,12 @@ fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> S
             );
         }
     }
+    shape
+}
 
-    // Active value indicator reaching ~78% of inner arc radius with layered concentric hub cap.
+fn paint_gauge_needle(mut shape: Shape, geom: GaugeGeometry, val_angle: f32, spec: &GaugeDrawSpec) -> Shape {
+    let band_w = (geom.outer_r - geom.inner_band_r).max(6.0);
+    let r_mid = (geom.outer_r + geom.inner_band_r) * 0.5;
     let dir = [val_angle.cos(), val_angle.sin()];
     let perp = [-dir[1], dir[0]];
     match spec.pointer_style {
@@ -548,23 +558,14 @@ fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> S
                 [geom.cx - perp[0] * base_hw, geom.cy - perp[1] * base_hw],
                 [tip[0] - perp[0] * tip_hw, tip[1] - perp[1] * tip_hw],
             ];
-            // Underlay halo before the shaft so the background ring never slices the needle.
             shape = paint_disc(shape, geom.cx, geom.cy, hub_r + 2.0, spec.bg);
             shape = shape.fill(needle_poly, spec.needle_ink);
-
-            // Even-parity concentric borderless disks for the pivot hub (zero `.border(...)` circles).
-            shape = paint_disc(shape, geom.cx, geom.cy, hub_r, spec.active_color);
-            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.56, spec.bg);
-            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.28, spec.hub_dot);
         }
         GaugePointerStyle::ModernTriangle => {
+            let hub_r = gauge_hub_radius(geom.outer_r);
             let tri = triangle_needle_geometry(geom, val_angle);
-            // Underlay halo before the tapered shaft so edges fuse seamlessly into the hub cap.
-            shape = paint_disc(shape, geom.cx, geom.cy, tri.hub_r + 1.8, spec.bg);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r + 1.8, spec.bg);
             shape = shape.fill(tri.poly.to_vec(), spec.active_color);
-            shape = paint_disc(shape, geom.cx, geom.cy, tri.hub_r, spec.active_color);
-            shape = paint_disc(shape, geom.cx, geom.cy, tri.hub_r * 0.52, spec.bg);
-            shape = paint_disc(shape, geom.cx, geom.cy, tri.hub_r * 0.24, spec.needle_ink);
         }
         GaugePointerStyle::MinimalDot => {
             let mx = geom.cx + dir[0] * r_mid;
@@ -574,6 +575,24 @@ fn paint_gauge(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> S
             shape = paint_disc(shape, mx, my, dot_r, spec.active_color);
             shape = paint_disc(shape, mx, my, dot_r * 0.46, spec.bg);
         }
+    }
+    shape
+}
+
+fn paint_gauge_hub(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> Shape {
+    let hub_r = gauge_hub_radius(geom.outer_r);
+    match spec.pointer_style {
+        GaugePointerStyle::ClassicNeedle => {
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r, spec.active_color);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.56, spec.bg);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.28, spec.hub_dot);
+        }
+        GaugePointerStyle::ModernTriangle => {
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r, spec.active_color);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.52, spec.bg);
+            shape = paint_disc(shape, geom.cx, geom.cy, hub_r * 0.24, spec.needle_ink);
+        }
+        GaugePointerStyle::MinimalDot => {}
     }
     shape
 }
@@ -597,6 +616,8 @@ pub struct GaugeChart {
     show_style_toggle: bool,
     show_pointer_toggle: bool,
     show_ticks: bool,
+    animate: ChartAnimate,
+    replay_token: u64,
     parts: PartModifiers<GaugePart>,
 }
 
@@ -620,6 +641,8 @@ impl GaugeChart {
             show_style_toggle: false,
             show_pointer_toggle: false,
             show_ticks: true,
+            animate: ChartAnimate::gauge_sweep(),
+            replay_token: 0,
             parts: PartModifiers::new(),
         }
     }
@@ -699,6 +722,16 @@ impl GaugeChart {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn parts(mut self, parts: PartModifiers<GaugePart>) -> Self {
         self.parts = parts;
         self
@@ -712,6 +745,7 @@ impl GaugeChart {
         let ui = store
             .get::<GaugeUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
@@ -773,15 +807,106 @@ impl GaugeChart {
             active_color,
             hub_dot: text_fg,
         };
-        let canvas_el = canvas_with(move |sz: [f32; 2], _sc: f32| {
-            let cw = sz[0].max(1.0);
-            let ch = sz[1].max(1.0);
-            let g = gauge_geometry(cw, ch);
-            let shape = Shape::with_capacity(64);
-            paint_gauge(shape, g, &draw_spec)
+        // Square pivot-centered stage so both the WGSL angular sweep mask center and the
+        // needle's `.origin(0.5, 0.5)` rotation pivot align exactly on `(geom.cx, geom.cy)`.
+        let ring_box_sz = (geom.outer_r * 2.24).max(80.0);
+        let ring_left = geom.cx - ring_box_sz * 0.5;
+        let ring_top = geom.cy - ring_box_sz * 0.5;
+
+        let arc_spec = draw_spec.clone();
+        let arc_geom = geom;
+        let arc_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let local_geom = GaugeGeometry {
+                cx: sz[0] * 0.5,
+                cy: sz[1] * 0.5,
+                ..arc_geom
+            };
+            paint_gauge_arcs(Shape::with_capacity(40), local_geom, &arc_spec)
         })
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
+
+        let wrapped_arcs = enter.wrap_sector_plot(
+            cx,
+            &self.key,
+            arc_canvas,
+            bg,
+            START_RAD,
+            (frac * SWEEP_RAD).max(0.01),
+        );
+
+        let ticks_spec = draw_spec.clone();
+        let ticks_geom = geom;
+        let ticks_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let local_geom = GaugeGeometry {
+                cx: sz[0] * 0.5,
+                cy: sz[1] * 0.5,
+                ..ticks_geom
+            };
+            paint_gauge_ticks(Shape::with_capacity(20), local_geom, &ticks_spec)
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+
+        let needle_rot_tw = enter.sync_rotation_tween(
+            cx,
+            &format!("{}/needle-rot", self.key),
+            0.0,
+            frac * SWEEP_RAD,
+        );
+        let needle_angle = if needle_rot_tw.is_some() {
+            START_RAD
+        } else {
+            START_RAD + SWEEP_RAD * frac
+        };
+        let needle_spec = draw_spec.clone();
+        let needle_geom = geom;
+        let needle_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let local_geom = GaugeGeometry {
+                cx: sz[0] * 0.5,
+                cy: sz[1] * 0.5,
+                ..needle_geom
+            };
+            paint_gauge_needle(Shape::with_capacity(8), local_geom, needle_angle, &needle_spec)
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+        let needle_layer = if let Some(ref rot_tw) = needle_rot_tw {
+            el().key(format!("{}/needle", self.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .origin(0.5, 0.5)
+                .live_rotation(rot_tw)
+                .inert()
+                .child(needle_canvas)
+        } else {
+            el().key(format!("{}/needle", self.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert()
+                .child(needle_canvas)
+        };
+
+        let hub_spec = draw_spec;
+        let hub_geom = geom;
+        let hub_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let local_geom = GaugeGeometry {
+                cx: sz[0] * 0.5,
+                cy: sz[1] * 0.5,
+                ..hub_geom
+            };
+            paint_gauge_hub(Shape::with_capacity(4), local_geom, &hub_spec)
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+
+        let dial_stage = el()
+            .key(format!("{}/dial", self.key))
+            .pin(Some(ring_left), Some(ring_top), None, None)
+            .size(ring_box_sz, ring_box_sz)
+            .inert()
+            .child(wrapped_arcs)
+            .child(ticks_canvas)
+            .child(needle_layer)
+            .child(hub_canvas);
 
         let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
@@ -890,7 +1015,7 @@ impl GaugeChart {
                     }
                 }
             })
-            .child(canvas_el)
+            .child(dial_stage)
             .child(
                 row()
                     .pin(Some(0.0), Some(center_top), Some(0.0), None)
@@ -933,7 +1058,7 @@ impl GaugeChart {
             }
         }
 
-        if ui.hovered {
+        let tip_content = ui.hovered.then(|| {
             let rows = vec![
                 ChartTooltipRow::new(
                     if is_zh { "当前值" } else { "Value" },
@@ -956,15 +1081,6 @@ impl GaugeChart {
                     Some(active_color),
                 ),
             ];
-            let tip = build_tooltip_card(
-                format!("{}/tooltip", self.key),
-                self.title.clone().unwrap_or_else(|| {
-                    if is_zh { "仪表盘指标" } else { "Gauge Metric" }.into()
-                }),
-                rows,
-                theme,
-            );
-            let tip = self.parts.apply_part(GaugePart::Tooltip, tip, theme);
             let placement = place_gauge_tooltip(
                 ui.hover_pos,
                 plot_w,
@@ -972,12 +1088,17 @@ impl GaugeChart {
                 kpi_rect,
                 [GAUGE_TOOLTIP_EST_W, GAUGE_TOOLTIP_EST_H],
             );
-            let pinned = if placement.anchor_right {
-                tip.pin(None, Some(placement.y), Some(6.0), None)
-            } else {
-                tip.pin(Some(placement.x), Some(placement.y), None, None)
-            };
-            plot = plot.child(pinned);
+            (
+                self.title.clone().unwrap_or_else(|| {
+                    if is_zh { "仪表盘指标" } else { "Gauge Metric" }.into()
+                }),
+                rows,
+                [placement.x, placement.y],
+            )
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+            let tip = self.parts.apply_part(GaugePart::Tooltip, tip, theme);
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(GaugePart::Plot, plot, theme);

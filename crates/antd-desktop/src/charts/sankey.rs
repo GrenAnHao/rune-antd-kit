@@ -15,7 +15,10 @@ use rune::{
 };
 
 use super::common::{
-    ChartTooltipRow, build_chip_button, build_tooltip_card, place_tooltip_x, sample_cubic_points,
+    ChartTooltipRow, build_chip_button, place_tooltip_x, sample_cubic_points,
+};
+use super::plot_kit::{
+    AnimateType, ChartAnimate, chart_enter_progress, render_gliding_tooltip,
 };
 use super::theme::{chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number};
 use crate::locale::DesktopLocale;
@@ -241,6 +244,8 @@ pub struct SankeyChart {
     height: f32,
     unit: String,
     decimals: usize,
+    animate: ChartAnimate,
+    replay_token: u64,
     on_select: Option<SankeySelectFn>,
     parts: PartModifiers<SankeyPart>,
 }
@@ -258,6 +263,8 @@ impl SankeyChart {
             height: 260.0,
             unit: String::new(),
             decimals: 0,
+            animate: ChartAnimate::fade_in(),
+            replay_token: 0,
             on_select: None,
             parts: PartModifiers::new(),
         }
@@ -298,6 +305,16 @@ impl SankeyChart {
         self
     }
 
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn on_select<S: 'static>(
         mut self,
         f: impl Fn(&mut S, SankeySelectEvent, &mut Tx) + 'static,
@@ -323,6 +340,7 @@ impl SankeyChart {
         let ui = store
             .get::<SankeyUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
@@ -482,19 +500,49 @@ impl SankeyChart {
         });
         let has_focus = active_node_idx.is_some() || active_link_idx.is_some();
 
+        // Cycle-safe full upstream (ancestor) and downstream (descendant) chain highlighting.
         let mut related_nodes: HashSet<usize> = HashSet::new();
-        if let Some(hi) = active_node_idx {
-            related_nodes.insert(hi);
-            for &(s, t, _) in &valid_links {
-                if s == hi || t == hi {
-                    related_nodes.insert(s);
-                    related_nodes.insert(t);
+        let mut related_links: HashSet<usize> = HashSet::new();
+        let walk_upstream = |seeds: &[usize], rnodes: &mut HashSet<usize>, rlinks: &mut HashSet<usize>| {
+            let mut stack: Vec<usize> = seeds.to_vec();
+            for &id in seeds {
+                rnodes.insert(id);
+            }
+            while let Some(cur) = stack.pop() {
+                for (li, &(s, t, _)) in valid_links.iter().enumerate() {
+                    if t == cur {
+                        rlinks.insert(li);
+                        if rnodes.insert(s) {
+                            stack.push(s);
+                        }
+                    }
                 }
             }
+        };
+        let walk_downstream = |seeds: &[usize], rnodes: &mut HashSet<usize>, rlinks: &mut HashSet<usize>| {
+            let mut stack: Vec<usize> = seeds.to_vec();
+            for &id in seeds {
+                rnodes.insert(id);
+            }
+            while let Some(cur) = stack.pop() {
+                for (li, &(s, t, _)) in valid_links.iter().enumerate() {
+                    if s == cur {
+                        rlinks.insert(li);
+                        if rnodes.insert(t) {
+                            stack.push(t);
+                        }
+                    }
+                }
+            }
+        };
+        if let Some(hi) = active_node_idx {
+            walk_upstream(&[hi], &mut related_nodes, &mut related_links);
+            walk_downstream(&[hi], &mut related_nodes, &mut related_links);
         } else if let Some(li) = active_link_idx {
             let (s, t, _) = valid_links[li];
-            related_nodes.insert(s);
-            related_nodes.insert(t);
+            related_links.insert(li);
+            walk_upstream(&[s], &mut related_nodes, &mut related_links);
+            walk_downstream(&[t], &mut related_nodes, &mut related_links);
         }
 
         // Build ribbon polygons once for both drawing and click hit-testing.
@@ -528,15 +576,18 @@ impl SankeyChart {
         }
 
         let draw_polys = ribbon_polys.clone();
+        let draw_related_links = related_links.clone();
         let ribbon_canvas = canvas_with(move |_sz: [f32; 2], _sc: f32| {
             let mut shape = Shape::with_capacity(draw_polys.len());
-            for (li, (s, t, _, poly, sc)) in draw_polys.iter().enumerate() {
-                let alpha = if let Some(hi) = active_node_idx {
-                    if *s == hi || *t == hi { 0.72 } else { 0.08 }
-                } else if let Some(sel_li) = active_link_idx {
-                    if li == sel_li { 0.78 } else { 0.08 }
-                } else {
+            for (li, (_, _, _, poly, sc)) in draw_polys.iter().enumerate() {
+                let alpha = if !has_focus {
                     0.38
+                } else if active_link_idx == Some(li) {
+                    0.82
+                } else if draw_related_links.contains(&li) {
+                    0.68
+                } else {
+                    0.12
                 };
                 shape = shape.fill(poly.clone(), scale_alpha(*sc, alpha));
             }
@@ -559,6 +610,11 @@ impl SankeyChart {
             .key(format!("{}/stage", self.key))
             .size(plot_w, plot_h)
             .shrink_by(0.0)
+            .cursor(if ui.hover_link.is_some() || ui.hover_node.is_some() {
+                Cursor::Pointer
+            } else {
+                Cursor::Default
+            })
             .on_pointer_move_local_handler(PointerHandler::from_erased(
                 move |_, ev: PointerEvent, _| {
                     let pt = [ev.x, ev.y];
@@ -665,7 +721,7 @@ impl SankeyChart {
                     .pin(Some(nx), Some(ny), None, None)
                     .size(nw, nh)
                     .radius(3.0)
-                    .fill(scale_alpha(nc, if dimmed { 0.28 } else { 1.0 }))
+                    .fill(scale_alpha(nc, if dimmed { 0.34 } else { 1.0 }))
                     .border(
                         if is_active { 2.0 } else { 0.0 },
                         if is_active { theme.primary.base } else { Color::TRANSPARENT },
@@ -760,6 +816,25 @@ impl SankeyChart {
             inner_stage = inner_stage.child(lbl_row.child(pill));
         }
 
+        // Apply finite enter animation WITHOUT `.inert()` so node buttons & ribbons remain interactive.
+        if enter.is_active()
+            && let Some(tw) = enter.progress_tween()
+        {
+            inner_stage = match enter.enter_type() {
+                AnimateType::ZoomIn | AnimateType::SectorIn | AnimateType::WaveIn => {
+                    if let Some(stw) =
+                        enter.sync_rotation_tween(cx, &format!("{}/enter-scale", self.key), 0.84, 1.0)
+                    {
+                        inner_stage.origin(0.5, 0.5).live_scale(&stw).live_opacity(tw)
+                    } else {
+                        inner_stage.live_opacity(tw)
+                    }
+                }
+                AnimateType::None => inner_stage,
+                _ => inner_stage.live_opacity(tw),
+            };
+        }
+
         let mut plot = el()
             .key(format!("{}/plot", self.key))
             .w_full()
@@ -784,8 +859,8 @@ impl SankeyChart {
                     .child(inner_stage),
             );
 
-        // Tooltip for hovered/locked node OR locked link
-        if let Some(hi) = active_node_idx {
+        // Gliding opaque tooltip for hovered/locked node OR locked link
+        let tip_content = if let Some(hi) = active_node_idx {
             let n = &self.nodes[hi];
             let locked = hover_node_idx.is_none() && locked_node_idx == Some(hi);
             let net = out_sum[hi] - in_sum[hi];
@@ -840,8 +915,6 @@ impl SankeyChart {
                     Some(self.nodes[t].color.unwrap_or(palette[t % palette.len()])),
                 ));
             }
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), title, rows, theme);
-            let tip = self.parts.apply_part(SankeyPart::Tooltip, tip, theme);
             let anchor_x = if hover_node_idx.is_some() {
                 ui.hover_pos[0]
             } else {
@@ -858,40 +931,43 @@ impl SankeyChart {
             } else {
                 (anchor_y + 12.0).min((plot_h - 110.0).max(6.0))
             };
-            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
-        } else if let Some(li) = active_link_idx {
-            let (s, t, val) = valid_links[li];
-            let rows = vec![
-                ChartTooltipRow::new(
-                    if is_zh { "流量" } else { "Flow" },
-                    format!("{}{}", format_chart_number(val, self.decimals), self.unit),
-                    Some(self.nodes[s].color.unwrap_or(palette[s % palette.len()])),
-                ),
-                ChartTooltipRow::new(
-                    if is_zh { "占源节点流出" } else { "of Source Out" },
-                    format!("{:.1}%", (val / out_sum[s].max(1e-9)) * 100.0),
-                    None,
-                ),
-                ChartTooltipRow::new(
-                    if is_zh { "占目标流入" } else { "of Target In" },
-                    format!("{:.1}%", (val / in_sum[t].max(1e-9)) * 100.0),
-                    None,
-                ),
-            ];
-            let tip = build_tooltip_card(
-                format!("{}/tooltip", self.key),
-                format!("{} → {}", self.nodes[s].label, self.nodes[t].label),
-                rows,
-                theme,
-            );
+            Some((title, rows, [tx_px, ty_px]))
+        } else {
+            active_link_idx.map(|li| {
+                let (s, t, val) = valid_links[li];
+                let rows = vec![
+                    ChartTooltipRow::new(
+                        if is_zh { "流量" } else { "Flow" },
+                        format!("{}{}", format_chart_number(val, self.decimals), self.unit),
+                        Some(self.nodes[s].color.unwrap_or(palette[s % palette.len()])),
+                    ),
+                    ChartTooltipRow::new(
+                        if is_zh { "占源节点流出" } else { "of Source Out" },
+                        format!("{:.1}%", (val / out_sum[s].max(1e-9)) * 100.0),
+                        None,
+                    ),
+                    ChartTooltipRow::new(
+                        if is_zh { "占目标流入" } else { "of Target In" },
+                        format!("{:.1}%", (val / in_sum[t].max(1e-9)) * 100.0),
+                        None,
+                    ),
+                ];
+                let tx_px = place_tooltip_x(ui.hover_pos[0], plot_w, 196.0);
+                let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
+                    (ui.hover_pos[1] - 88.0).max(6.0)
+                } else {
+                    (ui.hover_pos[1] + 12.0).min((plot_h - 88.0).max(6.0))
+                };
+                (
+                    format!("{} → {}", self.nodes[s].label, self.nodes[t].label),
+                    rows,
+                    [tx_px, ty_px],
+                )
+            })
+        };
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
             let tip = self.parts.apply_part(SankeyPart::Tooltip, tip, theme);
-            let tx_px = place_tooltip_x(ui.hover_pos[0], plot_w, 196.0);
-            let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
-                (ui.hover_pos[1] - 88.0).max(6.0)
-            } else {
-                (ui.hover_pos[1] + 12.0).min((plot_h - 88.0).max(6.0))
-            };
-            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(SankeyPart::Plot, plot, theme);

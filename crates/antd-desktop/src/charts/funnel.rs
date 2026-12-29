@@ -13,7 +13,11 @@ use rune::{
     StateAccess, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_chip_button, build_tooltip_card, place_tooltip_x};
+use super::common::{ChartTooltipRow, build_chip_button, place_tooltip_x};
+use super::plot_kit::{
+    ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress, render_gliding_tooltip,
+    resolve_state_token,
+};
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
     format_chart_number,
@@ -218,6 +222,9 @@ pub struct FunnelChart {
     height: f32,
     unit: String,
     decimals: usize,
+    interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
     on_select: Option<FunnelSelectFn>,
     parts: PartModifiers<FunnelPart>,
 }
@@ -238,6 +245,9 @@ impl FunnelChart {
             height: 250.0,
             unit: String::new(),
             decimals: 0,
+            interaction: ChartInteraction::default().element_select(true),
+            animate: ChartAnimate::zoom_in(),
+            replay_token: 0,
             on_select: None,
             parts: PartModifiers::new(),
         }
@@ -298,6 +308,36 @@ impl FunnelChart {
         self
     }
 
+    pub fn interaction(mut self, interaction: ChartInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn on_select<S: 'static>(
         mut self,
         f: impl Fn(&mut S, FunnelSelectEvent, &mut Tx) + 'static,
@@ -323,6 +363,10 @@ impl FunnelChart {
         let ui = store
             .get::<FunnelUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let hl_mode = self.interaction.effective_highlight();
+        let state_style = self.interaction.state_style;
+        let enable_select = self.interaction.element_select;
 
         let bg = chart_surface(theme);
         let rec = chart_recessed(theme);
@@ -375,11 +419,14 @@ impl FunnelChart {
                     let cx_p = cw * 0.5;
                     for (i, &(y0, y1, w0, w1)) in traps.iter().enumerate() {
                         let c = draw_colors[i];
-                        let alpha = if active_idx.is_some() && active_idx != Some(i) {
-                            0.42
-                        } else {
-                            1.0
-                        };
+                        let tok = resolve_state_token(
+                            selected_idx == Some(i),
+                            selected_idx.is_some(),
+                            hover_idx == Some(i),
+                            hover_idx.is_some(),
+                            hl_mode,
+                        );
+                        let alpha = tok.opacity(&state_style);
                         let poly = if w1 <= 0.5 {
                             vec![[cx_p - w0 * 0.5, y0], [cx_p + w0 * 0.5, y0], [cx_p, y1]]
                         } else {
@@ -415,11 +462,14 @@ impl FunnelChart {
                     );
                     for (i, &(x0, x1, h0, h1)) in traps.iter().enumerate() {
                         let c = draw_colors[i];
-                        let alpha = if active_idx.is_some() && active_idx != Some(i) {
-                            0.42
-                        } else {
-                            1.0
-                        };
+                        let tok = resolve_state_token(
+                            selected_idx == Some(i),
+                            selected_idx.is_some(),
+                            hover_idx == Some(i),
+                            hover_idx.is_some(),
+                            hl_mode,
+                        );
+                        let alpha = tok.opacity(&state_style);
                         let poly = if h1 <= 0.5 {
                             vec![[x0, center_y - h0 * 0.5], [x1, center_y], [x0, center_y + h0 * 0.5]]
                         } else {
@@ -654,6 +704,9 @@ impl FunnelChart {
                 }
             })
             .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                if !enable_select {
+                    return;
+                }
                 if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 && n > 0 {
                     let (pos, len, gap) = match active_orient {
                         FunnelOrientation::Vertical => (d.y, d.h.max(1.0), 3.0),
@@ -689,53 +742,60 @@ impl FunnelChart {
                     }
                 }
             }))
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(shape_right), Some(0.0))
+            .child(enter.wrap_plot(
+                &self.key,
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .inert()
-                    .child(funnel_canvas),
-            )
-            .child(overlay_layer);
+                    .child(
+                        el().pin(Some(0.0), Some(0.0), Some(shape_right), Some(0.0))
+                            .inert()
+                            .child(funnel_canvas),
+                    )
+                    .child(overlay_layer),
+            ));
 
-        if let Some(hi) = active_idx
-            && let Some(s) = self.stages.get(hi)
-        {
-            let c = colors[hi];
-            let mut rows = vec![
-                ChartTooltipRow::new(
-                    loc.actual.clone(),
-                    format!("{}{}", format_chart_number(s.value, self.decimals), self.unit),
-                    Some(c),
-                ),
-                ChartTooltipRow::new(
-                    loc.total.clone(),
-                    format!("{:.1}%", (s.value / first_v) * 100.0),
-                    None,
-                ),
-            ];
-            if hi > 0 && self.stages[hi - 1].value > 0.0 {
-                rows.push(ChartTooltipRow::new(
-                    conv_word,
-                    format!("{:.1}%", (s.value / self.stages[hi - 1].value) * 100.0),
-                    None,
-                ));
-            }
-            let tip = build_tooltip_card(format!("{}/tooltip", self.key), s.label.clone(), rows, theme);
-            let tip = self.parts.apply_part(FunnelPart::Tooltip, tip, theme);
-            let tx_px = if hover_idx.is_some() {
-                place_tooltip_x(ui.hover_pos[0], plot_w, 160.0)
-            } else {
-                8.0
-            };
-            let ty_px = if hover_idx.is_some() {
-                if ui.hover_pos[1] > plot_h * 0.58 {
-                    (ui.hover_pos[1] - 84.0).max(6.0)
-                } else {
-                    (ui.hover_pos[1] + 12.0).min((plot_h - 84.0).max(6.0))
+        let tip_content = active_idx
+            .and_then(|hi| self.stages.get(hi).map(|s| (hi, s)))
+            .map(|(hi, s)| {
+                let c = colors[hi];
+                let mut rows = vec![
+                    ChartTooltipRow::new(
+                        loc.actual.clone(),
+                        format!("{}{}", format_chart_number(s.value, self.decimals), self.unit),
+                        Some(c),
+                    ),
+                    ChartTooltipRow::new(
+                        loc.total.clone(),
+                        format!("{:.1}%", (s.value / first_v) * 100.0),
+                        None,
+                    ),
+                ];
+                if hi > 0 && self.stages[hi - 1].value > 0.0 {
+                    rows.push(ChartTooltipRow::new(
+                        conv_word,
+                        format!("{:.1}%", (s.value / self.stages[hi - 1].value) * 100.0),
+                        None,
+                    ));
                 }
-            } else {
-                8.0
-            };
-            plot_box = plot_box.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+                let tx_px = if hover_idx.is_some() {
+                    place_tooltip_x(ui.hover_pos[0], plot_w, 160.0)
+                } else {
+                    8.0
+                };
+                let ty_px = if hover_idx.is_some() {
+                    if ui.hover_pos[1] > plot_h * 0.58 {
+                        (ui.hover_pos[1] - 84.0).max(6.0)
+                    } else {
+                        (ui.hover_pos[1] + 12.0).min((plot_h - 84.0).max(6.0))
+                    }
+                } else {
+                    8.0
+                };
+                (s.label.clone(), rows, [tx_px, ty_px])
+            });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+            let tip = self.parts.apply_part(FunnelPart::Tooltip, tip, theme);
+            plot_box = plot_box.child(tip);
         }
 
         let plot_box = self.parts.apply_part(FunnelPart::Plot, plot_box, theme);

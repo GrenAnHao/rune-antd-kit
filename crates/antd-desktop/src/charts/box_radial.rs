@@ -18,8 +18,11 @@ use rune::{
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_interactive_legend,
-    build_tooltip_card, paint_crosshair, paint_disc, paint_ring_stroke, place_tooltip_x,
-    update_hover_series,
+    paint_crosshair, paint_disc, paint_ring_stroke, place_tooltip_x, update_hover_series,
+};
+use super::plot_kit::{
+    ChartAnimate, ChartHoverEvent, ChartHoverFn, ChartInteraction, HighlightMode,
+    chart_enter_progress, chart_hover_cb, render_gliding_tooltip, resolve_state_token,
 };
 use super::theme::{
     chart_palette_10, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
@@ -133,7 +136,11 @@ pub struct BoxPlot {
     height: f32,
     unit: String,
     decimals: usize,
+    interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
     on_select: Option<BoxPlotSelectFn>,
+    on_hover: Option<ChartHoverFn>,
     parts: PartModifiers<BoxPlotPart>,
 }
 
@@ -146,7 +153,11 @@ impl BoxPlot {
             height: 230.0,
             unit: String::new(),
             decimals: 1,
+            interaction: ChartInteraction::default().element_select(true),
+            animate: ChartAnimate::zoom_in(),
+            replay_token: 0,
             on_select: None,
+            on_hover: None,
             parts: PartModifiers::new(),
         }
     }
@@ -168,6 +179,49 @@ impl BoxPlot {
 
     pub fn decimals(mut self, decimals: usize) -> Self {
         self.decimals = decimals.min(2);
+        self
+    }
+
+    pub fn interaction(mut self, interaction: ChartInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
+    pub fn on_hover<S: 'static>(
+        mut self,
+        f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+    ) -> Self {
+        self.on_hover = Some(chart_hover_cb(f));
+        self
+    }
+
+    pub fn on_hover_rc(mut self, cb: ChartHoverFn) -> Self {
+        self.on_hover = Some(cb);
         self
     }
 
@@ -196,6 +250,10 @@ impl BoxPlot {
         let ui = store
             .get::<BoxUiState>(&scope, &self.key)
             .unwrap_or_default();
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let hl_mode = self.interaction.effective_highlight();
+        let state_style = self.interaction.state_style;
+        let enable_select = self.interaction.element_select;
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
@@ -288,11 +346,14 @@ impl BoxPlot {
             for (i, b) in draw_data.iter().enumerate() {
                 let cx_b = (i as f32 + 0.5) * slot_w;
                 let c = b.color.unwrap_or(palette[i % palette.len()]);
-                let alpha = if active_idx.is_some() && active_idx != Some(i) {
-                    0.36
-                } else {
-                    1.0
-                };
+                let tok = resolve_state_token(
+                    selected_idx == Some(i),
+                    selected_idx.is_some(),
+                    hover_idx == Some(i),
+                    hover_idx.is_some(),
+                    hl_mode,
+                );
+                let alpha = tok.opacity(&state_style);
                 let y_min = to_y(b.min);
                 let y_q1 = to_y(b.q1);
                 let y_med = to_y(b.median);
@@ -343,7 +404,9 @@ impl BoxPlot {
         let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
         let (st_dn, sc_dn, k_dn) = (store.clone(), scope.clone(), self.key.clone());
         let data_dn = self.data.clone();
+        let data_mv = self.data.clone();
         let on_sel_cb = self.on_select;
+        let on_hov_mv = self.on_hover;
         let data_len = self.data.len();
 
         let mut plot = el()
@@ -364,7 +427,7 @@ impl BoxPlot {
                 }
             })
             .on_pointer_move_local_handler(PointerHandler::from_erased(
-                move |_, ev: PointerEvent, _| {
+                move |sa, ev: PointerEvent, tx| {
                     if data_len == 0 {
                         return;
                     }
@@ -374,13 +437,27 @@ impl BoxPlot {
                     let cur = st_mv
                         .get::<BoxUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
+                    let changed = cur.hover_idx != Some(idx);
                     let moved = (ev.x - cur.hover_pos[0]).abs() > 2.0
                         || (ev.y - cur.hover_pos[1]).abs() > 2.0;
-                    if cur.hover_idx != Some(idx) || moved {
+                    if changed || moved {
                         st_mv.update(&sc_mv, &k_mv, BoxUiState::default, |u| {
                             u.hover_idx = Some(idx);
                             u.hover_pos = [ev.x, ev.y];
                         });
+                        if changed && let Some(ref cb) = on_hov_mv && let Some(b) = data_mv.get(idx) {
+                            cb(
+                                sa,
+                                Some(ChartHoverEvent {
+                                    chart_key: k_mv.clone(),
+                                    series_id: None,
+                                    category: b.label.clone(),
+                                    index: idx,
+                                    value: Some(b.median),
+                                }),
+                                tx,
+                            );
+                        }
                     }
                 },
             ))
@@ -396,6 +473,9 @@ impl BoxPlot {
                 }
             })
             .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                if !enable_select {
+                    return;
+                }
                 if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 && data_len > 0 {
                     let idx = ((d.x / d.w.max(1.0)) * data_len as f32)
                         .floor()
@@ -417,11 +497,9 @@ impl BoxPlot {
                     }
                 }
             }))
-            .child(box_canvas);
+            .child(enter.wrap_plot(&self.key, box_canvas));
 
-        if let Some(hi) = active_idx
-            && let Some(b) = self.data.get(hi)
-        {
+        let tip_content = active_idx.and_then(|hi| self.data.get(hi).map(|b| (hi, b))).map(|(hi, b)| {
             let c = b.color.unwrap_or(palette[hi % palette.len()]);
             let mut rows = vec![
                 ChartTooltipRow::new("Max", format!("{}{}", format_chart_number(b.max, self.decimals), self.unit), Some(c)),
@@ -438,12 +516,6 @@ impl BoxPlot {
                     None,
                 ));
             }
-            let tip = build_tooltip_card(
-                format!("{}/tooltip", self.key),
-                b.label.clone(),
-                rows,
-                theme,
-            );
             let slot_w = plot_w / n as f32;
             let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 152.0);
             let ty_px = if hover_idx.is_some() {
@@ -451,8 +523,11 @@ impl BoxPlot {
             } else {
                 8.0
             };
+            (b.label.clone(), rows, [tx_px, ty_px])
+        });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
             let tip = self.parts.apply_part(BoxPlotPart::Tooltip, tip, theme);
-            plot = plot.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+            plot = plot.child(tip);
         }
 
         let plot = self.parts.apply_part(BoxPlotPart::Plot, plot, theme);
@@ -596,6 +671,9 @@ pub struct RadialBarChart {
     show_center_summary: bool,
     center_mode: RadialCenterMode,
     center_label: Option<String>,
+    interaction: ChartInteraction,
+    animate: ChartAnimate,
+    replay_token: u64,
     on_select: Option<RadialBarSelectFn>,
     parts: PartModifiers<RadialBarPart>,
 }
@@ -613,6 +691,9 @@ impl RadialBarChart {
             show_center_summary: true,
             center_mode: RadialCenterMode::Average,
             center_label: None,
+            interaction: ChartInteraction::default().element_select(true),
+            animate: ChartAnimate::sector_in(),
+            replay_token: 0,
             on_select: None,
             parts: PartModifiers::new(),
         }
@@ -658,6 +739,36 @@ impl RadialBarChart {
         self
     }
 
+    pub fn interaction(mut self, interaction: ChartInteraction) -> Self {
+        self.interaction = interaction;
+        self
+    }
+
+    pub fn element_select(mut self, enabled: bool) -> Self {
+        self.interaction.element_select = enabled;
+        self
+    }
+
+    pub fn element_highlight(mut self, enabled: bool) -> Self {
+        self.interaction = self.interaction.element_highlight(enabled);
+        self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.interaction = self.interaction.highlight_mode(mode);
+        self
+    }
+
+    pub fn animate(mut self, animate: ChartAnimate) -> Self {
+        self.animate = animate;
+        self
+    }
+
+    pub fn replay_token(mut self, token: u64) -> Self {
+        self.replay_token = token;
+        self
+    }
+
     pub fn on_select<S: 'static>(
         mut self,
         f: impl Fn(&mut S, RadialBarSelectEvent, &mut Tx) + 'static,
@@ -684,7 +795,13 @@ impl RadialBarChart {
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
-        let focused = ui.hovered_id.as_deref().or(ui.selected_id.as_deref());
+        let enter = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let hl_mode = self.interaction.effective_highlight();
+        let state_style = self.interaction.state_style;
+        let enable_select = self.interaction.element_select;
+        let hovered_id = ui.hovered_id.as_deref();
+        let selected_id = ui.selected_id.as_deref();
+        let focused = hovered_id.or(selected_id);
         // AntV G2 blue-to-cyan ramp when per-item color is unset.
         let ramp_start = if theme.dark { hex(0x4096FF) } else { hex(0x1677FF) };
         let ramp_end = hex(0x36CFC9);
@@ -736,16 +853,24 @@ impl RadialBarChart {
             .label(self.title.clone().unwrap_or_else(|| self.key.clone()))
             .cursor(Cursor::Pointer);
 
+        let mut rings_visual = el()
+            .key(format!("{}/rings-visual", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+
         for (rank, &(_, item, c)) in vis_items.iter().enumerate() {
             let ring_sz = (sz - rank as f32 * step_px * 2.0).max(52.0);
             let offset = (sz - ring_sz) * 0.5;
             let eff_sw = stroke_w.min(ring_sz * 0.22);
             let frac = (item.value / max_v).clamp(0.0, 1.0) as f32;
-            let alpha = if focused.is_some() && focused != Some(item.id.as_str()) {
-                0.24
-            } else {
-                1.0
-            };
+            let tok = resolve_state_token(
+                selected_id == Some(item.id.as_str()),
+                selected_id.is_some(),
+                hovered_id == Some(item.id.as_str()),
+                hovered_id.is_some(),
+                hl_mode,
+            );
+            let alpha = tok.opacity(&state_style);
             let arc = build_circular_arc_ctx(
                 cx,
                 CircularArcSpec {
@@ -763,7 +888,7 @@ impl RadialBarChart {
                     gradient_stops: None,
                 },
             );
-            rings = rings.child(
+            rings_visual = rings_visual.child(
                 el().key(format!("{}/arc-{}", self.key, item.id))
                     .pin(Some(offset), Some(offset), None, None)
                     .size(ring_sz, ring_sz)
@@ -777,7 +902,7 @@ impl RadialBarChart {
             let lbl_x = (sz * 0.5 - lbl_w - 9.0).max(2.0);
             let lbl_y = (sz * 0.5 - ring_r - 6.5).clamp(0.0, (sz - 14.0).max(0.0));
             let is_act = focused == Some(item.id.as_str());
-            rings = rings.child(
+            rings_visual = rings_visual.child(
                 row()
                     .key(format!("{}/rlbl-{}", self.key, item.id))
                     .pin(Some(lbl_x), Some(lbl_y), None, None)
@@ -798,6 +923,15 @@ impl RadialBarChart {
                     ),
             );
         }
+
+        rings = rings.child(enter.wrap_sector_plot(
+            cx,
+            &self.key,
+            rings_visual,
+            bg,
+            -FRAC_PI_2,
+            TAU,
+        ));
 
         // Hover & click ring band hit-testing -> highlight + floating tooltip / select
         let hit_items: Vec<(String, String, f64, Color)> = vis_items
@@ -849,6 +983,9 @@ impl RadialBarChart {
                 }
             })
             .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+                if !enable_select {
+                    return;
+                }
                 if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 {
                     let dx = d.x - d.w * 0.5;
                     let dy = d.y - d.h * 0.5;
@@ -928,22 +1065,26 @@ impl RadialBarChart {
             );
         }
 
-        if let Some(hid) = ui.hovered_id.as_deref()
-            && let Some((_, it, c)) = vis_items.iter().find(|(_, x, _)| x.id == hid)
-        {
-            let tip = build_tooltip_card(
-                format!("{}/tooltip", self.key),
-                self.title.clone().unwrap_or_else(|| it.label.clone()),
-                vec![ChartTooltipRow::new(
-                    it.label.clone(),
-                    format_chart_number(it.value, self.decimals),
-                    Some(*c),
-                )],
-                theme,
-            );
-            let tx_px = place_tooltip_x(ui.hover_pos[0], sz, 138.0);
-            let ty_px = (ui.hover_pos[1] - 46.0).clamp(4.0, (sz - 52.0).max(4.0));
-            rings = rings.child(tip.pin(Some(tx_px), Some(ty_px), None, None));
+        // Direct child of `rings` painted AFTER rings/center so nothing occludes the tooltip.
+        let tip_content = ui
+            .hovered_id
+            .as_deref()
+            .and_then(|hid| vis_items.iter().find(|(_, x, _)| x.id == hid))
+            .map(|(_, it, c)| {
+                let tx_px = place_tooltip_x(ui.hover_pos[0], sz, 138.0);
+                let ty_px = (ui.hover_pos[1] - 46.0).clamp(4.0, (sz - 52.0).max(4.0));
+                (
+                    self.title.clone().unwrap_or_else(|| it.label.clone()),
+                    vec![ChartTooltipRow::new(
+                        it.label.clone(),
+                        format_chart_number(it.value, self.decimals),
+                        Some(*c),
+                    )],
+                    [tx_px, ty_px],
+                )
+            });
+        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
+            rings = rings.child(tip);
         }
 
         let rings = self.parts.apply_part(RadialBarPart::Rings, rings, theme);
