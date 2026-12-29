@@ -12,7 +12,9 @@ use rune::{
 };
 
 use super::common::{ChartTooltipRow, build_chip_button};
-use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed};
+use super::plot_kit::{
+    ChartAnimate, TooltipPlacement, chart_enter_progress, render_gliding_tooltip_with_placement,
+};
 use super::theme::{chart_recessed, chart_surface, ensure_chart_aa_contrast};
 
 /// Spatial arrangement mode for [`MixChart`].
@@ -495,6 +497,7 @@ pub enum TinyProgressPart {
 struct TinyProgressUiState {
     hovered: bool,
     hover_x: f32,
+    layout_rect: Option<[f32; 4]>,
 }
 
 /// Ultra-compact inline horizontal progress bar micro-chart (`@ant-design/plots` `Tiny.Progress`)
@@ -654,7 +657,8 @@ impl TinyProgress {
 
         let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
-        let (st_h, sc_h, k_h) = (store, scope, self.key.clone());
+        let (st_h, sc_h, k_h) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_lay, sc_lay, k_lay) = (store, scope, self.key.clone());
         let mut bar_wrap = el()
             .key(format!("{}/bar", self.key))
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -712,10 +716,34 @@ impl TinyProgress {
         } else {
             None
         };
-        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [w.max(200.0), h.max(88.0)]);
+        let tip = render_gliding_tooltip_with_placement(
+            cx,
+            &self.key,
+            tip_content,
+            [w, h],
+            TooltipPlacement::Top,
+            ui.layout_rect,
+        );
         let bar_el = el()
             .size(w, h)
             .shrink_by(0.0)
+            .on_layout_any(move |rect, _| {
+                if rect[2] > 4.0 && rect[3] > 4.0 {
+                    let mut cur = st_lay
+                        .get::<TinyProgressUiState>(&sc_lay, &k_lay)
+                        .unwrap_or_default();
+                    let changed = cur.layout_rect.is_none_or(|p| {
+                        (p[0] - rect[0]).abs() > 1.5
+                            || (p[1] - rect[1]).abs() > 1.5
+                            || (p[2] - rect[2]).abs() > 1.5
+                            || (p[3] - rect[3]).abs() > 1.5
+                    });
+                    if changed {
+                        cur.layout_rect = Some(rect);
+                        st_lay.set_silent(&sc_lay, &k_lay, cur);
+                    }
+                }
+            })
             .child(bar_clipped)
             .child(tip);
         let a11y = match &self.label {

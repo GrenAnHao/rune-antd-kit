@@ -145,6 +145,24 @@ fn blend_over(dst_rgb: vec3<f32>, dst_a: f32, src_srgb: vec4<f32>, cov: f32) -> 
     return vec4<f32>(out_rgb, out_a);
 }
 
+fn arc_ease_progress(t_raw: f32, mode: u32) -> f32 {
+    let t = clamp(t_raw, 0.0, 1.0);
+    if (mode == 0u) {
+        let u = 1.0 - t;
+        return 1.0 - u * u * u * u * u;
+    } else if (mode == 1u) {
+        let u = 1.0 - t;
+        return 1.0 - u * u * u;
+    } else if (mode == 2u) {
+        return select(
+            1.0 - pow(-2.0 * t + 2.0, 3.0) * 0.5,
+            4.0 * t * t * t,
+            t < 0.5
+        );
+    }
+    return t;
+}
+
 @fragment
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let sc = max(u_rune.scale, 0.1);
@@ -153,8 +171,15 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let start_rad = u_rune.params[0u].z;
     let sweep_rad = u_rune.params[0u].w;
 
-    let frac = clamp(u_rune.params[1u].x, 0.0, 1.0);
-    let succ_frac = clamp(u_rune.params[1u].y, 0.0, 1.0);
+    let anim_mode = u_rune.params[13u].z;
+    let anim_raw = u_rune.params[14u].x;
+    let anim_p = select(
+        1.0,
+        arc_ease_progress(anim_raw, u32(max(anim_mode, 0.0) + 0.5)),
+        anim_mode >= -0.5
+    );
+    let frac = clamp(u_rune.params[1u].x, 0.0, 1.0) * anim_p;
+    let succ_frac = clamp(u_rune.params[1u].y, 0.0, 1.0) * anim_p;
     let cap_mode = u32(u_rune.params[1u].z + 0.5);
     let steps_f = u_rune.params[1u].w;
 
@@ -423,7 +448,11 @@ fn build_fallback_arc_shape(spec: &CircularArcSpec, sz: f32, rad_pt: f32, sw: f3
     shape
 }
 
-fn build_circular_arc_inner(spec: CircularArcSpec, shader_status: Option<ShaderStatus>) -> El {
+fn build_circular_arc_inner(
+    spec: CircularArcSpec,
+    shader_status: Option<ShaderStatus>,
+    anim: Option<(rune::live::Binding<f32>, f32)>,
+) -> El {
     let sz = spec.size.max(8.0);
     let sw = spec.stroke_width.clamp(1.0, sz * 0.45);
     let margin = if sz >= 28.0 { 1.0 } else { 0.75 };
@@ -457,9 +486,15 @@ fn build_circular_arc_inner(spec: CircularArcSpec, shader_status: Option<ShaderS
     for c in grad_colors {
         uniforms = uniforms.vec4(c);
     }
-    uniforms = uniforms
-        .vec4([grad_pos[0], grad_pos[1], grad_pos[2], grad_pos[3]])
-        .vec4([grad_pos[4], grad_pos[5], 0.0, 0.0]);
+    uniforms = uniforms.vec4([grad_pos[0], grad_pos[1], grad_pos[2], grad_pos[3]]);
+    uniforms = match anim {
+        Some((binding, easing_mode)) => uniforms
+            .vec4([grad_pos[4], grad_pos[5], easing_mode, 0.0])
+            .live_f32(binding),
+        None => uniforms
+            .vec4([grad_pos[4], grad_pos[5], -1.0, 0.0])
+            .vec4([1.0, 0.0, 0.0, 0.0]),
+    };
 
     let mut node = el()
         .w(sz)
@@ -477,7 +512,7 @@ fn build_circular_arc_inner(spec: CircularArcSpec, shader_status: Option<ShaderS
 
 /// Renders an antialiased 4× RGSS WGSL circular arc / progress / dashboard / stepped ring.
 pub fn build_circular_arc(spec: CircularArcSpec) -> El {
-    build_circular_arc_inner(spec, None)
+    build_circular_arc_inner(spec, None, None)
 }
 
 /// Context-aware variant of [`build_circular_arc`] that reads [`UiCtx::shader_status`]:
@@ -486,5 +521,17 @@ pub fn build_circular_arc(spec: CircularArcSpec) -> El {
 /// flips `params[5u].w` to `1.0` so Rune cannot freeze on the pre-shader surface.
 pub fn build_circular_arc_ctx(cx: &UiCtx, spec: CircularArcSpec) -> El {
     let status = cx.shader_status(&shader_spec());
-    build_circular_arc_inner(spec, status)
+    build_circular_arc_inner(spec, status, None)
+}
+
+/// Animated variant of [`build_circular_arc_ctx`] that sweeps `frac` and `success_frac` smoothly
+/// clockwise inside the 4× RGSS WGSL shader while preserving full rounded caps and resting trail.
+/// When `anim` is `None`, compiles identically to the static `0-FPS` path.
+pub fn build_circular_arc_ctx_animated(
+    cx: &UiCtx,
+    spec: CircularArcSpec,
+    anim: Option<(rune::live::Binding<f32>, f32)>,
+) -> El {
+    let status = cx.shader_status(&shader_spec());
+    build_circular_arc_inner(spec, status, anim)
 }

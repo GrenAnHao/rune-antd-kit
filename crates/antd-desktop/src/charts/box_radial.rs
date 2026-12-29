@@ -6,7 +6,9 @@ use std::collections::HashSet;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::rc::Rc;
 
-use antd_primitives::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc_ctx};
+use antd_primitives::circular_arc::{
+    ArcCap, CircularArcSpec, build_circular_arc_ctx_animated,
+};
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
@@ -1268,10 +1270,15 @@ impl RadialBarChart {
                     (it.id.clone(), it.value, *c, tok.opacity(&state_style))
                 })
                 .collect();
-            let stacked_canvas = canvas_with(move |csz: [f32; 2], _sc: f32| {
+            let stacked_track = canvas_with(move |csz: [f32; 2], _sc: f32| {
+                let c = csz[0].min(csz[1]) * 0.5;
+                paint_annular_sector(Shape::with_capacity(1), [c, c], inner_r, outer_r, 0.0, TAU, track_c)
+            })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+            let stacked_segments = canvas_with(move |csz: [f32; 2], _sc: f32| {
                 let c = csz[0].min(csz[1]) * 0.5;
                 let mut sh = Shape::with_capacity(stack_items.len() * 2 + 2);
-                sh = paint_annular_sector(sh, [c, c], inner_r, outer_r, 0.0, TAU, track_c);
                 let mut cursor = -FRAC_PI_2;
                 for (_, val, col_c, alpha) in &stack_items {
                     let sw = ((*val / sum_v) as f32) * TAU;
@@ -1302,8 +1309,19 @@ impl RadialBarChart {
             })
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .inert();
-            rings_visual = rings_visual.child(stacked_canvas);
+            rings = rings.child(stacked_track).child(enter.wrap_sector_plot(
+                cx,
+                &self.key,
+                stacked_segments,
+                bg,
+                -FRAC_PI_2,
+                TAU,
+            ));
         } else {
+            let mut labels_layer = el()
+                .key(format!("{}/labels", self.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert();
             for (rank, &(_, item, c)) in vis_items.iter().enumerate() {
                 let pair_gap = if active_mode == RadialBarMode::Grouped {
                     (rank / 2) as f32 * 4.0
@@ -1330,7 +1348,7 @@ impl RadialBarChart {
                 } else {
                     track_c
                 };
-                let arc = build_circular_arc_ctx(
+                let arc = build_circular_arc_ctx_animated(
                     cx,
                     CircularArcSpec {
                         size: ring_sz,
@@ -1346,6 +1364,7 @@ impl RadialBarChart {
                         success_color: theme.success.base,
                         gradient_stops: None,
                     },
+                    enter.shader_progress_binding(),
                 );
                 rings_visual = rings_visual.child(
                     el().key(format!("{}/arc-{}", self.key, item.id))
@@ -1362,7 +1381,7 @@ impl RadialBarChart {
                     let lbl_x = (sz * 0.5 - lbl_w - 9.0).max(2.0);
                     let lbl_y = (sz * 0.5 - ring_r - 6.5).clamp(0.0, (sz - 14.0).max(0.0));
                     let is_act = focused == Some(item.id.as_str());
-                    rings_visual = rings_visual.child(
+                    labels_layer = labels_layer.child(
                         row()
                             .key(format!("{}/rlbl-{}", self.key, item.id))
                             .pin(Some(lbl_x), Some(lbl_y), None, None)
@@ -1384,16 +1403,13 @@ impl RadialBarChart {
                     );
                 }
             }
+            let enter_reveal = el()
+                .key(format!("{}/enter-reveal", self.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert()
+                .child(rings_visual);
+            rings = rings.child(enter_reveal).child(labels_layer);
         }
-
-        rings = rings.child(enter.wrap_sector_plot(
-            cx,
-            &self.key,
-            rings_visual,
-            bg,
-            -FRAC_PI_2,
-            TAU,
-        ));
 
         // Hover & click ring band hit-testing -> highlight + floating tooltip / select
         let hit_items: Vec<(String, String, f64, Color)> = vis_items

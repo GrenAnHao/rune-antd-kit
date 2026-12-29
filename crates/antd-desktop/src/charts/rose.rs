@@ -485,8 +485,7 @@ impl RoseChart {
         let mut visual_layer = el()
             .key(format!("{}/visual", self.key))
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .inert()
-            .child(grid_canvas);
+            .inert();
 
         for ci in 0..self.categories.len() {
             let a0 = -FRAC_PI_2 + ci as f32 * cat_sweep;
@@ -590,6 +589,11 @@ impl RoseChart {
         let on_hov_mv = self.on_hover.clone();
         let enable_select = self.interaction.element_select;
 
+        // Keep compass and category labels in a sibling layer outside the sweep mask.
+        let mut labels_layer = el()
+            .key(format!("{}/labels", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
         if is_wind {
             const COMPASS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
             for (di, dir_lbl) in COMPASS.iter().enumerate() {
@@ -598,7 +602,7 @@ impl RoseChart {
                 let lr = outer_r + 24.0;
                 let lx = center + ang.cos() * lr - 16.0;
                 let ly = center + ang.sin() * lr - 7.5;
-                visual_layer = visual_layer.child(
+                labels_layer = labels_layer.child(
                     el().key(format!("{}/compass-{dir_lbl}", self.key))
                         .pin(
                             Some(lx.clamp(2.0, (canvas_sz - 34.0).max(2.0))),
@@ -631,7 +635,7 @@ impl RoseChart {
                 let lbl_r = if is_wind { outer_r - 12.0 } else { outer_r + 16.0 };
                 let lx = center + mid.cos() * lbl_r - 24.0;
                 let ly = center + mid.sin() * lbl_r - 7.0;
-                visual_layer = visual_layer.child(
+                labels_layer = labels_layer.child(
                     el().pin(
                         Some(lx.clamp(2.0, (canvas_sz - 50.0).max(2.0))),
                         Some(ly.clamp(2.0, (canvas_sz - 16.0).max(2.0))),
@@ -746,6 +750,7 @@ impl RoseChart {
                     }
                 }
             }))
+            .child(grid_canvas)
             .child(enter.wrap_sector_plot(
                 cx,
                 &self.key,
@@ -753,7 +758,8 @@ impl RoseChart {
                 bg,
                 -FRAC_PI_2,
                 TAU,
-            ));
+            ))
+            .child(labels_layer);
 
         let tip_idx = hover_cat.or_else(|| {
             if !ui.tooltip_dismissed {

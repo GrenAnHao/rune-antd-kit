@@ -3,7 +3,7 @@
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use antd_primitives::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc_ctx};
+use antd_primitives::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc_ctx_animated};
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
@@ -13,7 +13,8 @@ use rune::{
 
 use super::common::{ChartTooltipRow, paint_dashed_segment, smooth_monotone_points};
 use super::plot_kit::{
-    ChartAnimate, chart_enter_progress, nearest_band_index, render_gliding_tooltip_placed,
+    ChartAnimate, TooltipPlacement, chart_enter_progress, nearest_band_index,
+    render_gliding_tooltip_with_placement,
 };
 use super::theme::{chart_surface, ensure_chart_aa_contrast, format_chart_number};
 
@@ -37,6 +38,7 @@ pub enum SparklinePart {
 struct SparklineUiState {
     hover_idx: Option<usize>,
     hover_x: f32,
+    layout_rect: Option<[f32; 4]>,
 }
 
 /// Inline/KPI-card lightweight trend micro-chart with strictly `0-FPS` idle cost.
@@ -186,12 +188,30 @@ impl Sparkline {
             .copied()
             .filter(|v| v.is_finite())
             .collect();
+        let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
         let mut root = el()
             .key(self.key.clone())
             .role("img")
             .label(format!("Sparkline {}", self.key))
             .size(w, h)
-            .shrink_by(0.0);
+            .shrink_by(0.0)
+            .on_layout_any(move |rect, _| {
+                if rect[2] > 4.0 && rect[3] > 4.0 {
+                    let mut cur = st_lay
+                        .get::<SparklineUiState>(&sc_lay, &k_lay)
+                        .unwrap_or_default();
+                    let changed = cur.layout_rect.is_none_or(|p| {
+                        (p[0] - rect[0]).abs() > 1.5
+                            || (p[1] - rect[1]).abs() > 1.5
+                            || (p[2] - rect[2]).abs() > 1.5
+                            || (p[3] - rect[3]).abs() > 1.5
+                    });
+                    if changed {
+                        cur.layout_rect = Some(rect);
+                        st_lay.set_silent(&sc_lay, &k_lay, cur);
+                    }
+                }
+            });
 
         if finite.is_empty() {
             return self.parts.apply_root(root, theme);
@@ -478,7 +498,14 @@ impl Sparkline {
         } else {
             None
         };
-        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [w.max(200.0), h.max(88.0)]);
+        let tip = render_gliding_tooltip_with_placement(
+            cx,
+            &self.key,
+            tip_content,
+            [w, h],
+            TooltipPlacement::Top,
+            ui.layout_rect,
+        );
         root = root.child(plot_clipped).child(tip);
 
         self.parts.apply_root(root, theme)
@@ -526,8 +553,15 @@ pub enum RingProgressPart {
 /// Ant Design Charts `TinyRingProgress` alias for [`RingProgress`].
 pub type TinyRingProgress = RingProgress;
 
+#[derive(Clone, Copy, Debug, Default)]
+struct RingProgressUiState {
+    hovered: bool,
+    layout_rect: Option<[f32; 4]>,
+}
+
 /// Compact GPU-antialiased circular progress ring (`@ant-design/plots` `RingProgress`),
-/// reusing `circular_arc::build_circular_arc_ctx` with automatic CPU fallback and strict `0-FPS` idle.
+/// reusing `circular_arc::build_circular_arc_ctx_animated` with automatic CPU fallback,
+/// non-occluding top hover tooltip, and strict `0-FPS` idle.
 pub struct RingProgress {
     key: String,
     percent: f64,
@@ -537,6 +571,7 @@ pub struct RingProgress {
     color: Option<Color>,
     trail_color: Option<Color>,
     label: Option<String>,
+    show_tooltip: bool,
     animate: ChartAnimate,
     replay_token: u64,
     parts: PartModifiers<RingProgressPart>,
@@ -562,10 +597,16 @@ impl RingProgress {
             color: None,
             trail_color: None,
             label: None,
+            show_tooltip: true,
             animate: ChartAnimate::sector_in(),
             replay_token: 0,
             parts: PartModifiers::new(),
         }
+    }
+
+    pub fn show_tooltip(mut self, show: bool) -> Self {
+        self.show_tooltip = show;
+        self
     }
 
     /// Places a crisp radial target marker tick along the ring (`0.0..=1.0` or `0.0..=100.0`).
@@ -622,11 +663,18 @@ impl RingProgress {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
         let bg = chart_surface(theme);
+        let store = cx.store().clone();
+        let scope = cx.scope().to_owned();
+        let ui = store
+            .get::<RingProgressUiState>(&scope, &self.key)
+            .unwrap_or_default();
         let active = self.color.unwrap_or(theme.primary.base);
         let trail = self.trail_color.unwrap_or(theme.color_fill_secondary);
         let sz = self.size;
-        let arc = build_circular_arc_ctx(
+        let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
+        let arc = build_circular_arc_ctx_animated(
             cx,
             CircularArcSpec {
                 size: sz,
@@ -642,6 +690,7 @@ impl RingProgress {
                 success_color: theme.success.base,
                 gradient_stops: None,
             },
+            enter_anim.shader_progress_binding(),
         );
         let pct_str = format!("{:.0}%", self.percent * 100.0);
         let mut center = col()
@@ -654,16 +703,19 @@ impl RingProgress {
                     .font(theme.font_tabular((sz * 0.22).clamp(10.0, 22.0)).lh((sz * 0.26).clamp(12.0, 26.0)))
                     .color(ensure_chart_aa_contrast(theme.color_text, bg, theme.dark)),
             );
-        if let Some(sub) = self.label {
+        if let Some(ref sub) = self.label {
             center = center.child(
-                text(sub)
+                text(sub.clone())
                     .font(TextStyle::new(9.5, 500.0).lh(12.0))
                     .color(ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark))
                     .truncate(),
             );
         }
-        let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
-        let revealed_arc = enter_anim.wrap_sector_plot(cx, &self.key, arc, bg, -FRAC_PI_2, TAU);
+        let revealed_arc = el()
+            .key(format!("{}/enter-reveal", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
+            .child(arc);
         let sw = self.stroke_width.min(sz * 0.25);
         let target_marker = self.target.map(|t| {
             let ink = theme.color_text;
@@ -688,17 +740,81 @@ impl RingProgress {
             .key(format!("{}/ring", self.key))
             .size(sz, sz)
             .child(revealed_arc);
+        if self.show_tooltip {
+            let (st_h, sc_h, k_h) = (store.clone(), scope.clone(), self.key.clone());
+            ring = ring.on_hover_change_any(move |inside, _| {
+                let prev = st_h
+                    .get::<RingProgressUiState>(&sc_h, &k_h)
+                    .unwrap_or_default()
+                    .hovered;
+                if prev != inside {
+                    st_h.update(&sc_h, &k_h, RingProgressUiState::default, |u| {
+                        u.hovered = inside;
+                    });
+                }
+            });
+        }
         if let Some(tm) = target_marker {
             ring = ring.child(tm);
         }
         ring = ring.child(self.parts.apply_part(RingProgressPart::Center, center, theme));
+
+        let tip_content = if self.show_tooltip && ui.hovered {
+            let mut rows = vec![ChartTooltipRow::new(
+                if is_zh { "当前进度" } else { "Progress" },
+                pct_str.clone(),
+                Some(active),
+            )];
+            if let Some(t) = self.target {
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "目标" } else { "Target" },
+                    format!("{:.0}%", t * 100.0),
+                    None,
+                ));
+            }
+            let title = self
+                .label
+                .clone()
+                .unwrap_or_else(|| if is_zh { "进度" } else { "Progress" }.into());
+            Some((title, rows, [sz * 0.5, 0.0]))
+        } else {
+            None
+        };
+        let tip = render_gliding_tooltip_with_placement(
+            cx,
+            &self.key,
+            tip_content,
+            [sz, sz],
+            TooltipPlacement::Top,
+            ui.layout_rect,
+        );
+
+        let (st_lay, sc_lay, k_lay) = (store, scope, self.key.clone());
         let root = el()
             .key(self.key.clone())
             .role("img")
             .label(format!("RingProgress {pct_str}"))
             .size(sz, sz)
             .shrink_by(0.0)
-            .child(self.parts.apply_part(RingProgressPart::Ring, ring, theme));
+            .on_layout_any(move |rect, _| {
+                if rect[2] > 4.0 && rect[3] > 4.0 {
+                    let mut cur = st_lay
+                        .get::<RingProgressUiState>(&sc_lay, &k_lay)
+                        .unwrap_or_default();
+                    let changed = cur.layout_rect.is_none_or(|p| {
+                        (p[0] - rect[0]).abs() > 1.5
+                            || (p[1] - rect[1]).abs() > 1.5
+                            || (p[2] - rect[2]).abs() > 1.5
+                            || (p[3] - rect[3]).abs() > 1.5
+                    });
+                    if changed {
+                        cur.layout_rect = Some(rect);
+                        st_lay.set_silent(&sc_lay, &k_lay, cur);
+                    }
+                }
+            })
+            .child(self.parts.apply_part(RingProgressPart::Ring, ring, theme))
+            .child(tip);
         self.parts.apply_root(root, theme)
     }
 }

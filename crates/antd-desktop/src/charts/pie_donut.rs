@@ -900,6 +900,17 @@ impl PieDonutChart {
             }
         }
 
+        // Keep callout/inside labels in a sibling layer outside the sweep mask so text is never sliced.
+        let mut labels_layer = el()
+            .key(format!("{}/labels", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+        if enter.is_active()
+            && let Some(tw) = enter.progress_tween()
+        {
+            labels_layer = labels_layer.live_opacity(tw);
+        }
+
         // Upgraded 2-segment anti-collision Spider / Callout Leader Lines
         if show_spider {
             let mut right_items: Vec<(usize, f32)> = Vec::new();
@@ -984,7 +995,7 @@ impl PieDonutChart {
                     } else {
                         lbl_el.justify_start()
                     };
-                    visual_layer = visual_layer.child(
+                    labels_layer = labels_layer.child(
                         lbl_el.child(
                             text(lbl_txt)
                                 .font(theme.font_tabular(10.0).lh(13.0))
@@ -994,7 +1005,7 @@ impl PieDonutChart {
                     );
                 }
             }
-            visual_layer = visual_layer.child(
+            labels_layer = labels_layer.child(
                 el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .inert()
                     .shape(spider_shape),
@@ -1036,7 +1047,7 @@ impl PieDonutChart {
                 let ty = cy_p + g.mid_rad.sin() * mid_r - lbl_h * 0.5;
                 let mut lbl_font = theme.font_tabular(9.5).lh(11.0);
                 lbl_font.weight = 600.0;
-                visual_layer = visual_layer.child(
+                labels_layer = labels_layer.child(
                     el().key(format!("{}/inlbl-{}", self.key, g.id))
                         .pin(Some(tx), Some(ty), None, None)
                         .w(lbl_w)
@@ -1053,14 +1064,16 @@ impl PieDonutChart {
             }
         }
 
-        ring_box = ring_box.child(enter.wrap_sector_plot(
-            cx,
-            &self.key,
-            visual_layer,
-            bg,
-            base_start_rad,
-            total_sweep,
-        ));
+        ring_box = ring_box
+            .child(enter.wrap_sector_plot(
+                cx,
+                &self.key,
+                visual_layer,
+                bg,
+                base_start_rad,
+                total_sweep,
+            ))
+            .child(labels_layer);
 
         // Donut center label (kept upright and crisp above the sweep mask)
         if self.inner_ratio > 0.01 {

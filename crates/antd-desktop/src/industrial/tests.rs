@@ -372,3 +372,125 @@ fn pid_state_step_breaker_travel_and_synchroscope_window() {
     assert!(Synchroscope::new("s2", -9.5).sync_window_deg(10.0).is_in_sync());
     assert!(!Synchroscope::new("s3", 18.0).sync_window_deg(10.0).is_in_sync());
 }
+
+#[test]
+fn sprint34_dial_gauge_180_and_270_readout_zero_overlap_with_ticks() {
+    let rect_gap = |a: [f32; 4], b: [f32; 4]| -> f32 {
+        let dx = (a[0] - (b[0] + b[2])).max(b[0] - (a[0] + a[2])).max(0.0);
+        let dy = (a[1] - (b[1] + b[3])).max(b[1] - (a[1] + a[3])).max(0.0);
+        let intersects = a[0] < b[0] + b[2]
+            && b[0] < a[0] + a[2]
+            && a[1] < b[1] + b[3]
+            && b[1] < a[1] + a[3];
+        if intersects { -1.0 } else { dx.hypot(dy) }
+    };
+
+    for dark in [false, true] {
+        let mut cfg = antd_tokens::theme::ThemeConfig::default();
+        if dark {
+            cfg.algorithms.push(antd_tokens::theme::ThemeAlgorithm::Dark);
+        }
+        let mut h = RuneTestHarness::with_config(
+            (),
+            |_, cx| {
+                let theme = cx.theme();
+                row()
+                    .padding(16.0)
+                    .gap(16.0)
+                    .child(
+                        RadialGauge::new("scada-radial-rpm", 1420.0)
+                            .range(0.0, 2000.0)
+                            .size(144.0)
+                            .sweep_180()
+                            .major_ticks(4)
+                            .minor_ticks(2)
+                            .decimals(0)
+                            .label("Drive Speed")
+                            .unit("RPM")
+                            .bands([
+                                GaugeBand::new(0.0, 1400.0, theme.primary.base),
+                                GaugeBand::new(1400.0, 1750.0, theme.warning.base),
+                                GaugeBand::new(1750.0, 2000.0, theme.error.base),
+                            ])
+                            .build(cx),
+                    )
+                    .child(
+                        DialGauge::new("scada-dial-pres", 4.35)
+                            .range(0.0, 8.0)
+                            .size(144.0)
+                            .sweep_270()
+                            .major_ticks(4)
+                            .minor_ticks(4)
+                            .decimals(2)
+                            .label("Line Pressure")
+                            .unit("bar")
+                            .build(cx),
+                    )
+                    .child(
+                        RadialGauge::new("doc-radial-180", 64.0)
+                            .size(172.0)
+                            .sweep_180()
+                            .label("180° Arc")
+                            .unit("%")
+                            .build(cx),
+                    )
+                    .child(
+                        DialGauge::new("doc-dial-both", 86.2)
+                            .size(172.0)
+                            .style(DialGaugeStyle::NeedleAndArc)
+                            .label("Needle + Arc")
+                            .unit("°C")
+                            .build(cx),
+                    )
+            },
+            (860.0, 320.0),
+            cfg,
+            antd_tokens::locale::AntLocale::en_us(),
+        );
+        h.pump_until_idle(1.0 / 60.0, 30);
+        assert!(
+            !h.runtime_mut().animating() && h.next_wake().is_none(),
+            "dark={dark}: DialGauge must settle to 0 FPS idle"
+        );
+
+        let els = h.elements();
+        for (key, major_ticks) in [
+            ("scada-radial-rpm", 4usize),
+            ("scada-dial-pres", 4usize),
+            ("doc-radial-180", 5usize),
+            ("doc-dial-both", 5usize),
+        ] {
+            let dial_r = els
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("{key}/dial")))
+                .unwrap_or_else(|| panic!("dark={dark}: missing `{key}/dial`"))
+                .rect;
+            assert!(
+                (dial_r[2] - dial_r[3]).abs() < 0.5,
+                "dark={dark} {key}/dial must stay square for circular_arc shader regressions: {dial_r:?}"
+            );
+            let readout_r = els
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("{key}/readout")))
+                .unwrap_or_else(|| panic!("dark={dark}: missing `{key}/readout`"))
+                .rect;
+            assert!(
+                readout_r[1] + readout_r[3] <= dial_r[1] + dial_r[3] + 2.0,
+                "dark={dark} {key}: readout {readout_r:?} overflows dial bottom {dial_r:?}"
+            );
+            for i in 0..=major_ticks {
+                let tick_key = format!("{key}/tick-lbl-{i}");
+                let tick_r = els
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(tick_key.as_str()))
+                    .unwrap_or_else(|| panic!("dark={dark}: missing `{tick_key}`"))
+                    .rect;
+                let gap = rect_gap(readout_r, tick_r);
+                assert!(
+                    gap >= 6.0,
+                    "dark={dark} {key}: readout {readout_r:?} too close to {tick_key} {tick_r:?} (gap={gap:.2}px < 6.0px)"
+                );
+            }
+        }
+    }
+}

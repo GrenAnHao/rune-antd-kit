@@ -161,15 +161,16 @@ pub use plot_kit::{
     ChartSelectFn, ChartStateStyle, CrosshairMode, CrosshairSpec, DataLabelPlacement,
     DensityHeatmapConfig, ElementStateToken, FunnelVariant, HeatmapColorScale, HeatmapShape,
     HighlightMode, LabelCandidate, LegendFilterState, PlacedLabel, PlotClickFn, ScatterShape,
-    TooltipRect, attach_brush_x, build_brush_x_overlay, build_gliding_tooltip_card,
+    TooltipPlacement, TooltipRect, attach_brush_x, build_brush_x_overlay, build_gliding_tooltip_card,
     build_persistent_live_tooltip_card, chart_enter_progress, chart_hover_cb,
-    chart_sector_sweep_shader_spec, chart_select_cb, compute_tooltip_rect, estimate_label_size,
+    chart_sector_sweep_shader_spec, chart_select_cb, compute_tooltip_rect,
+    compute_tooltip_rect_with_placement, estimate_label_size, estimate_tooltip_content_height,
     estimate_tooltip_size, nearest_band_index, nearest_calendar_cell, nearest_grid_cell,
     paint_annotations, paint_axis_crosshair, place_non_overlapping_labels, read_brush_x,
     render_annotation_badges, render_gliding_tooltip, render_gliding_tooltip_placed,
-    render_persistent_tooltip, render_placed_labels, resolve_element_state, resolve_state_token,
-    sync_chart_live_f32, sync_chart_live_vec2, toggle_selection_key, wrap_chart_with_legend,
-    write_brush_x,
+    render_gliding_tooltip_with_placement, render_persistent_tooltip, render_placed_labels,
+    resolve_element_state, resolve_state_token, sync_chart_live_f32, sync_chart_live_vec2,
+    toggle_selection_key, wrap_chart_with_legend, write_brush_x,
 };
 pub use radar::{RadarChart, RadarGridShape, RadarPart, RadarSeries};
 pub use relation_graph::{

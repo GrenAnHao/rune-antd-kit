@@ -15,7 +15,7 @@ use std::time::Duration;
 use antd_primitives::context::UiCtx;
 use antd_primitives::store::WidgetStore;
 use antd_tokens::theme::AntTheme;
-use antd_tokens::types::{hex, linear_to_srgb, mix};
+use antd_tokens::types::{hex, mix};
 use rune::{
     Anim, Color, Cursor, Curve, Drag, DragHandler, Easing, El, ElementShader, LineCap, Live,
     LiveRev, Phase, ShaderSpec, ShaderStatus, ShaderUniforms, Shadow, Shape, Spring, StateAccess,
@@ -998,7 +998,14 @@ impl ChartAnimate {
     }
 
     pub const fn sector_in() -> Self {
-        Self::enter(AnimateType::SectorIn, 450)
+        Self {
+            enabled: true,
+            enter_type: AnimateType::SectorIn,
+            duration_ms: 680,
+            easing: ChartEasing::EaseOutCubic,
+            update_duration_ms: 280,
+            respect_reduced_motion: true,
+        }
     }
 
     pub const fn wave_in() -> Self {
@@ -1111,22 +1118,22 @@ fn ease_progress(t_raw: f32, mode: u32) -> f32 {
 
 @fragment
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
+    let src = rune_sample(in.uv);
     let start_rad = u_rune.params[0u].x;
     let sweep_rad = u_rune.params[0u].y;
     let mode = u32(u_rune.params[0u].z + 0.5);
     let raw_t = u_rune.params[2u].x;
     let p = ease_progress(raw_t, mode);
     if (p >= 0.999 || sweep_rad <= 1e-4) {
-        return vec4<f32>(0.0);
+        return src;
     }
     let revealed = sweep_rad * p;
-    let mask_srgb = u_rune.params[1u];
     let size = u_rune.pixel_size;
     let center = size * 0.5;
     let base_p = in.uv * size - center;
     let edge_px = max(0.015, 1.25 / max(min(size.x, size.y) * 0.5, 12.0));
 
-    var hidden_sum = 0.0;
+    var vis_sum = 0.0;
     for (var s = 0u; s < 4u; s = s + 1u) {
         var off = vec2<f32>(-0.125, 0.375);
         if (s == 0u) { off = vec2<f32>(-0.375, -0.125); }
@@ -1136,15 +1143,17 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
         let rel_raw = atan2(sp.y, sp.x) - start_rad;
         let rel = rel_raw - TAU * floor(rel_raw / TAU);
         if (rel <= sweep_rad) {
-            let cov = clamp((rel - revealed) / edge_px + 0.5, 0.0, 1.0);
-            hidden_sum = hidden_sum + cov;
+            let vis = select(
+                clamp((revealed - rel) / edge_px + 0.5, 0.0, 1.0),
+                0.0,
+                p <= 0.002
+            );
+            vis_sum = vis_sum + vis;
+        } else {
+            vis_sum = vis_sum + 1.0;
         }
     }
-    let cov = hidden_sum * 0.25;
-    if (cov <= 0.002) {
-        return vec4<f32>(0.0);
-    }
-    return rune_from_srgb(vec4<f32>(mask_srgb.rgb, mask_srgb.a * cov));
+    return src * (vis_sum * 0.25);
 }
 "#;
 
@@ -1155,16 +1164,6 @@ pub fn chart_sector_sweep_shader_spec() -> ShaderSpec {
     SECTOR_SWEEP_SHADER
         .get_or_init(|| ShaderSpec::new(SECTOR_SWEEP_WGSL))
         .clone()
-}
-
-#[inline]
-fn color_to_srgb_vec4(c: Color) -> [f32; 4] {
-    [
-        linear_to_srgb(c.r),
-        linear_to_srgb(c.g),
-        linear_to_srgb(c.b),
-        c.a.clamp(0.0, 1.0),
-    ]
 }
 
 #[derive(Clone)]
@@ -1250,6 +1249,21 @@ impl ChartEnterAnim {
         self.tween.as_ref()
     }
 
+    /// Returns a smoothed uniform binding (`(Binding<f32>, shader_easing_mode)`) suitable for
+    /// `ShaderUniforms::live_f32` / `build_circular_arc_ctx_animated`. Setting `.rest_with(Anim::INSTANT)`
+    /// opts into Rune's `Property::ShaderF32` live latch so render-time `Tween` ticks update GPU
+    /// shader uniforms every frame and settle cleanly to strict `0 FPS` idle.
+    pub fn shader_progress_binding(&self) -> Option<(rune::live::Binding<f32>, f32)> {
+        if !self.active {
+            return None;
+        }
+        let tw = self.tween.as_ref()?;
+        Some((
+            rune::live::Binding::from(tw).rest_with(Anim::INSTANT),
+            self.easing.shader_mode(),
+        ))
+    }
+
     /// Wraps a chart's data layer in a fixed-topology `{chart_key}/enter-reveal` container driven
     /// by finite render-time [`Tween`] tracks that settle strictly to `0 FPS` idle.
     pub fn wrap_plot(&self, chart_key: &str, plot_layer: El) -> El {
@@ -1290,14 +1304,16 @@ impl ChartEnterAnim {
         }
     }
 
-    /// Wraps a polar/radial chart layer with finite scale + clockwise WGSL angular sweep reveal
-    /// (`clock = false`, strict `0 FPS` idle once `t == 1.0`).
+    /// Wraps a polar/radial chart layer with a clockwise WGSL premultiplied alpha sweep reveal
+    /// directly on the isolated `plot_layer` subtree (`clock = false`, strict `0 FPS` idle once
+    /// `t == 1.0`). Caller should keep tracks, center summaries, and text labels in sibling layers
+    /// outside this wrapper so they are never sliced mid-sweep.
     pub fn wrap_sector_plot(
         &self,
         cx: &UiCtx,
         chart_key: &str,
         plot_layer: El,
-        bg: Color,
+        _bg: Color,
         start_rad: f32,
         sweep_rad: f32,
     ) -> El {
@@ -1308,31 +1324,25 @@ impl ChartEnterAnim {
         if !self.active {
             return base.child(plot_layer);
         }
-        let Some(ref tw) = self.tween else {
+        let Some((binding, easing_mode)) = self.shader_progress_binding() else {
             return base.child(plot_layer);
         };
-        let stw = self.scale_tween.as_ref().unwrap_or(tw);
-        let mut container = base.origin(0.5, 0.5).live_scale(stw).child(plot_layer);
         let spec = chart_sector_sweep_shader_spec();
         let status = cx.shader_status(&spec);
-        if status != Some(ShaderStatus::Failed) {
-            let ready_bit = if status == Some(ShaderStatus::Ready) {
-                1.0
-            } else {
-                0.0
-            };
-            let uniforms = ShaderUniforms::new()
-                .vec4([start_rad, sweep_rad, self.easing.shader_mode(), ready_bit])
-                .vec4(color_to_srgb_vec4(bg))
-                .live_f32(tw);
-            container = container.child(
-                el().key(format!("{chart_key}/enter-sweep"))
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .inert()
-                    .shader(ElementShader::new(spec).uniforms(uniforms)),
-            );
+        if status == Some(ShaderStatus::Failed) {
+            return base.child(plot_layer);
         }
-        container
+        let ready_bit = if status == Some(ShaderStatus::Ready) {
+            1.0
+        } else {
+            0.0
+        };
+        let uniforms = ShaderUniforms::new()
+            .vec4([start_rad, sweep_rad, easing_mode, ready_bit])
+            .vec4([0.0; 4])
+            .live_f32(binding);
+        base.shader(ElementShader::new(spec).uniforms(uniforms))
+            .child(plot_layer)
     }
 
     /// Returns a `WidgetStore`-backed finite rotation tween (`from_rad -> to_rad`) synchronized
@@ -1528,6 +1538,18 @@ pub fn sync_chart_live_vec2(
 // 2c. Gliding `.g2-tooltip` v2 (Always-Mounted Persistent) & Cross-Chart Link Group
 // ---------------------------------------------------------------------------
 
+/// Placement policy for floating `.g2-tooltip` cards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TooltipPlacement {
+    /// Standard side-flipping placement inside plot bounds, automatically upgrading to `Top`
+    /// when `bounds_h < 100.0` (compact Sparkline / Tiny micro-charts).
+    #[default]
+    Auto,
+    /// Places the tooltip strictly above the chart (`y = -tip_h - 10.0`), raised above cards
+    /// and clamped horizontally to viewport bounds so it never occludes the cursor or mini chart.
+    Top,
+}
+
 /// Computed bounding rectangle for a floating chart tooltip card.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TooltipRect {
@@ -1567,15 +1589,29 @@ pub fn estimate_tooltip_size(title: &str, rows: &[ChartTooltipRow]) -> (f32, f32
     (est_w, est_h)
 }
 
-/// Computes an unclipped tooltip rectangle inside `[0, bounds_w] × [0, bounds_h]` with smart
-/// horizontal left-flip and vertical upward-flip when near bottom/right edges.
-pub fn compute_tooltip_rect(
+/// Returns the tight rendered height of `style_g2_tooltip_card` (`py(10) + border(1)` = 22px,
+/// 16px per title/row line, 5px gap between children) for crisp above-chart offset math.
+pub fn estimate_tooltip_content_height(title: &str, rows: &[ChartTooltipRow]) -> f32 {
+    let has_title = !title.trim().is_empty();
+    let children = rows.len() + usize::from(has_title);
+    22.0
+        + if has_title { 16.0 } else { 0.0 }
+        + rows.len() as f32 * 16.0
+        + children.saturating_sub(1) as f32 * 5.0
+}
+
+/// Computes a non-occluding tooltip rectangle respecting [`TooltipPlacement`]. When `placement`
+/// is [`TooltipPlacement::Top`] or `bounds_h < 100.0` (under `Auto`), places the card strictly
+/// above `y = 0.0` (`bottom == -10.0`) centered over `anchor_x`. For normal-height plots, flips
+/// left/up near edges and guards against clamping onto `(anchor_x, anchor_y)`.
+pub fn compute_tooltip_rect_with_placement(
     anchor_x: f32,
     anchor_y: f32,
     bounds_w: f32,
     bounds_h: f32,
     title: &str,
     rows: &[ChartTooltipRow],
+    placement: TooltipPlacement,
 ) -> TooltipRect {
     let ax = if anchor_x.is_finite() { anchor_x } else { 0.0 };
     let ay = if anchor_y.is_finite() { anchor_y } else { 0.0 };
@@ -1589,7 +1625,23 @@ pub fn compute_tooltip_rect(
     } else {
         240.0
     };
+    let use_top = placement == TooltipPlacement::Top
+        || (placement == TooltipPlacement::Auto && bh < 100.0);
     let (est_w, est_h) = estimate_tooltip_size(title, rows);
+    if use_top {
+        let tip_h = estimate_tooltip_content_height(title, rows);
+        let x = if bw >= est_w {
+            (ax - est_w * 0.5).clamp(0.0, bw - est_w)
+        } else {
+            ax - est_w * 0.5
+        };
+        return TooltipRect {
+            x,
+            y: -tip_h - 10.0,
+            w: est_w,
+            h: tip_h,
+        };
+    }
     let raw_x = if ax + 14.0 + est_w <= bw - 6.0 {
         ax + 14.0
     } else {
@@ -1602,12 +1654,52 @@ pub fn compute_tooltip_rect(
     };
     let max_x = (bw - est_w - 4.0).max(4.0);
     let max_y = (bh - est_h - 4.0).max(4.0);
+    let x = raw_x.clamp(4.0, max_x);
+    let mut y = raw_y.clamp(4.0, max_y);
+    let tip_h = estimate_tooltip_content_height(title, rows);
+    let covers_cursor = ax >= x - 6.0
+        && ax <= x + est_w + 6.0
+        && ay >= y - 6.0
+        && ay <= y + tip_h + 6.0;
+    if covers_cursor {
+        if ay - tip_h - 10.0 >= 4.0 {
+            y = ay - tip_h - 10.0;
+        } else if ay + 12.0 + tip_h <= bh - 4.0 {
+            y = ay + 12.0;
+        } else if ay >= bh * 0.5 {
+            y = (ay - tip_h - 10.0).max(4.0);
+        } else {
+            y = (ay + 12.0).min(max_y);
+        }
+    }
     TooltipRect {
-        x: raw_x.clamp(4.0, max_x),
-        y: raw_y.clamp(4.0, max_y),
+        x,
+        y,
         w: est_w,
         h: est_h,
     }
+}
+
+/// Computes an unclipped tooltip rectangle inside `[0, bounds_w] × [0, bounds_h]` with smart
+/// horizontal left-flip and vertical upward-flip when near bottom/right edges (automatically
+/// promoting plots shorter than `100.0px` to above-chart placement).
+pub fn compute_tooltip_rect(
+    anchor_x: f32,
+    anchor_y: f32,
+    bounds_w: f32,
+    bounds_h: f32,
+    title: &str,
+    rows: &[ChartTooltipRow],
+) -> TooltipRect {
+    compute_tooltip_rect_with_placement(
+        anchor_x,
+        anchor_y,
+        bounds_w,
+        bounds_h,
+        title,
+        rows,
+        TooltipPlacement::Auto,
+    )
 }
 
 /// Snappy critically-damped chase spring (`bounce = 0.0`, `duration = 0.12s`,
@@ -1899,6 +1991,40 @@ pub fn render_persistent_tooltip(
     build_persistent_live_tooltip_card(chart_key, card_content, &state.pos, &state.opacity, theme)
 }
 
+/// Renders an always-mounted persistent gliding `.g2-tooltip` under `"{chart_key}/g2-tooltip"`
+/// honoring [`TooltipPlacement`]. When `Top` (or `Auto` with `bounds[1] < 100.0`), the tooltip
+/// rises above the chart (`.raise()`), stays unclipped over neighboring KPI cards, and clamps
+/// horizontally against the viewport when `host_rect` is supplied.
+pub fn render_gliding_tooltip_with_placement(
+    cx: &UiCtx,
+    chart_key: &str,
+    content: Option<(String, Vec<ChartTooltipRow>, [f32; 2])>,
+    bounds: [f32; 2],
+    placement: TooltipPlacement,
+    host_rect: Option<[f32; 4]>,
+) -> El {
+    let use_top = placement == TooltipPlacement::Top
+        || (placement == TooltipPlacement::Auto && bounds[1] < 100.0);
+    let vp_w = cx.theme().screens().width.max(320.0);
+    let placed = content.map(|(title, rows, anchor)| {
+        let mut rect = compute_tooltip_rect_with_placement(
+            anchor[0], anchor[1], bounds[0], bounds[1], &title, &rows, placement,
+        );
+        if use_top
+            && let Some(hr) = host_rect
+        {
+            let min_local_x = 8.0 - hr[0];
+            let max_local_x = (vp_w - 8.0 - rect.w) - hr[0];
+            if min_local_x <= max_local_x {
+                rect.x = rect.x.clamp(min_local_x, max_local_x);
+            }
+        }
+        (title, rows, [rect.x, rect.y])
+    });
+    let el = render_persistent_tooltip(cx, chart_key, placed);
+    if use_top { el.raise() } else { el }
+}
+
 /// Computes an unclipped auto-flipped [`TooltipRect`] inside `bounds = [bounds_w, bounds_h]` for
 /// `content = Some((title, rows, [anchor_x, anchor_y]))` and renders an always-mounted
 /// persistent gliding `.g2-tooltip` under `"{chart_key}/g2-tooltip"`.
@@ -1908,11 +2034,14 @@ pub fn render_gliding_tooltip_placed(
     content: Option<(String, Vec<ChartTooltipRow>, [f32; 2])>,
     bounds: [f32; 2],
 ) -> El {
-    let placed = content.map(|(title, rows, anchor)| {
-        let rect = compute_tooltip_rect(anchor[0], anchor[1], bounds[0], bounds[1], &title, &rows);
-        (title, rows, [rect.x, rect.y])
-    });
-    render_persistent_tooltip(cx, chart_key, placed)
+    render_gliding_tooltip_with_placement(
+        cx,
+        chart_key,
+        content,
+        bounds,
+        TooltipPlacement::Auto,
+        None,
+    )
 }
 
 /// Renders an always-mounted `WidgetStore`-backed gliding `.g2-tooltip` under fixed key

@@ -3619,3 +3619,355 @@ fn sprint33_pie_donut_sector_in_no_pill_overflow_no_hairline_unclipped_legend() 
         assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
     }
 }
+
+#[test]
+fn sprint34_radial_bar_sector_in_smooth_sweep_unclipped_labels_and_zero_fps_idle() {
+    let arc_hash = antd_rune::builtin_shaders()[0].content_hash();
+    let sweep_hash = antd_rune::charts::chart_sector_sweep_shader_spec().content_hash();
+
+    let mut h = RuneTestHarness::with_config(
+        (),
+        |_, cx| {
+            col()
+                .w(960.0)
+                .padding(16.0)
+                .gap(12.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(12.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(240.0).child(
+                                RadialBarChart::new(
+                                    "s34-rb",
+                                    vec![
+                                        RadialBarItem::new("r1", "Rust", 92.0),
+                                        RadialBarItem::new("r2", "WGSL", 78.0),
+                                        RadialBarItem::new("r3", "DX12", 64.0),
+                                    ],
+                                )
+                                .title("RadialBar · sectorIn")
+                                .animate(ChartAnimate::sector_in())
+                                .size(170.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(240.0).child(
+                                PieDonutChart::new(
+                                    "s34-pie",
+                                    vec![
+                                        PieSlice::new("a", "Web", 44.0),
+                                        PieSlice::new("b", "Desktop", 32.0),
+                                        PieSlice::new("c", "Edge", 24.0),
+                                    ],
+                                )
+                                .title("PieDonut · sectorIn")
+                                .animate(ChartAnimate::sector_in())
+                                .label_mode(PieLabelMode::Inside)
+                                .legend_position(ChartLegendPosition::Bottom)
+                                .size(144.0)
+                                .donut()
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(200.0).child(
+                                RoseChart::new(
+                                    "s34-rose",
+                                    vec!["A", "B", "C", "D"]
+                                        .into_iter()
+                                        .map(String::from)
+                                        .collect(),
+                                    vec![RoseSeries::new("s", "S", vec![20.0, 40.0, 30.0, 50.0])],
+                                )
+                                .size(140.0)
+                                .animate(ChartAnimate::sector_in())
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(200.0).child(
+                                SunburstChart::new(
+                                    "s34-sb",
+                                    vec![SunburstNode::group(
+                                        "core",
+                                        "Core",
+                                        vec![
+                                            SunburstNode::leaf("ui", "UI", 50.0),
+                                            SunburstNode::leaf("viz", "Viz", 40.0),
+                                        ],
+                                    )],
+                                )
+                                .height(180.0)
+                                .animate(ChartAnimate::sector_in())
+                                .build(cx),
+                            ),
+                        ),
+                )
+        },
+        (1000.0, 460.0),
+        antd_rune::ThemeConfig::default(),
+        antd_rune::AntLocale::zh_cn(),
+    );
+
+    let sample_arc_progress = |harness: &mut RuneTestHarness<()>| -> (f32, usize) {
+        let draws: Vec<_> = harness
+            .runtime_mut()
+            .element_shaders()
+            .iter()
+            .filter(|d| d.spec.content_hash() == arc_hash && d.params[13][2] >= -0.5)
+            .collect();
+        assert_eq!(
+            draws.len(),
+            3,
+            "expected 3 animated circular_arc draws for RadialBarChart, got {}",
+            draws.len()
+        );
+        for d in &draws {
+            assert_eq!(
+                d.params[1][2] as i32, 0,
+                "RadialBar must keep ArcCap::Round (0) during sweep, got {}",
+                d.params[1][2]
+            );
+        }
+        (draws[0].params[14][0], draws.len())
+    };
+    let sample_sweep_progress = |harness: &mut RuneTestHarness<()>| -> Vec<f32> {
+        harness
+            .runtime_mut()
+            .element_shaders()
+            .iter()
+            .filter(|d| d.spec.content_hash() == sweep_hash)
+            .map(|d| d.params[2][0])
+            .collect()
+    };
+
+    // Frame 0 (t ≈ 0.0)
+    h.pump_rendered_frames(1, 0.0);
+    let (p0, _) = sample_arc_progress(&mut h);
+    let sw0 = sample_sweep_progress(&mut h);
+    assert!(p0 < 0.05, "t=0 RadialBar arc progress should start near 0.0, got {p0}");
+    assert!(
+        sw0.len() >= 3 && sw0.iter().all(|&p| p < 0.05),
+        "t=0 sibling sweep shaders (PieDonut/Rose/Sunburst) should start near 0.0, got {sw0:?}"
+    );
+    let els0 = h.elements();
+    let base_rect = |key: &str| {
+        els0.iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing `{key}` at t=0"))
+            .rect
+    };
+    let rlbl_rects0: Vec<[f32; 4]> = ["r1", "r2", "r3"]
+        .into_iter()
+        .map(|id| base_rect(&format!("s34-rb/rlbl-{id}")))
+        .collect();
+    let center_r0 = base_rect("s34-rb/center");
+
+    // Verify RadialBar labels and center remain unmasked/unscaled siblings with constant rects.
+    let assert_labels_stable = |harness: &RuneTestHarness<()>, tag: &str| {
+        let els = harness.elements();
+        for (id, expected) in ["r1", "r2", "r3"].into_iter().zip(&rlbl_rects0) {
+            let k = format!("s34-rb/rlbl-{id}");
+            let e = els
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(k.as_str()))
+                .unwrap_or_else(|| panic!("{tag}: missing `{k}`"));
+            assert!(
+                (e.rect[0] - expected[0]).abs() < 0.5
+                    && (e.rect[1] - expected[1]).abs() < 0.5
+                    && (e.rect[2] - expected[2]).abs() < 0.5
+                    && (e.rect[3] - expected[3]).abs() < 0.5,
+                "{tag}: `{k}` shifted/scaled during sectorIn: {:?} vs {:?}",
+                e.rect,
+                expected
+            );
+            assert!(
+                e.opacity >= 0.99,
+                "{tag}: `{k}` faded/masked during sectorIn: opacity={}",
+                e.opacity
+            );
+        }
+        let c = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("s34-rb/center"))
+            .unwrap_or_else(|| panic!("{tag}: missing s34-rb/center"));
+        assert!(
+            (c.rect[2] - center_r0[2]).abs() < 0.5 && c.opacity >= 0.99,
+            "{tag}: center readout scaled or faded: {:?} opacity={}",
+            c.rect,
+            c.opacity
+        );
+        let texts: Vec<&str> = els
+            .iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| e.text.as_deref())
+            .collect();
+        for tok in ["Rust", "WGSL", "DX12", "78", "均值"] {
+            assert!(texts.contains(&tok), "{tag}: missing visible text `{tok}`");
+        }
+        // Labels layers on sibling charts must be separate siblings (mounted outside enter-reveal).
+        for k in ["s34-pie/labels", "s34-rose/labels", "s34-sb/labels"] {
+            assert!(
+                els.iter().any(|e| !e.exiting && e.key.as_deref() == Some(k)),
+                "{tag}: missing decoupled sibling `{k}`"
+            );
+        }
+    };
+    assert_labels_stable(&h, "t=0.0");
+
+    // t ≈ 0.25 (11 frames * 1/60s ≈ 183ms of 680ms)
+    h.pump_rendered_frames(11, 1.0 / 60.0);
+    let (p25, _) = sample_arc_progress(&mut h);
+    let sw25 = sample_sweep_progress(&mut h);
+    assert!(
+        p25 > p0 + 0.15 && p25 < 0.45,
+        "t≈0.25 RadialBar arc progress out of range: p0={p0:.3} p25={p25:.3}"
+    );
+    assert!(
+        sw25.iter().all(|&p| p > 0.15 && p < 0.45),
+        "t≈0.25 sibling sweep progress out of range: {sw25:?}"
+    );
+    assert_labels_stable(&h, "t≈0.25");
+
+    // t ≈ 0.55 (23 frames total ≈ 383ms of 680ms)
+    h.pump_rendered_frames(12, 1.0 / 60.0);
+    let (p55, _) = sample_arc_progress(&mut h);
+    let sw55 = sample_sweep_progress(&mut h);
+    assert!(
+        p55 > p25 + 0.15 && p55 < 0.78,
+        "t≈0.55 RadialBar arc progress out of range: p25={p25:.3} p55={p55:.3}"
+    );
+    assert!(
+        sw55.iter().all(|&p| p > 0.40 && p < 0.78),
+        "t≈0.55 sibling sweep progress out of range: {sw55:?}"
+    );
+    assert_labels_stable(&h, "t≈0.55");
+
+    // Settle (total ~45 frames = 750ms > 680ms) -> 1.0 and strict 0 FPS idle.
+    settle_chart_enter(&mut h);
+    let (p_end, _) = sample_arc_progress(&mut h);
+    let sw_end = sample_sweep_progress(&mut h);
+    assert!(p_end >= 0.999, "settled RadialBar arc progress must be 1.0, got {p_end}");
+    assert!(
+        sw_end.iter().all(|&p| p >= 0.999),
+        "settled sibling sweep progress must be 1.0, got {sw_end:?}"
+    );
+    assert_labels_stable(&h, "settled");
+    assert!(
+        !h.runtime_mut().animating() && h.next_wake().is_none(),
+        "sectorIn animations must settle strictly to 0 FPS idle"
+    );
+}
+
+#[test]
+fn sprint34_tiny_sparkline_top_tooltips_zero_occlusion_and_zero_fps_idle() {
+    let vp_w = 1040.0_f32;
+    let vp_h = 340.0_f32;
+    let mut h = RuneTestHarness::new(
+        (),
+        |_, cx| {
+            let theme = cx.theme();
+            row()
+                .w_full()
+                .pt(120.0)
+                .px(24.0)
+                .gap(24.0)
+                .center_y()
+                .child(
+                    TinyArea::new("s34-ta", vec![28.0, 34.0, 31.0, 39.0, 44.0, 48.0])
+                        .size(96.0, 34.0)
+                        .color(theme.primary.base)
+                        .build(cx),
+                )
+                .child(
+                    TinyLine::new("s34-tl", vec![26.0, 24.0, 27.0, 22.0, 20.0, 18.4])
+                        .size(96.0, 34.0)
+                        .color(theme.success.base)
+                        .build(cx),
+                )
+                .child(
+                    TinyColumn::new("s34-tc", vec![18.0, 26.0, 21.0, 34.0, 28.0, 39.0])
+                        .size(96.0, 34.0)
+                        .color(theme.warning.base)
+                        .build(cx),
+                )
+                .child(
+                    TinyProgress::new("s34-tp", 0.72)
+                        .size(144.0, 12.0)
+                        .target(0.85)
+                        .label("Sprint")
+                        .build(cx),
+                )
+                .child(
+                    TinyRingProgress::new("s34-tr", 0.94)
+                        .size(46.0)
+                        .stroke_width(5.0)
+                        .target(0.99)
+                        .label("SLA")
+                        .build(cx),
+                )
+        },
+        (vp_w, vp_h),
+    );
+    settle_chart_enter(&mut h);
+    assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+
+    for (key, hit_key) in [
+        ("s34-ta", "s34-ta/plot"),
+        ("s34-tl", "s34-tl/plot"),
+        ("s34-tc", "s34-tc/plot"),
+        ("s34-tp", "s34-tp/bar"),
+        ("s34-tr", "s34-tr/ring"),
+    ] {
+        let chart_r = h
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(hit_key))
+            .unwrap_or_else(|| panic!("missing `{hit_key}`"))
+            .rect;
+        let hx = chart_r[0] + chart_r[2] * 0.55;
+        let hy = chart_r[1] + chart_r[3] * 0.50;
+        h.runtime_mut().pointer_move(hx, hy);
+        h.pump_rendered_frames(16, 1.0 / 60.0);
+
+        let tip_key = format!("{key}/g2-tooltip");
+        let (tip_r, tip_op) = h
+            .presented(&tip_key)
+            .unwrap_or_else(|| panic!("missing `{tip_key}` on hover"));
+        assert!(tip_op > 0.90, "{key}: tooltip opacity {tip_op} <= 0.90");
+        let tip_el = h
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(tip_key.as_str()))
+            .unwrap();
+        assert!(tip_el.raised, "{key}: top-placed tooltip must be .raise()d above KPI cards");
+
+        let tip_bottom = tip_r[1] + tip_r[3];
+        assert!(
+            tip_bottom <= chart_r[1] - 4.0,
+            "{key}: tooltip bottom ({tip_bottom:.1}) must sit strictly above chart top ({:.1}) - 4.0 (tip={tip_r:?}, chart={chart_r:?})",
+            chart_r[1]
+        );
+        let hits_cursor = hx >= tip_r[0] && hx <= tip_r[0] + tip_r[2] && hy >= tip_r[1] && hy <= tip_r[1] + tip_r[3];
+        assert!(
+            !hits_cursor,
+            "{key}: tooltip {tip_r:?} must not occlude cursor ({hx:.1}, {hy:.1})"
+        );
+        assert!(
+            tip_r[0] >= 0.0 && tip_r[0] + tip_r[2] <= vp_w + 0.5,
+            "{key}: tooltip {tip_r:?} clipped outside viewport width {vp_w}"
+        );
+
+        // Leave -> fades cleanly to 0 opacity & settles strictly to 0 FPS idle.
+        h.runtime_mut().pointer_move(2.0, 2.0);
+        h.pump_rendered_frames(16, 1.0 / 60.0);
+        let (_, op_out) = h.presented(&tip_key).expect("tooltip stays mounted");
+        assert!(op_out < 0.05, "{key}: tooltip must fade out on leave, got {op_out}");
+        assert!(
+            !h.runtime_mut().animating() && h.next_wake().is_none(),
+            "{key}: must settle strictly to 0 FPS idle after tooltip dismiss"
+        );
+    }
+}

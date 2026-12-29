@@ -236,7 +236,7 @@ fn render_code_box_bound(
         .child(stage)
         .child(meta_block)
         .child(toolbar);
-    if is_compact {
+    if spec.grey_stage || spec.iframe_height.is_some() {
         card = card.clip_rounded(theme.border_radius_lg);
     }
 

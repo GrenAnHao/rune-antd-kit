@@ -425,15 +425,11 @@ fn stroke_arc_rounded(
     shape.stroke_with(pts, false, width, LineCap::Round, color)
 }
 
-fn paint_gauge_arcs(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> Shape {
-    let span = (spec.hi - spec.lo).max(1e-9);
-    let val_angle = START_RAD + SWEEP_RAD * spec.frac.clamp(0.0, 1.0);
+fn paint_gauge_track(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> Shape {
     let band_w = (geom.outer_r - geom.inner_band_r).max(6.0);
     let r_mid = (geom.outer_r + geom.inner_band_r) * 0.5;
-
     match spec.style {
-        GaugeStyle::Standard => {
-            // Sleek rounded-cap recessed progress track.
+        GaugeStyle::Standard | GaugeStyle::Gradient => {
             shape = stroke_arc_rounded(
                 shape,
                 [geom.cx, geom.cy],
@@ -443,6 +439,36 @@ fn paint_gauge_arcs(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec)
                 START_RAD + SWEEP_RAD,
                 spec.track_bg,
             );
+        }
+        GaugeStyle::Meter => {
+            let slot = SWEEP_RAD / METER_SEGMENTS as f32;
+            let gap = slot * 0.26;
+            for i in 0..METER_SEGMENTS {
+                let a0 = START_RAD + i as f32 * slot + gap * 0.5;
+                let a1 = START_RAD + (i + 1) as f32 * slot - gap * 0.5;
+                let seg = annular_sector_poly(
+                    geom.cx,
+                    geom.cy,
+                    geom.inner_band_r,
+                    geom.outer_r,
+                    a0,
+                    a1,
+                );
+                shape = shape.fill(seg, spec.track_bg);
+            }
+        }
+    }
+    shape
+}
+
+fn paint_gauge_active_arcs(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec) -> Shape {
+    let span = (spec.hi - spec.lo).max(1e-9);
+    let val_angle = START_RAD + SWEEP_RAD * spec.frac.clamp(0.0, 1.0);
+    let band_w = (geom.outer_r - geom.inner_band_r).max(6.0);
+    let r_mid = (geom.outer_r + geom.inner_band_r) * 0.5;
+
+    match spec.style {
+        GaugeStyle::Standard => {
             // Smooth multi-stop semantic/gradient rounded-cap active progress arc.
             if spec.frac > 0.004 {
                 let segs = ((spec.frac * 24.0).ceil() as usize).clamp(2, 24);
@@ -496,10 +522,12 @@ fn paint_gauge_arcs(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec)
                 let f0 = i as f32 / METER_SEGMENTS as f32;
                 let f1 = (i + 1) as f32 / METER_SEGMENTS as f32;
                 let fm = (f0 + f1) * 0.5;
+                if fm > spec.frac + 1e-4 {
+                    continue;
+                }
                 let a0 = START_RAD + i as f32 * slot + gap * 0.5;
                 let a1 = START_RAD + (i + 1) as f32 * slot - gap * 0.5;
                 let c = band_color_at_frac(&spec.bands, spec.lo, span, fm);
-                let is_lit = fm <= spec.frac + 1e-4;
                 let seg = annular_sector_poly(
                     geom.cx,
                     geom.cy,
@@ -508,19 +536,10 @@ fn paint_gauge_arcs(mut shape: Shape, geom: GaugeGeometry, spec: &GaugeDrawSpec)
                     a0,
                     a1,
                 );
-                shape = shape.fill(seg, if is_lit { c } else { spec.track_bg });
+                shape = shape.fill(seg, c);
             }
         }
         GaugeStyle::Gradient => {
-            shape = stroke_arc_rounded(
-                shape,
-                [geom.cx, geom.cy],
-                r_mid,
-                band_w,
-                START_RAD,
-                START_RAD + SWEEP_RAD,
-                spec.track_bg,
-            );
             if spec.frac > 0.004 {
                 let stops = [
                     hex(0x1677FF),
@@ -877,6 +896,19 @@ impl GaugeChart {
         let ring_left = geom.cx - ring_box_sz * 0.5;
         let ring_top = geom.cy - ring_box_sz * 0.5;
 
+        let track_spec = draw_spec.clone();
+        let track_geom = geom;
+        let track_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
+            let local_geom = GaugeGeometry {
+                cx: sz[0] * 0.5,
+                cy: sz[1] * 0.5,
+                ..track_geom
+            };
+            paint_gauge_track(Shape::with_capacity(20), local_geom, &track_spec)
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+
         let arc_spec = draw_spec.clone();
         let arc_geom = geom;
         let arc_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
@@ -885,7 +917,7 @@ impl GaugeChart {
                 cy: sz[1] * 0.5,
                 ..arc_geom
             };
-            paint_gauge_arcs(Shape::with_capacity(40), local_geom, &arc_spec)
+            paint_gauge_active_arcs(Shape::with_capacity(40), local_geom, &arc_spec)
         })
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
@@ -967,6 +999,7 @@ impl GaugeChart {
             .pin(Some(ring_left), Some(ring_top), None, None)
             .size(ring_box_sz, ring_box_sz)
             .inert()
+            .child(track_canvas)
             .child(wrapped_arcs)
             .child(ticks_canvas)
             .child(needle_layer)

@@ -1087,13 +1087,22 @@ impl SunburstChart {
                 .size(stage_sz, stage_sz)
                 .shrink_by(0.0)
                 .inert();
-            let mut ring_visual = el()
+            let ring_visual = el()
                 .key(format!("{}/ring-visual", self.key))
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .inert()
                 .child(ring_canvas);
 
-            // Adaptive non-overlapping horizontal sector labels (only where 6-point check fits inside sector)
+            // Adaptive non-overlapping horizontal sector labels placed outside the sweep mask.
+            let mut labels_layer = el()
+                .key(format!("{}/labels", self.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert();
+            if enter.is_active()
+                && let Some(tw) = enter.progress_tween()
+            {
+                labels_layer = labels_layer.live_opacity(tw);
+            }
             for (idx, s) in layout.sectors.iter().enumerate() {
                 let related = active_hover_path.is_none_or(|hp| is_path_related(&s.path_ids, hp));
                 if active_hover_path.is_some() && !related {
@@ -1113,7 +1122,7 @@ impl SunburstChart {
                     let lx = (cx_p + rx - bw * 0.5).clamp(2.0, (stage_sz - bw - 2.0).max(2.0));
                     let ly = (cy_p + ry - LABEL_LINE_H * 0.5)
                         .clamp(2.0, (stage_sz - LABEL_LINE_H - 2.0).max(2.0));
-                    ring_visual = ring_visual.child(
+                    labels_layer = labels_layer.child(
                         el().key(format!("{}/lbl-{idx}", self.key))
                             .pin(Some(lx), Some(ly), None, None)
                             .w(bw)
@@ -1131,14 +1140,16 @@ impl SunburstChart {
                 }
             }
 
-            stage = stage.child(enter.wrap_sector_plot(
-                cx,
-                &self.key,
-                ring_visual,
-                bg,
-                -FRAC_PI_2,
-                TAU,
-            ));
+            stage = stage
+                .child(enter.wrap_sector_plot(
+                    cx,
+                    &self.key,
+                    ring_visual,
+                    bg,
+                    -FRAC_PI_2,
+                    TAU,
+                ))
+                .child(labels_layer);
 
             // Center readout / return indicator (kept upright and crisp above sweep mask)
             let in_r = inner_radius(outer_r, layout.inner_ratio);

@@ -311,8 +311,8 @@ impl DialGauge {
 
         // 2. Vector ticks + tapered anti-aliased needle positioned cleanly inside the inner arc.
         let inner_arc_r = (base_size * 0.5 - base_sw * 0.5 - margin).max(12.0);
-        let tick_outer = (inner_arc_r - base_sw * 0.5 - 3.5).max(10.0);
-        let major_len = (sz * 0.068).clamp(6.0, 12.0);
+        let tick_outer = (inner_arc_r - base_sw * 0.5 - 2.5).max(10.0);
+        let major_len = (sz * 0.056).clamp(5.0, 10.0);
         let minor_len = major_len * 0.55;
         let total_sub = self.major_ticks * self.minor_per_major.max(1);
         let mut shape = Shape::with_capacity(total_sub + 8).view_box(sz, sz);
@@ -374,26 +374,36 @@ impl DialGauge {
                 .shape(shape),
         );
 
-        // 3. Major tick numeric labels.
+        // 3. Major tick numeric labels with tight boxes pushed radially outward near tick tips.
+        let mut tick_rects: Vec<[f32; 4]> = Vec::new();
         if self.show_tick_labels && sz >= 118.0 {
-            let lbl_r = (tick_outer - major_len - (sz * 0.088).max(11.0)).max(14.0);
-            let lbl_font = theme.font_tabular((sz * 0.062).clamp(9.0, 11.5)).lh(12.0);
+            let lbl_fs = (sz * 0.060).clamp(8.5, 11.0);
+            let lbl_h = (lbl_fs * 1.32).clamp(11.5, 14.0);
+            let lbl_font = theme.font_tabular(lbl_fs).lh(lbl_h);
             let lbl_col = ensure_industrial_aa_contrast(theme.color_text_tertiary, bg, theme.dark);
             for i in 0..=self.major_ticks {
                 let t = i as f32 / self.major_ticks.max(1) as f32;
                 let ang = start_rad + t * sweep_rad;
+                let (sa, ca) = ang.sin_cos();
                 let val = self.min + f64::from(t) * span;
-                let lx = cx_pt + ang.cos() * lbl_r;
-                let ly = cy_pt + ang.sin() * lbl_r;
                 let txt = if span >= 10.0 {
                     format!("{val:.0}")
                 } else {
                     format!("{val:.1}")
                 };
+                let txt_w = (txt.chars().count() as f32 * lbl_fs * 0.62 + 4.0).clamp(12.0, 38.0);
+                let radial_half = 0.5 * (ca.abs() * txt_w + sa.abs() * lbl_h);
+                let lbl_r = (tick_outer - major_len - 2.5 - radial_half).max(14.0);
+                let lx = cx_pt + ca * lbl_r;
+                let ly = cy_pt + sa * lbl_r;
+                let x0 = lx - txt_w * 0.5;
+                let y0 = ly - lbl_h * 0.5;
+                tick_rects.push([x0, y0, x0 + txt_w, y0 + lbl_h]);
                 dial = dial.child(
-                    el().pin(Some(lx - 18.0), Some(ly - 7.0), None, None)
-                        .w(36.0)
-                        .h(14.0)
+                    el().key(format!("{}/tick-lbl-{i}", self.key))
+                        .pin(Some(x0), Some(y0), None, None)
+                        .w(txt_w)
+                        .h(lbl_h)
                         .center()
                         .child(text(txt).font(lbl_font).color(lbl_col)),
                 );
@@ -401,27 +411,117 @@ impl DialGauge {
         }
 
         // 4. Concentric anti-aliased pivot hub (even-parity disks, zero `.border` circle).
-        if matches!(
+        let has_needle = matches!(
             self.style,
             DialGaugeStyle::Needle | DialGaugeStyle::NeedleAndArc
-        ) {
-            let hub_sz = (sz * 0.095).clamp(11.0, 19.0);
+        );
+        let hub_sz = (sz * 0.095).clamp(11.0, 19.0);
+        if has_needle {
             let hub = ConcentricRing::new(hub_sz, hub_sz * 0.28, active_c, bg).build();
             dial = dial.child(hub.pin(Some(cx_pt - hub_sz * 0.5), Some(cy_pt - hub_sz * 0.5), None, None));
         }
 
-        // 5. Digital readout positioned cleanly below hub (or centered in Arc-only mode).
+        // 5. Digital readout sized and placed to maintain >= 8.5px clearance from every tick label.
         let formatted = format_eng_value(self.value, self.decimals);
-        let val_font_sz = (sz * (if self.style == DialGaugeStyle::Arc { 0.175 } else { 0.138 })).clamp(14.0, 30.0);
-        let mut readout = col().items_center().gap(1.0).child(
-            text(formatted)
-                .font(theme.font_tabular(val_font_sz).lh(val_font_sz * 1.15))
-                .color(text_accent),
-        );
+        let char_count = formatted.chars().count().max(1);
+        let unit_fs = (sz * 0.068).clamp(9.5, 12.0);
+        let unit_lh = (unit_fs * 1.25).clamp(12.0, 14.0);
+        let unit_h = if self.unit.is_some() { 1.0 + unit_lh } else { 0.0 };
+        let unit_w = self
+            .unit
+            .as_deref()
+            .map_or(0.0, |u| u.chars().count() as f32 * unit_fs * 0.68 + 4.0);
+        let hub_bottom = if has_needle {
+            cy_pt + hub_sz * 0.5
+        } else {
+            cy_pt
+        };
+        const MIN_TICK_GAP: f32 = 8.5;
+        let readout_clears_ticks = |top: f32, val_w: f32, total_h: f32| -> bool {
+            let x0 = cx_pt - val_w * 0.5 - MIN_TICK_GAP;
+            let y0 = top - MIN_TICK_GAP;
+            let x1 = cx_pt + val_w * 0.5 + MIN_TICK_GAP;
+            let y1 = top + total_h + MIN_TICK_GAP;
+            tick_rects
+                .iter()
+                .all(|&[tx0, ty0, tx1, ty1]| x1 <= tx0 || tx1 <= x0 || y1 <= ty0 || ty1 <= y0)
+        };
+
+        let (val_font_sz, readout_top, total_h) = if is_semi {
+            let max_tick_bottom = tick_rects.iter().map(|r| r[3]).fold(cy_pt, f32::max);
+            let top = max_tick_bottom.max(hub_bottom) + 9.0;
+            let avail_w = (sz * 0.78).max(52.0);
+            let base_fs = sz
+                * if self.style == DialGaugeStyle::Arc {
+                    0.148
+                } else {
+                    0.132
+                };
+            let w_fit_fs = avail_w / (char_count.max(3) as f32 * 0.64);
+            let h_fit_fs = ((sz - top - unit_h - 4.0) / 1.15).max(12.0);
+            let fs = base_fs.min(w_fit_fs).min(h_fit_fs).clamp(12.0, 28.0);
+            (fs, top, fs * 1.15 + unit_h)
+        } else if !has_needle {
+            let base_fs = (sz * 0.168).clamp(14.0, 28.0);
+            let mut chosen: Option<(f32, f32, f32)> = None;
+            let mut fs = base_fs;
+            while fs >= 12.0 {
+                let h = fs * 1.15 + unit_h;
+                let w = (char_count as f32 * fs * 0.64).max(unit_w);
+                let top = cy_pt - h * 0.5;
+                if readout_clears_ticks(top, w, h) {
+                    chosen = Some((fs, top, h));
+                    break;
+                }
+                fs -= 1.0;
+            }
+            if let Some(c) = chosen {
+                c
+            } else {
+                let max_tick_bottom = tick_rects.iter().map(|r| r[3]).fold(cy_pt, f32::max);
+                let top = max_tick_bottom + MIN_TICK_GAP;
+                let h_fit_fs = ((sz - top - unit_h - 3.0) / 1.12).max(12.0);
+                let fs_out = base_fs.min(h_fit_fs).clamp(12.0, 26.0);
+                (fs_out, top, fs_out * 1.12 + unit_h)
+            }
+        } else {
+            let base_fs = (sz * 0.134).clamp(13.0, 26.0);
+            let candidate_top = hub_bottom + 8.0;
+            let base_h = base_fs * 1.15 + unit_h;
+            let base_w = (char_count as f32 * base_fs * 0.64).max(unit_w);
+            if readout_clears_ticks(candidate_top, base_w, base_h) {
+                (base_fs, candidate_top, base_h)
+            } else {
+                let colliding_bottom = tick_rects
+                    .iter()
+                    .filter(|r| r[3] > candidate_top - MIN_TICK_GAP)
+                    .map(|r| r[3])
+                    .fold(candidate_top, f32::max);
+                let top = colliding_bottom + MIN_TICK_GAP;
+                let h_fit_fs = ((sz - top - unit_h - 3.0) / 1.12).max(12.0);
+                let fs = base_fs.min(h_fit_fs).clamp(12.0, 26.0);
+                (fs, top, fs * 1.12 + unit_h)
+            }
+        };
+
+        let val_lh = val_font_sz * if !is_semi && readout_top > cy_pt + sz * 0.16 {
+            1.12
+        } else {
+            1.15
+        };
+        let mut readout = col()
+            .key(format!("{}/readout", self.key))
+            .items_center()
+            .gap(1.0)
+            .child(
+                text(formatted)
+                    .font(theme.font_tabular(val_font_sz).lh(val_lh))
+                    .color(text_accent),
+            );
         if let Some(u) = &self.unit {
             readout = readout.child(
                 text(u.clone())
-                    .font(TextStyle::new((sz * 0.068).clamp(10.0, 12.5), 500.0).lh(14.0))
+                    .font(TextStyle::new(unit_fs, 500.0).lh(unit_lh))
                     .color(ensure_industrial_aa_contrast(theme.color_text_secondary, bg, theme.dark)),
             );
         }
@@ -429,22 +529,6 @@ impl DialGauge {
             .parts
             .apply_part(DialGaugePart::Readout, readout, theme);
 
-        let readout_top = match self.style {
-            DialGaugeStyle::Arc => {
-                if is_semi {
-                    cy_pt - val_font_sz * 0.95
-                } else {
-                    cy_pt - val_font_sz * 0.72
-                }
-            }
-            _ => {
-                if is_semi {
-                    cy_pt + sz * 0.10
-                } else {
-                    cy_pt + sz * 0.16
-                }
-            }
-        };
         dial = dial.child(
             el().pin(Some(0.0), Some(readout_top), Some(0.0), None)
                 .center()
@@ -453,8 +537,12 @@ impl DialGauge {
 
         let dial_el = self.parts.apply_part(DialGaugePart::Dial, dial, theme);
 
-        let crop_h = if is_semi { sz * 0.79 } else { sz };
-        let clipped_dial = el().w(sz).h(crop_h).clip_x().clip_y().child(dial_el);
+        let crop_h = if is_semi {
+            (readout_top + total_h + 5.0).max(sz * 0.78).min(sz)
+        } else {
+            sz.max(readout_top + total_h + 2.0)
+        };
+        let clipped_dial = el().w(sz).h(crop_h).clip_rounded(0.0).child(dial_el);
 
         let mut root = col()
             .key(self.key.clone())
