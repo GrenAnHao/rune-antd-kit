@@ -8,7 +8,7 @@ use antd_rune::charts::{
 };
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::prelude::*;
-use rune::{El, el, row};
+use rune::{El, col, el, row};
 
 use crate::catalog::ComponentMeta;
 use crate::code_box::{ApiRow, CodeBoxSpec, TokenRow, render_doc_page};
@@ -18,41 +18,60 @@ use crate::state::GalleryState;
 pub fn render_gauge_venn(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
 
-    let gauges = row()
+    let gauges = col()
         .w_full()
-        .flex_wrap()
-        .gap(12.0)
+        .min_w(0.0)
+        .gap(8.0)
         .child(
-            el().grow(1.0).min_w(240.0).child(
-                GaugeChart::new("doc-gauge-std", 78.4)
-                    .title(if is_zh { "SLA 可用率" } else { "SLA Availability" })
-                    .subtitle(if is_zh { "近 30 天均值" } else { "30-day Avg" })
-                    .min(0.0)
-                    .max(100.0)
-                    .unit("%")
-                    .ranges(vec![
-                        GaugeRange::new(if is_zh { "告警" } else { "Alert" }, 60.0),
-                        GaugeRange::new(if is_zh { "正常" } else { "Healthy" }, 85.0),
-                        GaugeRange::new(if is_zh { "卓越" } else { "Optimal" }, 100.0),
-                    ])
-                    .show_style_toggle(true)
-                    .show_pointer_toggle(true)
-                    .size(228.0)
+            row().w_full().min_w(0.0).justify_end().child(
+                Button::new(if is_zh { "重播动画" } else { "Replay" })
+                    .key("doc-gauge-replay")
+                    .size(ComponentSize::Small)
+                    .on_press(|st: &mut GalleryState| {
+                        st.charts.gauge_replay = st.charts.gauge_replay.wrapping_add(1);
+                    })
                     .build(cx),
             ),
         )
         .child(
-            el().grow(1.0).min_w(240.0).child(
-                GaugeChart::new("doc-gauge-meter", 64.0)
-                    .title(if is_zh { "GPU 负载刻度表" } else { "GPU Load Meter" })
-                    .subtitle(if is_zh { "DX12 渲染管线" } else { "DX12 Pipeline" })
-                    .default_style(GaugeStyle::Meter)
-                    .default_pointer_style(GaugePointerStyle::ModernTriangle)
-                    .unit("%")
-                    .decimals(0)
-                    .size(228.0)
-                    .build(cx),
-            ),
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(12.0)
+                .child(
+                    el().grow(1.0).min_w(240.0).child(
+                        GaugeChart::new("doc-gauge-std", 78.4)
+                            .title(if is_zh { "SLA 可用率" } else { "SLA Availability" })
+                            .subtitle(if is_zh { "近 30 天均值" } else { "30-day Avg" })
+                            .min(0.0)
+                            .max(100.0)
+                            .unit("%")
+                            .ranges(vec![
+                                GaugeRange::new(if is_zh { "告警" } else { "Alert" }, 60.0),
+                                GaugeRange::new(if is_zh { "正常" } else { "Healthy" }, 85.0),
+                                GaugeRange::new(if is_zh { "卓越" } else { "Optimal" }, 100.0),
+                            ])
+                            .show_style_toggle(true)
+                            .show_pointer_toggle(true)
+                            .replay_token(s.charts.gauge_replay)
+                            .size(228.0)
+                            .build(cx),
+                    ),
+                )
+                .child(
+                    el().grow(1.0).min_w(240.0).child(
+                        GaugeChart::new("doc-gauge-meter", 64.0)
+                            .title(if is_zh { "GPU 负载刻度表" } else { "GPU Load Meter" })
+                            .subtitle(if is_zh { "DX12 渲染管线" } else { "DX12 Pipeline" })
+                            .default_style(GaugeStyle::Meter)
+                            .default_pointer_style(GaugePointerStyle::ModernTriangle)
+                            .unit("%")
+                            .decimals(0)
+                            .replay_token(s.charts.gauge_replay)
+                            .size(228.0)
+                            .build(cx),
+                    ),
+                ),
         );
 
     let venn_two = VennChart::new(

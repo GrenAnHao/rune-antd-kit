@@ -1039,6 +1039,8 @@ pub static SCENES: &[GalleryScene] = &[
     ("chart-tree-graphs-dark", |s| { s.dark = true; s.open_doc("chart-tree-graphs"); }),
     ("chart-network-graph", |s| s.open_doc("chart-network-graph")),
     ("chart-network-graph-dark", |s| { s.dark = true; s.open_doc("chart-network-graph"); }),
+    ("chart-interactions", |s| s.open_doc("chart-interactions")),
+    ("chart-interactions-dark", |s| { s.dark = true; s.open_doc("chart-interactions"); }),
     ("dev-workbench", |s| s.open_doc("dev-workbench")),
     ("dev-workbench-dark", |s| { s.dark = true; s.open_doc("dev-workbench"); }),
     ("dev-diff-viewer", |s| s.open_doc("dev-diff-viewer")),

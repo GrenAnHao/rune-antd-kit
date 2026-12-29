@@ -12,8 +12,8 @@ use antd_rune::charts::network_graph::{
     NeighborhoodHops, NetworkEdge, NetworkGraph, NetworkLayout, NetworkNode,
 };
 use antd_rune::charts::relation_graph::{
-    FlowDirectionGraph, GraphDirection, MindMap, MindMapDirection, OrganizationChart,
-    RelationEdge, RelationGraph, RelationGraphMode, RelationNode,
+    FlowDirectionGraph, FlowGraph, FlowNodeStatus, GraphDirection, MindMap, MindMapDirection,
+    OrganizationChart, RelationEdge, RelationGraph, RelationGraphMode, RelationNode,
 };
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::prelude::*;
@@ -172,6 +172,54 @@ pub fn render_relation_graph(meta: &'static ComponentMeta, s: &GalleryState, cx:
         .height(400.0)
         .build(cx);
 
+    // 3b. FlowGraph — Semantic workflow status badges + LR/TB + collapse/expand + chain highlight
+    let fg_root = RelationNode::new("fg-build", if is_zh { "代码构建" } else { "CI Build" })
+        .subtitle("rustc 1.88 · cargo")
+        .status(FlowNodeStatus::Success)
+        .primary_value("1m 42s")
+        .progress(1.0)
+        .children(vec![
+            RelationNode::new("fg-unit", if is_zh { "单元测试" } else { "Unit Tests" })
+                .subtitle("charts_e2e")
+                .status(FlowNodeStatus::Processing)
+                .primary_value("84%")
+                .progress(0.84)
+                .children(vec![
+                    RelationNode::new("fg-deploy", if is_zh { "灰度发布" } else { "Canary Deploy" })
+                        .subtitle("ap-sh-1")
+                        .status(FlowNodeStatus::Warning)
+                        .primary_value("Wait")
+                        .progress(0.35),
+                ]),
+            RelationNode::new("fg-audit", if is_zh { "安全审计" } else { "Security Gate" })
+                .subtitle("forbid(unsafe)")
+                .status(FlowNodeStatus::Error)
+                .primary_value("1 Warn")
+                .progress(0.60),
+            RelationNode::new("fg-cache", if is_zh { "制品缓存" } else { "Artifact Cache" })
+                .subtitle("SHA-256")
+                .status(FlowNodeStatus::Default)
+                .primary_value("Hit")
+                .progress(1.0),
+        ]);
+
+    let fg_edges = vec![
+        RelationEdge::new("fg-build", "fg-unit").label("pass"),
+        RelationEdge::new("fg-build", "fg-audit").label("scan"),
+        RelationEdge::new("fg-build", "fg-cache").label("store"),
+        RelationEdge::new("fg-unit", "fg-deploy").label("gate"),
+    ];
+
+    let flow_graph_demo = FlowGraph::new("doc-flow-graph", fg_root, fg_edges)
+        .title(if is_zh {
+            "FlowGraph 流程图（语义状态徽章 + LR/TB + 折叠展开 + 悬停全链路）"
+        } else {
+            "FlowGraph (Status Badges + LR/TB + Collapse/Expand + Chain Highlight)"
+        })
+        .hover_activate_chain(true)
+        .height(400.0)
+        .build(cx);
+
     // 4. Unified RelationGraph switcher demo
     let switcher_demo = RelationGraph::new("doc-rel-graph", org_root)
         .title(if is_zh {
@@ -222,6 +270,18 @@ pub fn render_relation_graph(meta: &'static ComponentMeta, s: &GalleryState, cx:
         )
         .full_width(true),
         CodeBoxSpec::new(
+            "chart-flow-graph-demo",
+            if is_zh { "FlowGraph 语义状态流程图" } else { "FlowGraph (Semantic Status)" },
+            if is_zh {
+                "内置 Success / Processing / Warning / Error / Default 语义状态徽章，默认开启 hover_activate_chain、LR/TB 方向切换与 +N 折叠展开。"
+            } else {
+                "Built-in Success / Processing / Warning / Error / Default status badges with hover_activate_chain enabled by default, LR/TB toggle, and +N collapse/expand."
+            },
+            "FlowGraph::new(\"doc-flow-graph\", root.status(FlowNodeStatus::Success), edges).hover_activate_chain(true).build(cx)",
+            flow_graph_demo,
+        )
+        .full_width(true),
+        CodeBoxSpec::new(
             "chart-relation-demo",
             if is_zh { "RelationGraph 模式切换" } else { "RelationGraph Unified Switcher" },
             if is_zh {
@@ -242,6 +302,8 @@ pub fn render_relation_graph(meta: &'static ComponentMeta, s: &GalleryState, cx:
         ApiRow::new("assign_color_by_branch", "Propagate top-level branch colors to subtrees", "bool", "true"),
         ApiRow::new("hover_activate_chain", "Highlight full upstream + downstream chain on hover", "bool", "true"),
         ApiRow::new("FlowDirectionGraph", "Preset for layered KPI cards + LR/TB + chain highlight", "struct", "—"),
+        ApiRow::new("FlowGraph", "Workflow DAG preset with FlowNodeStatus badges + LR/TB", "struct", "—"),
+        ApiRow::new("FlowNodeStatus", "Default / Success / Processing / Warning / Error badge", "enum", "Default"),
         ApiRow::new("RelationNode::{primary_value,trend_pct,progress}", "KPI readout, YoY badge, inline bar", "fn", "None"),
     ];
     let tokens = vec![TokenRow::new("RelationGraphPart", "Root / Header / Canvas / DetailCard", "enum", "PartModifiers")];

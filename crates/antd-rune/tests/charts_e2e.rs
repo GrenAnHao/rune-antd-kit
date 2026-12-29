@@ -9,30 +9,37 @@ use antd_rune::AntTheme;
 use antd_rune::charts::{
     BarChart, BarLayoutMode, BarOrientation, BarSeries, BarSortOrder, BidirectionalBarChart,
     BidirectionalBarItem, BoxDatum, BoxPlot, BubbleChart, BulletChart, BulletItem, BulletRange,
-    CalendarCell, CandlestickChart, ChartAnnotation, ChartLegendPosition, ChartReferenceLine,
-    ChartRegionAnnotation, ChartSlider, ChartSliderRange, ChordChart, ChordLink, ChordNode,
+    CalendarCell, CandlestickChart, ChartAnimate, ChartAnnotation, ChartHoverEvent,
+    ChartLegendPosition, ChartLinkGroup, ChartReferenceLine, ChartRegionAnnotation,
+    ChartSelectEvent, ChartSlider, ChartSliderRange, ChordChart, ChordLink, ChordNode,
     ChoroplethMap, CirclePackingChart, CirclePackingNode, ColumnChart, CrosshairMode,
     DataLabelPlacement, Dendrogram, DendrogramGraph, DendrogramLayout, DendrogramNode,
-    DualAxesChart, Fishbone, FishboneGraph, FishboneNode, FlowDirectionGraph, FunnelChart,
-    FunnelShapeMode, FunnelStage, GaugeChart, GaugePointerStyle, GaugeRange, GaugeStyle,
-    GeoClassifyMode, GeoColorRamp, GeoFlyLine, GeoMapData, GeoPointDatum, GeoRegionDatum,
-    GeoRegionScope, GeoScatterMap, GraphDirection, Heatmap, HeatmapMode, HeatmapScale,
-    HistogramBinning, HistogramChart, HistogramMode, IndentedDirection, IndentedTree,
-    IndentedTreeNode, LineAreaChart, LineAreaMode, LineSeries, LiquidChart, LiquidShape,
-    MapProjection, MindMap, MindMapDirection, MixChart, MixLayout, MixView, NeighborhoodHops,
-    NetworkEdge, NetworkGraph, NetworkLayout, NetworkNode, OhlcBar, OrganizationChart,
-    OrganizationGraph, PieDonutChart, PieLabelMode, PieSlice, RadarChart, RadarSeries,
-    RadialBarChart, RadialBarItem, RelationEdge, RelationGraph, RelationNode, RingProgress,
-    RoseChart, RoseSeries, SankeyAlign, SankeyChart, SankeyLink, SankeyNode, ScatterPoint,
-    ScatterQuadrant, ScatterSeries, Sparkline, SparklineKind, StockColorScheme, SunburstChart,
-    SunburstNode, TinyArea, TinyColumn, TinyLine, TinyProgress, TinyRing, TreemapChart,
-    TreemapNode, VennChart, VennIntersection, VennSet, ViolinChart, ViolinGroup, WaterfallChart,
-    WaterfallItem, WordCloudChart, WordCloudItem, WordCloudRotation, best_contrast_ink,
-    chart_palette_10, chart_palette_20, liquid_shader_spec,
+    DotMap, DualAxesChart, Fishbone, FishboneGraph, FishboneNode, FlowDirectionGraph, FlowGraph,
+    FlowNodeStatus, FunnelChart, FunnelShapeMode, FunnelStage, GaugeChart, GaugePointerStyle,
+    GaugeRange, GaugeStyle, GeoClassifyMode, GeoColorRamp, GeoFlyLine, GeoMapData, GeoPointDatum,
+    GeoRegionDatum, GeoRegionScope, GeoScatterMap, GraphDirection, Heatmap, HeatmapMode,
+    HeatmapScale, HighlightMode, HistogramBinning, HistogramChart, HistogramMode,
+    IndentedDirection, IndentedTree, IndentedTreeNode, LineAreaChart, LineAreaMode, LineSeries,
+    LiquidChart, LiquidShape, MapProjection, MindMap, MindMapDirection, MixChart, MixLayout,
+    MixView, NeighborhoodHops, NetworkEdge, NetworkGraph, NetworkLayout, NetworkNode, OhlcBar,
+    OrganizationChart, OrganizationGraph, PieDonutChart, PieLabelMode, PieSlice, RadarChart,
+    RadarSeries, RadialBarChart, RadialBarItem, RelationEdge, RelationGraph, RelationNode,
+    RingProgress, RoseChart, RoseSeries, SankeyAlign, SankeyChart, SankeyLink, SankeyNode,
+    ScatterChart, ScatterPoint, ScatterQuadrant, ScatterSeries, Sparkline, SparklineKind,
+    StockColorScheme, SunburstChart, SunburstNode, TinyArea, TinyColumn, TinyLine, TinyProgress,
+    TinyRing, TreemapChart, TreemapNode, VennChart, VennIntersection, VennSet, ViolinChart,
+    ViolinGroup, WaterfallChart, WaterfallItem, WordCloudChart, WordCloudItem, WordCloudRotation,
+    best_contrast_ink, chart_palette_10, chart_palette_20, liquid_shader_spec,
 };
 use antd_rune::testing::{MatrixConfig, MatrixLocale, RuneTestHarness, run_matrix_with};
-use antd_rune::types::contrast_ratio;
+use antd_rune::types::{contrast_ratio, hex};
 use rune::{Key, KeyEvent, ShaderStatus, WheelEvent, col, row};
+
+/// Advances finite chart enter/update/glide transitions (~0.75s at 60 FPS) so tests checking
+/// strict `0 FPS` idle wait for default ~420–480ms one-shot animations to complete.
+fn settle_chart_enter<S>(h: &mut RuneTestHarness<S>) {
+    h.pump_rendered_frames(45, 1.0 / 60.0);
+}
 
 #[test]
 fn charts_8way_matrix_zero_dup_keys_and_zero_fps_idle() {
@@ -133,6 +140,7 @@ fn charts_8way_matrix_zero_dup_keys_and_zero_fps_idle() {
                 )
         },
         |h, variant| {
+            settle_chart_enter(h);
             let zh = variant.locale == MatrixLocale::ZhCn;
             assert_eq!(antd_rune::locale::is_zh_cn_tag(h.locale().lang_tag()), zh);
             assert_eq!(chart_palette_10(&h.theme()).len(), 10);
@@ -289,7 +297,7 @@ fn charts_interactive_toggles_slider_escape_and_hover_cleanup() {
 
     // Heatmap Matrix -> Calendar toggle
     h.click_key("hm/mode-Calendar");
-    h.pump_rendered_frames(2, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
     assert!(h.find("hm/cal-0").is_some(), "expected Calendar cells after switching mode");
 
     let _ = LineAreaMode::Stacked;
@@ -323,6 +331,7 @@ fn pie_donut_and_liquid_shader_fallback_and_wave_idle_toggle() {
                     )
                     .size(150.0)
                     .donut()
+                    .animate(ChartAnimate::disabled())
                     .build(&s_cx),
                 )
                 .child(
@@ -331,6 +340,7 @@ fn pie_donut_and_liquid_shader_fallback_and_wave_idle_toggle() {
                         .show_wave_toggle(true)
                         .show_shape_toggle(true)
                         .size(140.0)
+                        .animate(ChartAnimate::disabled())
                         .build(&s_cx),
                 )
         },
@@ -558,12 +568,13 @@ fn all_12_new_plots_relation_graph_and_geo_maps_interact_at_zero_fps() {
     h.click_key("stk/scheme-toggle");
     // RelationGraph mode switch, detail side card, collapse/expand, zoom
     h.click_key("rg/node-r");
-    h.pump_rendered_frames(1, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
     assert!(h.find("rg/detail-card").is_some(), "expected RelationGraph detail side card");
     h.click_key("rg/toggle-r");
-    h.pump_rendered_frames(1, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
     assert!(h.find("rg/node-c1").is_none(), "collapsing root must hide Child1");
     h.click_key("rg/toggle-r");
+    settle_chart_enter(&mut h);
     h.click_key("rg/mode-MindMap");
     h.click_key("rg/mode-FlowAnalysisGraph");
     h.click_key("rg/zoom-in");
@@ -572,7 +583,7 @@ fn all_12_new_plots_relation_graph_and_geo_maps_interact_at_zero_fps() {
     h.click_key("gm/scope-China");
     h.click_key("gm/zoom-in");
     h.click_key("gs/scope-China");
-    h.pump_rendered_frames(2, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
 
     h.assert_no_duplicate_keys();
     h.assert_no_sticky_mouse_focus();
@@ -658,7 +669,7 @@ fn geo_maps_zoom_pan_select_inset_and_zero_fps_idle() {
         },
         (760.0, 980.0),
     );
-    h.pump_rendered_frames(2, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
     assert!(h.next_wake().is_none(), "geo maps must idle at strict 0 FPS by default");
 
     // Compute approximate screen position of Beijing (116.41E, 39.90N) inside gm/plot under NaturalEarth.
@@ -859,7 +870,7 @@ fn geo_maps_zoom_pan_select_inset_and_zero_fps_idle() {
         "GeoScatterMap pulse ON must animate"
     );
     h.click_key("gs/anim-toggle");
-    h.pump_rendered_frames(2, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
     assert!(h.next_wake().is_none(), "GeoScatterMap pulse OFF must return to strict 0 FPS");
 
     h.assert_no_duplicate_keys();
@@ -1084,6 +1095,7 @@ fn sprint24_plots_and_graphs_8way_matrix_zero_fps_idle() {
                 )
         },
         |h, variant| {
+            settle_chart_enter(h);
             let zh = variant.locale == MatrixLocale::ZhCn;
             assert_eq!(antd_rune::locale::is_zh_cn_tag(h.locale().lang_tag()), zh);
             h.assert_no_duplicate_keys();
@@ -1148,14 +1160,14 @@ fn sprint24_edge_cases_empty_nan_zero_negative() {
         },
         (960.0, 1400.0),
     );
-    h.pump_rendered_frames(2, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
     assert!(h.next_wake().is_none(), "empty/NaN sprint 24 charts must idle at strict 0 FPS");
 
     h.click_key("e-h/mode-1");
     h.click_key("e-h/curve-toggle");
     h.click_key("e-b/orient-1");
     h.click_key("e-g/style-Meter");
-    h.pump_rendered_frames(2, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
     assert!(h.next_wake().is_none(), "post-toggle edge-case charts must stay at strict 0 FPS");
     h.assert_no_duplicate_keys();
     h.assert_no_sticky_mouse_focus();
@@ -1324,7 +1336,7 @@ fn sprint24_interactive_plots_and_graphs_flows() {
         },
         (1160.0, 1400.0),
     );
-    h.pump_rendered_frames(2, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
     assert!(h.next_wake().is_none(), "interactive sprint 24 charts must idle at strict 0 FPS");
 
     // Verify interactive target coordinates stay inside viewport (no offscreen missed clicks).
@@ -1361,7 +1373,7 @@ fn sprint24_interactive_plots_and_graphs_flows() {
     h.runtime_mut().key(KeyEvent::from(Key::Escape));
     h.click_key("i-cp/crumb-0");
     h.click_key("i-sb/crumb-0");
-    h.pump_rendered_frames(2, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
 
     // Ensure Venn, Chord, CirclePacking, and Sunburst canvases stay valid & interactive.
     assert!(h.find("i-vn/plot").is_some());
@@ -1623,14 +1635,14 @@ fn sprint25_official_parity_maps_plots_graphs_zero_fps_idle() {
         },
         (1220.0, 1400.0),
     );
-    h.pump_rendered_frames(2, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
     assert!(h.next_wake().is_none(), "Sprint 25 suite must idle at strict 0 FPS by default");
 
     // Verify default_expand_level(1) hides depth-2 node initially, then expands cleanly.
     assert!(h.find("s25-org/node-a").is_some(), "depth-1 node must be visible");
     assert!(h.find("s25-org/node-a1").is_none(), "depth-2 node must start collapsed");
     h.click_key("s25-org/toggle-a");
-    h.pump_rendered_frames(2, 1.0 / 60.0);
+    settle_chart_enter(&mut h);
     assert!(h.find("s25-org/node-a1").is_some(), "expanding node-a must reveal node-a1");
 
     // Confirm Liquid Triangle & Pin and all graphs stay at 0 FPS with clean keys and focus.
@@ -1690,7 +1702,7 @@ fn sprint28_maps_zero_fps_and_upgraded_charts_light_dark_qa() {
             theme_cfg,
             antd_rune::AntLocale::en_us(),
         );
-        h.pump_rendered_frames(2, 1.0 / 60.0);
+        settle_chart_enter(&mut h);
         assert!(
             h.next_wake().is_none() && !h.runtime_mut().animating(),
             "dark={dark}: maps must default to strict 0-FPS idle with zero looping elements"
@@ -1715,7 +1727,7 @@ fn sprint28_maps_zero_fps_and_upgraded_charts_light_dark_qa() {
             "dark={dark}: toggling pulse ON must activate animation"
         );
         h.click_key("s28-scatter/anim-toggle");
-        h.pump_rendered_frames(2, 1.0 / 60.0);
+        settle_chart_enter(&mut h);
         assert!(
             h.next_wake().is_none() && !h.runtime_mut().animating(),
             "dark={dark}: toggling pulse OFF must return to strict 0-FPS idle"
@@ -1920,6 +1932,7 @@ fn sprint28_maps_zero_fps_and_upgraded_charts_light_dark_qa() {
                 )
         },
         |h, variant| {
+            settle_chart_enter(h);
             let els = h.elements();
             for key in [
                 "s28-line",
@@ -2007,4 +2020,620 @@ fn sprint28_maps_zero_fps_and_upgraded_charts_light_dark_qa() {
             }
         }
     }
+}
+
+#[test]
+fn sprint29_enter_animations_progress_settle_replay_and_reduced_motion() {
+    // 1. All 5 primary chart families animate mid-flight (`0 -> mid -> 1`), settle to 0 FPS,
+    //    and replay cleanly when `replay_token` increments.
+    let mut h = RuneTestHarness::new(
+        0u64,
+        |tok, cx| {
+            let cats: Vec<String> = vec!["A", "B", "C", "D"].into_iter().map(String::from).collect();
+            col()
+                .w(960.0)
+                .padding(8.0)
+                .gap(8.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                LineAreaChart::new(
+                                    "s29-ln",
+                                    cats.clone(),
+                                    vec![LineSeries::new("l", "L", vec![10.0, 30.0, 20.0, 40.0]).area(true)],
+                                )
+                                .animate(ChartAnimate::grow_in_x())
+                                .replay_token(*tok)
+                                .height(120.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                ColumnChart::new(
+                                    "s29-col",
+                                    cats,
+                                    vec![BarSeries::new("b", "B", vec![15.0, 35.0, 25.0, 45.0])],
+                                )
+                                .animate(ChartAnimate::scale_in_y())
+                                .replay_token(*tok)
+                                .height(120.0)
+                                .build(cx),
+                            ),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                PieDonutChart::new(
+                                    "s29-pie",
+                                    vec![PieSlice::new("p1", "P1", 60.0), PieSlice::new("p2", "P2", 40.0)],
+                                )
+                                .animate(ChartAnimate::sector_in())
+                                .replay_token(*tok)
+                                .size(120.0)
+                                .donut()
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                ScatterChart::new(
+                                    "s29-sc",
+                                    vec![ScatterSeries::new(
+                                        "g",
+                                        "G",
+                                        vec![ScatterPoint::new(10.0, 20.0), ScatterPoint::new(40.0, 60.0)],
+                                    )],
+                                )
+                                .animate(ChartAnimate::zoom_in())
+                                .replay_token(*tok)
+                                .height(120.0)
+                                .build(cx),
+                            ),
+                        )
+                        .child(
+                            rune::el().grow(1.0).min_w(0.0).child(
+                                GaugeChart::new("s29-gg", 72.0)
+                                    .animate(ChartAnimate::gauge_sweep())
+                                    .replay_token(*tok)
+                                    .size(140.0)
+                                    .build(cx),
+                            ),
+                        ),
+                )
+        },
+        (1000.0, 600.0),
+    );
+    h.pump_rendered_frames(1, 0.0);
+    for key in [
+        "s29-ln/enter-reveal",
+        "s29-col/enter-reveal",
+        "s29-pie/enter-reveal",
+        "s29-sc/enter-reveal",
+        "s29-gg/enter-reveal",
+    ] {
+        assert!(h.find(key).is_some(), "missing enter animation wrapper `{key}`");
+    }
+    assert!(h.runtime_mut().animating(), "frame 0 enter animations must be animating");
+
+    // Advance mid-flight (~167ms of 400-480ms tween).
+    h.pump_rendered_frames(10, 1.0 / 60.0);
+    assert!(h.runtime_mut().animating(), "enter animations must still be animating mid-flight");
+
+    // Settle completely -> strict 0 FPS idle.
+    settle_chart_enter(&mut h);
+    assert!(
+        !h.runtime_mut().animating() && h.next_wake().is_none(),
+        "enter animations must settle strictly to 0 FPS idle"
+    );
+
+    // Increment replay_token -> restarts finite animation and settles again.
+    h.runtime_mut().state += 1;
+    h.runtime_mut().invalidate();
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.runtime_mut().animating(), "incrementing replay_token must restart enter animation");
+    settle_chart_enter(&mut h);
+    assert!(
+        !h.runtime_mut().animating() && h.next_wake().is_none(),
+        "replayed enter animations must settle strictly to 0 FPS idle"
+    );
+
+    // 2. ChartAnimate::disabled() settles immediately on Frame 0.
+    let mut h_off = RuneTestHarness::new(
+        (),
+        |_, cx| {
+            ColumnChart::new(
+                "s29-off",
+                vec!["A", "B"].into_iter().map(String::from).collect(),
+                vec![BarSeries::new("b", "B", vec![10.0, 20.0])],
+            )
+            .animate(ChartAnimate::disabled())
+            .height(120.0)
+            .build(cx)
+        },
+        (480.0, 260.0),
+    );
+    h_off.pump_rendered_frames(1, 0.0);
+    assert!(
+        !h_off.runtime_mut().animating() && h_off.next_wake().is_none(),
+        "ChartAnimate::disabled() must settle immediately at 0 FPS on Frame 0"
+    );
+
+    // 3. theme.motion == false (reduced motion) settles immediately on Frame 0.
+    let mut h_rm = RuneTestHarness::new(
+        (),
+        |_, cx| {
+            let mut reduced = cx.theme().clone();
+            reduced.motion = false;
+            let rm_cx = cx.with_theme(reduced);
+            LineAreaChart::new(
+                "s29-rm",
+                vec!["A", "B", "C"].into_iter().map(String::from).collect(),
+                vec![LineSeries::new("l", "L", vec![10.0, 25.0, 18.0]).area(true)],
+            )
+            .animate(ChartAnimate::grow_in_x())
+            .height(120.0)
+            .build(&rm_cx)
+        },
+        (480.0, 260.0),
+    );
+    h_rm.pump_rendered_frames(1, 0.0);
+    assert!(
+        !h_rm.runtime_mut().animating() && h_rm.next_wake().is_none(),
+        "theme.motion == false must disable enter animations immediately on Frame 0"
+    );
+}
+
+#[test]
+fn sprint29_gliding_tooltip_moves_smoothly_and_settles_zero_fps() {
+    let mut h = RuneTestHarness::new(
+        (),
+        |_, cx| {
+            ColumnChart::new(
+                "s29-glide",
+                vec!["M1", "M2", "M3", "M4", "M5", "M6"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+                vec![BarSeries::new("v", "Value", vec![20.0, 40.0, 30.0, 50.0, 45.0, 60.0])],
+            )
+            .animate(ChartAnimate::disabled())
+            .height(200.0)
+            .build(cx)
+        },
+        (680.0, 320.0),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    let plot_rect = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("s29-glide/plot"))
+        .expect("plot must exist")
+        .rect;
+
+    // Hover slot 0 (left).
+    let y_mid = plot_rect[1] + plot_rect[3] * 0.5;
+    let x_left = plot_rect[0] + plot_rect[2] * 0.08;
+    let x_right = plot_rect[0] + plot_rect[2] * 0.90;
+    h.runtime_mut().pointer_move(x_left, y_mid);
+    settle_chart_enter(&mut h);
+    let x0 = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("s29-glide/tooltip"))
+        .expect("tooltip must appear at left slot")
+        .rect[0];
+
+    // Move to slot 5 (right) and sample mid-glide (~50ms of 280ms tween).
+    h.runtime_mut().pointer_move(x_right, y_mid);
+    h.pump_rendered_frames(3, 1.0 / 60.0);
+    let mid_animating = h.runtime_mut().animating();
+    let x_mid = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("s29-glide/tooltip"))
+        .expect("tooltip must stay visible mid-glide")
+        .rect[0];
+
+    // Settle glide -> final position reached and strict 0 FPS idle.
+    settle_chart_enter(&mut h);
+    let x1 = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("s29-glide/tooltip"))
+        .expect("tooltip must remain at right slot")
+        .rect[0];
+    assert!(x1 > x0 + 40.0, "tooltip must move right from x0={x0} to x1={x1}");
+    assert!(
+        mid_animating || (x_mid > x0 && x_mid < x1),
+        "tooltip should animate smoothly between x0={x0}, x_mid={x_mid}, x1={x1}"
+    );
+    assert!(
+        !h.runtime_mut().animating() && h.next_wake().is_none(),
+        "gliding tooltip must settle strictly to 0 FPS idle"
+    );
+
+    // Leave plot -> tooltip clears and returns to 0 FPS.
+    h.runtime_mut().pointer_move(2.0, 2.0);
+    settle_chart_enter(&mut h);
+    assert!(h.find("s29-glide/tooltip").is_none(), "tooltip must clear on leave");
+    assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+}
+
+#[test]
+fn sprint29_bidirectional_chart_link_group() {
+    let lg = ChartLinkGroup::new("e2e-link-group");
+    let mut h = RuneTestHarness::new(
+        (),
+        move |_, cx| {
+            let cats: Vec<String> = vec!["Jan", "Feb", "Mar", "Apr", "May"]
+                .into_iter()
+                .map(String::from)
+                .collect();
+            col()
+                .w(720.0)
+                .padding(8.0)
+                .gap(12.0)
+                .child(
+                    LineAreaChart::new(
+                        "lk-line",
+                        cats.clone(),
+                        vec![LineSeries::new("s1", "Orders", vec![10.0, 20.0, 15.0, 30.0, 25.0]).area(true)],
+                    )
+                    .link_group(lg.clone())
+                    .animate(ChartAnimate::disabled())
+                    .height(140.0)
+                    .build(cx),
+                )
+                .child(
+                    ColumnChart::new(
+                        "lk-col",
+                        cats,
+                        vec![BarSeries::new("b1", "GMV", vec![40.0, 55.0, 48.0, 68.0, 60.0])],
+                    )
+                    .link_group(lg.clone())
+                    .animate(ChartAnimate::disabled())
+                    .height(140.0)
+                    .build(cx),
+                )
+        },
+        (760.0, 480.0),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+
+    // 1. Hover Line -> BOTH Line and Column tooltips spawn.
+    let (lx, ly) = h.find("lk-line/plot").expect("lk-line/plot must exist");
+    h.runtime_mut().pointer_move(lx, ly);
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.find("lk-line/tooltip").is_some(), "line tooltip must spawn on line hover");
+    assert!(h.find("lk-col/tooltip").is_some(), "column tooltip must sync from line hover");
+
+    // 2. Leave -> BOTH clear.
+    h.runtime_mut().pointer_move(2.0, 2.0);
+    settle_chart_enter(&mut h);
+    assert!(h.find("lk-line/tooltip").is_none(), "line tooltip must clear on leave");
+    assert!(h.find("lk-col/tooltip").is_none(), "column tooltip must clear on leave");
+
+    // 3. Hover Column -> BOTH Column and Line tooltips spawn.
+    let (cx_p, cy_p) = h.find("lk-col/plot").expect("lk-col/plot must exist");
+    h.runtime_mut().pointer_move(cx_p, cy_p);
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(h.find("lk-col/tooltip").is_some(), "column tooltip must spawn on column hover");
+    assert!(h.find("lk-line/tooltip").is_some(), "line tooltip must sync from column hover");
+
+    // 4. Leave -> BOTH clear and settle to strict 0 FPS.
+    h.runtime_mut().pointer_move(2.0, 2.0);
+    settle_chart_enter(&mut h);
+    assert!(h.find("lk-line/tooltip").is_none());
+    assert!(h.find("lk-col/tooltip").is_none());
+    assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+}
+
+#[test]
+fn sprint29_element_select_defaults_and_live_callbacks() {
+    #[derive(Default, Debug)]
+    struct CbLog {
+        hovers: Vec<Option<String>>,
+        selects: Vec<String>,
+    }
+
+    let mut h = RuneTestHarness::new(
+        CbLog::default(),
+        |_, cx| {
+            ColumnChart::new(
+                "st-col",
+                vec!["Q1", "Q2", "Q3", "Q4"].into_iter().map(String::from).collect(),
+                vec![
+                    BarSeries::new("east", "East", vec![40.0, 75.0, 55.0, 90.0]),
+                    BarSeries::new("west", "West", vec![30.0, 50.0, 42.0, 62.0]),
+                ],
+            )
+            .element_select(true)
+            .element_highlight(true)
+            .highlight_mode(HighlightMode::ByX)
+            .default_selected("east:1")
+            .default_tooltip(1)
+            .on_hover::<CbLog>(|st, ev: Option<ChartHoverEvent>, _| {
+                st.hovers.push(ev.map(|e| format!("{}:{}", e.index, e.category)));
+            })
+            .on_select::<CbLog>(|st, ev: ChartSelectEvent, _| {
+                st.selects.push(format!("{}:{}:{}", ev.series_id, ev.index, ev.category));
+            })
+            .animate(ChartAnimate::disabled())
+            .height(200.0)
+            .build(cx)
+        },
+        (640.0, 320.0),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+
+    // default_tooltip(1) must display tooltip immediately on mount.
+    assert!(
+        h.find("st-col/tooltip").is_some(),
+        "default_tooltip(1) must render tooltip on initial mount"
+    );
+
+    // default_selected("east:1") must dim unselected bars in vslot-0 while keeping east:1 bright.
+    let els = h.elements();
+    let vslot0_path = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("st-col/vslot-0"))
+        .expect("st-col/vslot-0 must exist")
+        .path
+        .clone();
+    let vslot0_prefix = format!("{vslot0_path}/");
+    let slot0_bar_alphas: Vec<f32> = els
+        .iter()
+        .filter(|e| !e.exiting && e.path.starts_with(&vslot0_prefix) && e.fill.a > 0.05)
+        .map(|e| e.fill.a)
+        .collect();
+    assert!(
+        slot0_bar_alphas.iter().any(|&a| a < 0.7),
+        "unselected bars in vslot-0 should be dimmed (<= 0.50 alpha): {slot0_bar_alphas:?}"
+    );
+
+    // Hover slot 0 -> fires on_hover; click slot 0 -> fires on_select.
+    let (sx, sy) = h.find("st-col/vslot-0").expect("vslot-0 must exist");
+    h.runtime_mut().pointer_move(sx, sy + 20.0);
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(
+        h.state().hovers.iter().any(|e| e.as_deref() == Some("0:Q1")),
+        "expected on_hover for 0:Q1, got {:?}",
+        h.state().hovers
+    );
+    h.runtime_mut().pointer_down(sx, sy + 20.0);
+    h.pump_rendered_frames(1, 1.0 / 60.0);
+    h.runtime_mut().pointer_up(sx, sy + 20.0);
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(
+        !h.state().selects.is_empty(),
+        "clicking a bar slot must invoke on_select"
+    );
+
+    // Leave plot -> fires None hover and clears tooltip.
+    h.runtime_mut().pointer_move(2.0, 2.0);
+    settle_chart_enter(&mut h);
+    assert!(
+        h.state().hovers.iter().any(Option::is_none),
+        "leaving plot must emit on_hover(None): {:?}",
+        h.state().hovers
+    );
+    assert!(h.find("st-col/tooltip").is_none());
+    assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+}
+
+#[test]
+fn sprint29_flow_graph_and_dot_map_interactions_and_zero_fps() {
+    let fg_root = RelationNode::new("root", "Build")
+        .status(FlowNodeStatus::Success)
+        .children(vec![
+            RelationNode::new("mid", "Tests")
+                .status(FlowNodeStatus::Processing)
+                .children(vec![
+                    RelationNode::new("leaf", "Deploy").status(FlowNodeStatus::Warning),
+                ]),
+            RelationNode::new("side", "Audit").status(FlowNodeStatus::Error),
+        ]);
+    let fg_edges = vec![
+        RelationEdge::new("root", "mid").label("pass"),
+        RelationEdge::new("mid", "leaf").label("ship"),
+        RelationEdge::new("root", "side").label("scan"),
+    ];
+
+    let mut h = RuneTestHarness::new(
+        Option::<String>::None,
+        move |_, cx| {
+            col()
+                .w(820.0)
+                .padding(8.0)
+                .gap(10.0)
+                .child(
+                    FlowGraph::new("fg", fg_root.clone(), fg_edges.clone())
+                        .hover_activate_chain(true)
+                        .height(260.0)
+                        .build(cx),
+                )
+                .child(
+                    DotMap::new(
+                        "dm",
+                        vec![
+                            GeoPointDatum::new("bj", "Beijing", 116.41, 39.90, 92.0),
+                            GeoPointDatum::new("sh", "Shanghai", 121.47, 31.23, 98.0),
+                        ],
+                    )
+                    .default_scope(GeoRegionScope::World)
+                    .default_ripple(false)
+                    .show_ripple_toggle(true)
+                    .show_scope_toggle(true)
+                    .on_select::<Option<String>>(|st, ev, _| *st = Some(ev.id))
+                    .height(260.0)
+                    .build(cx),
+                )
+        },
+        (860.0, 620.0),
+    );
+    settle_chart_enter(&mut h);
+    assert!(
+        !h.runtime_mut().animating() && h.next_wake().is_none(),
+        "FlowGraph + DotMap (default ripple=false) must idle strictly at 0 FPS"
+    );
+
+    // 1. FlowGraph hover-activate-chain dims unrelated sibling branch `side`.
+    let (lx, ly) = h.find("fg/node-leaf").expect("fg/node-leaf must exist");
+    h.runtime_mut().pointer_move(lx, ly);
+    settle_chart_enter(&mut h);
+    let side_op = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("fg/node-side"))
+        .expect("fg/node-side must exist")
+        .opacity;
+    assert!(
+        side_op < 0.85,
+        "hovering leaf must dim unrelated branch fg/node-side, got opacity={side_op}"
+    );
+    h.runtime_mut().pointer_move(2.0, 2.0);
+    settle_chart_enter(&mut h);
+
+    // Collapse & expand `mid`.
+    h.click_key("fg/toggle-mid");
+    settle_chart_enter(&mut h);
+    assert!(h.find("fg/node-leaf").is_none(), "collapsing mid must hide leaf");
+    h.click_key("fg/toggle-mid");
+    settle_chart_enter(&mut h);
+    assert!(h.find("fg/node-leaf").is_some(), "expanding mid must show leaf");
+
+    // 2. DotMap click Beijing selects it; ripple toggle ON animates, OFF returns to 0 FPS.
+    let dm_plot = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("dm/plot"))
+        .expect("dm/plot must exist")
+        .rect;
+    let proj = MapProjection::NaturalEarth;
+    let mut b = [f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY];
+    for lon in (-180..=180).step_by(4) {
+        for lat in [-60.0, 85.0] {
+            let p = proj.project(lon as f32, lat);
+            b = [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])];
+        }
+    }
+    for lat in -60..=85 {
+        for lon in [-180.0, 180.0] {
+            let p = proj.project(lon, lat as f32);
+            b = [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])];
+        }
+    }
+    let scale = ((dm_plot[2] - 24.0) / (b[1] - b[0])).min((dm_plot[3] - 24.0) / (b[3] - b[2]));
+    let bj = proj.project(116.41, 39.90);
+    let bj_sx = dm_plot[0] + dm_plot[2] * 0.5 + (bj[0] - (b[0] + b[1]) * 0.5) * scale;
+    let bj_sy = dm_plot[1] + dm_plot[3] * 0.5 + (bj[1] - (b[2] + b[3]) * 0.5) * scale;
+    h.runtime_mut().pointer_down(bj_sx, bj_sy);
+    h.pump_rendered_frames(1, 1.0 / 60.0);
+    h.runtime_mut().pointer_up(bj_sx, bj_sy);
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert_eq!(h.state().as_deref(), Some("bj"), "clicking Beijing dot must invoke on_select");
+
+    h.click_key("dm/anim-toggle");
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+    assert!(
+        h.runtime_mut().animating() || h.next_wake().is_some(),
+        "DotMap ripple ON must animate"
+    );
+    h.click_key("dm/anim-toggle");
+    settle_chart_enter(&mut h);
+    assert!(
+        !h.runtime_mut().animating() && h.next_wake().is_none(),
+        "DotMap ripple OFF must return strictly to 0 FPS idle"
+    );
+    h.click_key("dm/scope-China");
+    settle_chart_enter(&mut h);
+    assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
+    h.assert_no_duplicate_keys();
+    h.assert_no_sticky_mouse_focus();
+}
+
+#[test]
+fn sprint29_sunburst_dark_mode_drilled_center_hole_contrast() {
+    let mut theme_cfg = antd_rune::ThemeConfig::default();
+    theme_cfg.algorithms.push(antd_rune::ThemeAlgorithm::Dark);
+    let mut h = RuneTestHarness::with_config(
+        (),
+        |_, cx| {
+            SunburstChart::new(
+                "sb-dark",
+                vec![
+                    SunburstNode::group(
+                        "eng",
+                        "Engineering",
+                        vec![
+                            SunburstNode::leaf("ui", "UI", 50.0),
+                            SunburstNode::leaf("gpu", "GPU", 40.0),
+                        ],
+                    ),
+                    SunburstNode::leaf("ops", "Ops", 30.0),
+                ],
+            )
+            .animate(ChartAnimate::disabled())
+            .height(320.0)
+            .build(cx)
+        },
+        (460.0, 420.0),
+        theme_cfg,
+        antd_rune::AntLocale::en_us(),
+    );
+    h.pump_rendered_frames(2, 1.0 / 60.0);
+
+    // Click inside top-right quadrant of ring (the `eng` group occupies 75% starting from -90 deg).
+    let stage = h
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("sb-dark/stage"))
+        .expect("sb-dark/stage must exist")
+        .rect;
+    let cx_p = stage[0] + stage[2] * 0.5;
+    let cy_p = stage[1] + stage[3] * 0.5;
+    let outer_r = (stage[2].min(stage[3]) * 0.5 - 10.0).max(20.0);
+    let click_r = outer_r * 0.45;
+    let tx = cx_p + click_r * 0.707;
+    let ty = cy_p - click_r * 0.707;
+    h.runtime_mut().pointer_down(tx, ty);
+    h.pump_rendered_frames(1, 1.0 / 60.0);
+    h.runtime_mut().pointer_up(tx, ty);
+    settle_chart_enter(&mut h);
+
+    assert!(
+        h.find("sb-dark/back-btn").is_some(),
+        "clicking group sector must drill down into Engineering"
+    );
+    let hole_bg = hex(0x181B22);
+    let els = h.elements();
+    let center_path = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("sb-dark/center"))
+        .expect("sb-dark/center must exist")
+        .path
+        .clone();
+    let center_prefix = format!("{center_path}/");
+    let center_texts: Vec<_> = els
+        .into_iter()
+        .filter(|e| !e.exiting && e.path.starts_with(&center_prefix))
+        .filter_map(|e| e.text_color.map(|fg| (e.text.unwrap_or_default(), fg)))
+        .collect();
+    assert!(!center_texts.is_empty(), "drilled-down center hole must render text readouts");
+    for (label, fg) in center_texts {
+        let ratio = contrast_ratio(fg, hole_bg);
+        assert!(
+            ratio >= 4.5,
+            "dark drilled Sunburst center text {label:?} contrast {ratio:.2} < 4.5 against #181B22"
+        );
+    }
+    assert!(!h.runtime_mut().animating() && h.next_wake().is_none());
 }

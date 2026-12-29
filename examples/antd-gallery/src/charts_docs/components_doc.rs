@@ -32,6 +32,15 @@ pub fn render_line_area(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
         .center_y()
         .justify_end()
         .child(
+            Button::new(if is_zh { "重播动画" } else { "Replay" })
+                .key("doc-line-replay")
+                .size(ComponentSize::Small)
+                .on_press(|st: &mut GalleryState| {
+                    st.charts.line_replay = st.charts.line_replay.wrapping_add(1);
+                })
+                .build(cx),
+        )
+        .child(
             text(if is_zh { "显示点数值标签" } else { "Point labels" })
                 .font(theme.font_sm())
                 .color(theme.color_text_secondary),
@@ -83,6 +92,7 @@ pub fn render_line_area(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
     .annotation(ChartAnnotation::region_x_labeled(0.50, 0.75, if is_zh { "旺季窗口" } else { "Peak Window" }).with_color(theme.info.base))
     .annotation(ChartAnnotation::line_x_labeled(6.0, if is_zh { "发布节点" } else { "Launch" }).with_color(theme.primary.base))
     .annotation(ChartAnnotation::point(11, 118.0, if is_zh { "峰值 118M" } else { "Peak 118M" }).with_color(theme.primary.base))
+    .replay_token(s.charts.line_replay)
     .height(235.0)
     .build(cx);
 
@@ -179,28 +189,46 @@ pub fn render_bar(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiCtx) ->
     let theme = cx.theme();
     let cats: Vec<String> = vec!["Q1", "Q2", "Q3", "Q4", "Q5"].into_iter().map(String::from).collect();
 
-    let vertical = ColumnChart::new(
-        "doc-bar-v",
-        cats,
-        vec![
-            BarSeries::new("s1", if is_zh { "华东" } else { "East" }, vec![120.0, 148.0, 112.0, 195.0, 164.0]),
-            BarSeries::new("s2", if is_zh { "华南" } else { "South" }, vec![86.0, 102.0, 94.0, 134.0, 128.0]),
-            BarSeries::new("s3", if is_zh { "华北" } else { "North" }, vec![64.0, 78.0, 82.0, 108.0, 96.0]),
-        ],
-    )
-    .title(if is_zh { "ColumnChart（分组 / 堆叠 / 100% / 排序 / BrushX）" } else { "Interactive ColumnChart" })
-    .default_mode(BarLayoutMode::Grouped)
-    .show_mode_toggle(true)
-    .show_orientation_toggle(true)
-    .show_sort_toggle(true)
-    .show_background_track(true)
-    .brush_x_filter(true)
-    .element_select(true)
-    .annotation(ChartAnnotation::line_y_labeled(150.0, if is_zh { "预算线" } else { "Budget" }).with_color(theme.warning.base))
-    .data_labels(DataLabelPlacement::Top)
-    .legend_position(ChartLegendPosition::Top)
-    .height(230.0)
-    .build(cx);
+    let vertical = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .child(
+            row().w_full().min_w(0.0).justify_end().child(
+                Button::new(if is_zh { "重播动画" } else { "Replay" })
+                    .key("doc-bar-replay")
+                    .size(ComponentSize::Small)
+                    .on_press(|st: &mut GalleryState| {
+                        st.charts.bar_replay = st.charts.bar_replay.wrapping_add(1);
+                    })
+                    .build(cx),
+            ),
+        )
+        .child(
+            ColumnChart::new(
+                "doc-bar-v",
+                cats,
+                vec![
+                    BarSeries::new("s1", if is_zh { "华东" } else { "East" }, vec![120.0, 148.0, 112.0, 195.0, 164.0]),
+                    BarSeries::new("s2", if is_zh { "华南" } else { "South" }, vec![86.0, 102.0, 94.0, 134.0, 128.0]),
+                    BarSeries::new("s3", if is_zh { "华北" } else { "North" }, vec![64.0, 78.0, 82.0, 108.0, 96.0]),
+                ],
+            )
+            .title(if is_zh { "ColumnChart（分组 / 堆叠 / 100% / 排序 / BrushX）" } else { "Interactive ColumnChart" })
+            .default_mode(BarLayoutMode::Grouped)
+            .show_mode_toggle(true)
+            .show_orientation_toggle(true)
+            .show_sort_toggle(true)
+            .show_background_track(true)
+            .brush_x_filter(true)
+            .element_select(true)
+            .annotation(ChartAnnotation::line_y_labeled(150.0, if is_zh { "预算线" } else { "Budget" }).with_color(theme.warning.base))
+            .data_labels(DataLabelPlacement::Top)
+            .legend_position(ChartLegendPosition::Top)
+            .replay_token(s.charts.bar_replay)
+            .height(230.0)
+            .build(cx),
+        );
 
     let range_col = ColumnChart::new(
         "doc-bar-range",
@@ -267,15 +295,33 @@ pub fn render_pie_donut(meta: &'static ComponentMeta, s: &GalleryState, cx: &UiC
         PieSlice::new("c", if is_zh { "图表画布" } else { "Charts" }, 23.0),
     ];
 
-    let donut = PieDonutChart::new("doc-donut-main", slices.clone())
-        .title(if is_zh { "环形图（两段式防碰撞蜘蛛引线 + 外移高亮）" } else { "Donut (2-Segment Spider Callouts + Pull-out)" })
-        .center_label(if is_zh { "总路由" } else { "Routes" })
-        .size(184.0)
-        .offset_pullout(9.0)
-        .label_mode(PieLabelMode::Spider)
-        .element_select(true)
-        .donut()
-        .build(cx);
+    let donut = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .child(
+            row().w_full().min_w(0.0).justify_end().child(
+                Button::new(if is_zh { "重播动画" } else { "Replay" })
+                    .key("doc-pie-replay")
+                    .size(ComponentSize::Small)
+                    .on_press(|st: &mut GalleryState| {
+                        st.charts.pie_replay = st.charts.pie_replay.wrapping_add(1);
+                    })
+                    .build(cx),
+            ),
+        )
+        .child(
+            PieDonutChart::new("doc-donut-main", slices.clone())
+                .title(if is_zh { "环形图（两段式防碰撞蜘蛛引线 + 外移高亮）" } else { "Donut (2-Segment Spider Callouts + Pull-out)" })
+                .center_label(if is_zh { "总路由" } else { "Routes" })
+                .size(184.0)
+                .offset_pullout(9.0)
+                .label_mode(PieLabelMode::Spider)
+                .element_select(true)
+                .replay_token(s.charts.pie_replay)
+                .donut()
+                .build(cx),
+        );
 
     let pie = PieDonutChart::new("doc-pie-solid", slices)
         .title(if is_zh { "实心饼图（底部图例 + 点击外移）" } else { "Solid Pie (Bottom Legend + Explode)" })

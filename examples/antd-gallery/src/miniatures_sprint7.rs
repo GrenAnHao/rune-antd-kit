@@ -262,6 +262,31 @@ pub fn mini_sprint7(slug: &str, _cx: &UiCtx, theme: &AntTheme) -> El {
             .child(el().pin(Some(92.0), Some(12.0), None, None).size(12.0, 12.0).radius(6.0).fill(theme.warning.base))
             .child(el().pin(Some(86.0), Some(42.0), None, None).size(12.0, 12.0).radius(6.0).fill(theme.error.base))
             .child(el().pin(Some(32.0), Some(42.0), None, None).size(12.0, 12.0).radius(6.0).fill(pri.alpha(0.7))),
+        "chart-interactions" => row()
+            .w(128.0)
+            .h(64.0)
+            .padding(6.0)
+            .gap(6.0)
+            .radius(5.0)
+            .fill(surf)
+            .border(1.0, bdr2)
+            .center_y()
+            .child(
+                el().grow(1.0).h_full().radius(3.0).fill(fill3).child(
+                    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert().shape(
+                        rune::Shape::with_capacity(2)
+                            .view_box(54.0, 52.0)
+                            .stroke(vec![[4.0, 38.0], [18.0, 26.0], [32.0, 30.0], [50.0, 14.0]], 2.0, pri)
+                            .segment([32.0, 8.0], [32.0, 44.0], 1.0, rune::LineCap::Butt, theme.color_text_secondary.alpha(0.55)),
+                    ),
+                ),
+            )
+            .child(
+                row().grow(1.0).h_full().padding(4.0).gap(3.0).items_end().radius(3.0).fill(fill3)
+                    .child(el().grow(1.0).h(16.0).radius(2.0).fill(pri.alpha(0.5)))
+                    .child(el().grow(1.0).h(34.0).radius(2.0).fill(pri).border(1.5, theme.warning.base))
+                    .child(el().grow(1.0).h(24.0).radius(2.0).fill(theme.success.base.alpha(0.7))),
+            ),
         "dev-diff-viewer" => row()
             .w(126.0)
             .h(64.0)
