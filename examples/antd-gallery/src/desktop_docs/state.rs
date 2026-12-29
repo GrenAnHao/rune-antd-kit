@@ -445,7 +445,7 @@ impl Default for DesktopShowcaseState {
 
             notice_transition: NotificationTransition::Auto,
             notice_show_mode: NotificationShowMode::Prepend,
-            notice_stack_enabled: false,
+            notice_stack_enabled: true,
             notice_show_datetime: true,
             notice_close_on_hover: false,
             notice_desktop_placement: NotificationPlacement::TopRight,

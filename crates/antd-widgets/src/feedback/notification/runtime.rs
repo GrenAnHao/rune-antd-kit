@@ -13,7 +13,7 @@ use super::container::NotificationContainer;
 use super::desktop::DesktopNotificationHost;
 use super::render::{
     NotificationActionRole, RenderCallbacks, RenderCardData, RenderConfig, RenderSurface,
-    build_placement_stacks,
+    build_placement_stacks, is_stack_expanded, measured_card_height,
 };
 use super::types::{
     DesktopNotificationEvent, DesktopNotificationEventKind, NotificationBeforeCloseFn,
@@ -520,6 +520,8 @@ impl NotificationState {
             type_bgs: Some(&self.type_bgs),
             stack: self.stack,
             progress_lives: &self.progress_lives,
+            max_visible_expanded: None,
+            total_count_override: None,
         };
         let stacks = build_placement_stacks(
             cx,
@@ -614,12 +616,50 @@ impl NotificationState {
                     .wrap(),
             );
 
+        let mut max_stack_h = 0.0_f32;
+        for placement in NotificationPlacement::ALL {
+            let group: Vec<&RenderCardData<'_>> = desktop_items
+                .iter()
+                .filter(|d| d.placement == placement)
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            let est_h = |d: &RenderCardData<'_>| {
+                measured_card_height(store, scope, "antd-notif-preview", d.id).unwrap_or(
+                    if d.variant == NotificationVariant::Ask || d.show_date_time {
+                        138.0
+                    } else {
+                        112.0
+                    },
+                )
+            };
+            let count = group.len();
+            let is_stacked = self.stack.enabled && count > self.stack.threshold;
+            let stack_key = format!("{}-desktop-preview", placement.stack_key());
+            let expanded = !is_stacked || is_stack_expanded(store, scope, &stack_key);
+            let clear_bar_h = if count >= 2 { 36.0 } else { 0.0 };
+            let stack_h = if is_stacked && !expanded {
+                let front_h = group.iter().max_by_key(|d| d.id).map_or(112.0, |d| est_h(d));
+                front_h + (count.min(3).saturating_sub(1) as f32) * 8.0 + clear_bar_h
+            } else {
+                let sum_h: f32 = group.iter().map(|d| est_h(d)).sum();
+                sum_h + (count.saturating_sub(1) as f32) * 16.0 + clear_bar_h
+            };
+            max_stack_h = max_stack_h.max(stack_h);
+        }
+        let stage_h = if desktop_items.is_empty() {
+            height
+        } else {
+            height.max(max_stack_h + 44.0)
+        };
+
         let st_lay = store.clone();
         let sc_lay = scope.to_owned();
         let mut stage = el()
             .key("antd-desktop-preview-stage")
             .w_full()
-            .h(height)
+            .h(stage_h)
             .fill(if theme.dark {
                 rune::Color::srgb(0x111927)
             } else {
@@ -706,6 +746,8 @@ impl NotificationState {
                 type_bgs: Some(&self.type_bgs),
                 stack: self.stack,
                 progress_lives: &self.progress_lives,
+                max_visible_expanded: None,
+                total_count_override: None,
             };
             let stacks = build_placement_stacks(
                 cx,

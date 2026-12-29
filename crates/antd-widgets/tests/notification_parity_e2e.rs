@@ -411,3 +411,492 @@ fn e2e_in_place_key_update_max_count_destroy_and_idle() {
         rt.next_wake()
     );
 }
+
+#[test]
+fn e2e_mixed_height_stack_hides_buried_content_and_fans_out_on_hover() {
+    use antd_widgets::feedback::NotificationStackConfig;
+
+    for placement in [NotificationPlacement::TopRight, NotificationPlacement::BottomRight] {
+        let mut ntf = NotificationState::default();
+        ntf.stack = NotificationStackConfig {
+            enabled: true,
+            threshold: 3,
+        };
+        let mut rt = make_rt(ntf);
+        let mut ids = Vec::new();
+        rt.update(|s, tx| {
+            for i in 1..=3 {
+                ids.push(s.ntf.open_entry(
+                    NotificationSpec::new(
+                        NoticeKind::Info,
+                        format!("Tall Card {i}"),
+                        "I will never close automatically. This is a purposely very very long description that has many many characters and words.",
+                    )
+                    .placement(placement)
+                    .duration(0.0),
+                    tx,
+                ));
+            }
+            // Front card is intentionally shorter (1-line description, no icon).
+            ids.push(s.ntf.open_entry(
+                NotificationSpec::new(NoticeKind::Info, "Notification Title", "description.")
+                    .placement(placement)
+                    .duration(0.0)
+                    .show_icon(false),
+                tx,
+            ));
+        });
+        settle(&mut rt, 80);
+
+        let front_id = ids[3];
+        let b1_id = ids[2];
+        let b2_id = ids[1];
+        let hidden_id = ids[0];
+
+        let front_card = find_el(&rt, &format!("antd-notif-{front_id}")).unwrap();
+        let front_content = find_el(&rt, &format!("antd-notif-content-{front_id}")).unwrap();
+        assert!((front_content.opacity - 1.0).abs() < 0.01);
+
+        // Buried cards (depth 1, 2): inner content & close button completely hidden, card shell opaque & height-clamped.
+        for (depth, bid) in [(1usize, b1_id), (2usize, b2_id)] {
+            let card = find_el(&rt, &format!("antd-notif-{bid}")).unwrap();
+            let content = find_el(&rt, &format!("antd-notif-content-{bid}")).unwrap();
+            let close = find_el(&rt, &format!("antd-notif-close-{bid}")).unwrap();
+            assert!(
+                content.opacity < 0.01,
+                "{placement:?} depth {depth} buried content must be hidden (opacity 0), got {}",
+                content.opacity
+            );
+            assert!(
+                close.opacity < 0.01,
+                "{placement:?} depth {depth} buried close button must be hidden, got {}",
+                close.opacity
+            );
+            assert!(
+                (card.opacity - 1.0).abs() < 0.01 && (card.fill.a - 1.0).abs() < 0.01,
+                "{placement:?} depth {depth} card shell must remain opaque"
+            );
+            assert!(
+                card.rect[3] <= front_card.rect[3] + 1.0,
+                "{placement:?} depth {depth} card height ({}) must clamp to front height ({})",
+                card.rect[3],
+                front_card.rect[3]
+            );
+        }
+
+        // Exact 8px / 16px shelf peek offsets.
+        let s0 = find_el(&rt, &format!("antd-notif-slot-{front_id}")).unwrap();
+        let s1 = find_el(&rt, &format!("antd-notif-slot-{b1_id}")).unwrap();
+        let s2 = find_el(&rt, &format!("antd-notif-slot-{b2_id}")).unwrap();
+        let s3 = find_el(&rt, &format!("antd-notif-slot-{hidden_id}")).unwrap();
+        if placement == NotificationPlacement::TopRight {
+            let b0 = s0.rect[1] + s0.rect[3];
+            let b1 = s1.rect[1] + s1.rect[3];
+            let b2 = s2.rect[1] + s2.rect[3];
+            assert!((b1 - b0 - 8.0).abs() < 1.5, "TopRight peek 1: b0={b0} b1={b1}");
+            assert!((b2 - b0 - 16.0).abs() < 1.5, "TopRight peek 2: b0={b0} b2={b2}");
+        } else {
+            let t0 = s0.rect[1];
+            let t1 = s1.rect[1];
+            let t2 = s2.rect[1];
+            assert!((t0 - t1 - 8.0).abs() < 1.5, "BottomRight peek 1: t0={t0} t1={t1}");
+            assert!((t0 - t2 - 16.0).abs() < 1.5, "BottomRight peek 2: t0={t0} t2={t2}");
+        }
+        assert!(s3.opacity < 0.05, "{placement:?} depth 3 slot must be hidden");
+
+        // Hover front card -> fan out restores full natural height & opacity == 1.0 on all cards.
+        rt.pointer_move(
+            s0.rect[0] + s0.rect[2] * 0.5,
+            s0.rect[1] + s0.rect[3] * 0.5,
+        );
+        settle(&mut rt, 80);
+
+        let exp_front_h = find_el(&rt, &format!("antd-notif-{front_id}")).unwrap().rect[3];
+        for &id in &ids {
+            let content = find_el(&rt, &format!("antd-notif-content-{id}")).unwrap();
+            let close = find_el(&rt, &format!("antd-notif-close-{id}")).unwrap();
+            assert!(
+                content.opacity > 0.99 && close.opacity > 0.99,
+                "{placement:?} expanded card {id} content/close must fade back to 1.0"
+            );
+        }
+        let exp_b1_h = find_el(&rt, &format!("antd-notif-{b1_id}")).unwrap().rect[3];
+        assert!(
+            exp_b1_h > exp_front_h + 15.0,
+            "{placement:?} expanded tall card must regain full height: tall={exp_b1_h} front={exp_front_h}"
+        );
+        assert!(!rt.animating() && rt.next_wake().is_none(), "expanded mixed deck must settle to 0 FPS");
+
+        // Move away -> re-collapses and hides buried content again.
+        rt.pointer_move(20.0, 20.0);
+        settle(&mut rt, 80);
+        let re_b1_content = find_el(&rt, &format!("antd-notif-content-{b1_id}")).unwrap();
+        let re_b1_card = find_el(&rt, &format!("antd-notif-{b1_id}")).unwrap();
+        assert!(re_b1_content.opacity < 0.01);
+        assert!(re_b1_card.rect[3] <= front_card.rect[3] + 1.0);
+        assert!(!rt.animating() && rt.next_wake().is_none(), "re-collapsed mixed deck must settle to 0 FPS");
+    }
+}
+
+#[test]
+fn e2e_all_notification_icon_variants_render_complete_unclipped_square() {
+    use antd_primitives::icons::AntIcon;
+    use antd_primitives::primitives::IconSource;
+
+    let mut ntf = NotificationState::default();
+    ntf.set_stack(false, 3);
+    let mut rt = make_rt(ntf);
+
+    let mut icon_ids = Vec::new();
+    let mut plain_id = 0u64;
+    rt.update(|s, tx| {
+        for (i, kind) in [
+            NoticeKind::Info,
+            NoticeKind::Success,
+            NoticeKind::Warning,
+            NoticeKind::Error,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            icon_ids.push((
+                format!("{kind:?}"),
+                s.ntf.open_entry(
+                    NotificationSpec::new(kind, format!("K-{i}"), "Icon bounds check")
+                        .placement(NotificationPlacement::TopLeft)
+                        .duration(0.0),
+                    tx,
+                ),
+            ));
+        }
+        icon_ids.push((
+            "Smile".into(),
+            s.ntf.open_entry(
+                NotificationSpec::new(NoticeKind::Info, "Custom Smile", "Custom icon check")
+                    .placement(NotificationPlacement::TopRight)
+                    .duration(0.0)
+                    .icon(IconSource::custom(|icx, sz, _| {
+                        AntIcon::new(&antd_widgets::icons::SMILE)
+                            .size(sz)
+                            .color(hex(0x108EE9))
+                            .build(icx)
+                    })),
+                tx,
+            ),
+        ));
+        icon_ids.push((
+            "Star".into(),
+            s.ntf.open_entry(
+                NotificationSpec::new(NoticeKind::Warning, "Custom Star", "Custom star check")
+                    .placement(NotificationPlacement::TopRight)
+                    .duration(0.0)
+                    .icon(IconSource::Static(&antd_widgets::icons::STAR)),
+                tx,
+            ),
+        ));
+        icon_ids.push((
+            "Ask".into(),
+            s.ntf.open_entry(
+                NotificationSpec::ask("Ask Variant", "Confirm or cancel")
+                    .placement(NotificationPlacement::BottomLeft)
+                    .duration(0.0),
+                tx,
+            ),
+        ));
+        icon_ids.push((
+            "Fatal".into(),
+            s.ntf.open_entry(
+                NotificationSpec::fatal("Fatal Variant", "Persistent error")
+                    .placement(NotificationPlacement::BottomRight)
+                    .duration(0.0),
+                tx,
+            ),
+        ));
+        plain_id = s.ntf.open_entry(
+            NotificationSpec::new(NoticeKind::Info, "No Icon", "Plain update step 1")
+                .placement(NotificationPlacement::Top)
+                .duration(0.0)
+                .show_icon(false),
+            tx,
+        );
+    });
+    settle(&mut rt, 40);
+
+    for (label, id) in icon_ids {
+        let card = rect_of(&rt, &format!("antd-notif-{id}"));
+        let icon = rect_of(&rt, &format!("antd-notif-icon-{id}"));
+        assert!(
+            icon[2] >= 20.0 && icon[3] >= 20.0 && (icon[2] - icon[3]).abs() < 0.5,
+            "{label} icon must be complete unclipped square >= 20px, got {icon:?}"
+        );
+        assert!(
+            icon[0] >= card[0] && icon[1] >= card[1]
+                && icon[0] + icon[2] <= card[0] + card[2]
+                && icon[1] + icon[3] <= card[1] + card[3],
+            "{label} icon {icon:?} must stay strictly inside card {card:?}"
+        );
+    }
+    assert!(
+        find_el(&rt, &format!("antd-notif-icon-{plain_id}")).is_none(),
+        "show_icon(false) notification must not render an icon box"
+    );
+}
+
+#[test]
+fn e2e_desktop_overlay_work_area_layout_never_clips_across_heights_dpis_and_placements() {
+    use std::sync::{Arc, Mutex};
+    use antd_widgets::feedback::{
+        DesktopNotificationItem, DesktopOverlayConfig, DesktopOverlayState, DesktopThemeSnapshot,
+        DesktopWorkArea, NotificationStackConfig, SHADOW_GUTTER, plan_desktop_overlay_layout,
+    };
+
+    let cfg = DesktopOverlayConfig::default();
+    let heights = [112.0, 128.0, 118.0, 146.0, 112.0, 134.0, 122.0, 140.0, 116.0, 132.0];
+    let margin = cfg.margin.max(SHADOW_GUTTER);
+    let inset = cfg.inset.max(SHADOW_GUTTER);
+
+    for logical_h in [720.0_f32, 1040.0, 1400.0] {
+        for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+            let phys_w = (1920.0 * scale).round() as u32;
+            let phys_h = (logical_h * scale).round() as u32;
+            let wa = DesktopWorkArea::from_physical((0, 0), (phys_w, phys_h), scale);
+            for placement in NotificationPlacement::ALL {
+                for count in [6usize, 10] {
+                    let slice = &heights[..count];
+                    for stack_enabled in [true, false] {
+                        let stack = NotificationStackConfig {
+                            enabled: stack_enabled,
+                            threshold: 3,
+                        };
+                        for expanded in [false, true] {
+                            let plan = plan_desktop_overlay_layout(
+                                wa,
+                                &cfg,
+                                placement,
+                                stack,
+                                expanded,
+                                slice,
+                            );
+                            assert!(!plan.visible_cards.is_empty());
+                            assert!(
+                                plan.overlay_rect[1] >= wa.origin_y - 0.5,
+                                "overlay top clipped: h={logical_h} s={scale} {placement:?} plan={plan:?}"
+                            );
+                            assert!(
+                                plan.overlay_rect[1] + plan.overlay_rect[3] <= wa.origin_y + wa.height + 0.5,
+                                "overlay bottom clipped: h={logical_h} s={scale} {placement:?} plan={plan:?}"
+                            );
+                            assert!(
+                                plan.overlay_rect[0] + SHADOW_GUTTER >= wa.origin_x + inset - 0.5
+                                    && plan.overlay_rect[0] + plan.overlay_rect[2] - SHADOW_GUTTER
+                                        <= wa.origin_x + wa.width - inset + 0.5,
+                                "overlay X out of bounds: h={logical_h} s={scale} {placement:?} plan={plan:?}"
+                            );
+                            for c in &plan.visible_cards {
+                                assert!(
+                                    c.top >= wa.origin_y + margin - 0.5,
+                                    "card top clipped: h={logical_h} s={scale} {placement:?} c={c:?}"
+                                );
+                                assert!(
+                                    c.bottom <= wa.origin_y + wa.height - margin + 0.5,
+                                    "card bottom clipped: h={logical_h} s={scale} {placement:?} c={c:?} wa={wa:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Live headless Runtime<DesktopOverlayState> check with 6 cards on 720px logical @ 1.25 DPI.
+    let wa = DesktopWorkArea::from_physical((0, 0), (1920, 900), 1.25);
+    for stack_enabled in [false, true] {
+        let mut st = DesktopOverlayState::new_for_test(
+            NotificationPlacement::TopRight,
+            cfg.clone(),
+            DesktopThemeSnapshot::default(),
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(|| {}),
+        );
+        st.set_work_area_for_test(wa);
+        st.set_stack_for_test(NotificationStackConfig {
+            enabled: stack_enabled,
+            threshold: 3,
+        });
+        let mut ov_rt = Runtime::new(
+            st,
+            DesktopOverlayState::view,
+            (cfg.card_width + SHADOW_GUTTER * 2.0, wa.height),
+            Env::new(true, 1.25),
+        );
+        ov_rt.update(|s, tx| {
+            for i in 1..=6u64 {
+                s.push_item(
+                    DesktopNotificationItem {
+                        id: i,
+                        key: None,
+                        kind: NoticeKind::Success,
+                        variant: antd_widgets::feedback::NotificationVariant::Standard,
+                        placement: NotificationPlacement::TopRight,
+                        transition: antd_widgets::feedback::NotificationTransition::Auto,
+                        title: format!("Desktop Success {i}"),
+                        description: "OS floating notification card height budget check.".into(),
+                        duration: 0.0,
+                        show_progress: false,
+                        pause_on_hover: true,
+                        show_icon: true,
+                        closable: true,
+                        close_on_hover: false,
+                        stays_open: true,
+                        show_date_time: true,
+                        timestamp_text: Some("2026/12/29 21:00:00".into()),
+                        ask: None,
+                        bg: None,
+                        custom_icon: None,
+                        on_before_close: None,
+                    },
+                    0.0,
+                    tx,
+                );
+            }
+        });
+        for _ in 0..40 {
+            ov_rt.frame(1.0 / 60.0);
+        }
+        let stack_el = ov_rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("antd-notification-stack-desktop-os"))
+            .expect("desktop stack");
+        let max_overlay_h = wa.height - 2.0 * (cfg.margin - SHADOW_GUTTER);
+        assert!(
+            stack_el.rect[3] + SHADOW_GUTTER * 2.0 <= max_overlay_h + 1.0,
+            "stack_enabled={stack_enabled} stack height {} + gutter exceeds budget {max_overlay_h}",
+            stack_el.rect[3]
+        );
+        for el in ov_rt.elements() {
+            if !el.exiting
+                && el
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("antd-notif-desktop-") && k.chars().last().is_some_and(|c| c.is_ascii_digit()))
+                && el.opacity > 0.5
+            {
+                assert!(
+                    el.rect[1] + el.rect[3] <= stack_el.rect[1] + stack_el.rect[3] + 0.5,
+                    "visible desktop card {:?} clipped past stack {:?}",
+                    el.key,
+                    (el.rect, stack_el.rect)
+                );
+            }
+        }
+        assert!(ov_rt.next_wake().is_none(), "persistent desktop overlay must idle at 0 FPS");
+    }
+}
+
+#[test]
+fn e2e_desktop_preview_box_never_clips_six_active_cards() {
+    #[derive(Default)]
+    struct PreviewState {
+        ntf: NotificationState,
+        store: WidgetStore,
+    }
+    fn preview_view(s: &PreviewState, cx: &mut Cx<PreviewState>) -> El {
+        let theme = AntTheme::light().with_viewport(cx.window_size().0);
+        configure_cx(cx, &theme);
+        let ui = UiCtx::new(
+            theme,
+            AntLocale::zh_cn(),
+            s.store.clone(),
+            Rc::new(HeadlessHost::new()),
+        );
+        let preview = s.ntf.render_desktop_preview(
+            &ui,
+            380.0,
+            |st: &mut PreviewState, id| st.ntf.dismiss(id),
+            Some(|st: &mut PreviewState| st.ntf.clear_desktop()),
+        );
+        AntApp::new(col().w_full().padding(16.0).child(preview)).build(&ui)
+    }
+
+    for stack_enabled in [true, false] {
+        let mut ntf = NotificationState::default();
+        ntf.set_stack(stack_enabled, 3);
+        let mut rt = Runtime::new(
+            PreviewState {
+                ntf,
+                store: WidgetStore::new(),
+            },
+            preview_view,
+            (960.0, 1400.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.update(|s, tx| {
+            for i in 1..=6 {
+                s.ntf.open_desktop(
+                    NotificationSpec::success(
+                        format!("Desktop Success {i}"),
+                        "独立于主窗口的 OS 透明置顶悬浮卡片预览。",
+                    )
+                    .placement(NotificationPlacement::TopRight)
+                    .duration(0.0)
+                    .show_date_time(true)
+                    .timestamp_text("2026/12/29 21:00:00"),
+                    tx,
+                );
+            }
+        });
+        for _ in 0..45 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        let check_inside = |rt: &Runtime<PreviewState>, phase: &str| {
+            let stage = rt
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("antd-desktop-preview-stage"))
+                .expect("preview stage");
+            for el in rt.elements() {
+                if !el.exiting
+                    && el.opacity > 0.5
+                    && el
+                        .key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("antd-notif-preview-") && k.chars().last().is_some_and(|c| c.is_ascii_digit()))
+                {
+                    assert!(
+                        el.rect[1] >= stage.rect[1] + 8.0 - 0.5
+                            && el.rect[1] + el.rect[3] <= stage.rect[1] + stage.rect[3] - 8.0 + 0.5,
+                        "stack={stack_enabled} phase={phase} preview card {:?} clipped by stage {:?}",
+                        (el.key, el.rect),
+                        stage.rect
+                    );
+                }
+            }
+        };
+
+        check_inside(&rt, "initial");
+        if stack_enabled {
+            let front_id = rt.state.ntf.items.iter().map(|i| i.id).max().unwrap();
+            let card = rt
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("antd-notif-preview-{front_id}")))
+                .unwrap();
+            rt.pointer_move(
+                card.rect[0] + card.rect[2] * 0.5,
+                card.rect[1] + card.rect[3] * 0.5,
+            );
+            for _ in 0..45 {
+                rt.frame(1.0 / 60.0);
+            }
+            check_inside(&rt, "hovered-expanded");
+        }
+        assert!(
+            !rt.animating() && rt.next_wake().is_none(),
+            "desktop preview stack={stack_enabled} must settle to 0 FPS"
+        );
+    }
+}

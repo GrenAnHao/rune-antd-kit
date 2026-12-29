@@ -255,6 +255,8 @@ impl<'a, S: 'static> NotificationContainer<'a, S> {
                 type_bgs: Some(&self.state.type_bgs),
                 stack: self.state.stack,
                 progress_lives: &self.state.progress_lives,
+                max_visible_expanded: None,
+                total_count_override: None,
             };
             let stacks = build_placement_stacks(
                 cx,

@@ -500,14 +500,14 @@ fn build_desktop_overlay_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
         b.on_press_tx(move |st: &mut GalleryState, tx| {
             let spec = NotificationSpec::new(
                 kind,
-                format!("Desktop {lbl}"),
+                lbl,
                 "独立于主窗口的 OS 透明置顶悬浮卡片，鼠标悬停可暂停倒计时，空白区域鼠标穿透。",
             )
             .placement(st.desktop.notice_desktop_placement)
             .show_date_time(show_dt)
             .close_on_hover(hov_close);
             let id = st.feedback.notification.open_desktop(spec, tx);
-            st.desktop.push_notice_log(format!("Opened Desktop {lbl} (id={id})"));
+            st.desktop.push_notice_log(format!("Opened {lbl} (id={id})"));
         })
         .build(cx)
     };

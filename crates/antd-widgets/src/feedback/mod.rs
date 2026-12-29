@@ -36,12 +36,14 @@ pub use modal_queue::{ModalConfirmInstance, ModalConfirmQueue};
 pub use notification::{
     DEFAULT_NOTIFICATION_DURATION_SECS, DesktopIcon, DesktopNotificationEvent,
     DesktopNotificationEventKind, DesktopNotificationHost, DesktopNotificationItem,
-    DesktopOverlayConfig, DesktopOverlayEntry, DesktopOverlayState, DesktopThemeSnapshot,
-    NotificationAskSpec, NotificationBeforeCloseFn, NotificationContainer, NotificationEntry,
-    NotificationFill, NotificationPart, NotificationPlacement, NotificationShowMode,
-    NotificationSpec, NotificationStackConfig, NotificationState, NotificationTarget,
-    NotificationTokens, NotificationTransition, NotificationTypeBgs, NotificationVariant,
-    format_local_timestamp, format_utc_offset_timestamp,
+    DesktopOverlayCardRect, DesktopOverlayConfig, DesktopOverlayEntry, DesktopOverlayLayoutPlan,
+    DesktopOverlayState, DesktopThemeSnapshot, DesktopWorkArea, NotificationAskSpec,
+    NotificationBeforeCloseFn, NotificationContainer, NotificationEntry, NotificationFill,
+    NotificationPart, NotificationPlacement, NotificationShowMode, NotificationSpec,
+    NotificationStackConfig, NotificationState, NotificationTarget, NotificationTokens,
+    NotificationTransition, NotificationTypeBgs, NotificationVariant, SHADOW_GUTTER,
+    format_local_timestamp, format_utc_offset_timestamp, plan_desktop_overlay_layout,
+    resolve_work_area_logical,
 };
 pub use popconfirm::{
     Popconfirm, PopconfirmButtonProps, PopconfirmPart, PopconfirmStyleInfo, PopconfirmStyles,

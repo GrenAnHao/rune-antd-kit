@@ -1400,3 +1400,85 @@ fn desktop_time_bar_multi_row_demos_interact_and_settle_to_zero_fps_idle() {
     }
     assert!(rt.next_wake().is_none(), "isolated multi-row demos must return to 0 FPS idle");
 }
+
+#[test]
+fn notification_desktop_titles_have_no_duplication_and_preview_never_clips() {
+    let _lang_guard = lock_global_lang_read();
+    let mut rt = build_app().headless_runtime((1280.0, 2600.0), Env::new(false, 1.0));
+    rt.state.open_doc("notification");
+    rt.frame(0.0);
+
+    // Isolate the desktop overlay demo directly so all trigger buttons and the preview box are in view.
+    rt.state.isolate_demo = Some("ntf-desktop-overlay".into());
+    rt.invalidate();
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+
+    for key in ["dgr-desk-info", "dgr-desk-ok", "dgr-desk-warn", "dgr-desk-err", "dgr-desk-fatal"] {
+        click_key(&mut rt, key);
+        rt.frame(0.016);
+    }
+    for item in &rt.state.feedback.notification.items {
+        assert!(
+            !item.title.contains("Desktop Desktop"),
+            "duplicated Desktop prefix found in title: {:?}",
+            item.title
+        );
+    }
+    for expected in [
+        "Desktop Info",
+        "Desktop Success",
+        "Desktop Warning",
+        "Desktop Error",
+        "Desktop Fatal",
+    ] {
+        assert!(
+            rt.state
+                .feedback
+                .notification
+                .items
+                .iter()
+                .any(|n| n.title == expected),
+            "missing expected desktop title `{expected}`"
+        );
+    }
+
+    // Clear and trigger 6 Desktop Success cards with stack enabled & disabled; preview box must never clip.
+    for stack_on in [true, false] {
+        click_key(&mut rt, "dgr-desk-clear");
+        rt.frame(0.016);
+        rt.update(|s, _| {
+            s.feedback.notification.set_stack(stack_on, 3);
+        });
+        rt.frame(0.016);
+        for _ in 0..6 {
+            click_key(&mut rt, "dgr-desk-ok");
+            rt.frame(0.016);
+        }
+        for _ in 0..45 {
+            rt.frame(1.0 / 60.0);
+        }
+        let stage = rect_of(&rt, "antd-desktop-preview-stage");
+        let mut checked = 0usize;
+        for el in rt.elements() {
+            if !el.exiting
+                && el.opacity > 0.5
+                && el.key.as_deref().is_some_and(|k| {
+                    k.starts_with("antd-notif-preview-")
+                        && k.chars().last().is_some_and(|c| c.is_ascii_digit())
+                })
+            {
+                assert!(
+                    el.rect[1] >= stage[1] + 8.0 - 0.5
+                        && el.rect[1] + el.rect[3] <= stage[1] + stage[3] - 8.0 + 0.5,
+                    "stack_on={stack_on} preview card {:?} clipped by stage {stage:?}",
+                    (el.key, el.rect)
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 3, "expected at least 3 visible preview cards, got {checked}");
+    }
+    assert_no_duplicate_keys(&rt);
+}

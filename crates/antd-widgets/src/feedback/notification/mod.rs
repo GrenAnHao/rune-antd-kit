@@ -25,8 +25,10 @@ use super::message::NoticeKind;
 
 pub use container::NotificationContainer;
 pub use desktop::{
-    DesktopIcon, DesktopNotificationHost, DesktopNotificationItem, DesktopOverlayConfig,
-    DesktopOverlayEntry, DesktopOverlayState, DesktopThemeSnapshot,
+    DesktopIcon, DesktopNotificationHost, DesktopNotificationItem, DesktopOverlayCardRect,
+    DesktopOverlayConfig, DesktopOverlayEntry, DesktopOverlayLayoutPlan, DesktopOverlayState,
+    DesktopThemeSnapshot, DesktopWorkArea, SHADOW_GUTTER, plan_desktop_overlay_layout,
+    resolve_work_area_logical,
 };
 pub use types::{
     DEFAULT_NOTIFICATION_DURATION_SECS, DesktopNotificationEvent, DesktopNotificationEventKind,

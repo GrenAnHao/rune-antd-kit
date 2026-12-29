@@ -390,23 +390,29 @@ pub fn render(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                     step = d.ntf_update_step;
                 });
                 if step == 1 {
-                    g.feedback.notification.open_or_update(
-                        "updatable",
-                        NoticeKind::Loading,
-                        NotificationPlacement::TopRight,
-                        "Notification Title",
-                        "description.",
-                        0.0,
+                    g.feedback.notification.open_entry(
+                        NotificationSpec::new(
+                            NoticeKind::Info,
+                            "Notification Title",
+                            "description.",
+                        )
+                        .key("updatable")
+                        .placement(NotificationPlacement::TopRight)
+                        .duration(0.0)
+                        .show_icon(false),
                         tx,
                     );
                 } else {
-                    g.feedback.notification.open_or_update(
-                        "updatable",
-                        NoticeKind::Success,
-                        NotificationPlacement::TopRight,
-                        "New Title",
-                        "New description.",
-                        4.5,
+                    g.feedback.notification.open_entry(
+                        NotificationSpec::new(
+                            NoticeKind::Success,
+                            "New Title",
+                            "New description.",
+                        )
+                        .key("updatable")
+                        .placement(NotificationPlacement::TopRight)
+                        .duration(4.5)
+                        .show_icon(true),
                         tx,
                     );
                 }

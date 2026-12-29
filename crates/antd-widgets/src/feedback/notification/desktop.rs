@@ -8,8 +8,9 @@ use rune::{App, AppHandle, OverlayHandle};
 
 use super::desktop_state::{DesktopOverlayInit, build_desktop_overlay_spec};
 pub use super::desktop_state::{
-    DesktopIcon, DesktopNotificationItem, DesktopOverlayConfig, DesktopOverlayEntry,
-    DesktopOverlayState, DesktopThemeSnapshot,
+    DesktopIcon, DesktopNotificationItem, DesktopOverlayCardRect, DesktopOverlayConfig,
+    DesktopOverlayEntry, DesktopOverlayLayoutPlan, DesktopOverlayState, DesktopThemeSnapshot,
+    DesktopWorkArea, SHADOW_GUTTER, plan_desktop_overlay_layout, resolve_work_area_logical,
 };
 use super::types::{
     DesktopNotificationEvent, DesktopNotificationEventKind, NotificationPlacement,

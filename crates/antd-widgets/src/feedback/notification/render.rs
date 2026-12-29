@@ -51,6 +51,32 @@ pub(crate) struct RenderConfig<'a> {
     pub type_bgs: Option<&'a NotificationTypeBgs>,
     pub stack: NotificationStackConfig,
     pub progress_lives: &'a ProgressLiveMap,
+    /// Optional cap on visible cards when expanded or unstacked (used by `DesktopOverlayState`
+    /// to keep every visible card completely inside monitor `WorkArea`).
+    pub max_visible_expanded: Option<usize>,
+    /// Optional total item count override shown on the Clear All bar when overflow cards are hidden.
+    pub total_count_override: Option<usize>,
+}
+
+pub(crate) fn measured_card_height(
+    store: &antd_primitives::store::WidgetStore,
+    scope: &str,
+    prefix: &str,
+    id: u64,
+) -> Option<f32> {
+    let hk = format!("{prefix}-h-{id}");
+    store.get::<NotificationCardHeight>(scope, &hk).map(|h| h.0)
+}
+
+pub(crate) fn is_stack_expanded(
+    store: &antd_primitives::store::WidgetStore,
+    scope: &str,
+    stack_key: &str,
+) -> bool {
+    let exp_key = format!("{stack_key}-expanded");
+    store
+        .get::<NotificationStackExpanded>(scope, &exp_key)
+        .is_some_and(|st| st.0)
 }
 
 pub(crate) enum RenderSurface {
@@ -348,13 +374,25 @@ pub(crate) fn build_placement_stacks(
             .copied()
             .fold(base_w, f32::max);
 
-        let show_clear = surface.show_clear_bar() && group.len() >= 2;
+        let total_count = config.total_count_override.unwrap_or(group.len());
+        let visible_cap = config.max_visible_expanded;
+        let overflow_count = if (expanded || !is_stacked)
+            && let Some(cap) = visible_cap
+            && total_count > cap
+        {
+            total_count.saturating_sub(cap)
+        } else {
+            0
+        };
+        let show_clear =
+            (surface.show_clear_bar() && total_count >= 2) || overflow_count > 0;
         let clear_bar_el = show_clear.then(|| {
             callbacks.on_clear_group.as_ref().map(|clear_h| {
                 build_clear_bar(
                     cx,
                     &format!("{prefix}-clear-{}", placement.index()),
-                    group.len(),
+                    total_count,
+                    overflow_count,
                     clear_h.clone(),
                     surface.is_desktop_overlay(),
                     parts,
@@ -379,22 +417,23 @@ pub(crate) fn build_placement_stacks(
             let heights: Vec<f32> = ordered
                 .iter()
                 .map(|(_, item, _)| {
-                    let hk = format!("{prefix}-h-{}", item.id);
-                    store
-                        .get::<NotificationCardHeight>(scope, &hk)
-                        .map_or(DEFAULT_ESTIMATED_CARD_HEIGHT, |h| h.0)
+                    measured_card_height(store, scope, prefix, item.id)
+                        .unwrap_or(DEFAULT_ESTIMATED_CARD_HEIGHT)
                 })
                 .collect();
             let front_h = heights
                 .first()
                 .copied()
                 .unwrap_or(DEFAULT_ESTIMATED_CARD_HEIGHT);
+            let front_w = ordered.first().map_or(base_w, |(_, _, cw)| *cw);
             let visible_layers = ordered.len().min(STACK_VISIBLE_LAYERS);
+            let expanded_visible_count = visible_cap
+                .map_or(ordered.len(), |cap| cap.max(1).min(ordered.len()));
             let deck_h = if !expanded {
                 front_h + (visible_layers.saturating_sub(1) as f32) * STACK_PEEK_STEP
             } else {
-                heights.iter().sum::<f32>()
-                    + (ordered.len().saturating_sub(1) as f32) * STACK_EXPANDED_GAP
+                heights.iter().take(expanded_visible_count).sum::<f32>()
+                    + (expanded_visible_count.saturating_sub(1) as f32) * STACK_EXPANDED_GAP
             };
 
             let mut deck = el()
@@ -408,7 +447,13 @@ pub(crate) fn build_placement_stacks(
             let mut cumulative_y = 0.0_f32;
             for (depth, (_, item, cw)) in ordered.iter().enumerate() {
                 let nat_h = heights[depth];
-                let collapsed_back = !expanded && depth >= 1;
+                let overflow_hidden = expanded && depth >= expanded_visible_count;
+                let collapsed_back = (!expanded && depth >= 1) || overflow_hidden;
+                let effective_w = if collapsed_back {
+                    (*cw).min(front_w)
+                } else {
+                    *cw
+                };
                 let (scale, opacity, edge_off, p_order, inert, constrain_h) = if !expanded {
                     match depth {
                         0 => (1.0_f32, 1.0_f32, 0.0_f32, 100_i16, false, None),
@@ -437,6 +482,15 @@ pub(crate) fn build_placement_stacks(
                             Some(front_h),
                         ),
                     }
+                } else if overflow_hidden {
+                    (
+                        0.88_f32,
+                        0.0_f32,
+                        0.0_f32,
+                        0_i16,
+                        true,
+                        Some(front_h),
+                    )
                 } else {
                     let y = cumulative_y;
                     cumulative_y += nat_h + STACK_EXPANDED_GAP;
@@ -458,12 +512,14 @@ pub(crate) fn build_placement_stacks(
                 let card = build_card(
                     cx,
                     item,
-                    *cw,
+                    effective_w,
                     config,
                     &ntf_tokens,
                     stack_depth,
+                    collapsed_back,
                     constrain_h.filter(|_| collapsed_back),
                     stack_anim,
+                    stack_op_anim,
                     surface,
                     callbacks,
                     parts,
@@ -471,14 +527,14 @@ pub(crate) fn build_placement_stacks(
                 let slot = wrap_motion_slot(
                     item,
                     prefix,
-                    *cw,
+                    effective_w,
                     theme.motion,
                     card,
                 );
                 let left_off = if is_center {
-                    ((max_card_w - *cw) * 0.5).max(0.0)
+                    ((max_card_w - effective_w) * 0.5).max(0.0)
                 } else if is_right {
-                    (max_card_w - *cw).max(0.0)
+                    (max_card_w - effective_w).max(0.0)
                 } else {
                     0.0
                 };
@@ -531,7 +587,19 @@ pub(crate) fn build_placement_stacks(
             if let Some(bar) = clear_bar_el {
                 container = container.child(bar);
             }
-            for (item, cw) in group.iter().zip(card_widths.iter().copied()) {
+            let keep_indices: HashSet<usize> = match visible_cap {
+                Some(cap) if group.len() > cap => {
+                    let mut by_newest: Vec<(usize, u64)> =
+                        group.iter().enumerate().map(|(i, it)| (i, it.id)).collect();
+                    by_newest.sort_by_key(|a| std::cmp::Reverse(a.1));
+                    by_newest.into_iter().take(cap.max(1)).map(|(i, _)| i).collect()
+                }
+                _ => (0..group.len()).collect(),
+            };
+            for (idx, (item, cw)) in group.iter().zip(card_widths.iter().copied()).enumerate() {
+                if !keep_indices.contains(&idx) {
+                    continue;
+                }
                 let card = build_card(
                     cx,
                     item,
@@ -539,8 +607,10 @@ pub(crate) fn build_placement_stacks(
                     config,
                     &ntf_tokens,
                     0.0,
+                    false,
                     None,
                     stack_anim,
+                    stack_op_anim,
                     surface,
                     callbacks,
                     parts,
@@ -647,16 +717,18 @@ fn build_clear_bar(
     cx: &UiCtx,
     key: &str,
     count: usize,
+    overflow_count: usize,
     clear_h: TxHandler,
     hit_region: bool,
     parts: &PartModifiers<NotificationPart>,
 ) -> El {
     let theme = cx.theme();
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
-    let label = if is_zh {
-        format!("清空全部 ({count})")
-    } else {
-        format!("Clear All ({count})")
+    let label = match (is_zh, overflow_count > 0) {
+        (true, true) => format!("清空全部 ({count}) · 另有 {overflow_count} 条"),
+        (true, false) => format!("清空全部 ({count})"),
+        (false, true) => format!("Clear All ({count}) · +{overflow_count} more"),
+        (false, false) => format!("Clear All ({count})"),
     };
     let mut bar_btn = Button::new(label)
         .key(key.to_owned())
@@ -692,8 +764,10 @@ fn build_card(
     config: &RenderConfig<'_>,
     ntf_tokens: &NotificationTokens,
     stack_depth: f32,
+    collapsed_back: bool,
     clipped_height: Option<f32>,
     stack_anim: Anim,
+    stack_op_anim: Anim,
     surface: &RenderSurface,
     callbacks: &RenderCallbacks,
     parts: &PartModifiers<NotificationPart>,
@@ -706,6 +780,7 @@ fn build_card(
     let prefix = surface.key_prefix();
     let sel_tint = theme.primary.base.alpha(0.22);
     let item_parts = item.parts;
+    let content_opacity = if collapsed_back { 0.0 } else { 1.0 };
 
     let hov_key = format!("{prefix}-hov-{id}");
     let card_hovered = if item.close_on_hover {
@@ -733,12 +808,18 @@ fn build_card(
         } else {
             build_notice_icon(item.kind, 24.0, cx)
         };
-        apply_both_parts(NotificationPart::Icon, ic, parts, item_parts, theme)
+        let icon_box = el()
+            .key(format!("{prefix}-icon-{id}"))
+            .size(24.0, 24.0)
+            .shrink_by(0.0)
+            .center()
+            .child(ic);
+        apply_both_parts(NotificationPart::Icon, icon_box, parts, item_parts, theme)
     });
 
     let close_pad = if item.closable { 28.0 } else { 0.0 };
     let mut title_el = text(item.title.to_owned())
-        .font(theme.font_lg_strong())
+        .font(theme.font_lg())
         .color(theme.color_text)
         .selectable(true)
         .selection_color(sel_tint)
@@ -817,8 +898,11 @@ fn build_card(
     let sc_lay = scope.to_owned();
     let hk_lay = format!("{prefix}-h-{id}");
     let mut body_col = col()
+        .key(format!("{prefix}-content-{id}"))
         .w_full()
         .shrink_by(0.0)
+        .opacity(content_opacity)
+        .opacity_motion(stack_op_anim)
         .transition(Transition::none())
         .transition_motion(Anim::INSTANT, Anim::INSTANT)
         .frame_motion(Anim::INSTANT)
@@ -1005,6 +1089,8 @@ fn build_card(
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(theme.border_radius_lg)
             .clip_rounded(theme.border_radius_lg)
+            .opacity(content_opacity)
+            .opacity_motion(stack_op_anim)
             .child(accent_bar);
         card = card.child(accent);
     }
@@ -1041,11 +1127,14 @@ fn build_card(
         }
         let close_btn = close_builder
             .build(cx)
-            .opacity(if !item.close_on_hover || card_hovered {
+            .opacity(if collapsed_back {
+                0.0
+            } else if !item.close_on_hover || card_hovered {
                 1.0
             } else {
                 0.0
-            });
+            })
+            .opacity_motion(stack_op_anim);
         let close_btn = if rtl {
             close_btn.pin(Some(24.0), Some(20.0), None, None)
         } else {
@@ -1137,6 +1226,8 @@ fn build_card(
                 .radius(1.25)
                 .fill(theme.color_fill_tertiary)
                 .clip_rounded(1.25)
+                .opacity(content_opacity)
+                .opacity_motion(stack_op_anim)
                 .child(bar_el),
             parts,
             item_parts,
