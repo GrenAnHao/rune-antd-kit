@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
+use antd_tokens::types::mix;
 use rune::{
     Color, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape, Tx,
     canvas_with, col, el, row, text,
@@ -17,18 +18,19 @@ use rune::{
 use super::bar::BarSeries;
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_tooltip_card, paint_dashed_segment,
-    paint_disc, place_tooltip_x, smooth_monotone_points,
+    paint_disc, place_tooltip_x, rounded_corners_poly, smooth_monotone_points,
 };
 use super::line_area::LineSeries;
 use super::plot_kit::{
-    AnnotationLayout, ChartAnnotation, ChartInteraction, ChartLegendPosition, ChartSelectEvent,
-    ChartSelectFn, CrosshairMode, CrosshairSpec, LegendFilterState, build_positioned_legend,
-    chart_select_cb, paint_annotations, paint_axis_crosshair, render_annotation_badges,
-    resolve_element_state, toggle_selection_key, wrap_chart_with_legend,
+    AnnotationLayout, ChartAnnotation, ChartElementVisualState, ChartInteraction,
+    ChartLegendPosition, ChartSelectEvent, ChartSelectFn, CrosshairMode, CrosshairSpec,
+    LegendFilterState, build_positioned_legend, chart_select_cb, paint_annotations,
+    paint_axis_crosshair, render_annotation_badges, resolve_element_state, toggle_selection_key,
+    wrap_chart_with_legend,
 };
 use super::theme::{
-    chart_palette_10, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
-    format_chart_number,
+    chart_hover_band, chart_palette_10, chart_surface, compute_nice_bounds,
+    ensure_chart_aa_contrast, format_chart_number,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -363,7 +365,7 @@ impl DualAxesChart {
                 let hx = hi as f32 * sw_slot;
                 shape = shape.fill(
                     vec![[hx, pad_top], [hx + sw_slot, pad_top], [hx + sw_slot, pad_top + ih], [hx, pad_top + ih]],
-                    draw_theme.color_fill_tertiary,
+                    chart_hover_band(&draw_theme),
                 );
                 let (s_ch, _) = paint_axis_crosshair(
                     shape,
@@ -398,39 +400,56 @@ impl DualAxesChart {
                     let skey = format!("{lid}:{ci}");
                     let is_sel = draw_selected.contains(&skey);
                     let is_foc = draw_focused.as_deref() == Some(lid.as_str());
+                    let is_hov = hover_idx == Some(ci);
                     let vs = resolve_element_state(
                         is_sel,
                         has_sel,
-                        is_foc || hover_idx == Some(ci),
+                        is_foc || is_hov,
                         draw_focused.is_some(),
                         draw_highlight,
                     );
                     let alpha = if draw_focused.is_some() && !is_foc {
-                        0.22
+                        0.55
+                    } else if matches!(vs, ChartElementVisualState::Dimmed) {
+                        0.58
                     } else {
-                        0.88 * vs.opacity_multiplier()
+                        0.90
+                    };
+                    let fill_c = if is_hov || is_sel {
+                        mix(Color::WHITE, *c, 0.10)
+                    } else {
+                        *c
                     };
                     let bx = start_x + bi as f32 * (bw + gap);
                     let by = pad_top + ih - bh;
                     let rad = 3.0_f32.min(bw * 0.5).min(bh * 0.5);
-                    shape = shape.rounded_rect([bx, by, bw, bh], rad, c.alpha(alpha));
+                    let poly = rounded_corners_poly([bx, by, bw, bh], [rad, rad, 0.0, 0.0]);
+                    shape = shape.fill(poly.clone(), fill_c.alpha(alpha));
                     if is_sel {
                         shape = shape.stroke_with(
-                            vec![[bx, by], [bx + bw, by], [bx + bw, by + bh], [bx, by + bh]],
+                            poly.clone(),
                             true,
-                            1.6,
-                            LineCap::Butt,
-                            draw_theme.color_text,
+                            3.0,
+                            LineCap::Round,
+                            c.alpha(0.30),
+                        );
+                        shape = shape.stroke_with(
+                            poly,
+                            true,
+                            1.5,
+                            LineCap::Round,
+                            if draw_theme.dark { Color::WHITE.alpha(0.80) } else { bg },
                         );
                     }
                 }
             }
 
+            let ring_center = if draw_theme.dark { bg } else { Color::WHITE };
             for (sid, c, sw_base, dashed, vals) in &draw_lines {
                 let lid = format!("l:{sid}");
                 let is_foc = draw_focused.as_deref() == Some(lid.as_str());
                 let dimmed = draw_focused.is_some() && !is_foc;
-                let lc = c.alpha(if dimmed { 0.24 } else { 1.0 });
+                let lc = c.alpha(if dimmed { 0.45 } else { 1.0 });
                 let sw = if is_foc { sw_base + 0.9 } else { *sw_base };
                 let pts: Vec<[f32; 2]> = vals
                     .iter()
@@ -444,7 +463,7 @@ impl DualAxesChart {
                     })
                     .collect();
                 let draw_pts = if pts.len() >= 3 {
-                    smooth_monotone_points(&pts, 6)
+                    smooth_monotone_points(&pts, 10)
                 } else {
                     pts.clone()
                 };
@@ -458,9 +477,14 @@ impl DualAxesChart {
                     }
                 }
                 for (i, &[px, py]) in pts.iter().enumerate() {
-                    let rad = if hover_idx == Some(i) { 5.0 } else { 3.0 };
-                    shape = paint_disc(shape, px, py, rad, lc);
-                    shape = paint_disc(shape, px, py, (rad - 1.8).max(1.2), bg);
+                    if hover_idx == Some(i) {
+                        shape = paint_disc(shape, px, py, 7.5, lc.alpha(0.22));
+                        shape = paint_disc(shape, px, py, 5.0, lc);
+                        shape = paint_disc(shape, px, py, 2.5, ring_center);
+                    } else {
+                        shape = paint_disc(shape, px, py, 3.2, lc);
+                        shape = paint_disc(shape, px, py, 1.6, ring_center);
+                    }
                 }
             }
 
@@ -625,7 +649,7 @@ impl DualAxesChart {
                 }
             }
             let tip = build_tooltip_card(format!("{}/tooltip", self.key), cat_lbl, rows, theme);
-            let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 154.0);
+            let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 168.0);
             let tip = self.parts.apply_part(DualAxesPart::Tooltip, tip, theme);
             plot_box = plot_box.child(tip.pin(Some(tx_px), Some(8.0), None, None));
         }

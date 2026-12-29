@@ -9,18 +9,19 @@ use std::rc::Rc;
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
-use antd_tokens::types::hex;
+use antd_tokens::types::{hex, mix};
 use rune::{
-    Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
+    Color, Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
     StateAccess, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
 use super::common::{
     ChartTooltipRow, build_chip_button, build_tooltip_card, paint_crosshair, place_tooltip_x,
+    rounded_corners_poly, smooth_monotone_points,
 };
 use super::slider::{ChartSlider, ChartSliderChangeFn, ChartSliderRange};
 use super::theme::{
-    chart_recessed, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
+    chart_hover_band, chart_recessed, chart_surface, compute_nice_bounds, ensure_chart_aa_contrast,
     format_chart_number,
 };
 use crate::locale::DesktopLocale;
@@ -337,7 +338,12 @@ impl StockChart {
         let draw_ma10 = ma10_all[lo_i..hi_i].to_vec();
         let draw_ma20 = ma20_all[lo_i..hi_i].to_vec();
         let split_c = theme.color_split;
-        let cross_c = theme.color_text_tertiary.alpha(0.75);
+        let hover_band_c = chart_hover_band(theme);
+        let cross_c = if theme.dark {
+            Color::WHITE.alpha(0.32)
+        } else {
+            Color::BLACK.alpha(0.28)
+        };
         let sel_bg_c = theme.primary.base.alpha(if theme.dark { 0.16 } else { 0.09 });
         let sel_line_c = theme.primary.base.alpha(0.65);
 
@@ -368,8 +374,10 @@ impl StockChart {
             if let Some(hi) = hover_idx
                 && let Some(hb) = draw_bars.get(hi)
             {
-                let hx = (hi as f32 + 0.5) * slot_w;
+                let hx0 = hi as f32 * slot_w;
+                let hx = hx0 + slot_w * 0.5;
                 let hy = to_y(hb.close);
+                sh = sh.rounded_rect([hx0, pad_t, slot_w, inner_h], 2.0, hover_band_c);
                 sh = paint_crosshair(sh, Some(hx), Some(hy), [0.0, pad_t, cw, inner_h], cross_c);
             }
 
@@ -387,7 +395,7 @@ impl StockChart {
                 let yc = to_y(b.close);
                 let top = yo.min(yc);
                 let bh = (yo - yc).abs().max(1.5);
-                sh = sh.rounded_rect([cx_b - body_w * 0.5, top, body_w, bh], 1.0, c.alpha(alpha));
+                sh = sh.rounded_rect([cx_b - body_w * 0.5, top, body_w, bh], 1.5_f32.min(bh * 0.5), c.alpha(alpha));
             }
 
             if ma_on {
@@ -397,13 +405,24 @@ impl StockChart {
                         if let Some(v) = opt {
                             seg.push([(i as f32 + 0.5) * slot_w, to_y(*v)]);
                         } else if seg.len() >= 2 {
-                            sh = sh.stroke(std::mem::take(&mut seg), 1.45, mc);
+                            let smooth = if seg.len() >= 3 {
+                                smooth_monotone_points(&seg, 6)
+                            } else {
+                                seg.clone()
+                            };
+                            seg.clear();
+                            sh = sh.stroke(smooth, 1.5, mc);
                         } else {
                             seg.clear();
                         }
                     }
                     if seg.len() >= 2 {
-                        sh = sh.stroke(seg, 1.45, mc);
+                        let smooth = if seg.len() >= 3 {
+                            smooth_monotone_points(&seg, 6)
+                        } else {
+                            seg
+                        };
+                        sh = sh.stroke(smooth, 1.5, mc);
                     }
                 }
             }
@@ -423,24 +442,28 @@ impl StockChart {
             let mut sh = Shape::with_capacity(n_vis + 4);
             sh = sh.segment([0.0, 0.0], [cw, 0.0], 1.0, LineCap::Butt, vol_border);
             if let Some(hi) = hover_idx {
-                let hx = (hi as f32 + 0.5) * slot_w;
+                let hx0 = hi as f32 * slot_w;
+                let hx = hx0 + slot_w * 0.5;
+                sh = sh.rounded_rect([hx0, 0.0, slot_w, ch], 2.0, hover_band_c);
                 sh = paint_crosshair(sh, Some(hx), None, [0.0, 0.0, cw, ch], cross_c);
             }
             if show_vol {
                 for (i, b) in vol_bars.iter().enumerate() {
                     let cx_b = (i as f32 + 0.5) * slot_w;
-                    let c = if b.close >= b.open { up_c } else { down_c };
+                    let base_c = if b.close >= b.open { up_c } else { down_c };
+                    let soft_c = mix(bg, base_c, 0.22);
                     let alpha = if hover_idx == Some(i) || selected_idx == Some(i) {
-                        0.92
+                        0.80
                     } else {
-                        0.60
+                        0.48
                     };
                     let bh = ((b.volume / v_max).clamp(0.0, 1.0) as f32 * (ch - 8.0)).max(1.5);
-                    sh = sh.rounded_rect(
+                    let r = 2.0_f32.min(body_w * 0.4).min(bh * 0.5);
+                    let poly = rounded_corners_poly(
                         [cx_b - body_w * 0.5, ch - bh, body_w, bh],
-                        1.0,
-                        c.alpha(alpha),
+                        [r, r, 0.0, 0.0],
                     );
+                    sh = sh.fill(poly, soft_c.alpha(alpha));
                 }
             }
             sh
@@ -566,7 +589,7 @@ impl StockChart {
             }
             let tip = build_tooltip_card(format!("{}/tooltip", self.key), b.date.clone(), rows, theme);
             let slot_w = if n_vis > 0 { plot_w / n_vis as f32 } else { plot_w };
-            let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 168.0);
+            let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 176.0);
             let tip = self.parts.apply_part(StockPart::Tooltip, tip, theme);
             price_box = price_box.child(tip.pin(Some(tx_px), Some(8.0), None, None));
         }
@@ -607,12 +630,14 @@ impl StockChart {
         if let Some(t) = self.title {
             header = header.child(
                 text(t)
+                    .grow(1.0)
+                    .min_w(0.0)
                     .font(theme.font_strong())
                     .color(theme.color_text)
                     .truncate(),
             );
         }
-        let mut ctrls = row().gap(4.0).flex_wrap().center_y();
+        let mut ctrls = row().gap(4.0).flex_wrap().center_y().shrink_by(0.0);
         let ma_btn_lbl = "MA5/10/20";
         let (st_ma, sc_ma, k_ma) = (store.clone(), scope.clone(), self.key.clone());
         ctrls = ctrls.child(build_chip_button(
@@ -651,11 +676,11 @@ impl StockChart {
         header = header.child(ctrls);
         let header = self.parts.apply_part(StockPart::Header, header, theme);
 
-        // MA legend strip (displays live hovered/selected or latest visible MA5/MA10/MA20 values)
+        // Dedicated MA legend sub-row: wrapping left group cleanly separated from right-side badges.
         let ref_global_idx = active_vis_idx
             .map(|vi| lo_i + vi)
             .or_else(|| hi_i.checked_sub(1));
-        let mut ma_legend = row().w_full().min_w(0.0).gap(10.0).flex_wrap().center_y();
+        let mut ma_chips = row().grow(1.0).min_w(0.0).gap(8.0).flex_wrap().center_y();
         if ma_on {
             for (lbl, arr, color) in [
                 ("MA5", &ma5_all, ma5_c),
@@ -666,7 +691,7 @@ impl StockChart {
                     .and_then(|gi| arr.get(gi).copied().flatten())
                     .map_or_else(|| "—".into(), |v| format_chart_number(v, self.decimals));
                 let fg = ensure_chart_aa_contrast(color, rec, theme.dark);
-                ma_legend = ma_legend.child(
+                ma_chips = ma_chips.child(
                     row()
                         .key(format!("{}/legend-{lbl}", self.key))
                         .px(6.0)
@@ -674,8 +699,9 @@ impl StockChart {
                         .gap(5.0)
                         .radius(4.0)
                         .fill(rec)
+                        .shrink_by(0.0)
                         .center_y()
-                        .child(el().w(10.0).h(2.5).radius(1.0).fill(color))
+                        .child(el().w(10.0).h(2.5).radius(1.0).shrink_by(0.0).fill(color))
                         .child(
                             text(format!("{lbl}: {val_txt}"))
                                 .font(theme.font_tabular(10.0).lh(13.0))
@@ -684,18 +710,35 @@ impl StockChart {
                 );
             }
         }
+        let mut ma_legend = row()
+            .w_full()
+            .min_w(0.0)
+            .py(2.0)
+            .gap(8.0)
+            .flex_wrap()
+            .justify_between()
+            .center_y()
+            .child(ma_chips);
         if let Some(si) = selected_idx
             && let Some(b) = vis_bars.get(si)
         {
             ma_legend = ma_legend.child(
-                text(format!(
-                    "{}: {} {}",
-                    if is_zh { "已选" } else { "Selected" },
-                    b.date,
-                    format_chart_number(b.close, self.decimals)
-                ))
-                .font(theme.font_tabular(10.0).lh(13.0))
-                .color(sec_fg),
+                el().px(6.0)
+                    .h(18.0)
+                    .radius(4.0)
+                    .fill(rec)
+                    .shrink_by(0.0)
+                    .center()
+                    .child(
+                        text(format!(
+                            "{}: {} {}",
+                            if is_zh { "已选" } else { "Selected" },
+                            b.date,
+                            format_chart_number(b.close, self.decimals)
+                        ))
+                        .font(theme.font_tabular(10.0).lh(13.0))
+                        .color(sec_fg),
+                    ),
             );
         }
 

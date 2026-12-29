@@ -92,7 +92,7 @@ impl LineSeries {
             values,
             color: None,
             fill_area: false,
-            area_opacity: 0.24,
+            area_opacity: 0.18,
             stroke_width: 2.0,
             dashed: false,
             visible: true,
@@ -215,7 +215,7 @@ pub type LineCurveChangeFn = Rc<dyn Fn(StateAccess<'_>, LineCurveMode, &mut Tx)>
 
 fn interpolate_line_pts(pts: &[[f32; 2]], mode: LineCurveMode) -> Vec<[f32; 2]> {
     match mode {
-        LineCurveMode::Smooth if pts.len() >= 3 => smooth_monotone_points(pts, 8),
+        LineCurveMode::Smooth if pts.len() >= 3 => smooth_monotone_points(pts, 10),
         LineCurveMode::Step if pts.len() >= 2 => {
             let mut stp = Vec::with_capacity(pts.len() * 2);
             stp.push(pts[0]);
@@ -227,6 +227,98 @@ fn interpolate_line_pts(pts: &[[f32; 2]], mode: LineCurveMode) -> Vec<[f32; 2]> 
         }
         _ => pts.to_vec(),
     }
+}
+
+/// Builds priority-filtered, decluttered data-label candidates for one or more series so dense
+/// multi-series line charts never produce colliding clouds of 30+ point labels.
+#[allow(clippy::too_many_arguments)]
+fn build_decluttered_line_candidates(
+    series: &[LineSeries],
+    vis_indices: &[usize],
+    series_hi: &[Vec<f64>],
+    view_len: usize,
+    active_area_mode: LineAreaMode,
+    decimals: usize,
+    palette: &[Color; 10],
+    data_labels: DataLabelPlacement,
+    x_to_px: impl Fn(usize, usize) -> f32,
+    y_to_px: impl Fn(f64) -> f32,
+) -> Vec<LabelCandidate> {
+    let mut cands = Vec::new();
+    if view_len == 0 || vis_indices.is_empty() {
+        return cands;
+    }
+    let total_pts = vis_indices.len() * view_len;
+    let sparse_mode = total_pts > 12;
+    let stride = if sparse_mode {
+        (view_len / 4).max(2)
+    } else {
+        1
+    };
+
+    for &si in vis_indices {
+        let s = &series[si];
+        let c = s.color.unwrap_or(palette[si % palette.len()]);
+        let vals = &series_hi[si];
+        let (mut min_k, mut min_v) = (None, f64::INFINITY);
+        let (mut max_k, mut max_v) = (None, f64::NEG_INFINITY);
+        for (k, &v) in vals.iter().take(view_len).enumerate() {
+            if v.is_finite() {
+                if v < min_v {
+                    min_v = v;
+                    min_k = Some(k);
+                }
+                if v > max_v {
+                    max_v = v;
+                    max_k = Some(k);
+                }
+            }
+        }
+
+        for k in 0..view_len {
+            let Some(&val) = vals.get(k) else { continue };
+            if !val.is_finite() {
+                continue;
+            }
+            let is_last = k + 1 == view_len;
+            let is_first = k == 0;
+            let is_extrema = min_k == Some(k) || max_k == Some(k);
+            if sparse_mode && !(is_last || is_first || is_extrema || k % stride == 0) {
+                continue;
+            }
+            let txt = if active_area_mode == LineAreaMode::Normalized {
+                format!("{val:.0}%")
+            } else {
+                format_chart_number(val, decimals)
+            };
+            let (lw, lh) = estimate_label_size(&txt, 9.5);
+            let px = x_to_px(k, view_len) - lw * 0.5;
+            let py = match data_labels {
+                DataLabelPlacement::Inside => y_to_px(val) + 5.0,
+                _ => y_to_px(val) - lh - 5.0,
+            };
+            let priority = if is_last {
+                40 - si as i32
+            } else if is_extrema {
+                30 - si as i32
+            } else if is_first {
+                20 - si as i32
+            } else {
+                10 - si as i32
+            };
+            cands.push(LabelCandidate {
+                x: px,
+                y: py,
+                w: lw + 4.0,
+                h: lh,
+                text: txt,
+                color: c,
+                priority,
+                filled: false,
+            });
+        }
+    }
+    cands
 }
 
 /// Multi-series GPU vector line & area chart with crosshair tooltip, annotations, slider/brush
@@ -869,7 +961,11 @@ impl LineAreaChart {
                     draw_focused.is_some(),
                     draw_highlight,
                 );
-                let stroke_alpha = vis_state.opacity_multiplier();
+                let stroke_alpha = if matches!(vis_state, super::plot_kit::ChartElementVisualState::Dimmed) {
+                    0.45
+                } else {
+                    1.0
+                };
                 let stroke_w = sw_base + vis_state.stroke_boost();
 
                 let hi_pts: Vec<[f32; 2]> = hi_vals
@@ -896,14 +992,14 @@ impl LineAreaChart {
                         poly.extend_from_slice(&draw_hi);
                         poly.extend(draw_lo.into_iter().rev());
                         let base_a = if active_area_mode == LineAreaMode::Normalized {
-                            0.72
+                            0.62
                         } else {
-                            area_op.max(0.32)
+                            area_op.clamp(0.18, 0.34)
                         };
                         shape = shape.fill(poly, color.alpha(base_a * stroke_alpha));
                     } else {
-                        let bands = 5usize;
-                        let base_a = area_op * stroke_alpha;
+                        let bands = 8usize;
+                        let base_a = area_op.min(0.24) * stroke_alpha;
                         for b in 0..bands {
                             let f0 = b as f32 / bands as f32;
                             let f1 = (b + 1) as f32 / bands as f32;
@@ -914,7 +1010,8 @@ impl LineAreaChart {
                             for &[px, py] in draw_hi.iter().rev() {
                                 poly.push([px, py + (base_y - py) * f1]);
                             }
-                            shape = shape.fill(poly, color.alpha(base_a * (1.0 - f0 * 0.88)));
+                            let band_a = base_a * (1.0 - f0).powf(1.35) * 0.65;
+                            shape = shape.fill(poly, color.alpha(band_a));
                         }
                     }
                 }
@@ -948,17 +1045,21 @@ impl LineAreaChart {
                 }
             }
 
+            let ring_center = if draw_theme.dark { bg } else { Color::WHITE };
             for (dx, dy, dc, is_sel) in static_dots {
                 if is_sel {
-                    shape = paint_disc(shape, dx, dy, 6.0, dc);
-                    shape = paint_disc(shape, dx, dy, 2.5, bg);
+                    shape = paint_disc(shape, dx, dy, 8.0, dc.alpha(0.22));
+                    shape = paint_disc(shape, dx, dy, 5.5, dc);
+                    shape = paint_disc(shape, dx, dy, 2.5, ring_center);
                 } else {
-                    shape = paint_disc(shape, dx, dy, 3.0, dc);
+                    shape = paint_disc(shape, dx, dy, 3.2, dc);
+                    shape = paint_disc(shape, dx, dy, 1.5, ring_center);
                 }
             }
             for (dx, dy, dc) in hover_dots {
+                shape = paint_disc(shape, dx, dy, 7.5, dc.alpha(0.22));
                 shape = paint_disc(shape, dx, dy, 5.0, dc);
-                shape = paint_disc(shape, dx, dy, 2.2, bg);
+                shape = paint_disc(shape, dx, dy, 2.5, ring_center);
             }
 
             paint_brush_band(shape, draw_brush, cw, ch, pad_x, &draw_theme)
@@ -966,42 +1067,22 @@ impl LineAreaChart {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
 
-        // Data labels (greedy anti-collision)
+        // Data labels (priority-filtered extrema + generous anti-collision padding >= 10px)
         let data_label_els = if self.data_labels != DataLabelPlacement::None && view_len > 0 {
-            let mut cands = Vec::new();
-            for &si in &vis_indices {
-                let s = &self.series[si];
-                let c = s.color.unwrap_or(palette[si % palette.len()]);
-                for k in 0..view_len {
-                    let Some(&val) = series_hi[si].get(k) else { continue };
-                    if !val.is_finite() {
-                        continue;
-                    }
-                    let txt = if active_area_mode == LineAreaMode::Normalized {
-                        format!("{val:.0}%")
-                    } else {
-                        format_chart_number(val, self.decimals)
-                    };
-                    let (lw, lh) = estimate_label_size(&txt, 9.5);
-                    let px = x_to_px(k, view_len) - lw * 0.5;
-                    let py = match self.data_labels {
-                        DataLabelPlacement::Inside => y_to_px(val) + 4.0,
-                        _ => y_to_px(val) - lh - 4.0,
-                    };
-                    let priority = if k == 0 || k + 1 == view_len { 20 } else { 10 - si as i32 };
-                    cands.push(LabelCandidate {
-                        x: px,
-                        y: py,
-                        w: lw + 4.0,
-                        h: lh,
-                        text: txt,
-                        color: c,
-                        priority,
-                        filled: false,
-                    });
-                }
-            }
-            let placed = place_non_overlapping_labels(cands, [pad_x, 2.0, inner_w, plot_h - 4.0], 2.0);
+            let cands = build_decluttered_line_candidates(
+                &self.series,
+                &vis_indices,
+                &series_hi,
+                view_len,
+                active_area_mode,
+                self.decimals,
+                &palette,
+                self.data_labels,
+                x_to_px,
+                y_to_px,
+            );
+            let placed =
+                place_non_overlapping_labels(cands, [pad_x, 2.0, inner_w, plot_h - 4.0], 12.0);
             render_placed_labels(&self.key, placed, bg, theme)
         } else {
             Vec::new()
@@ -1209,7 +1290,7 @@ impl LineAreaChart {
                 }
             }
             let tip = build_tooltip_card(format!("{}/tooltip", self.key), cat_lbl, tip_rows, theme);
-            let tip_x = place_tooltip_x(x_to_px(hi, view_len.max(1)), plot_w, 152.0);
+            let tip_x = place_tooltip_x(x_to_px(hi, view_len.max(1)), plot_w, 164.0);
             let tip = self.parts.apply_part(LineAreaChartPart::Tooltip, tip, theme);
             plot_box = plot_box.child(tip.pin(Some(tip_x), Some(8.0), None, None));
         }
@@ -1481,5 +1562,47 @@ mod tests {
                 .area_mode(LineAreaMode::PercentStacked)
                 .build(&cx);
         }
+    }
+
+    #[test]
+    fn dense_three_series_labels_never_collide() {
+        let theme = AntTheme::light();
+        let palette = chart_palette_10(&theme);
+        let series = vec![
+            LineSeries::new("a", "A", vec![10.0, 12.0, 15.0, 18.0, 20.0, 24.0, 26.0, 30.0, 29.0, 32.0, 35.0, 40.0]),
+            LineSeries::new("b", "B", vec![11.0, 13.0, 16.0, 19.0, 21.0, 25.0, 27.0, 31.0, 30.0, 33.0, 36.0, 41.0]),
+            LineSeries::new("c", "C", vec![12.0, 14.0, 17.0, 20.0, 22.0, 26.0, 28.0, 32.0, 31.0, 34.0, 37.0, 42.0]),
+        ];
+        let series_hi: Vec<Vec<f64>> = series.iter().map(|s| s.values.clone()).collect();
+        let cands = build_decluttered_line_candidates(
+            &series,
+            &[0, 1, 2],
+            &series_hi,
+            12,
+            LineAreaMode::Standard,
+            0,
+            &palette,
+            DataLabelPlacement::Top,
+            |k, n| 12.0 + (k as f32 / (n - 1) as f32) * 516.0,
+            |v| 12.0 + (1.0 - v as f32 / 50.0) * 200.0,
+        );
+        // Priority filtering keeps far fewer than 36 raw points.
+        assert!(cands.len() < 36);
+        let placed = place_non_overlapping_labels(cands, [12.0, 2.0, 516.0, 236.0], 12.0);
+        assert!(!placed.is_empty());
+        for i in 0..placed.len() {
+            for j in (i + 1)..placed.len() {
+                let a = &placed[i];
+                let b = &placed[j];
+                let separated = a.x + a.w + 11.5 <= b.x
+                    || b.x + b.w + 11.5 <= a.x
+                    || a.y + a.h + 11.5 <= b.y
+                    || b.y + b.h + 11.5 <= a.y;
+                assert!(separated, "line labels collided: {a:?} vs {b:?}");
+            }
+        }
+        // Default placement remains decluttered (None).
+        let def = LineAreaChart::new("ln-def", vec![], vec![]);
+        assert_eq!(def.data_labels, DataLabelPlacement::None);
     }
 }
