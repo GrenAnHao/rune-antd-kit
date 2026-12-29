@@ -507,23 +507,71 @@ fn build_flagship_workbench(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
         .build(cx);
 
     // 5. Bottom ChatComposer
+    let host_attach = std::rc::Rc::clone(cx.host());
+    let host_drop = std::rc::Rc::clone(cx.host());
+    let format_file_meta = |host: &dyn DesktopHost, p: &std::path::Path| -> String {
+        let size_opt = host.file_metadata(p).map(|(sz, _)| sz).or_else(|| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                std::fs::metadata(p).ok().map(|m| m.len())
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                None
+            }
+        });
+        match size_opt {
+            Some(b) if b >= 1024 * 1024 => format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)),
+            Some(b) if b >= 1024 => format!("{:.1} KB", b as f64 / 1024.0),
+            Some(b) => format!("{b} B"),
+            None => "File".to_owned(),
+        }
+    };
+    let host_fmt_pick = std::rc::Rc::clone(cx.host());
+    let host_fmt_drop = std::rc::Rc::clone(cx.host());
+    let append_picked_chips = move |st: &mut GalleryState, paths: &[std::path::PathBuf], host: &dyn DesktopHost| {
+        for p in paths {
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| p.to_string_lossy().into_owned());
+            if name.is_empty() {
+                continue;
+            }
+            let n = st.ai.wb_attachments.len() + 1;
+            let meta = format_file_meta(host, p);
+            st.ai
+                .wb_attachments
+                .push(ChatAttachmentChip::new(format!("ctx-{n}"), name).meta(meta));
+        }
+    };
+    let attach_btn = ActionIcon::new("ai-wb-attach", &icons::PAPER_CLIP)
+        .size(ActionIconSize::Small)
+        .variant(ActionIconVariant::Borderless)
+        .tooltip(if is_zh { "添加附件" } else { "Add attachment" })
+        .on_press_handler(rune::TxHandler::from_erased(move |sa, tx| {
+            let opts = FileDialogOptions::new()
+                .title(if is_zh { "选择附件" } else { "Select attachment" })
+                .multiple(true);
+            let h_fmt = std::rc::Rc::clone(&host_fmt_pick);
+            host_attach.request_files(
+                HostState::Access(sa),
+                &opts,
+                tx,
+                Box::new(move |hst, paths, _| {
+                    if let Some(st) = hst.cast::<GalleryState>() {
+                        append_picked_chips(st, &paths, &*h_fmt);
+                    }
+                }),
+            );
+        }))
+        .build(cx);
+
     let bottom_tools = row()
         .gap(4.0)
         .center_y()
-        .child(
-            ActionIcon::new("ai-wb-attach", &icons::PAPER_CLIP)
-                .size(ActionIconSize::Small)
-                .variant(ActionIconVariant::Borderless)
-                .tooltip(if is_zh { "添加示例附件" } else { "Add sample attachment" })
-                .on_press::<GalleryState>(|st, _| {
-                    let n = st.ai.wb_attachments.len() + 1;
-                    st.ai.wb_attachments.push(
-                        ChatAttachmentChip::new(format!("ctx-{n}"), format!("notes-{n}.md"))
-                            .meta("6 KB"),
-                    );
-                })
-                .build(cx),
-        )
+        .child(attach_btn)
         .child(
             ActionIcon::new("ai-wb-web", &icons::GLOBAL)
                 .size(ActionIconSize::Small)
@@ -534,29 +582,43 @@ fn build_flagship_workbench(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                 .build(cx),
         );
 
+    let composer_inner = ChatComposer::controlled("ai-wb-composer", &ai.wb_composer)
+        .min_lines(2)
+        .max_lines(5)
+        .streaming(ai.wb_streaming)
+        .attachments(ai.wb_attachments.clone())
+        .bottom_toolbar(bottom_tools)
+        .on_edit::<GalleryState>(|st| &mut st.ai.wb_composer)
+        .on_send::<GalleryState>(move |st, msg, _| {
+            st.ai.send_workbench_prompt(msg, is_zh);
+        })
+        .on_stop::<GalleryState>(|st, _| st.ai.stop_stream())
+        .on_remove_attachment::<GalleryState>(|st, id, _| {
+            st.ai.wb_attachments.retain(|c| c.id != id);
+        })
+        .build(cx);
+
     let composer = col()
         .w_full()
         .min_w(0.0)
         .px(14.0)
         .pb(12.0)
         .pt(6.0)
-        .child(
-            ChatComposer::controlled("ai-wb-composer", &ai.wb_composer)
-                .min_lines(2)
-                .max_lines(5)
-                .streaming(ai.wb_streaming)
-                .attachments(ai.wb_attachments.clone())
-                .bottom_toolbar(bottom_tools)
-                .on_edit::<GalleryState>(|st| &mut st.ai.wb_composer)
-                .on_send::<GalleryState>(move |st, msg, _| {
-                    st.ai.send_workbench_prompt(msg, is_zh);
-                })
-                .on_stop::<GalleryState>(|st, _| st.ai.stop_stream())
-                .on_remove_attachment::<GalleryState>(|st, id, _| {
-                    st.ai.wb_attachments.retain(|c| c.id != id);
-                })
-                .build(cx),
-        );
+        .child(composer_inner);
+    let composer = host_drop.attach_file_drop(
+        composer,
+        FileDropHooks {
+            accept_extensions: Vec::new(),
+            on_drop: std::rc::Rc::new(move |hst, paths, _| {
+                if let Some(st) = hst.cast::<GalleryState>() {
+                    append_picked_chips(st, paths, &*host_fmt_drop);
+                }
+            }),
+            on_rejected: None,
+            on_hover: None,
+            on_rejected_hover: None,
+        },
+    );
 
     let center_pane = col()
         .grow(1.0)

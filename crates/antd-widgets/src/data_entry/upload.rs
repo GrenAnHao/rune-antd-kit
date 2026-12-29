@@ -328,13 +328,14 @@ impl Upload {
                 let adder_c = adder.clone();
                 let tk_c = tk.clone();
                 if is_dir {
+                    let host_list = Rc::clone(&host_t);
                     host_t.request_folder(
                         HostState::Access(state),
                         &opts,
                         tx,
                         Box::new(move |st, opt_dir, tx| {
                             if let Some(folder) = opt_dir {
-                                adder_c(st, collect_folder_entries(&folder), &tk_c, tx);
+                                adder_c(st, collect_folder_entries(&folder, &*host_list), &tk_c, tx);
                             }
                         }),
                     );

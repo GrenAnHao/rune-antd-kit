@@ -148,8 +148,8 @@ impl RenderSurface {
                 available_width,
                 ..
             } => {
-                let avail =
-                    available_width.unwrap_or_else(|| (theme.viewport_width - 32.0).max(240.0));
+                let vp_cap = (theme.viewport_width - 32.0).max(240.0);
+                let avail = available_width.map_or(vp_cap, |w| w.min(vp_cap));
                 (avail - *padding * 2.0).max(200.0)
             }
             Self::DesktopOverlay { card_width, .. } => *card_width,

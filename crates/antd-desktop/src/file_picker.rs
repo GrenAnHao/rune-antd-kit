@@ -6,9 +6,14 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
+#[cfg(not(target_arch = "wasm32"))]
 use rune::{
     Align, BoolHandler, EditLens, El, Key, KeyHandler, TextEdit, Tx, TxHandler, col, el, row, text,
     text_input,
+};
+#[cfg(target_arch = "wasm32")]
+use rune::{
+    Align, EditLens, El, Key, KeyHandler, TextEdit, Tx, TxHandler, col, el, row, text, text_input,
 };
 
 use antd_primitives::context::UiCtx;
@@ -109,6 +114,7 @@ fn files_store_key(key: &str) -> String { format!("{key}::files") }
 #[derive(Clone, Debug, Default)]
 struct PickerExtraState { hover: DropHoverState, error: Option<PickerValidationError> }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn build_drop_hover(store: &WidgetStore, scope: &str, key: &str, kind: DropHoverState) -> BoolHandler {
     let (s, sc, k) = (store.clone(), scope.to_owned(), key.to_owned());
     BoolHandler::any(move |hovered, _| {
@@ -476,14 +482,35 @@ impl PathInput {
                 }));
         }
 
-        let mut inner = row().w_full().h_full().items_center().gap(6.0).child(field);
+        let mut inner = row()
+            .w_full()
+            .h_full()
+            .items_center()
+            .gap(6.0)
+            .child(
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .items_center()
+                    .pr(if self.allow_clear && !self.disabled && !self.read_only && !effective_edit.text.is_empty() {
+                        4.0
+                    } else {
+                        0.0
+                    })
+                    .clip_x()
+                    .child(field),
+            );
         if self.allow_clear && !self.disabled && !self.read_only && !effective_edit.text.is_empty() {
             let (s_c, sc_c, k_c, l_c, oc_c) = (store.clone(), scope.clone(), self.key.clone(), self.edit_lens.clone(), self.on_change.clone());
-            inner = inner.child(render_clear_icon_btn(cx, format!("{}-clear", self.key), theme.border_radius_xs, TxHandler::from_erased(move |mut state, tx| {
-                s_c.update(&sc_c, &k_c, PathInputState::default, |ps| { if !controlled { ps.edit = TextEdit::default(); } ps.error = None; });
-                if let Some(lens) = &l_c && let Some(ed) = lens.try_call(state.reborrow()) { *ed = TextEdit::default(); }
-                if let Some(cb) = &oc_c { cb(HostState::Access(state), "", tx); }
-            })));
+            inner = inner.child(
+                render_clear_icon_btn(cx, format!("{}-clear", self.key), theme.border_radius_xs, TxHandler::from_erased(move |mut state, tx| {
+                    s_c.update(&sc_c, &k_c, PathInputState::default, |ps| { if !controlled { ps.edit = TextEdit::default(); } ps.error = None; });
+                    if let Some(lens) = &l_c && let Some(ed) = lens.try_call(state.reborrow()) { *ed = TextEdit::default(); }
+                    if let Some(cb) = &oc_c { cb(HostState::Access(state), "", tx); }
+                }))
+                .shrink_by(0.0),
+            );
         }
 
         let chrome = FieldChrome::new(format!("{}-chrome", self.key)).variant(self.variant).size(self.size)
@@ -518,9 +545,9 @@ impl PathInput {
                 }
             })).build(cx);
 
-        let mut bar = row().w_full().items_center().gap(8.0).child(chrome).child(browse_btn);
-        if let Some(w) = self.width { bar = bar.w(w); }
-        let mut root = col().key(self.key.clone()).gap(4.0).child(bar);
+        let bar = row().w_full().min_w(0.0).items_center().gap(8.0).child(chrome).child(browse_btn);
+        let mut root = col().key(self.key.clone()).w_full().min_w(0.0).gap(4.0).child(bar);
+        if let Some(w) = self.width { root = root.max_w(w); }
         if let Some(err) = st.error { root = root.child(text(err.localize(fl)).key(format!("{}-error", self.key)).font(theme.font_sm()).color(theme.error.base)); }
         root
     }
@@ -694,6 +721,7 @@ impl FileDropZone {
         let eff_max = self.max_count.or(if self.multiple { None } else { Some(1) });
         let controlled = self.files.is_some();
         let opts = build_dialog_options(self.dialog_title.as_deref(), if self.multiple { &fl.choose_files } else { &fl.choose_file }, self.default_directory.as_ref(), self.multiple, &self.filters, &self.allowed_extensions);
+        let host_drop = Rc::clone(&host);
 
         {
             let (s_c, sc_c, k_c, al_c, fl_c, oc_c, oe_c) = (store.clone(), scope.clone(), self.key.clone(), self.allowed_extensions.clone(), fl.clone(), self.on_change.clone(), self.on_error.clone());
@@ -705,22 +733,77 @@ impl FileDropZone {
             }));
         }
 
-        if let Some(wire) = &self.drop_wire {
-            if !self.allowed_extensions.is_empty() {
-                let ext_refs: Vec<&str> = self.allowed_extensions.iter().map(String::as_str).collect();
-                zone = zone.accepts_extensions(&ext_refs);
-            }
-            zone = zone
-                .on_drop_hover_handler(build_drop_hover(&store, &scope, &self.key, DropHoverState::Accepted))
-                .on_drop_rejected_hover_handler(build_drop_hover(&store, &scope, &self.key, DropHoverState::Rejected));
-            let cfg = DropWireCtx {
-                store, scope, key: self.key.clone(), allowed_extensions: self.allowed_extensions,
-                max_count: eff_max, controlled, locale: fl.clone(), on_drop_files: self.on_drop_files,
-                on_drop_rejected: self.on_drop_rejected, on_change_typed: self.on_change_typed, on_error_typed: self.on_error_typed,
-            };
-            zone = wire(zone, &cfg);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let (s_a, sc_a, k_a, al_a, loc_a) = (store.clone(), scope.clone(), self.key.clone(), self.allowed_extensions.clone(), fl.clone());
+            let oc_a = self.on_change.clone();
+            let oe_a = self.on_error.clone();
+            let on_drop_h: antd_primitives::host::FilePathsHook = Rc::new(move |mut state, raw_paths, tx| {
+                s_a.update(&sc_a, &k_a, PickerExtraState::default, |ex| ex.hover = DropHoverState::None);
+                match validate_paths(raw_paths, &al_a, eff_max) {
+                    Ok(norm) => {
+                        if !controlled { s_a.set(&sc_a, files_store_key(&k_a), norm.clone()); }
+                        s_a.update(&sc_a, &k_a, PickerExtraState::default, |ex| ex.error = None);
+                        if let Some(cb) = &oc_a { cb(state.reborrow(), &norm, tx); }
+                    }
+                    Err(err) => {
+                        let msg = err.localize(&loc_a);
+                        s_a.update(&sc_a, &k_a, PickerExtraState::default, |ex| ex.error = Some(err.clone()));
+                        if let Some(cb) = &oe_a { cb(state, &msg, tx); }
+                    }
+                }
+            });
+            let (s_r, sc_r, k_r, al_r, loc_r) = (store.clone(), scope.clone(), self.key.clone(), self.allowed_extensions.clone(), fl.clone());
+            let oe_r = self.on_error.clone();
+            let on_rej_h: antd_primitives::host::FilePathsHook = Rc::new(move |state, rejected, tx| {
+                let ext = rejected.first().and_then(|p| p.extension()).and_then(|e| e.to_str()).map(normalize_extension).unwrap_or_default();
+                let err = PickerValidationError::InvalidExtension { extension: ext, allowed: al_r.clone() };
+                let msg = err.localize(&loc_r);
+                s_r.update(&sc_r, &k_r, PickerExtraState::default, |ex| { ex.hover = DropHoverState::None; ex.error = Some(err.clone()); });
+                if let Some(cb) = &oe_r { cb(state, &msg, tx); }
+            });
+            let (s_h1, sc_h1, k_h1) = (store.clone(), scope.clone(), self.key.clone());
+            let on_hov: antd_primitives::host::FileDropHoverHook = Rc::new(move |_, over, _| {
+                s_h1.update(&sc_h1, &k_h1, PickerExtraState::default, |ex| {
+                    ex.hover = if over { DropHoverState::Accepted } else if ex.hover == DropHoverState::Accepted { DropHoverState::None } else { ex.hover };
+                });
+            });
+            let (s_h2, sc_h2, k_h2) = (store, scope, self.key.clone());
+            let on_rhov: antd_primitives::host::FileDropHoverHook = Rc::new(move |_, over, _| {
+                s_h2.update(&sc_h2, &k_h2, PickerExtraState::default, |ex| {
+                    ex.hover = if over { DropHoverState::Rejected } else if ex.hover == DropHoverState::Rejected { DropHoverState::None } else { ex.hover };
+                });
+            });
+            zone = host_drop.attach_file_drop(zone, antd_primitives::host::FileDropHooks {
+                accept_extensions: self.allowed_extensions,
+                on_drop: on_drop_h,
+                on_rejected: Some(on_rej_h),
+                on_hover: Some(on_hov),
+                on_rejected_hover: Some(on_rhov),
+            });
+            return zone;
         }
-        zone
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = host_drop;
+            if let Some(wire) = &self.drop_wire {
+                if !self.allowed_extensions.is_empty() {
+                    let ext_refs: Vec<&str> = self.allowed_extensions.iter().map(String::as_str).collect();
+                    zone = zone.accepts_extensions(&ext_refs);
+                }
+                zone = zone
+                    .on_drop_hover_handler(build_drop_hover(&store, &scope, &self.key, DropHoverState::Accepted))
+                    .on_drop_rejected_hover_handler(build_drop_hover(&store, &scope, &self.key, DropHoverState::Rejected));
+                let cfg = DropWireCtx {
+                    store, scope, key: self.key.clone(), allowed_extensions: self.allowed_extensions,
+                    max_count: eff_max, controlled, locale: fl.clone(), on_drop_files: self.on_drop_files,
+                    on_drop_rejected: self.on_drop_rejected, on_change_typed: self.on_change_typed, on_error_typed: self.on_error_typed,
+                };
+                zone = wire(zone, &cfg);
+            }
+            zone
+        }
     }
 }
 

@@ -485,8 +485,8 @@ fn main_grid_columns(
 ) -> Vec<GridColumn<GridServiceRow>> {
     vec![
         GridColumn::text("id", if is_zh { "节点 ID" } else { "Node ID" }, |r: &GridServiceRow| r.id.clone())
-            .width(104.0)
-            .min_width(88.0)
+            .width(128.0)
+            .min_width(114.0)
             .fixed(GridPin::Left)
             .enable_cell_change_flash(false)
             .sorter(|a, b| a.index.cmp(&b.index)),

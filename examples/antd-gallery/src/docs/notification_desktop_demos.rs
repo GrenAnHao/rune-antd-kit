@@ -40,7 +40,7 @@ pub fn notification_desktop_boxes(s: &GalleryState, cx: &UiCtx) -> Vec<CodeBoxSp
     let d_window = build_window_modes_demo(s, cx, is_zh);
     let d_desktop = build_desktop_overlay_demo(s, cx, is_zh);
     let d_canvas_win =
-        super::notification_canvas_window_demo::build_canvas_window_demo(s, cx, is_zh, scr.md);
+        super::notification_canvas_window_demo::build_canvas_window_demo(s, cx, is_zh, scr.lg);
 
     let active_win = s
         .feedback

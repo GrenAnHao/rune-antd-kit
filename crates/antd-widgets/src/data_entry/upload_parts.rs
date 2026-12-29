@@ -203,8 +203,22 @@ pub(crate) fn path_display_name(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-pub(crate) fn collect_folder_entries(folder: &Path) -> Vec<IngestItem> {
+pub(crate) fn collect_folder_entries(folder: &Path, host: &dyn crate::host::DesktopHost) -> Vec<IngestItem> {
+    if let Some(entries) = host.list_folder_entries(folder)
+        && !entries.is_empty()
+    {
+        return entries
+            .into_iter()
+            .take(40)
+            .map(|p| IngestItem {
+                name: p.to_string_lossy().replace('\\', "/"),
+                path: Some(p),
+                png_bytes: None,
+            })
+            .collect();
+    }
     let base = path_display_name(folder);
+    #[cfg(not(target_arch = "wasm32"))]
     if folder.is_dir()
         && let Ok(entries) = std::fs::read_dir(folder)
     {

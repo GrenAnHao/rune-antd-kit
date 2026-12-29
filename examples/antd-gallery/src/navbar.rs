@@ -81,6 +81,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         .on_press(|st: &mut GalleryState| {
             st.open_doc("overview");
             st.search = rune::TextEdit::default();
+            st.search_popup_open = false;
             st.overview_search = rune::TextEdit::default();
         })
         .child(ant_design_logo_sized(logo_size));
@@ -159,6 +160,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                     if q.is_empty() {
                         return;
                     }
+                    st.search_popup_open = false;
                     if let Some(comp) = ALL_COMPONENTS.iter().find(|c| c.matches_query(&q)) {
                         st.open_doc(comp.slug);
                     } else if let Some(desk) = DESKTOP_SUITES.iter().find(|c| c.matches_query(&q)) {
@@ -235,7 +237,7 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         .protect_trigger(search_trigger_key)
         .push(cx);
 
-        let mut list = col().w(300.0).padding(6.0).gap(2.0);
+        let mut list = col().w(340.0).max_w(420.0).padding(6.0).gap(2.0);
         if matched_specs.is_empty() && matched_comps.is_empty() && matched_desktop.is_empty() && matched_signal.is_empty() && matched_ai.is_empty() && matched_ext7.is_empty() {
             list = list.child(
                 el().padding(12.0).child(
@@ -253,6 +255,8 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .role("menuitem")
                         .label(format!("设计 {zh}"))
                         .w_full()
+                        .min_w(0.0)
+                        .gap(8.0)
                         .px(10.0)
                         .py(6.0)
                         .radius(theme.border_radius_sm)
@@ -263,9 +267,10 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .on_press(move |st: &mut GalleryState| {
                             st.open_spec(&target_slug);
                             st.search = rune::TextEdit::default();
+                            st.search_popup_open = false;
                         })
-                        .child(text(format!("设计 · {zh}")).font(theme.font_strong()).color(theme.color_text))
-                        .child(text(desc).font(theme.font_sm()).color(theme.color_text_tertiary).truncate()),
+                        .child(text(format!("设计 · {zh}")).font(theme.font_strong()).color(theme.color_text).shrink_by(0.0))
+                        .child(text(desc).grow(1.0).min_w(0.0).font(theme.font_sm()).color(theme.color_text_tertiary).truncate()),
                 );
             }
             for comp in matched_comps {
@@ -276,6 +281,8 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .role("menuitem")
                         .label(comp.display_title())
                         .w_full()
+                        .min_w(0.0)
+                        .gap(8.0)
                         .px(10.0)
                         .py(6.0)
                         .radius(theme.border_radius_sm)
@@ -286,9 +293,10 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .on_press(move |st: &mut GalleryState| {
                             st.open_doc(target_slug);
                             st.search = rune::TextEdit::default();
+                            st.search_popup_open = false;
                         })
-                        .child(text(comp.display_title()).font(theme.font_base()).color(theme.color_text))
-                        .child(Tag::new(comp.category).size_hint(cx)),
+                        .child(text(comp.display_title()).grow(1.0).min_w(0.0).font(theme.font_base()).color(theme.color_text).truncate())
+                        .child(Tag::new(comp.category).size_hint(cx).shrink_by(0.0)),
                 );
             }
             for desk in matched_desktop {
@@ -299,6 +307,8 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .role("menuitem")
                         .label(desk.display_title())
                         .w_full()
+                        .min_w(0.0)
+                        .gap(8.0)
                         .px(10.0)
                         .py(6.0)
                         .radius(theme.border_radius_sm)
@@ -309,9 +319,10 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .on_press(move |st: &mut GalleryState| {
                             st.open_desktop(target_slug);
                             st.search = rune::TextEdit::default();
+                            st.search_popup_open = false;
                         })
-                        .child(text(desk.display_title()).font(theme.font_base()).color(theme.color_text))
-                        .child(Tag::new("ext").size_hint(cx)),
+                        .child(text(desk.display_title()).grow(1.0).min_w(0.0).font(theme.font_base()).color(theme.color_text).truncate())
+                        .child(Tag::new("ext").size_hint(cx).shrink_by(0.0)),
                 );
             }
             for sig in matched_signal {
@@ -322,6 +333,8 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .role("menuitem")
                         .label(sig.display_title())
                         .w_full()
+                        .min_w(0.0)
+                        .gap(8.0)
                         .px(10.0)
                         .py(6.0)
                         .radius(theme.border_radius_sm)
@@ -332,9 +345,10 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .on_press(move |st: &mut GalleryState| {
                             st.open_doc(target_slug);
                             st.search = rune::TextEdit::default();
+                            st.search_popup_open = false;
                         })
-                        .child(text(sig.display_title()).font(theme.font_base()).color(theme.color_text))
-                        .child(Tag::new("signal").size_hint(cx)),
+                        .child(text(sig.display_title()).grow(1.0).min_w(0.0).font(theme.font_base()).color(theme.color_text).truncate())
+                        .child(Tag::new("signal").size_hint(cx).shrink_by(0.0)),
                 );
             }
             for ai in matched_ai {
@@ -345,6 +359,8 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .role("menuitem")
                         .label(ai.display_title())
                         .w_full()
+                        .min_w(0.0)
+                        .gap(8.0)
                         .px(10.0)
                         .py(6.0)
                         .radius(theme.border_radius_sm)
@@ -355,9 +371,10 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .on_press(move |st: &mut GalleryState| {
                             st.open_doc(target_slug);
                             st.search = rune::TextEdit::default();
+                            st.search_popup_open = false;
                         })
-                        .child(text(ai.display_title()).font(theme.font_base()).color(theme.color_text))
-                        .child(Tag::new("ai").size_hint(cx)),
+                        .child(text(ai.display_title()).grow(1.0).min_w(0.0).font(theme.font_base()).color(theme.color_text).truncate())
+                        .child(Tag::new("ai").size_hint(cx).shrink_by(0.0)),
                 );
             }
             for (badge, meta) in matched_ext7 {
@@ -368,6 +385,8 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .role("menuitem")
                         .label(meta.display_title())
                         .w_full()
+                        .min_w(0.0)
+                        .gap(8.0)
                         .px(10.0)
                         .py(6.0)
                         .radius(theme.border_radius_sm)
@@ -378,9 +397,10 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
                         .on_press(move |st: &mut GalleryState| {
                             st.open_doc(target_slug);
                             st.search = rune::TextEdit::default();
+                            st.search_popup_open = false;
                         })
-                        .child(text(meta.display_title()).font(theme.font_base()).color(theme.color_text))
-                        .child(Tag::new(badge).size_hint(cx)),
+                        .child(text(meta.display_title()).grow(1.0).min_w(0.0).font(theme.font_base()).color(theme.color_text).truncate())
+                        .child(Tag::new(badge).size_hint(cx).shrink_by(0.0)),
                 );
             }
         }
@@ -388,7 +408,10 @@ pub fn render_navbar(s: &GalleryState, cx: &UiCtx) -> El {
         let mut popup = col()
             .key("nav-search-popup")
             .radius(theme.border_radius_lg)
-            .fill(theme.color_bg_elevated)
+            .fill(rune::Color {
+                a: 1.0,
+                ..antd_rune::alpha_over(theme.color_bg_elevated, theme.color_bg_container)
+            })
             .border(1.0, theme.color_border_secondary)
             .hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
             .anchored_fit(search_trigger_key, rune::Side::Bottom, rune::Align::Start, 6.0)
@@ -747,6 +770,7 @@ pub fn render_drawer_controls(s: &GalleryState, cx: &UiCtx) -> El {
                     if q.is_empty() {
                         return;
                     }
+                    st.search_popup_open = false;
                     if let Some(comp) = ALL_COMPONENTS.iter().find(|c| c.matches_query(&q)) {
                         st.open_doc(comp.slug);
                     } else if let Some(desk) = DESKTOP_SUITES.iter().find(|c| c.matches_query(&q)) {

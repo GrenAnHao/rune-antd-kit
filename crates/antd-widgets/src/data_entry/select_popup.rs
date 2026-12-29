@@ -168,9 +168,14 @@ pub(crate) fn render_select_popup(cx: &UiCtx, args: SelectPopupArgs<'_>) -> El {
     let store = cx.store();
     let scope = cx.scope();
 
+    let opaque_bg = rune::Color {
+        a: 1.0,
+        ..antd_tokens::types::alpha_over(theme.color_bg_elevated, theme.color_bg_container)
+    };
     let mut frame = PopupFrame::new(format!("{}/popup", args.key), args.trigger_key)
         .role("listbox")
         .placement(args.placement)
+        .bg(opaque_bg)
         .gap(4.0)
         .padding(4.0)
         .child_gap(2.0)
@@ -185,7 +190,13 @@ pub(crate) fn render_select_popup(cx: &UiCtx, args: SelectPopupArgs<'_>) -> El {
     };
     let mut popup = frame.build(cx).on_key_handler(args.key_handler_popup);
 
+    let hide_search_ph = !args.cur_selected.is_empty() || !args.raw_search.is_empty();
     if let (Some(edit), Some(acts)) = (args.search_edit, args.on_search_edit) {
+        let ph_txt = if hide_search_ph || !edit.text.is_empty() {
+            String::new()
+        } else {
+            args.search_placeholder
+        };
         let mut si = rune::text_input(edit, theme.font_sm())
             .key(format!("{}/search", args.key))
             .label("Search options")
@@ -196,7 +207,7 @@ pub(crate) fn render_select_popup(cx: &UiCtx, args: SelectPopupArgs<'_>) -> El {
             .align_y(rune::Align::Center)
             .color(theme.color_text)
             .caret(theme.primary.base, theme.primary.base.alpha(0.22))
-            .placeholder(args.search_placeholder, theme.color_text_placeholder);
+            .placeholder(ph_txt, theme.color_text_placeholder);
         si = acts
             .apply(si, false)
             .on_escape_handler(args.close_handler.clone())
@@ -205,7 +216,9 @@ pub(crate) fn render_select_popup(cx: &UiCtx, args: SelectPopupArgs<'_>) -> El {
         let search_box = args.parts.apply_part(SelectPart::SearchInput, search_box, theme);
         popup = popup.child(el().w_full().padding(4.0).child(search_box));
     } else if args.has_builtin_search {
-        let placeholder_txt = if args.mode == SelectMode::Tags {
+        let placeholder_txt = if hide_search_ph {
+            String::new()
+        } else if args.mode == SelectMode::Tags {
             args.tags_search_placeholder
         } else {
             args.search_placeholder

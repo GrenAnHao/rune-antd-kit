@@ -3,7 +3,9 @@
 use antd_rune::icons::{self, AntIcon};
 use antd_rune::locale::is_zh_cn_tag;
 use antd_rune::prelude::*;
-use rune::{Cx, El, SharedWindowSpec, col, el, row, text};
+#[cfg(not(target_arch = "wasm32"))]
+use rune::SharedWindowSpec;
+use rune::{Cx, El, col, el, row, text};
 
 use super::notification_desktop_demos::{
     LEFT_CANVAS_TOKEN, RIGHT_CANVAS_TOKEN, WIN2_CANVAS_TOKEN, WIN2_KEY, make_veto_ask,
@@ -207,6 +209,28 @@ pub(super) fn build_canvas_window_demo(
                     .key("dgr-open-win2-btn")
                     .primary()
                     .on_press_tx(|st: &mut GalleryState, tx| {
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            let is_zh = is_zh_cn_tag(st.locale.lang_tag());
+                            st.desktop.notice_secondary_open = false;
+                            let (title, desc) = if is_zh {
+                                (
+                                    "Web 端暂不支持独立 OS 窗口",
+                                    "浏览器沙箱不允许打开独立的原生子通知窗口；请使用主窗口或左侧/右侧 Canvas 容器体验隔离路由。",
+                                )
+                            } else {
+                                (
+                                    "Secondary OS Windows Unavailable on Web",
+                                    "Browsers cannot spawn independent native child notification windows; use the main window or Canvas containers for scoped routing.",
+                                )
+                            };
+                            st.feedback.notification.open_in_window(
+                                "main",
+                                NotificationSpec::info(title, desc).show_date_time(true),
+                                tx,
+                            );
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
                         if st.desktop.notice_secondary_open {
                             tx.focus_window(WIN2_KEY);
                         } else {

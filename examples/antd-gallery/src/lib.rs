@@ -25,6 +25,8 @@ pub mod overview_page;
 pub mod signal_docs;
 pub mod spec_pages;
 pub mod state;
+#[cfg(target_arch = "wasm32")]
+pub mod web_host;
 
 use std::rc::Rc;
 
@@ -111,6 +113,11 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
     #[cfg(not(target_arch = "wasm32"))]
     let ui_ctx = if s.isolate_demo.is_none() {
         ui_ctx.with_rune_window_titlebar_height(cx, GAL_TITLEBAR_H)
+    } else {
+        ui_ctx
+    };
+    let ui_ctx = if s.isolate_demo.is_none() {
+        ui_ctx.with_popup_boundary("gal-scroll-area")
     } else {
         ui_ctx
     };
@@ -763,6 +770,13 @@ pub fn build_app() -> rune::App<GalleryState> {
             };
             let ind_changed = st.industrial.tick_poll(ind_doc, now, tx);
             let math_changed = antd_rune::desktop::Markdown::tick(&st.store, tx);
+            #[cfg(target_arch = "wasm32")]
+            let web_host_changed = {
+                let h = std::rc::Rc::clone(&st.host_handle);
+                h.drain_pending(st, tx)
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let web_host_changed = false;
             fb_changed
                 | desk_ev_changed
                 | finance_changed
@@ -772,6 +786,7 @@ pub fn build_app() -> rune::App<GalleryState> {
                 | ai_changed
                 | ind_changed
                 | math_changed
+                | web_host_changed
                 | fps_changed
                 | car_changed
                 | antd_rune::desktop::FloatingBlock::tick(&st.store, now, tx)
@@ -854,6 +869,9 @@ pub fn build_app() -> rune::App<GalleryState> {
         .on_window_event(handle_gallery_window_event)
         .init(move || {
             let mut s = init_state();
+            if s.isolate_demo.is_none() {
+                s.feedback.notification.set_top(GAL_TITLEBAR_H + 16.0);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             s.feedback
                 .notification

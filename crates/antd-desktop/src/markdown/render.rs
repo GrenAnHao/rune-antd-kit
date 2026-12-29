@@ -70,10 +70,16 @@ pub(crate) fn ensure_math_client(store: &WidgetStore) -> Rc<rune_kit_core::math:
     rc
 }
 
-/// Attaches a window [`rune::Waker`] to the shared background LaTeX worker client.
+/// Attaches a window [`rune::Waker`] to the shared background LaTeX worker client as well as
+/// browser `wasm32` Mermaid & Syntax Highlighting module loaders so cold-start readiness wakes
+/// Rune automatically and upgrades loading placeholders in place.
 pub(crate) fn attach_math_waker(store: &WidgetStore, waker: rune::Waker) {
     let client = ensure_math_client(store);
-    client.set_waker(waker);
+    client.set_waker(waker.clone());
+    let mmd_waker = waker.clone();
+    rune_mermaid::set_web_waker(move || mmd_waker());
+    let syn_waker = waker;
+    rune_kit_core::syntax::set_web_waker(move || syn_waker());
 }
 
 /// Polls the background LaTeX worker client and schedules a commit when new glyphs finish.
@@ -542,7 +548,15 @@ fn build_sub_markdown(
                     let title_opt = meta.and_then(|m| m.title.as_deref()).map(str::to_owned);
                     let theme_ref = block_cx.theme();
                     let deps = (
-                        (src_hash, src.len(), mmd_theme, mmd_variant, mmd_full, avail.to_bits()),
+                        (
+                            src_hash,
+                            src.len(),
+                            mmd_theme,
+                            mmd_variant,
+                            mmd_full,
+                            avail.to_bits(),
+                            rune_mermaid::web_ready_generation(),
+                        ),
                         (
                             title_opt.clone(),
                             theme_ref.dark,

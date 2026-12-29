@@ -292,7 +292,22 @@ impl<'a> SearchBar<'a> {
             .center_y()
             .gap(6.0)
             .child(prefix_el)
-            .child(field);
+            .child(
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .center_y()
+                    .pr(if (!is_empty && self.allow_clear && !self.disabled)
+                        || (self.shortcut_hint.is_some() && is_empty && !ui.focused)
+                    {
+                        4.0
+                    } else {
+                        0.0
+                    })
+                    .clip_x()
+                    .child(field),
+            );
 
         if self.allow_clear && !is_empty && !self.disabled {
             let st_clr = store.clone();

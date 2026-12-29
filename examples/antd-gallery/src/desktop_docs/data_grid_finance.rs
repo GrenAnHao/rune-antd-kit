@@ -1085,8 +1085,8 @@ pub fn build_finance_live_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El 
         .on_filter(|r: &FinanceRow, v| r.instrument.label() == v)
         .enable_cell_change_flash(false),
         GridColumn::new("pnl", "P&L")
-            .width(164.0)
-            .min_width(142.0)
+            .width(196.0)
+            .min_width(172.0)
             .numeric(true)
             .align(GridAlign::Right)
             .sortable(true)
@@ -1099,8 +1099,8 @@ pub fn build_finance_live_demo(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El 
                 render_change_cell(cell_cx, &r.id, "pnl", r.pnl, r.pnl_delta, live_pnl.get(orig_idx).map(|lv| &lv.pnl))
             }),
         GridColumn::new("total_value", if is_zh { "总市值" } else { "Total Value" })
-            .width(186.0)
-            .min_width(160.0)
+            .width(216.0)
+            .min_width(188.0)
             .numeric(true)
             .align(GridAlign::Right)
             .sortable(true)

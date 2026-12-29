@@ -1104,3 +1104,137 @@ fn node_graph_floating_button_syncs_bidirectionally_with_canvas_toolbar() {
     }
     assert!(!rt.animating() && rt.next_wake().is_none());
 }
+
+#[test]
+fn global_search_closes_on_selection_and_enter_with_badge_clearance() {
+    let mut rt = build_app().headless_runtime((1360.0, 860.0), Env::new(false, 1.0));
+    rt.state.open_doc("button");
+    rt.frame(0.0);
+    rt.state.search = rune::TextEdit::new("node");
+    rt.state.search_popup_open = true;
+    rt.invalidate();
+    rt.frame(0.016);
+
+    assert!(rt.find("nav-search-popup").is_some(), "search dropdown must open");
+    let row_el = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting && e.key.as_deref() == Some("nav-srch-flow-node-graph-canvas")
+        })
+        .or_else(|| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("nav-srch-")))
+        })
+        .expect("expected matching search row");
+    let row_key = row_el.key.clone().unwrap();
+
+    // Check title and category badge do not overlap horizontally inside the row.
+    let children: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.path.starts_with(&row_el.path)
+                && e.path != row_el.path
+                && e.rect[2] > 2.0
+        })
+        .collect();
+    if let (Some(title_el), Some(badge_el)) = (
+        children.iter().find(|e| e.text.is_some()),
+        children.iter().filter(|e| e.rect[0] > row_el.rect[0] + row_el.rect[2] * 0.5).max_by(|a, b| a.rect[0].total_cmp(&b.rect[0])),
+    ) {
+        assert!(
+            title_el.rect[0] + title_el.rect[2] <= badge_el.rect[0] + 1.0,
+            "search title {:?} overlaps badge {:?}",
+            title_el.rect,
+            badge_el.rect
+        );
+    }
+
+    // Clicking a search result navigates and immediately closes the dropdown.
+    rt.click(&row_key);
+    rt.frame(0.016);
+    assert!(!rt.state.search_popup_open, "clicking result must close search popup");
+    assert!(rt.find("nav-search-popup").is_none());
+
+    // Pressing Enter inside search also navigates and closes the dropdown.
+    rt.state.open_doc("button");
+    rt.state.search = rune::TextEdit::new("select");
+    rt.state.search_popup_open = true;
+    rt.invalidate();
+    rt.frame(0.016);
+    assert!(rt.find("nav-search-popup").is_some());
+    rt.click("gal-search");
+    rt.frame(0.016);
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(0.016);
+    assert_eq!(rt.state.active_doc, "select");
+    assert!(!rt.state.search_popup_open, "Enter must close search popup");
+    assert!(rt.find("nav-search-popup").is_none());
+}
+
+#[test]
+fn gallery_notification_top_inset_clears_sticky_titlebar() {
+    use antd_rune::prelude::{NotificationPlacement, NotificationSpec};
+
+    let mut rt = build_app().headless_runtime((1280.0, 820.0), Env::new(false, 1.0));
+    rt.state.open_doc("notification");
+    rt.frame(0.0);
+    let mut id = 0u64;
+    rt.update(|st, tx| {
+        id = st.feedback.notification.open_entry(
+            NotificationSpec::info("Top Inset", "Must stay below sticky titlebar.")
+                .placement(NotificationPlacement::TopRight)
+                .duration(0.0),
+            tx,
+        );
+    });
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let card_key = format!("antd-notif-{id}");
+    let card = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(card_key.as_str()))
+        .expect("window notification card");
+    assert!(
+        card.rect[1] >= antd_gallery::GAL_TITLEBAR_H + 12.0 - 0.5,
+        "topRight notification y={} must clear sticky titlebar ({}px)",
+        card.rect[1],
+        antd_gallery::GAL_TITLEBAR_H
+    );
+}
+
+#[test]
+fn ai_workbench_attach_button_invokes_host_request_files() {
+    let host = antd_rune::prelude::HeadlessHost::new();
+    host.push_files(["/docs/architecture.md", "/assets/diagram.png"]);
+    let mut rt = build_app().headless_runtime((1440.0, 1200.0), Env::new(false, 1.0));
+    rt.state.host = std::rc::Rc::new(host.clone());
+    rt.state.open_doc("ai-workbench");
+    rt.state.ai.wb_attachments.clear();
+    rt.invalidate();
+    rt.frame(0.0);
+
+    rt.click("ai-wb-attach");
+    rt.frame(0.016);
+
+    let reqs = host.dialog_requests();
+    assert_eq!(reqs.len(), 1, "attach button must invoke host.request_files");
+    assert!(reqs[0].multiple);
+    let names: Vec<_> = rt
+        .state
+        .ai
+        .wb_attachments
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["architecture.md", "diagram.png"],
+        "attach button must append real picked files instead of mock notes-*.md"
+    );
+}

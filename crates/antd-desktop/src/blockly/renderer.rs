@@ -594,7 +594,10 @@ fn field_dimensions(field: &BlockField, is_zh: bool) -> (String, f32, f32, bool)
         BlockField::TextInput { .. } => (text, (est + 14.0).clamp(38.0, 196.0), FIELD_H, true),
         BlockField::Dropdown { .. } => (text, (est + 25.0).clamp(36.0, 188.0), FIELD_H, true),
         BlockField::Checkbox { .. } => (text, 24.0, FIELD_H, true),
-        BlockField::Colour { .. } => (text, 36.0, FIELD_H, true),
+        BlockField::Colour { .. } => {
+            let mono_est = estimate_text_width(&text, FONT_SIZE) * 1.12;
+            (text, (mono_est + 30.0).clamp(80.0, 116.0), FIELD_H, true)
+        }
         BlockField::Variable { .. } => (text, (est + 25.0).clamp(36.0, 168.0), FIELD_H, true),
     }
 }
@@ -3464,6 +3467,16 @@ mod tests {
                 m.width
             );
         }
+
+        let colour_field = BlockField::Colour {
+            name: "COLOUR".to_owned(),
+            hex: "#FF4D4F".to_owned(),
+        };
+        let (_, w_colour, _, _) = field_dimensions(&colour_field, false);
+        assert!(
+            w_colour >= 80.0,
+            "colour pill `#FF4D4F` width {w_colour:.2} must fit swatch dot + mono hex without ellipsis"
+        );
     }
 
     #[test]

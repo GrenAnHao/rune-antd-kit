@@ -12,7 +12,7 @@ use antd_primitives::primitives::{IconSource, PartModifiers};
 use rune::{
     Anim, Color, Cursor, Curve, Easing, El, Shadow, Transition, TxHandler, col, el, row, text,
 };
-use rune_mermaid::{DiagramStyle, FenceId, Hover};
+use rune_mermaid::{DiagramStyle, FenceId, Hover, MermaidError};
 
 use super::lightbox::{LightboxArgs, build_lightbox_modal};
 use super::themes::{ResolvedMermaidTheme, resolve_mermaid_theme};
@@ -35,6 +35,7 @@ pub(crate) struct MermaidUiState {
     pub(crate) measured_width: Option<f32>,
     pub(crate) was_streaming: bool,
     pub(crate) settled_sig: Option<u64>,
+    pub(crate) cached_svg: Option<(u64, String)>,
 }
 
 impl Default for MermaidUiState {
@@ -49,6 +50,7 @@ impl Default for MermaidUiState {
             measured_width: None,
             was_streaming: false,
             settled_sig: None,
+            cached_svg: None,
         }
     }
 }
@@ -374,6 +376,27 @@ fn wrap_diagram_card(key: &str, card: El, motion: bool) -> El {
     streaming_holder(key).child(scroll)
 }
 
+pub(crate) fn render_loading_placeholder(cx: &UiCtx, key: &str, resolved: &ResolvedMermaidTheme) -> El {
+    let ant = cx.theme();
+    let msg = if antd_tokens::locale::is_zh_cn_tag(cx.locale().lang_tag()) {
+        "加载中…"
+    } else {
+        "Loading…"
+    };
+    col()
+        .key(format!("{key}/loading"))
+        .role("status")
+        .w_full()
+        .min_h(72.0)
+        .padding(16.0)
+        .center()
+        .child(
+            text(msg)
+                .font(ant.font_sm())
+                .color(resolved.muted),
+        )
+}
+
 fn render_diagram_content(
     cx: &UiCtx,
     spec: &MermaidRenderSpec,
@@ -412,6 +435,9 @@ fn render_diagram_content(
                 fence_id,
             ) {
                 Ok(fd) => return (wrap_diagram_card(&spec.key, fd.el, ant.motion), true),
+                Err(MermaidError::ModuleUnavailable) => {
+                    return (render_loading_placeholder(cx, &spec.key, resolved), false);
+                }
                 Err(err) => Some(err),
             }
         } else {
@@ -489,6 +515,9 @@ fn render_diagram_content(
                     .child(drawing.el);
                 (wrap_diagram_card(&spec.key, card, false), true)
             }
+            Err(MermaidError::ModuleUnavailable) => {
+                (render_loading_placeholder(cx, &spec.key, resolved), false)
+            }
             Err(err) => (
                 render_fallback(
                     cx,
@@ -506,6 +535,9 @@ fn render_diagram_content(
 
     match rune_mermaid::try_render_with_hover(trimmed, &resolved.style, hover, resolved.accent) {
         Ok(card) => (wrap_diagram_card(&spec.key, card, false), true),
+        Err(MermaidError::ModuleUnavailable) => {
+            (render_loading_placeholder(cx, &spec.key, resolved), false)
+        }
         Err(err) => (
             render_fallback(
                 cx,
@@ -793,6 +825,22 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
     }
 
     let actions_el = if let Some(actions_render) = &spec.actions_render {
+        let cached_svg = if !spec.animated && !trimmed.is_empty() && has_diagram {
+            if let Some((sig, ref svg)) = ui_state.cached_svg
+                && sig == settled_sig
+            {
+                Some(svg.clone())
+            } else if let Ok(svg) = rune_mermaid::try_render_svg(trimmed, &resolved.style) {
+                store.update(scope, &spec.key, MermaidUiState::default, |s| {
+                    s.cached_svg = Some((settled_sig, svg.clone()));
+                });
+                Some(svg)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let ctx = MermaidActionCtx {
             content: trimmed.to_owned(),
             original_node: default_actions,
@@ -800,9 +848,7 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
             on_preview: (spec.previewable && has_diagram && !spec.animated)
                 .then_some(open_preview_h),
             on_export_svg: (!trimmed.is_empty()).then_some(export_h),
-            svg: (!spec.animated && !trimmed.is_empty())
-                .then(|| rune_mermaid::try_render_svg(trimmed, &resolved.style).ok())
-                .flatten(),
+            svg: cached_svg,
         };
         actions_render(&ctx, cx)
     } else {

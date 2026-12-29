@@ -729,4 +729,44 @@ mod tests {
         assert_ne!(f_a, f_c);
         assert_ne!(f_b, f_c);
     }
+
+    #[test]
+    fn loading_placeholder_uses_status_role_not_error_alert() {
+        use rune::{Cx, Env, Runtime};
+
+        #[derive(Default)]
+        struct S;
+        fn view(_: &S, cx: &mut Cx<S>) -> El {
+            let ant = AntTheme::light();
+            let ui = UiCtx::standalone_with(&ant, &antd_tokens::locale::AntLocale::zh_cn());
+            let resolved = themes::resolve_mermaid_theme(
+                MermaidTheme::Default,
+                &ant,
+                MermaidVariant::Outlined,
+                680.0,
+                0.75,
+                400,
+                true,
+            );
+            let _ = cx;
+            render::render_loading_placeholder(&ui, "mmd-cold", &resolved)
+        }
+
+        let mut rt = Runtime::new(S, view, (640.0, 240.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        let a11y = rt.accessibility_json().to_string();
+        assert!(a11y.contains("加载中"), "expected loading placeholder text, got {a11y}");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("mmd-cold/loading")),
+            "expected loading node key"
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|e| e.key.as_deref() != Some("mmd-cold/fallback")),
+            "ModuleUnavailable placeholder must never render fallback error box"
+        );
+    }
 }

@@ -219,6 +219,16 @@ pub trait FileDialogProvider {
     fn load_image_bytes(&self, _bytes: &[u8]) -> Option<Pixels> {
         None
     }
+
+    /// Returns optional `(size_bytes, mime_type)` metadata for a host-picked/dropped file path.
+    fn file_metadata(&self, _path: &Path) -> Option<(u64, Option<String>)> {
+        None
+    }
+
+    /// Returns optional pre-enumerated relative file entries for a host-picked folder (e.g., Web `webkitdirectory`).
+    fn list_folder_entries(&self, _folder: &Path) -> Option<Vec<PathBuf>> {
+        None
+    }
 }
 
 /// Pure-Rust capability for reading and writing clipboard content.

@@ -643,3 +643,70 @@ fn e2e_desktop_preview_box_never_clips_six_active_cards() {
         assert!(!rt.animating() && rt.next_wake().is_none());
     }
 }
+
+#[test]
+fn e2e_narrow_canvas_clamps_card_and_close_button_inside_bounds() {
+    struct CanvasState {
+        ntf: NotificationState,
+        store: WidgetStore,
+    }
+
+    fn canvas_view(s: &CanvasState, cx: &mut Cx<CanvasState>) -> El {
+        let theme = AntTheme::light().with_viewport_size(cx.window_size().0, cx.window_size().1);
+        configure_cx(cx, &theme);
+        let ui = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(HeadlessHost::new()),
+        );
+        let panel = col().w(280.0).h(320.0).child(
+            s.ntf
+                .wrap_canvas(
+                    "narrow-right",
+                    rune::el().w_full().h(320.0),
+                    |st: &mut CanvasState, id| st.ntf.dismiss(id),
+                )
+                .placement(NotificationPlacement::BottomLeft)
+                .max_card_width(360.0)
+                .padding(12.0)
+                .build(&ui),
+        );
+        AntApp::new(col().w_full().h_full().padding(16.0).child(panel)).build(&ui)
+    }
+
+    let mut rt = Runtime::new(
+        CanvasState {
+            ntf: NotificationState::default(),
+            store: WidgetStore::new(),
+        },
+        canvas_view,
+        (600.0, 420.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let mut id = 0;
+    rt.update(|s, tx| {
+        id = s.ntf.open_in_canvas(
+            "narrow-right",
+            NotificationSpec::warning("Narrow Alert", "Card and close button must fit cleanly.")
+                .placement(NotificationPlacement::BottomLeft)
+                .duration(0.0),
+            tx,
+        );
+    });
+    settle(&mut rt, 45);
+
+    let box_rect = rect_of(&rt, "antd-notif-canvas-box-narrow-right");
+    let card_rect = rect_of(&rt, &format!("antd-notif-canvas-{id}"));
+    let close_rect = rect_of(&rt, &format!("antd-notif-canvas-close-{id}"));
+    let box_right = box_rect[0] + box_rect[2];
+    assert!(
+        card_rect[0] + card_rect[2] <= box_right - 11.0,
+        "card {card_rect:?} overflows narrow canvas {box_rect:?}"
+    );
+    assert!(
+        close_rect[0] + close_rect[2] <= box_right - 12.0,
+        "close button {close_rect:?} clipped by narrow canvas {box_rect:?}"
+    );
+}

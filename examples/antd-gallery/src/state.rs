@@ -131,87 +131,8 @@ pub enum TopNavMode {
     Components,
 }
 
-/// Minimal browser [`DesktopHost`] backed by Rune's async clipboard transaction and `ImageCache`.
 #[cfg(target_arch = "wasm32")]
-pub struct WebGalleryHost {
-    waker: std::cell::RefCell<Option<rune::Waker>>,
-    image_cache: std::cell::RefCell<Option<rune::ImageCache>>,
-}
-
-#[cfg(target_arch = "wasm32")]
-impl Default for WebGalleryHost {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-impl WebGalleryHost {
-    pub fn new() -> Self {
-        Self {
-            waker: std::cell::RefCell::new(None),
-            image_cache: std::cell::RefCell::new(None),
-        }
-    }
-
-    pub fn set_waker(&self, waker: rune::Waker) {
-        *self.waker.borrow_mut() = Some(waker.clone());
-        *self.image_cache.borrow_mut() = Some(rune::ImageCache::new(waker));
-    }
-
-    fn with_cache<R>(&self, f: impl FnOnce(&rune::ImageCache) -> R) -> R {
-        let mut slot = self.image_cache.borrow_mut();
-        let cache = slot.get_or_insert_with(|| {
-            let wake = self
-                .waker
-                .borrow()
-                .clone()
-                .unwrap_or_else(|| std::sync::Arc::new(|| {}));
-            rune::ImageCache::new(wake)
-        });
-        f(cache)
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-impl FileDialogProvider for WebGalleryHost {
-    fn pick_files(&self, _options: &FileDialogOptions) -> Vec<std::path::PathBuf> {
-        Vec::new()
-    }
-
-    fn pick_folder(&self, _options: &FileDialogOptions) -> Option<std::path::PathBuf> {
-        None
-    }
-
-    fn load_image_bytes(&self, bytes: &[u8]) -> Option<rune::Pixels> {
-        if bytes.is_empty() {
-            return None;
-        }
-        let img = self.with_cache(|c| c.load(bytes.to_vec()));
-        Some(img.pixels().clone())
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-impl ClipboardProvider for WebGalleryHost {
-    fn read_clipboard_text(&self) -> Option<String> {
-        None
-    }
-
-    fn write_clipboard_text(&self, _text: &str) -> bool {
-        false
-    }
-
-    fn request_write_clipboard(&self, text: &str, tx: &mut rune::Tx) -> bool {
-        tx.copy(text.to_owned());
-        true
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-impl WindowControlProvider for WebGalleryHost {
-    fn window_action(&self, _action: WindowAction) {}
-}
+pub use crate::web_host::WebGalleryHost;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "

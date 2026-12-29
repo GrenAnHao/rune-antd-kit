@@ -338,6 +338,9 @@ impl PopupFrame {
 
         if self.anchored {
             card = card.anchored_fit(self.anchor_key.clone(), side, align, self.gap);
+            if let Some(bnd) = cx.popup_boundary() {
+                card = card.anchored_in(bnd);
+            }
         }
         if let Some(ret) = self.focus_return { card = card.focus_return(ret); }
         if self.preserve_focus_on_press { card = card.preserve_focus_on_press(true); }

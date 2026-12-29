@@ -198,18 +198,6 @@ const SAMPLE_C4: &str = r#"C4Context
   Rel(user, app, "Interacts")
 "#;
 
-const SAMPLE_UNSUPPORTED: &str = r#"architecture-beta
-  group api(cloud)[API]
-  service db(database)[Database] in api
-  service server(server)[Server] in api
-  db:L -- R:server
-"#;
-
-const SAMPLE_INVALID: &str = r#"flowchart LR
-  this is not valid syntax
-  also missing arrows
-"#;
-
 const DIAGRAM_OPTIONS: [(&str, &str, &str); 18] = [
     ("flowchart", "Flowchart", SAMPLE_FLOWCHART),
     ("flowchart-cjk", "Flowchart CJK/<br>", SAMPLE_FLOWCHART_CJK),
@@ -573,23 +561,25 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         ])
         .build(cx);
 
-    let fallback_row = Row::new()
+    let gallery_extra_row = Row::new()
         .gutter(16.0, 16.0)
         .cols([
             Col::new(
                 12,
-                Mermaid::new("dmm-fb-unsupported", SAMPLE_UNSUPPORTED)
+                Mermaid::new("dmm-card-git", SAMPLE_GIT)
                     .variant(MermaidVariant::Outlined)
-                    .previewable(false)
+                    .theme(MermaidTheme::ClassicLight)
+                    .previewable(true)
                     .build(cx),
             )
             .xs(24)
             .lg(12),
             Col::new(
                 12,
-                Mermaid::new("dmm-fb-invalid", SAMPLE_INVALID)
+                Mermaid::new("dmm-card-c4", SAMPLE_C4)
                     .variant(MermaidVariant::Outlined)
-                    .previewable(false)
+                    .theme(MermaidTheme::TokyoNight)
+                    .previewable(true)
                     .build(cx),
             )
             .xs(24)
@@ -602,7 +592,7 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .min_w(0.0)
         .gap(16.0)
         .child(grid_cards)
-        .child(fallback_row);
+        .child(gallery_extra_row);
 
     let demos = vec![
         CodeBoxSpec::new(
@@ -667,17 +657,18 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         CodeBoxSpec::new(
             "dmm-gallery-fallback",
             if is_zh {
-                "多主题并排与 Fallback 降级回显"
+                "多主题并排网格（Pie / State / GitGraph / C4）"
             } else {
-                "Multi-Theme Grid & Graceful Fallback"
+                "Multi-Theme Grid (Pie / State / GitGraph / C4)"
             },
             if is_zh {
-                "独立预设主题卡片可与亮/暗外壳共存；不支持的图表类型（如 architecture-beta）或无效语法自动回退为源码告警视图。"
+                "独立预设主题卡片可与亮/暗外壳共存，展示饼图、状态机、Git 分支图与 C4 上下文架构图的矢量渲染效果（不支持或无效语法仍可通过 Mermaid API 自动回退为告警源码视图）。"
             } else {
-                "Preset palettes render independently from shell polarity; unsupported or invalid syntax falls back to an accessible alert + monospace source."
+                "Preset palettes render independently from shell polarity across pie, state, gitGraph, and C4Context diagrams."
             },
-            r#"Mermaid::new("fallback", "architecture-beta\n...")
+            r#"Mermaid::new("c4", "C4Context\n  Person(u, \"User\")\n  System(app, \"antd-rune\")\n  Rel(u, app, \"Uses\")")
     .variant(MermaidVariant::Outlined)
+    .theme(MermaidTheme::TokyoNight)
     .build(cx)"#,
             d_gallery,
         ),

@@ -491,7 +491,17 @@ pub(super) fn build_panel_content(cfg: ColorPanelBuildCfg<'_, '_>) -> El {
     };
 
     let popup_key = format!("{}/popup", picker.key);
-    let mut card = col().key(popup_key.clone()).padding(12.0).child(content);
+    let inner_body = if cfg.pure_panel {
+        content
+    } else {
+        col()
+            .w_full()
+            .min_h(0.0)
+            .shrink()
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(content)
+    };
+    let mut card = col().key(popup_key.clone()).padding(12.0).child(inner_body);
     if let Some(pw) = picker.popup_width {
         card = card.w(pw);
     }

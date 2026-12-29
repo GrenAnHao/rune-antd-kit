@@ -49,7 +49,7 @@ pub fn doc_file_picker(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El
         .value(ds.path_edit.text.clone())
         .edit_lens(EditLens::new(path_lens))
         .allowed_extensions(["json", "toml"])
-        .width(340.0)
+        .width(440.0)
         .on_change::<GalleryState>(|st, norm, _| {
             st.desktop.path_edit = TextEdit::new(norm);
             st.desktop.path_error = None;

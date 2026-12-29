@@ -253,11 +253,7 @@ pub(super) fn attach_upload_paste(
                 }
             }
             if items.is_empty() {
-                items.push(IngestItem {
-                    name: "pasted-image.png".to_owned(),
-                    path: None,
-                    png_bytes: None,
-                });
+                return false;
             }
             ing_p(HostState::Access(sa), items, &tk_p, tx);
             true
@@ -303,7 +299,13 @@ pub(super) fn attach_upload_drop(el_in: El, cfg: DropAttachCfg) -> El {
         host,
     } = cfg;
 
-    let (st_d, sc_d, k_d, tk_d) = (store.clone(), scope.clone(), key.clone(), trigger_btn_key);
+    let (st_d, sc_d, k_d, tk_d, host_d) = (
+        store.clone(),
+        scope.clone(),
+        key.clone(),
+        trigger_btn_key,
+        Rc::clone(&host),
+    );
     let on_drop: PathSliceHostFn =
         Rc::new(move |state, paths, tx| {
             let _ = st_d.update::<UploadUiState>(&sc_d, &k_d, UploadUiState::default, |s| {
@@ -311,8 +313,8 @@ pub(super) fn attach_upload_drop(el_in: El, cfg: DropAttachCfg) -> El {
             });
             let mut items = Vec::new();
             for p in paths {
-                if directory && p.is_dir() {
-                    items.extend(collect_folder_entries(p));
+                if directory && (p.is_dir() || host_d.list_folder_entries(p).is_some()) {
+                    items.extend(collect_folder_entries(p, &*host_d));
                 } else {
                     items.push(IngestItem {
                         name: path_display_name(p),

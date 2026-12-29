@@ -366,3 +366,192 @@ fn widget_store_isolates_scopes_and_reclaims_unmounted_picker_state() {
     }
     assert_eq!(store.active_entry_count(), 0);
 }
+
+#[test]
+fn select_popup_is_opaque_and_hides_search_placeholder_when_selected() {
+    struct SelState {
+        store: WidgetStore,
+        search: TextEdit,
+    }
+
+    fn view(s: &SelState, cx: &mut Cx<SelState>) -> El {
+        let theme = AntTheme::light();
+        configure_cx(cx, &theme);
+        let ui = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(HeadlessHost::new()),
+        );
+        let opts = vec![
+            SelectOption::new("jack", "Jack"),
+            SelectOption::new("lucy", "Lucy"),
+        ];
+        let page = col().w(360.0).padding(16.0).child(
+            Select::new("sel-reg", opts)
+                .value(Some("lucy"))
+                .open(true)
+                .show_search(&s.search, |st: &mut SelState| &mut st.search)
+                .build(&ui),
+        );
+        AntApp::new(page).build(&ui)
+    }
+
+    let app = rune::App::new(rune::AppSpec::new(
+        "select-opaque-ph",
+        (420.0, 320.0),
+        || SelState {
+            store: WidgetStore::new(),
+            search: TextEdit::default(),
+        },
+        view,
+    ));
+    let mut rt = app.headless_runtime((420.0, 320.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+
+    let popup = find_el(&rt, "sel-reg/popup").expect("open select popup");
+    let fill = popup.fill;
+    assert!(
+        (fill.a - 1.0).abs() < 1e-4,
+        "select popup fill must be opaque (a==1.0), got {fill:?}"
+    );
+    let a11y = a11y_text(&rt);
+    assert!(a11y.contains("Lucy"), "selected value must remain rendered");
+    let search_el = find_el(&rt, "sel-reg/search").expect("search input");
+    assert!(
+        search_el.text.as_deref().unwrap_or("").is_empty(),
+        "empty search input must not collide text with selected value"
+    );
+}
+
+#[test]
+fn input_small_preserves_four_borders_across_dpi() {
+    struct SmState {
+        store: WidgetStore,
+        edit: TextEdit,
+    }
+
+    fn view(s: &SmState, cx: &mut Cx<SmState>) -> El {
+        let theme = AntTheme::light();
+        configure_cx(cx, &theme);
+        let ui = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(HeadlessHost::new()),
+        );
+        let page = col().w(320.0).padding(16.0).child(
+            Input::new("inp-sm", &s.edit)
+                .size(crate::types::ComponentSize::Small)
+                .placeholder("small size")
+                .prefix_icon(&icons::USER)
+                .build(&ui),
+        );
+        AntApp::new(page).build(&ui)
+    }
+
+    for scale in [1.0_f32, 1.5, 2.0] {
+        let mut rt = Runtime::new(
+            SmState {
+                store: WidgetStore::new(),
+                edit: TextEdit::default(),
+            },
+            view,
+            (360.0, 120.0),
+            Env::new(false, scale),
+        );
+        rt.frame(0.0);
+        let box_el = find_el(&rt, "inp-sm/box").expect("small input box");
+        assert!(
+            (box_el.rect[3] - 24.0).abs() < 0.5,
+            "scale={scale} expected 24px small input height, got {}",
+            box_el.rect[3]
+        );
+        let border_c = box_el.border_color.expect("small input must have visible border");
+        // Rune snaps 1pt borders to crisp device pixels (`1px / scale` logical pt at fractional/high DPI).
+        let min_border = (1.0 / scale) - 0.01;
+        assert!(
+            border_c.a > 0.5 && box_el.inset[1] >= min_border && box_el.inset[3] >= min_border,
+            "scale={scale} expected crisp top/bottom borders (>= {min_border:.3}), border_color={border_c:?}, inset={:?}",
+            box_el.inset
+        );
+    }
+}
+
+#[test]
+fn color_picker_disabled_trigger_shows_hex_and_popup_clears_topbar() {
+    struct CpState {
+        store: WidgetStore,
+    }
+
+    fn view(s: &CpState, cx: &mut Cx<CpState>) -> El {
+        let theme = AntTheme::light();
+        configure_cx(cx, &theme);
+        let ui = UiCtx::new(
+            theme,
+            AntLocale::en_us(),
+            s.store.clone(),
+            Rc::new(HeadlessHost::new()),
+        )
+        .with_popup_boundary("cp-scroll-area");
+        let body = col()
+            .w_full()
+            .h_full()
+            .child(rune::el().key("cp-topbar").w_full().h(56.0))
+            .child(
+                col()
+                    .key("cp-scroll-area")
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .padding(16.0)
+                    .gap(16.0)
+                    .child(
+                        ColorPicker::new("cp-dis", hex(0x1677FF))
+                            .show_text(true)
+                            .disabled(true)
+                            .build(&ui),
+                    )
+                    .child(
+                        ColorPicker::new("cp-open", hex(0x1677FF))
+                            .show_text(true)
+                            .open(true)
+                            .build(&ui),
+                    ),
+            );
+        AntApp::new(body).build(&ui)
+    }
+
+    let mut rt = Runtime::new(
+        CpState {
+            store: WidgetStore::new(),
+        },
+        view,
+        (600.0, 260.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+
+    let dis_trig = find_el(&rt, "cp-dis/trigger").expect("disabled trigger");
+    let dis_text = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting
+                && e.path.starts_with(&dis_trig.path)
+                && e.text.as_deref().is_some_and(|t| t.contains("1677FF"))
+        })
+        .expect("disabled trigger must render #1677FF text element");
+    assert!(
+        dis_text.rect[2] > 20.0 && dis_text.rect[3] > 8.0,
+        "disabled trigger hex text must have non-zero width, got {:?}",
+        dis_text.rect
+    );
+
+    let popup = find_el(&rt, "cp-open/popup").expect("open color picker popup");
+    assert!(
+        popup.rect[1] >= 56.0 - 0.5,
+        "popup must stay below 56px sticky topbar boundary, got {:?}",
+        popup.rect
+    );
+}

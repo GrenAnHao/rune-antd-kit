@@ -638,8 +638,8 @@ impl<'a> ColorPicker<'a> {
             if self.show_text {
                 t = t.child(
                     text(trigger_text)
-                        .grow(1.0)
                         .min_w(0.0)
+                        .shrink_by(1.0)
                         .truncate()
                         .font(if self.custom_text.is_some() { theme.font_base() } else { theme.font_code() })
                         .color(if self.disabled { theme.color_text_disabled } else { theme.color_text })
