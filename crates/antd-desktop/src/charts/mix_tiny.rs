@@ -6,10 +6,13 @@ use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::types::mix;
-use rune::{Color, Cursor, El, LineCap, Shape, TextStyle, TxHandler, canvas_with, col, el, row, text};
+use rune::{
+    Color, Cursor, El, LineCap, PointerEvent, PointerHandler, Shape, TextStyle, TxHandler,
+    canvas_with, col, el, row, text,
+};
 
-use super::common::build_chip_button;
-use super::plot_kit::{ChartAnimate, chart_enter_progress};
+use super::common::{ChartTooltipRow, build_chip_button};
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed};
 use super::theme::{chart_recessed, chart_surface, ensure_chart_aa_contrast};
 
 /// Spatial arrangement mode for [`MixChart`].
@@ -491,10 +494,12 @@ pub enum TinyProgressPart {
 #[derive(Clone, Copy, Debug, Default)]
 struct TinyProgressUiState {
     hovered: bool,
+    hover_x: f32,
 }
 
 /// Ultra-compact inline horizontal progress bar micro-chart (`@ant-design/plots` `Tiny.Progress`)
-/// rendered via `canvas_with` with optional target marker tick and strict `0-FPS` idle.
+/// rendered via `canvas_with` with optional target marker tick, unclipped hover tooltip, and
+/// strict `0-FPS` idle.
 pub struct TinyProgress {
     key: String,
     percent: f64,
@@ -504,6 +509,7 @@ pub struct TinyProgress {
     trail_color: Option<Color>,
     target: Option<f64>,
     show_percent: bool,
+    show_tooltip: bool,
     radius: Option<f32>,
     label: Option<String>,
     animate: ChartAnimate,
@@ -524,12 +530,18 @@ impl TinyProgress {
             trail_color: None,
             target: None,
             show_percent: true,
+            show_tooltip: true,
             radius: None,
             label: None,
             animate: ChartAnimate::scale_in_x(),
             replay_token: 0,
             parts: PartModifiers::new(),
         }
+    }
+
+    pub fn show_tooltip(mut self, show: bool) -> Self {
+        self.show_tooltip = show;
+        self
     }
 
     pub fn size(mut self, width: f32, height: f32) -> Self {
@@ -640,13 +652,27 @@ impl TinyProgress {
             .inert()
         });
 
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
         let (st_h, sc_h, k_h) = (store, scope, self.key.clone());
         let mut bar_wrap = el()
             .key(format!("{}/bar", self.key))
-            .size(w, h)
-            .shrink_by(0.0)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .fill(trail_color)
             .clip_rounded(self.radius.unwrap_or(h * 0.5).min(h * 0.5))
+            .on_pointer_move_local_handler(PointerHandler::from_erased(
+                move |_, ev: PointerEvent, _| {
+                    let cur = st_mv
+                        .get::<TinyProgressUiState>(&sc_mv, &k_mv)
+                        .unwrap_or_default();
+                    if !cur.hovered || (ev.x - cur.hover_x).abs() > 6.0 {
+                        st_mv.update(&sc_mv, &k_mv, TinyProgressUiState::default, |u| {
+                            u.hovered = true;
+                            u.hover_x = ev.x;
+                        });
+                    }
+                },
+            ))
             .on_hover_change_any(move |inside, _| {
                 let prev = st_h
                     .get::<TinyProgressUiState>(&sc_h, &k_h)
@@ -663,8 +689,35 @@ impl TinyProgress {
             bar_wrap = bar_wrap.child(tc);
         }
 
-        let bar_el = self.parts.apply_part(TinyProgressPart::Bar, bar_wrap, theme);
+        let bar_clipped = self.parts.apply_part(TinyProgressPart::Bar, bar_wrap, theme);
         let pct_str = format!("{:.0}%", pct * 100.0);
+        let tip_content = if self.show_tooltip && ui.hovered {
+            let mut rows = vec![ChartTooltipRow::new(
+                if is_zh { "当前进度" } else { "Progress" },
+                pct_str.clone(),
+                Some(base_color),
+            )];
+            if let Some(t) = target {
+                rows.push(ChartTooltipRow::new(
+                    if is_zh { "目标" } else { "Target" },
+                    format!("{:.0}%", t * 100.0),
+                    None,
+                ));
+            }
+            let title = self
+                .label
+                .clone()
+                .unwrap_or_else(|| if is_zh { "进度" } else { "Progress" }.into());
+            Some((title, rows, [ui.hover_x.clamp(0.0, w), h * 0.5]))
+        } else {
+            None
+        };
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [w.max(200.0), h.max(88.0)]);
+        let bar_el = el()
+            .size(w, h)
+            .shrink_by(0.0)
+            .child(bar_clipped)
+            .child(tip);
         let a11y = match &self.label {
             Some(l) => format!("{l} {pct_str}"),
             None => format!("TinyProgress {pct_str}"),
@@ -749,9 +802,11 @@ mod tests {
                 .size(160.0, 14.0)
                 .target(0.85)
                 .label("Quota")
+                .show_tooltip(true)
                 .build(&cx);
             let _ = TinyProgress::new("tp-2", 75.0)
                 .show_percent(false)
+                .show_tooltip(false)
                 .build(&cx);
             let _ = TinyProgress::new("tp-zero", 0.0).build(&cx);
             let _ = TinyProgress::new("tp-nan", f64::NAN).build(&cx);

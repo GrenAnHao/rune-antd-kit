@@ -6,11 +6,16 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use antd_primitives::circular_arc::{ArcCap, CircularArcSpec, build_circular_arc_ctx};
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
-use rune::{Color, El, LineCap, Shape, TextStyle, col, el, text};
+use antd_tokens::locale::is_zh_cn_tag;
+use rune::{
+    Color, El, LineCap, PointerEvent, PointerHandler, Shape, TextStyle, canvas_with, col, el, text,
+};
 
-use super::common::smooth_monotone_points;
-use super::plot_kit::{ChartAnimate, chart_enter_progress};
-use super::theme::{chart_surface, ensure_chart_aa_contrast};
+use super::common::{ChartTooltipRow, paint_dashed_segment, smooth_monotone_points};
+use super::plot_kit::{
+    ChartAnimate, chart_enter_progress, nearest_band_index, render_gliding_tooltip_placed,
+};
+use super::theme::{chart_surface, ensure_chart_aa_contrast, format_chart_number};
 
 /// Rendering geometry for [`Sparkline`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -28,6 +33,12 @@ pub enum SparklinePart {
     Canvas,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct SparklineUiState {
+    hover_idx: Option<usize>,
+    hover_x: f32,
+}
+
 /// Inline/KPI-card lightweight trend micro-chart with strictly `0-FPS` idle cost.
 pub struct Sparkline {
     key: String,
@@ -42,6 +53,8 @@ pub struct Sparkline {
     show_end_dot: bool,
     show_extrema: bool,
     show_baseline: bool,
+    show_tooltip: bool,
+    ref_line: Option<(f64, Option<String>, Option<Color>)>,
     bar_radius: f32,
     animate: Option<ChartAnimate>,
     replay_token: u64,
@@ -63,11 +76,30 @@ impl Sparkline {
             show_end_dot: true,
             show_extrema: false,
             show_baseline: false,
+            show_tooltip: true,
+            ref_line: None,
             bar_radius: 2.0,
             animate: None,
             replay_token: 0,
             parts: PartModifiers::new(),
         }
+    }
+
+    pub fn reference_line(
+        mut self,
+        value: f64,
+        label: Option<String>,
+        color: Option<Color>,
+    ) -> Self {
+        if value.is_finite() {
+            self.ref_line = Some((value, label, color));
+        }
+        self
+    }
+
+    pub fn show_tooltip(mut self, show: bool) -> Self {
+        self.show_tooltip = show;
+        self
     }
 
     pub fn kind(mut self, kind: SparklineKind) -> Self {
@@ -133,6 +165,13 @@ impl Sparkline {
 
     pub fn build(self, cx: &UiCtx) -> El {
         let theme = cx.theme();
+        let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
+        let bg = chart_surface(theme);
+        let store = cx.store().clone();
+        let scope = cx.scope().to_owned();
+        let ui = store
+            .get::<SparklineUiState>(&scope, &self.key)
+            .unwrap_or_default();
         let w = self.width;
         let h = self.height;
         let color = self.color.unwrap_or(theme.primary.base);
@@ -158,8 +197,12 @@ impl Sparkline {
             return self.parts.apply_root(root, theme);
         }
 
-        let min_v = finite.iter().copied().fold(f64::INFINITY, f64::min);
-        let max_v = finite.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let mut min_v = finite.iter().copied().fold(f64::INFINITY, f64::min);
+        let mut max_v = finite.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if let Some((rv, _, _)) = self.ref_line {
+            min_v = min_v.min(rv);
+            max_v = max_v.max(rv);
+        }
         let (lo, hi) = if self.kind == SparklineKind::Bar {
             (min_v.min(0.0), max_v.max(min_v.min(0.0) + 1e-6))
         } else if (max_v - min_v).abs() < 1e-6 {
@@ -168,6 +211,7 @@ impl Sparkline {
             (min_v, max_v)
         };
         let span = (hi - lo).max(1e-6);
+        let hover_idx = ui.hover_idx.filter(|&i| i < finite.len());
 
         let mut shape = Shape::with_capacity(8).view_box(w, h);
         if self.show_baseline {
@@ -189,9 +233,29 @@ impl Sparkline {
                 x += 7.0;
             }
         }
+        let mut ref_badge: Option<(f32, String, Color)> = None;
+        if let Some((rv, ref r_lbl, r_col)) = self.ref_line {
+            let ry = pad_y + plot_h * (1.0 - ((rv - lo) / span).clamp(0.0, 1.0) as f32);
+            let rc = r_col.unwrap_or(theme.warning.base);
+            shape = paint_dashed_segment(
+                shape,
+                [pad_x, ry],
+                [w - pad_x, ry],
+                1.0,
+                [3.0, 3.0],
+                rc.alpha(0.90),
+            );
+            if let Some(lbl) = r_lbl
+                && !lbl.is_empty()
+            {
+                ref_badge = Some((ry, lbl.clone(), rc));
+            }
+        }
 
         let mut dot_markers: Vec<(f32, f32, f32, Color)> = Vec::new();
         let n = finite.len();
+        let mut hover_anchor_x = w * 0.5;
+        let mut hover_anchor_y = h * 0.5;
 
         match self.kind {
             SparklineKind::Bar => {
@@ -214,7 +278,14 @@ impl Sparkline {
                     let top = y.min(zero_y);
                     let bh = (y - zero_y).abs().max(1.5);
                     let x = pad_x + i as f32 * slot + gap * 0.5;
-                    let fill = if self.show_extrema && i == max_i {
+                    let is_hov = hover_idx == Some(i);
+                    if is_hov {
+                        hover_anchor_x = x + bw * 0.5;
+                        hover_anchor_y = top;
+                    }
+                    let fill = if is_hov {
+                        color
+                    } else if self.show_extrema && i == max_i {
                         theme.success.base
                     } else if self.show_extrema && i == min_i {
                         theme.error.base
@@ -284,6 +355,13 @@ impl Sparkline {
                 {
                     dot_markers.push((last[0], last[1], 6.0, color));
                 }
+                if let Some(hi) = hover_idx
+                    && let Some(&hp) = pts.get(hi)
+                {
+                    hover_anchor_x = hp[0];
+                    hover_anchor_y = hp[1];
+                    dot_markers.push((hp[0], hp[1], 7.0, color));
+                }
             }
         }
 
@@ -313,7 +391,95 @@ impl Sparkline {
                     .inert(),
             );
         }
-        root = root.child(enter_anim.wrap_plot(&self.key, data_layer));
+        if let Some((ry, lbl, rc)) = ref_badge {
+            let fg = ensure_chart_aa_contrast(rc, bg, theme.dark);
+            data_layer = data_layer.child(
+                el().key(format!("{}/ref-lbl", self.key))
+                    .pin(None, Some((ry - 11.0).max(0.0)), Some(2.0), None)
+                    .inert()
+                    .child(text(lbl).font(TextStyle::new(8.5, 600.0).lh(10.0)).color(fg)),
+            );
+        }
+
+        let kind = self.kind;
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store, scope, self.key.clone());
+        let mut plot_clipped = el()
+            .key(format!("{}/plot", self.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
+            .child(enter_anim.wrap_plot(&self.key, data_layer));
+
+        if self.show_tooltip {
+            plot_clipped = plot_clipped
+                .on_pointer_move_local_handler(PointerHandler::from_erased(
+                    move |_, ev: PointerEvent, _| {
+                        let eff_w = (ev.w - pad_x * 2.0).max(1.0);
+                        let idx = match kind {
+                            SparklineKind::Bar => nearest_band_index(
+                                ev.x.clamp(pad_x, pad_x + eff_w),
+                                n,
+                                pad_x,
+                                eff_w,
+                            )
+                            .unwrap_or(0),
+                            SparklineKind::Line | SparklineKind::Area => {
+                                if n <= 1 {
+                                    0
+                                } else {
+                                    (((ev.x - pad_x) / eff_w).clamp(0.0, 1.0) * (n - 1) as f32)
+                                        .round() as usize
+                                }
+                                .min(n - 1)
+                            }
+                        };
+                        let cur = st_mv
+                            .get::<SparklineUiState>(&sc_mv, &k_mv)
+                            .unwrap_or_default();
+                        if cur.hover_idx != Some(idx) || (ev.x - cur.hover_x).abs() > 4.0 {
+                            st_mv.update(&sc_mv, &k_mv, SparklineUiState::default, |u| {
+                                u.hover_idx = Some(idx);
+                                u.hover_x = ev.x;
+                            });
+                        }
+                    },
+                ))
+                .on_hover_change_any(move |inside, _| {
+                    if !inside {
+                        let cur = st_ex
+                            .get::<SparklineUiState>(&sc_ex, &k_ex)
+                            .unwrap_or_default();
+                        if cur.hover_idx.is_some() {
+                            st_ex.update(&sc_ex, &k_ex, SparklineUiState::default, |u| {
+                                u.hover_idx = None;
+                            });
+                        }
+                    }
+                });
+        }
+
+        let tip_content = if self.show_tooltip {
+            hover_idx.and_then(|hi| {
+                let v = *finite.get(hi)?;
+                let mut rows = vec![ChartTooltipRow::new(
+                    if is_zh { "数值" } else { "Value" },
+                    format_chart_number(v, 1),
+                    Some(color),
+                )];
+                if let Some((rv, _, _)) = self.ref_line {
+                    rows.push(ChartTooltipRow::new(
+                        if is_zh { "参考线" } else { "Ref" },
+                        format_chart_number(rv, 1),
+                        None,
+                    ));
+                }
+                Some((format!("#{}", hi + 1), rows, [hover_anchor_x, hover_anchor_y]))
+            })
+        } else {
+            None
+        };
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [w.max(200.0), h.max(88.0)]);
+        root = root.child(plot_clipped).child(tip);
 
         self.parts.apply_root(root, theme)
     }
@@ -357,11 +523,15 @@ pub enum RingProgressPart {
     Center,
 }
 
+/// Ant Design Charts `TinyRingProgress` alias for [`RingProgress`].
+pub type TinyRingProgress = RingProgress;
+
 /// Compact GPU-antialiased circular progress ring (`@ant-design/plots` `RingProgress`),
 /// reusing `circular_arc::build_circular_arc_ctx` with automatic CPU fallback and strict `0-FPS` idle.
 pub struct RingProgress {
     key: String,
     percent: f64,
+    target: Option<f64>,
     size: f32,
     stroke_width: f32,
     color: Option<Color>,
@@ -386,6 +556,7 @@ impl RingProgress {
         Self {
             key: key.into(),
             percent: p,
+            target: None,
             size: 72.0,
             stroke_width: 7.0,
             color: None,
@@ -395,6 +566,18 @@ impl RingProgress {
             replay_token: 0,
             parts: PartModifiers::new(),
         }
+    }
+
+    /// Places a crisp radial target marker tick along the ring (`0.0..=1.0` or `0.0..=100.0`).
+    pub fn target(mut self, target: f64) -> Self {
+        self.target = if !target.is_finite() {
+            None
+        } else if target > 1.0 {
+            Some((target / 100.0).clamp(0.0, 1.0))
+        } else {
+            Some(target.clamp(0.0, 1.0))
+        };
+        self
     }
 
     pub fn size(mut self, size: f32) -> Self {
@@ -481,11 +664,34 @@ impl RingProgress {
         }
         let enter_anim = chart_enter_progress(cx, &self.key, self.animate, self.replay_token);
         let revealed_arc = enter_anim.wrap_sector_plot(cx, &self.key, arc, bg, -FRAC_PI_2, TAU);
-        let ring = el()
+        let sw = self.stroke_width.min(sz * 0.25);
+        let target_marker = self.target.map(|t| {
+            let ink = theme.color_text;
+            let ang = -FRAC_PI_2 + t as f32 * TAU;
+            canvas_with(move |s: [f32; 2], _| {
+                let cx0 = s[0] * 0.5;
+                let cy0 = s[1] * 0.5;
+                let r_mid = (s[0].min(s[1]) - sw) * 0.5;
+                let r_in = (r_mid - sw * 0.65).max(0.0);
+                let r_out = r_mid + sw * 0.65;
+                let (sin_a, cos_a) = ang.sin_cos();
+                let p0 = [cx0 + r_in * cos_a, cy0 + r_in * sin_a];
+                let p1 = [cx0 + r_out * cos_a, cy0 + r_out * sin_a];
+                Shape::with_capacity(2)
+                    .segment(p0, p1, 3.6, LineCap::Butt, bg.alpha(0.9))
+                    .segment(p0, p1, 1.8, LineCap::Butt, ink)
+            })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
+        });
+        let mut ring = el()
             .key(format!("{}/ring", self.key))
             .size(sz, sz)
-            .child(revealed_arc)
-            .child(self.parts.apply_part(RingProgressPart::Center, center, theme));
+            .child(revealed_arc);
+        if let Some(tm) = target_marker {
+            ring = ring.child(tm);
+        }
+        ring = ring.child(self.parts.apply_part(RingProgressPart::Center, center, theme));
         let root = el()
             .key(self.key.clone())
             .role("img")
@@ -508,14 +714,23 @@ mod tests {
         for theme in [AntTheme::light(), AntTheme::dark()] {
             let cx = UiCtx::standalone(&theme);
             let _ = TinyLine::new("tl", vec![1.0, 4.0, 2.0, 5.0])
+                .reference_line(3.5, Some("SLA".into()), None)
+                .show_tooltip(true)
                 .replay_token(1)
                 .build(&cx);
             let _ = TinyArea::new("ta", vec![2.0, 3.0, 6.0, 4.0])
+                .reference_line(4.5, None, None)
                 .animate(ChartAnimate::disabled())
                 .build(&cx);
-            let _ = TinyColumn::new("tc", vec![5.0, 3.0, 8.0, 2.0]).build(&cx);
-            let _ = RingProgress::new("rp", 0.72).label("CPU").build(&cx);
+            let _ = TinyColumn::new("tc", vec![5.0, 3.0, 8.0, 2.0])
+                .reference_line(6.0, Some("Goal".into()), None)
+                .build(&cx);
+            let _ = TinyRingProgress::new("rp", 0.72)
+                .target(0.85)
+                .label("CPU")
+                .build(&cx);
             let _ = RingProgress::new("rp-off", 72.0)
+                .target(90.0)
                 .animate(ChartAnimate::disabled())
                 .build(&cx);
         }

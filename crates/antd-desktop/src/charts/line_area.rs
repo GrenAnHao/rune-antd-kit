@@ -18,7 +18,7 @@ use rune::{
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, paint_dashed_segment,
-    paint_disc, place_tooltip_x, smooth_monotone_points,
+    paint_disc, smooth_monotone_points,
 };
 use super::plot_kit::{
     AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn,
@@ -27,7 +27,7 @@ use super::plot_kit::{
     HighlightMode, LabelCandidate, LegendFilterState, attach_brush_x, build_brush_x_overlay,
     build_positioned_legend, chart_enter_progress, chart_hover_cb, chart_select_cb,
     estimate_label_size, paint_annotations, paint_axis_crosshair, paint_brush_band,
-    place_non_overlapping_labels, render_annotation_badges, render_gliding_tooltip,
+    place_non_overlapping_labels, render_annotation_badges, render_gliding_tooltip_placed,
     render_placed_labels, resolve_state_token, toggle_selection_key, wrap_chart_with_legend,
     write_brush_x,
 };
@@ -63,6 +63,10 @@ pub enum LineAreaMode {
     Standard,
     Stacked,
     Normalized,
+    /// Positive/negative split difference fill between the first two visible series.
+    Difference,
+    /// Symmetric silhouette baseline (`y_offset = -0.5 * sum`) stacked streamgraph.
+    Streamgraph,
 }
 
 impl LineAreaMode {
@@ -84,6 +88,16 @@ pub struct LineSeries {
     pub stroke_width: f32,
     pub dashed: bool,
     pub visible: bool,
+    /// Whether to bridge non-finite (`NaN`/null) gaps with a continuous segment.
+    pub connect_nulls: bool,
+    /// Optional lower boundary array paired with `values` for Range Spline Area (`[low, high]`).
+    pub range_low: Option<Vec<f64>>,
+    /// Optional `(threshold, above_color, below_color)` split coloring for the stroke.
+    pub threshold_color: Option<(f64, Color, Color)>,
+    /// Renders a direct end-of-line series label beside the last finite point.
+    pub end_label: bool,
+    /// Optional per-series curve interpolation override (e.g. mix `Step` + `Smooth` in `DualAxes`).
+    pub curve_mode: Option<LineCurveMode>,
 }
 
 impl LineSeries {
@@ -98,6 +112,11 @@ impl LineSeries {
             stroke_width: 2.0,
             dashed: false,
             visible: true,
+            connect_nulls: false,
+            range_low: None,
+            threshold_color: None,
+            end_label: false,
+            curve_mode: None,
         }
     }
 
@@ -128,6 +147,33 @@ impl LineSeries {
 
     pub fn visible(mut self, visible: bool) -> Self {
         self.visible = visible;
+        self
+    }
+
+    pub fn connect_nulls(mut self, connect: bool) -> Self {
+        self.connect_nulls = connect;
+        self
+    }
+
+    pub fn range_low(mut self, low_values: Vec<f64>) -> Self {
+        self.range_low = Some(low_values);
+        self
+    }
+
+    pub fn threshold_color(mut self, threshold: f64, above: Color, below: Color) -> Self {
+        if threshold.is_finite() {
+            self.threshold_color = Some((threshold, above, below));
+        }
+        self
+    }
+
+    pub fn end_label(mut self, show: bool) -> Self {
+        self.end_label = show;
+        self
+    }
+
+    pub fn curve_mode(mut self, mode: LineCurveMode) -> Self {
+        self.curve_mode = Some(mode);
         self
     }
 }
@@ -217,7 +263,7 @@ pub enum LineAreaChartPart {
 pub type LineSeriesToggleFn = Rc<dyn Fn(StateAccess<'_>, &str, bool, &mut Tx)>;
 pub type LineCurveChangeFn = Rc<dyn Fn(StateAccess<'_>, LineCurveMode, &mut Tx)>;
 
-fn interpolate_line_pts(pts: &[[f32; 2]], mode: LineCurveMode) -> Vec<[f32; 2]> {
+pub(super) fn interpolate_line_pts(pts: &[[f32; 2]], mode: LineCurveMode) -> Vec<[f32; 2]> {
     match mode {
         LineCurveMode::Smooth if pts.len() >= 3 => smooth_monotone_points(pts, 10),
         LineCurveMode::Step if pts.len() >= 2 => {
@@ -231,6 +277,108 @@ fn interpolate_line_pts(pts: &[[f32; 2]], mode: LineCurveMode) -> Vec<[f32; 2]> 
         }
         _ => pts.to_vec(),
     }
+}
+
+fn split_finite_runs(vals: &[f64], connect_nulls: bool) -> Vec<Vec<(usize, f64)>> {
+    if connect_nulls {
+        let run: Vec<(usize, f64)> = vals
+            .iter()
+            .enumerate()
+            .filter_map(|(k, &v)| v.is_finite().then_some((k, v)))
+            .collect();
+        return if run.is_empty() { Vec::new() } else { vec![run] };
+    }
+    let mut runs = Vec::new();
+    let mut cur = Vec::new();
+    for (k, &v) in vals.iter().enumerate() {
+        if v.is_finite() {
+            cur.push((k, v));
+        } else if !cur.is_empty() {
+            runs.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        runs.push(cur);
+    }
+    runs
+}
+
+fn paint_threshold_polyline(
+    mut shape: Shape,
+    pts: &[[f32; 2]],
+    y_thresh: f32,
+    above: Color,
+    below: Color,
+    stroke_w: f32,
+    dashed: bool,
+) -> Shape {
+    let draw_seg = |mut sh: Shape, a: [f32; 2], b: [f32; 2], c: Color| -> Shape {
+        if dashed {
+            sh = paint_dashed_segment(sh, a, b, stroke_w, [6.0, 4.0], c);
+        } else {
+            sh = sh.segment(a, b, stroke_w, LineCap::Round, c);
+        }
+        sh
+    };
+    for win in pts.windows(2) {
+        let p0 = win[0];
+        let p1 = win[1];
+        let d0 = p0[1] - y_thresh; // <= 0 is above threshold (screen Y grows downward)
+        let d1 = p1[1] - y_thresh;
+        if (d0 <= 0.0 && d1 <= 0.0) || (d0 >= 0.0 && d1 >= 0.0) {
+            let c = if d0 + d1 <= 0.0 { above } else { below };
+            shape = draw_seg(shape, p0, p1, c);
+        } else {
+            let denom = p1[1] - p0[1];
+            let t = if denom.abs() > 1e-6 {
+                ((y_thresh - p0[1]) / denom).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            let mid = [p0[0] + (p1[0] - p0[0]) * t, y_thresh];
+            let c0 = if d0 <= 0.0 { above } else { below };
+            let c1 = if d1 <= 0.0 { above } else { below };
+            shape = draw_seg(shape, p0, mid, c0);
+            shape = draw_seg(shape, mid, p1, c1);
+        }
+    }
+    shape
+}
+
+fn paint_difference_fills(
+    mut shape: Shape,
+    a_pts: &[[f32; 2]],
+    b_pts: &[[f32; 2]],
+    pos_fill: Color,
+    neg_fill: Color,
+) -> Shape {
+    let n = a_pts.len().min(b_pts.len());
+    for i in 0..n.saturating_sub(1) {
+        let (a0, a1) = (a_pts[i], a_pts[i + 1]);
+        let (b0, b1) = (b_pts[i], b_pts[i + 1]);
+        let d0 = b0[1] - a0[1]; // >= 0 means A is visually above B (A >= B)
+        let d1 = b1[1] - a1[1];
+        if (d0 >= 0.0 && d1 >= 0.0) || (d0 <= 0.0 && d1 <= 0.0) {
+            let fill = if d0 + d1 >= 0.0 { pos_fill } else { neg_fill };
+            shape = shape.fill(vec![a0, a1, b1, b0], fill);
+        } else {
+            let denom = d0 - d1;
+            let t = if denom.abs() > 1e-6 {
+                (d0 / denom).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            let cross = [
+                a0[0] + (a1[0] - a0[0]) * t,
+                a0[1] + (a1[1] - a0[1]) * t,
+            ];
+            let f0 = if d0 >= 0.0 { pos_fill } else { neg_fill };
+            let f1 = if d1 >= 0.0 { pos_fill } else { neg_fill };
+            shape = shape.fill(vec![a0, cross, b0], f0);
+            shape = shape.fill(vec![cross, a1, b1], f1);
+        }
+    }
+    shape
 }
 
 /// Builds priority-filtered, decluttered data-label candidates for one or more series so dense
@@ -739,11 +887,17 @@ impl LineAreaChart {
             }
         }
 
-        let is_stacked = matches!(active_area_mode, LineAreaMode::Stacked | LineAreaMode::Normalized);
+        let is_stacked = matches!(
+            active_area_mode,
+            LineAreaMode::Stacked | LineAreaMode::Normalized | LineAreaMode::Streamgraph
+        );
+        let is_diff = active_area_mode == LineAreaMode::Difference;
+        let is_stream = active_area_mode == LineAreaMode::Streamgraph;
         let mut series_lo: Vec<Vec<f64>> = vec![vec![0.0; view_len]; self.series.len()];
         let mut series_hi: Vec<Vec<f64>> = vec![vec![0.0; view_len]; self.series.len()];
         let mut series_raw: Vec<Vec<f64>> = vec![vec![f64::NAN; view_len]; self.series.len()];
         let mut running = vec![0.0_f64; view_len];
+        let stream_offset: Vec<f64> = stacked_totals.iter().map(|&tot| -0.5 * tot).collect();
 
         for &si in &vis_indices {
             for k in 0..view_len {
@@ -755,14 +909,31 @@ impl LineAreaChart {
                 series_raw[si][k] = raw;
                 let pos = if raw.is_finite() { raw.max(0.0) } else { 0.0 };
                 match active_area_mode {
-                    LineAreaMode::Standard => {
-                        series_lo[si][k] = 0.0;
-                        series_hi[si][k] = raw;
+                    LineAreaMode::Standard | LineAreaMode::Difference => {
+                        if let Some(ref lows) = self.series[si].range_low {
+                            let lo_raw = lows.get(slice_lo + k).copied().unwrap_or(f64::NAN);
+                            if raw.is_finite() && lo_raw.is_finite() {
+                                series_lo[si][k] = lo_raw.min(raw);
+                                series_hi[si][k] = lo_raw.max(raw);
+                            } else {
+                                series_lo[si][k] = f64::NAN;
+                                series_hi[si][k] = f64::NAN;
+                            }
+                        } else {
+                            series_lo[si][k] = 0.0;
+                            series_hi[si][k] = raw;
+                        }
                     }
                     LineAreaMode::Stacked => {
                         series_lo[si][k] = running[k];
                         running[k] += pos;
                         series_hi[si][k] = running[k];
+                    }
+                    LineAreaMode::Streamgraph => {
+                        let base = stream_offset[k];
+                        series_lo[si][k] = base + running[k];
+                        running[k] += pos;
+                        series_hi[si][k] = base + running[k];
                     }
                     LineAreaMode::Normalized => {
                         let denom = stacked_totals[k].max(1e-9);
@@ -854,6 +1025,20 @@ impl LineAreaChart {
                         d_max = d_max.max(v);
                     }
                 }
+                if self.series[si].range_low.is_some() || is_stream {
+                    for &v in &series_lo[si] {
+                        if v.is_finite() {
+                            d_min = d_min.min(v);
+                            d_max = d_max.max(v);
+                        }
+                    }
+                }
+                if let Some((th, _, _)) = self.series[si].threshold_color
+                    && th.is_finite()
+                {
+                    d_min = d_min.min(th);
+                    d_max = d_max.max(th);
+                }
             }
             for ann in &all_annotations {
                 match ann {
@@ -878,9 +1063,15 @@ impl LineAreaChart {
                 d_min = 0.0;
                 d_max = 100.0;
             }
-            compute_nice_bounds(d_min, d_max, self.include_zero || is_stacked, 4)
+            compute_nice_bounds(
+                d_min,
+                d_max,
+                !is_stream && (self.include_zero || active_area_mode == LineAreaMode::Stacked),
+                4,
+            )
         };
         let y_span = (y_hi - y_lo).max(1e-6);
+        let has_end_labels = vis_indices.iter().any(|&si| self.series[si].end_label);
         let plot_w = if ui.measured_w > 80.0 {
             ui.measured_w
         } else {
@@ -888,9 +1079,10 @@ impl LineAreaChart {
         };
         let plot_h = self.height;
         let pad_x = 12.0_f32;
+        let pad_right = if has_end_labels { 76.0_f32 } else { pad_x };
         let pad_top = 12.0_f32;
         let pad_bot = 8.0_f32;
-        let inner_w = (plot_w - pad_x * 2.0).max(24.0);
+        let inner_w = (plot_w - pad_x - pad_right).max(24.0);
         let inner_h = (plot_h - pad_top - pad_bot).max(24.0);
 
         let y_to_px_h = move |v: f64, ih: f32| -> f32 {
@@ -963,22 +1155,39 @@ impl LineAreaChart {
             (Shape::new(), Vec::new())
         };
 
-        type DrawSeriesMeta = (String, Color, f32, bool, bool, f32, Vec<f64>, Vec<f64>);
+        struct DrawSeriesMeta {
+            id: String,
+            color: Color,
+            stroke_width: f32,
+            dashed: bool,
+            fill_area: bool,
+            area_opacity: f32,
+            connect_nulls: bool,
+            has_range_low: bool,
+            threshold_color: Option<(f64, Color, Color)>,
+            curve_mode: LineCurveMode,
+            lo_vals: Vec<f64>,
+            hi_vals: Vec<f64>,
+        }
         // Clone data needed inside `canvas_with` (1:1 real `[cw, ch]` drawing).
         let draw_series_meta: Vec<DrawSeriesMeta> = vis_indices
             .iter()
             .map(|&si| {
                 let s = &self.series[si];
-                (
-                    s.id.clone(),
-                    s.color.unwrap_or(palette[si % palette.len()]),
-                    s.stroke_width,
-                    s.dashed,
-                    s.fill_area,
-                    s.area_opacity,
-                    series_lo[si].clone(),
-                    series_hi[si].clone(),
-                )
+                DrawSeriesMeta {
+                    id: s.id.clone(),
+                    color: s.color.unwrap_or(palette[si % palette.len()]),
+                    stroke_width: s.stroke_width,
+                    dashed: s.dashed,
+                    fill_area: s.fill_area,
+                    area_opacity: s.area_opacity,
+                    connect_nulls: s.connect_nulls,
+                    has_range_low: s.range_low.is_some(),
+                    threshold_color: s.threshold_color,
+                    curve_mode: s.curve_mode.unwrap_or(active_curve),
+                    lo_vals: series_lo[si].clone(),
+                    hi_vals: series_hi[si].clone(),
+                }
             })
             .collect();
         let draw_anns = all_annotations.clone();
@@ -1006,7 +1215,7 @@ impl LineAreaChart {
         let grid_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(16.0);
             let ch = sz[1].max(16.0);
-            let iw = (cw - pad_x * 2.0).max(16.0);
+            let iw = (cw - pad_x - pad_right).max(16.0);
             let ih = (ch - pad_top - pad_bot).max(16.0);
             let layout = AnnotationLayout::categorical(pad_x, pad_top, iw, ih, view_len, y_lo, y_hi, false);
             let mut shape = Shape::with_capacity(20);
@@ -1029,7 +1238,23 @@ impl LineAreaChart {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
 
-        let data_series_meta = draw_series_meta.clone();
+        let data_series_meta: Vec<DrawSeriesMeta> = draw_series_meta
+            .iter()
+            .map(|m| DrawSeriesMeta {
+                id: m.id.clone(),
+                color: m.color,
+                stroke_width: m.stroke_width,
+                dashed: m.dashed,
+                fill_area: m.fill_area,
+                area_opacity: m.area_opacity,
+                connect_nulls: m.connect_nulls,
+                has_range_low: m.has_range_low,
+                threshold_color: m.threshold_color,
+                curve_mode: m.curve_mode,
+                lo_vals: m.lo_vals.clone(),
+                hi_vals: m.hi_vals.clone(),
+            })
+            .collect();
         let data_selected = draw_selected.clone();
         let data_focused = draw_focused.clone();
         let data_labels_snap = draw_labels_snap.clone();
@@ -1037,7 +1262,7 @@ impl LineAreaChart {
         let data_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(16.0);
             let ch = sz[1].max(16.0);
-            let iw = (cw - pad_x * 2.0).max(16.0);
+            let iw = (cw - pad_x - pad_right).max(16.0);
             let ih = (ch - pad_top - pad_bot).max(16.0);
             let base_y = pad_top + ih;
             let mut shape = Shape::with_capacity(32);
@@ -1048,7 +1273,46 @@ impl LineAreaChart {
                 hl_mode
             };
 
-            for (sid, color, sw_base, dashed, fill_area, area_op, lo_vals, hi_vals) in &data_series_meta {
+            // Positive/negative split fill between the first two visible series in Difference mode
+            if is_diff && data_series_meta.len() >= 2 {
+                let s0 = &data_series_meta[0];
+                let s1 = &data_series_meta[1];
+                let mut cur_a = Vec::new();
+                let mut cur_b = Vec::new();
+                let diff_curve = s0.curve_mode;
+                let flush_diff = |mut sh: Shape, a: &mut Vec<[f32; 2]>, b: &mut Vec<[f32; 2]>| -> Shape {
+                    if a.len() >= 2 && b.len() >= 2 {
+                        let ia = interpolate_line_pts(a, diff_curve);
+                        let ib = interpolate_line_pts(b, diff_curve);
+                        sh = paint_difference_fills(
+                            sh,
+                            &ia,
+                            &ib,
+                            data_theme.success.base.alpha(if data_theme.dark { 0.34 } else { 0.24 }),
+                            data_theme.error.base.alpha(if data_theme.dark { 0.34 } else { 0.24 }),
+                        );
+                    }
+                    a.clear();
+                    b.clear();
+                    sh
+                };
+                for k in 0..view_len {
+                    let va = s0.hi_vals.get(k).copied().unwrap_or(f64::NAN);
+                    let vb = s1.hi_vals.get(k).copied().unwrap_or(f64::NAN);
+                    if va.is_finite() && vb.is_finite() {
+                        let px = x_to_px_w(k, view_len, iw);
+                        cur_a.push([px, y_to_px_h(va, ih)]);
+                        cur_b.push([px, y_to_px_h(vb, ih)]);
+                    } else if !(s0.connect_nulls && s1.connect_nulls) {
+                        shape = flush_diff(shape, &mut cur_a, &mut cur_b);
+                    }
+                }
+                shape = flush_diff(shape, &mut cur_a, &mut cur_b);
+            }
+
+            for m in &data_series_meta {
+                let sid = &m.id;
+                let color = &m.color;
                 let is_foc = data_focused.as_deref() == Some(sid.as_str());
                 let series_has_sel = data_selected.iter().any(|k| {
                     k.starts_with(&format!("{sid}:"))
@@ -1067,7 +1331,7 @@ impl LineAreaChart {
                 } else {
                     tok.opacity(&state_style)
                 };
-                let stroke_w = *sw_base
+                let stroke_w = m.stroke_width
                     + if matches!(tok, ElementStateToken::Selected) {
                         1.2
                     } else if is_foc {
@@ -1076,66 +1340,113 @@ impl LineAreaChart {
                         0.0
                     };
 
-                let hi_pts: Vec<[f32; 2]> = hi_vals
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, v)| v.is_finite())
-                    .map(|(k, &v)| [x_to_px_w(k, view_len, iw), y_to_px_h(v, ih)])
-                    .collect();
-                if hi_pts.is_empty() {
-                    continue;
+                if let Some((th, _, _)) = m.threshold_color {
+                    let py_th = y_to_px_h(th, ih);
+                    shape = paint_dashed_segment(
+                        shape,
+                        [pad_x, py_th],
+                        [pad_x + iw, py_th],
+                        1.0,
+                        [4.0, 4.0],
+                        data_theme.color_border,
+                    );
                 }
-                let draw_hi = interpolate_line_pts(&hi_pts, active_curve);
-                let want_fill = *fill_area || is_stacked;
 
-                if want_fill && draw_hi.len() >= 2 {
-                    if is_stacked {
-                        let lo_pts: Vec<[f32; 2]> = lo_vals
-                            .iter()
-                            .enumerate()
-                            .map(|(k, &v)| [x_to_px_w(k, view_len, iw), y_to_px_h(v, ih)])
-                            .collect();
-                        let draw_lo = interpolate_line_pts(&lo_pts, active_curve);
-                        let mut poly = Vec::with_capacity(draw_hi.len() + draw_lo.len());
-                        poly.extend_from_slice(&draw_hi);
-                        poly.extend(draw_lo.into_iter().rev());
-                        let base_a = if active_area_mode == LineAreaMode::Normalized {
-                            0.62
+                let hi_runs = split_finite_runs(&m.hi_vals, m.connect_nulls);
+                let want_fill = !is_diff && (m.fill_area || is_stacked || m.has_range_low);
+                let mut range_lo_drawn = false;
+
+                for run in hi_runs {
+                    if run.is_empty() {
+                        continue;
+                    }
+                    let hi_pts: Vec<[f32; 2]> = run
+                        .iter()
+                        .map(|&(k, v)| [x_to_px_w(k, view_len, iw), y_to_px_h(v, ih)])
+                        .collect();
+                    let draw_hi = interpolate_line_pts(&hi_pts, m.curve_mode);
+
+                    if want_fill && draw_hi.len() >= 2 {
+                        if is_stacked || m.has_range_low {
+                            let lo_pts: Vec<[f32; 2]> = run
+                                .iter()
+                                .map(|&(k, _)| {
+                                    let lv = m.lo_vals.get(k).copied().unwrap_or(0.0);
+                                    let safe_lv = if lv.is_finite() { lv } else { 0.0 };
+                                    [x_to_px_w(k, view_len, iw), y_to_px_h(safe_lv, ih)]
+                                })
+                                .collect();
+                            let draw_lo = interpolate_line_pts(&lo_pts, m.curve_mode);
+                            let mut poly = Vec::with_capacity(draw_hi.len() + draw_lo.len());
+                            poly.extend_from_slice(&draw_hi);
+                            poly.extend(draw_lo.iter().copied().rev());
+                            let base_a = match active_area_mode {
+                                LineAreaMode::Normalized => 0.62,
+                                LineAreaMode::Streamgraph => m.area_opacity.clamp(0.45, 0.72),
+                                _ if m.has_range_low => m.area_opacity.clamp(0.16, 0.36),
+                                _ => m.area_opacity.clamp(0.18, 0.34),
+                            };
+                            shape = shape.fill(poly, color.alpha(base_a * stroke_alpha));
+                            if m.has_range_low && draw_lo.len() >= 2 {
+                                shape = shape.stroke(
+                                    draw_lo,
+                                    (stroke_w * 0.75).max(1.0),
+                                    color.alpha(0.65 * stroke_alpha),
+                                );
+                                range_lo_drawn = true;
+                            }
                         } else {
-                            area_op.clamp(0.18, 0.34)
-                        };
-                        shape = shape.fill(poly, color.alpha(base_a * stroke_alpha));
-                    } else {
-                        let bands = 8usize;
-                        let base_a = area_op.min(0.24) * stroke_alpha;
-                        for b in 0..bands {
-                            let f0 = b as f32 / bands as f32;
-                            let f1 = (b + 1) as f32 / bands as f32;
-                            let mut poly = Vec::with_capacity(draw_hi.len() * 2);
-                            for &[px, py] in &draw_hi {
-                                poly.push([px, py + (base_y - py) * f0]);
+                            let bands = 8usize;
+                            let base_a = m.area_opacity.min(0.24) * stroke_alpha;
+                            for b in 0..bands {
+                                let f0 = b as f32 / bands as f32;
+                                let f1 = (b + 1) as f32 / bands as f32;
+                                let mut poly = Vec::with_capacity(draw_hi.len() * 2);
+                                for &[px, py] in &draw_hi {
+                                    poly.push([px, py + (base_y - py) * f0]);
+                                }
+                                for &[px, py] in draw_hi.iter().rev() {
+                                    poly.push([px, py + (base_y - py) * f1]);
+                                }
+                                let band_a = base_a * (1.0 - f0).powf(1.35) * 0.65;
+                                shape = shape.fill(poly, color.alpha(band_a));
                             }
-                            for &[px, py] in draw_hi.iter().rev() {
-                                poly.push([px, py + (base_y - py) * f1]);
+                        }
+                    }
+
+                    if draw_hi.len() >= 2 {
+                        if let Some((th, above_c, below_c)) = m.threshold_color {
+                            shape = paint_threshold_polyline(
+                                shape,
+                                &draw_hi,
+                                y_to_px_h(th, ih),
+                                above_c.alpha(stroke_alpha),
+                                below_c.alpha(stroke_alpha),
+                                stroke_w,
+                                m.dashed,
+                            );
+                        } else {
+                            let sc = color.alpha(stroke_alpha);
+                            if m.dashed {
+                                for win in draw_hi.windows(2) {
+                                    shape = paint_dashed_segment(
+                                        shape,
+                                        win[0],
+                                        win[1],
+                                        stroke_w,
+                                        [6.0, 4.0],
+                                        sc,
+                                    );
+                                }
+                            } else {
+                                shape = shape.stroke(draw_hi, stroke_w, sc);
                             }
-                            let band_a = base_a * (1.0 - f0).powf(1.35) * 0.65;
-                            shape = shape.fill(poly, color.alpha(band_a));
                         }
                     }
                 }
+                let _ = range_lo_drawn;
 
-                if draw_hi.len() >= 2 {
-                    let sc = color.alpha(stroke_alpha);
-                    if *dashed {
-                        for win in draw_hi.windows(2) {
-                            shape = paint_dashed_segment(shape, win[0], win[1], stroke_w, [6.0, 4.0], sc);
-                        }
-                    } else {
-                        shape = shape.stroke(draw_hi, stroke_w, sc);
-                    }
-                }
-
-                for (k, &val) in hi_vals.iter().enumerate() {
+                for (k, &val) in m.hi_vals.iter().enumerate() {
                     if !val.is_finite() {
                         continue;
                     }
@@ -1144,7 +1455,12 @@ impl LineAreaChart {
                     let pt_sel = data_selected.contains(&sel_key)
                         || (!cat_s.is_empty() && data_selected.contains(cat_s));
                     if pt_sel || (draw_show_dots && stroke_alpha > 0.4) {
-                        static_dots.push((x_to_px_w(k, view_len, iw), y_to_px_h(val, ih), *color, pt_sel));
+                        let dot_c = if let Some((th, above_c, below_c)) = m.threshold_color {
+                            if val >= th { above_c } else { below_c }
+                        } else {
+                            *color
+                        };
+                        static_dots.push((x_to_px_w(k, view_len, iw), y_to_px_h(val, ih), dot_c, pt_sel));
                     }
                 }
             }
@@ -1169,7 +1485,7 @@ impl LineAreaChart {
         let overlay_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(16.0);
             let ch = sz[1].max(16.0);
-            let iw = (cw - pad_x * 2.0).max(16.0);
+            let iw = (cw - pad_x - pad_right).max(16.0);
             let ih = (ch - pad_top - pad_bot).max(16.0);
             let mut shape = Shape::with_capacity(16);
 
@@ -1202,7 +1518,8 @@ impl LineAreaChart {
                 } else {
                     hl_mode
                 };
-                for (sid, color, _, _, _, _, _, hi_vals) in &draw_series_meta {
+                for m in &draw_series_meta {
+                    let sid = &m.id;
                     let is_foc = draw_focused.as_deref() == Some(sid.as_str());
                     let series_has_sel = draw_selected
                         .iter()
@@ -1219,12 +1536,12 @@ impl LineAreaChart {
                     } else {
                         tok.opacity(&state_style)
                     };
-                    if let Some(&val) = hi_vals.get(hi)
+                    if let Some(&val) = m.hi_vals.get(hi)
                         && val.is_finite()
                     {
                         let dx = x_to_px_w(hi, view_len, iw);
                         let dy = y_to_px_h(val, ih);
-                        let dc = color.alpha(stroke_alpha);
+                        let dc = m.color.alpha(stroke_alpha);
                         shape = paint_disc(shape, dx, dy, 8.0, dc.alpha(0.22));
                         shape = paint_disc(shape, dx, dy, 6.5, ring_center);
                         shape = paint_disc(shape, dx, dy, 4.5, dc);
@@ -1237,6 +1554,47 @@ impl LineAreaChart {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
         let _ = draw_anns;
+
+        // Direct end-of-line series labels (reserved pad_right = 76px prevents clipping)
+        let mut end_label_els = Vec::new();
+        if has_end_labels && view_len > 0 {
+            let mut raw_ends: Vec<(usize, f32, String, Color)> = Vec::new();
+            for &si in &vis_indices {
+                let s = &self.series[si];
+                if !s.end_label {
+                    continue;
+                }
+                if let Some((k, &v)) = series_hi[si]
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(_, v)| v.is_finite())
+                {
+                    let c = s.color.unwrap_or(palette[si % palette.len()]);
+                    raw_ends.push((k, y_to_px(v), s.label.clone(), c));
+                }
+            }
+            raw_ends.sort_by(|a, b| a.1.total_cmp(&b.1));
+            let mut last_y = -100.0_f32;
+            for (ei, (k, py, lbl, c)) in raw_ends.into_iter().enumerate() {
+                let ey = (py - 7.0).max(last_y + 15.0).clamp(2.0, (plot_h - 16.0).max(2.0));
+                last_y = ey;
+                let ex = (x_to_px(k, view_len) + 8.0).min((plot_w - 66.0).max(pad_x));
+                let fg = ensure_chart_aa_contrast(c, bg, theme.dark);
+                end_label_els.push(
+                    el().key(format!("{}/end-lbl-{ei}", self.key))
+                        .pin(Some(ex), Some(ey), None, None)
+                        .max_w((plot_w - ex - 2.0).max(24.0))
+                        .inert()
+                        .child(
+                            text(lbl)
+                                .font(rune::TextStyle::new(10.5, 600.0).lh(14.0))
+                                .color(fg)
+                                .truncate(),
+                        ),
+                );
+            }
+        }
 
         // Data labels (priority-filtered extrema + generous anti-collision padding >= 10px)
         let data_label_els = if self.data_labels != DataLabelPlacement::None && view_len > 0 {
@@ -1301,11 +1659,8 @@ impl LineAreaChart {
 
         let mut plot_box = el()
             .key(format!("{}/plot", self.key))
-            .grow(1.0)
-            .min_w(120.0)
-            .h(plot_h)
-            .clip_x()
-            .clip_y()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .on_layout_any(move |rect, _tx| {
                 let prev = st_lay
                     .get::<LineChartUiState>(&sc_lay, &k_lay)
@@ -1322,7 +1677,7 @@ impl LineAreaChart {
                     if view_len == 0 || ev.w <= 16.0 {
                         return;
                     }
-                    let eff_w = (ev.w - pad_x * 2.0).max(1.0);
+                    let eff_w = (ev.w - pad_x - pad_right).max(1.0);
                     let frac = ((ev.x - pad_x) / eff_w).clamp(0.0, 1.0);
                     let idx = if view_len <= 1 {
                         0
@@ -1412,7 +1767,7 @@ impl LineAreaChart {
                 if view_len == 0 || pick_data.is_empty() {
                     return;
                 }
-                let eff_w = (w - pad_x * 2.0).max(1.0);
+                let eff_w = (w - pad_x - pad_right).max(1.0);
                 let eff_h = (h - pad_top - pad_bot).max(1.0);
                 let frac = ((x - pad_x) / eff_w).clamp(0.0, 1.0);
                 let k = if view_len <= 1 { 0 } else { (frac * (view_len - 1) as f32).round() as usize }.min(view_len - 1);
@@ -1466,6 +1821,9 @@ impl LineAreaChart {
         for lbl_el in data_label_els {
             plot_box = plot_box.child(lbl_el);
         }
+        for el_end in end_label_els {
+            plot_box = plot_box.child(el_end);
+        }
         for ch_el in crosshair_badges {
             plot_box = plot_box.child(ch_el);
         }
@@ -1499,6 +1857,15 @@ impl LineAreaChart {
                     let vs = if active_area_mode == LineAreaMode::Normalized {
                         let tot = stacked_totals.get(hi).copied().unwrap_or(1.0).max(1e-9);
                         format!("{:.1}%", (raw.max(0.0) / tot) * 100.0)
+                    } else if s.range_low.is_some() {
+                        let lo = series_lo[si].get(hi).copied().unwrap_or(0.0);
+                        let hi_v = series_hi[si].get(hi).copied().unwrap_or(raw);
+                        format!(
+                            "{}–{}{}",
+                            format_chart_number(lo, self.decimals),
+                            format_chart_number(hi_v, self.decimals),
+                            self.unit
+                        )
                     } else if self.unit.is_empty() {
                         format_chart_number(raw, self.decimals)
                     } else {
@@ -1507,21 +1874,26 @@ impl LineAreaChart {
                     tip_rows.push(ChartTooltipRow::new(s.label.clone(), vs, Some(c)));
                 }
             }
-            let tip_x = place_tooltip_x(x_to_px(hi, view_len.max(1)), plot_w, 164.0);
-            (cat_lbl, tip_rows, [tip_x, 8.0])
+            let anchor_x = x_to_px(hi, view_len.max(1));
+            let anchor_y = ui.hover_y.unwrap_or(plot_h * 0.35);
+            (cat_lbl, tip_rows, [anchor_x, anchor_y])
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(LineAreaChartPart::Tooltip, tip, theme);
-            plot_box = plot_box.child(tip);
-        }
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]);
+        let tip = self.parts.apply_part(LineAreaChartPart::Tooltip, tip, theme);
+        let plot_host = el()
+            .grow(1.0)
+            .min_w(120.0)
+            .h(plot_h)
+            .child(plot_box)
+            .child(tip);
 
-        let plot_box = self.parts.apply_part(LineAreaChartPart::Plot, plot_box, theme);
+        let plot_box = self.parts.apply_part(LineAreaChartPart::Plot, plot_host, theme);
 
         // X-axis category labels
         let x_labels = row()
             .w_full()
             .pl(58.0)
-            .pr(12.0)
+            .pr(pad_right)
             .justify_between()
             .children(view_labels.iter().enumerate().filter_map(|(i, lbl)| {
                 let stride = (view_labels.len() / 8).max(1);
@@ -1555,11 +1927,18 @@ impl LineAreaChart {
         }
         let mut ctrls = row().gap(4.0).flex_wrap().center_y();
         if self.show_area_mode_toggle {
-            for (mode, lbl) in [
+            let mut modes = vec![
                 (LineAreaMode::Standard, loc.mode_standard.as_str()),
                 (LineAreaMode::Stacked, loc.mode_stacked.as_str()),
                 (LineAreaMode::Normalized, loc.mode_normalized.as_str()),
-            ] {
+            ];
+            if self.series.len() >= 2
+                || matches!(active_area_mode, LineAreaMode::Difference | LineAreaMode::Streamgraph)
+            {
+                modes.push((LineAreaMode::Difference, if is_zh { "差值" } else { "Diff" }));
+                modes.push((LineAreaMode::Streamgraph, if is_zh { "河流" } else { "Stream" }));
+            }
+            for (mode, lbl) in modes {
                 let st_a = store.clone();
                 let sc_a = scope.clone();
                 let k_a = self.key.clone();
@@ -1858,5 +2237,54 @@ mod tests {
             .expect("line state initialized");
         assert!(st.selected_initialized);
         assert!(st.selected_keys.contains("s1:1"));
+    }
+
+    #[test]
+    fn line_area_subvariants_nulls_range_threshold_endlabel_diff_stream_slider() {
+        let labels: Vec<String> = ["M1", "M2", "M3", "M4", "M5", "M6"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let runs_gap = split_finite_runs(&[1.0, 2.0, f64::NAN, 4.0, 5.0], false);
+        assert_eq!(runs_gap.len(), 2);
+        let runs_conn = split_finite_runs(&[1.0, 2.0, f64::NAN, 4.0, 5.0], true);
+        assert_eq!(runs_conn.len(), 1);
+        assert_eq!(runs_conn[0].len(), 4);
+
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = LineAreaChart::new(
+                "ln-range",
+                labels.clone(),
+                vec![
+                    LineSeries::new("band", "Band", vec![30.0, 42.0, f64::NAN, 58.0, 50.0, 64.0])
+                        .range_low(vec![18.0, 24.0, f64::NAN, 32.0, 28.0, 38.0])
+                        .connect_nulls(false)
+                        .end_label(true),
+                    LineSeries::new("thr", "Thr", vec![15.0, 48.0, 62.0, 25.0, 72.0, 40.0])
+                        .threshold_color(45.0, theme.success.base, theme.error.base)
+                        .curve_mode(LineCurveMode::Step)
+                        .end_label(true),
+                ],
+            )
+            .show_slider(true)
+            .default_slider_range(0.0, 1.0)
+            .default_tooltip(1)
+            .build(&cx);
+
+            let two = vec![
+                LineSeries::new("a", "A", vec![20.0, 40.0, 32.0, 55.0, 48.0, 62.0]),
+                LineSeries::new("b", "B", vec![30.0, 25.0, 44.0, 38.0, 56.0, 46.0]),
+            ];
+            let _ = LineAreaChart::new("ln-diff", labels.clone(), two.clone())
+                .area_mode(LineAreaMode::Difference)
+                .show_slider(true)
+                .build(&cx);
+            let _ = LineAreaChart::new("ln-stream", labels.clone(), two)
+                .area_mode(LineAreaMode::Streamgraph)
+                .show_slider(true)
+                .show_area_mode_toggle(true)
+                .build(&cx);
+        }
     }
 }

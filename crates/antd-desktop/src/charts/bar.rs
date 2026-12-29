@@ -19,20 +19,19 @@ use rune::{
 };
 
 use super::common::{
-    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, place_tooltip_x,
-    rounded_corners_poly,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button, rounded_corners_poly,
 };
 use super::plot_kit::{
     AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn,
     ChartInteraction, ChartLegendPosition, ChartLinkFocus, ChartLinkGroup, ChartSelectEvent,
     ChartSelectFn, DataLabelPlacement, HighlightMode, LabelCandidate,
     LegendFilterState, attach_brush_x, build_brush_x_overlay, build_positioned_legend,
-    chart_enter_progress, chart_hover_cb, chart_select_cb, estimate_label_size, paint_annotations,
-    paint_brush_band, place_non_overlapping_labels, read_brush_x, render_annotation_badges,
-    render_gliding_tooltip, render_placed_labels, resolve_state_token, toggle_selection_key,
-    wrap_chart_with_legend, write_brush_x,
+    chart_enter_progress, chart_hover_cb, chart_select_cb, estimate_label_size, nearest_band_index,
+    paint_annotations, paint_brush_band, place_non_overlapping_labels, read_brush_x,
+    render_annotation_badges, render_gliding_tooltip_placed, render_placed_labels,
+    resolve_state_token, toggle_selection_key, wrap_chart_with_legend, write_brush_x,
 };
-use super::slider::ChartSliderRange;
+use super::slider::{ChartSlider, ChartSliderRange};
 use super::theme::{
     chart_hover_band, chart_palette_10, chart_recessed, chart_surface, compute_nice_bounds,
     ensure_chart_aa_contrast, format_chart_number,
@@ -78,6 +77,9 @@ pub struct BarSeries {
     pub values: Vec<f64>,
     /// Optional lower bounds paired with `values` when plotting [`BarLayoutMode::Range`].
     pub low_values: Option<Vec<f64>>,
+    /// Optional stack group key enabling Grouped+Stacked columns (series sharing the same
+    /// group name stack together within each category while distinct groups sit side-by-side).
+    pub stack_group: Option<String>,
     pub color: Option<Color>,
     pub visible: bool,
 }
@@ -89,6 +91,7 @@ impl BarSeries {
             label: label.into(),
             values,
             low_values: None,
+            stack_group: None,
             color: None,
             visible: true,
         }
@@ -106,9 +109,26 @@ impl BarSeries {
             label: label.into(),
             values: high_values,
             low_values: Some(low_values),
+            stack_group: None,
             color: None,
             visible: true,
         }
+    }
+
+    /// Creates a Gantt / timeline interval series (`[starts, ends]`) for [`BarLayoutMode::Range`].
+    pub fn gantt(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        starts: Vec<f64>,
+        ends: Vec<f64>,
+    ) -> Self {
+        Self::range(id, label, starts, ends)
+    }
+
+    /// Assigns this series to a named stack group for Grouped+Stacked column charts.
+    pub fn stack_group(mut self, group: impl Into<String>) -> Self {
+        self.stack_group = Some(group.into());
+        self
     }
 
     pub fn color(mut self, color: Color) -> Self {
@@ -134,6 +154,66 @@ impl BarSeries {
     }
 }
 
+fn partition_stack_groups(
+    visible: &[(usize, &BarSeries, Color)],
+    mode: BarLayoutMode,
+) -> Vec<Vec<usize>> {
+    let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
+    let is_stacked_mode = matches!(mode, BarLayoutMode::Stacked | BarLayoutMode::StackedPercent);
+    for (vi, &(_, s, _)) in visible.iter().enumerate() {
+        let key = s.stack_group.as_deref();
+        if let Some(g) = key {
+            if let Some(entry) = groups.iter_mut().find(|(k, _)| *k == Some(g)) {
+                entry.1.push(vi);
+            } else {
+                groups.push((Some(g), vec![vi]));
+            }
+        } else if is_stacked_mode {
+            if let Some(entry) = groups.iter_mut().find(|(k, _)| k.is_none()) {
+                entry.1.push(vi);
+            } else {
+                groups.push((None, vec![vi]));
+            }
+        } else {
+            groups.push((None, vec![vi]));
+        }
+    }
+    groups.into_iter().map(|(_, idxs)| idxs).collect()
+}
+
+fn paint_isometric_prism(
+    mut shape: Shape,
+    bx: f32,
+    by: f32,
+    bw: f32,
+    bh: f32,
+    dx: f32,
+    dy: f32,
+    front_c: Color,
+    alpha: f32,
+) -> Shape {
+    let top_c = mix(Color::WHITE, front_c, 0.28).alpha(alpha);
+    let side_c = mix(Color::BLACK, front_c, 0.24).alpha(alpha);
+    shape = shape.fill(
+        vec![[bx, by], [bx + bw, by], [bx + bw, by + bh], [bx, by + bh]],
+        front_c.alpha(alpha),
+    );
+    shape = shape.fill(
+        vec![[bx, by], [bx + dx, by - dy], [bx + bw + dx, by - dy], [bx + bw, by]],
+        top_c,
+    );
+    shape = shape.fill(
+        vec![
+            [bx + bw, by],
+            [bx + bw + dx, by - dy],
+            [bx + bw + dx, by + bh - dy],
+            [bx + bw, by + bh],
+        ],
+        side_c,
+    );
+    shape
+}
+
 #[derive(Clone, Debug, Default)]
 struct BarChartUiState {
     legend: LegendFilterState,
@@ -145,6 +225,7 @@ struct BarChartUiState {
     sort_override: Option<BarSortOrder>,
     hover_cat: Option<usize>,
     hover_x: Option<f32>,
+    hover_y: Option<f32>,
     measured_w: f32,
 }
 
@@ -212,6 +293,9 @@ pub struct BarChart {
     bar_radius: f32,
     show_values: bool,
     show_background_track: bool,
+    show_conversion_tags: bool,
+    isometric_3d: bool,
+    show_slider: bool,
     show_legend: bool,
     show_mode_toggle: bool,
     show_orientation_toggle: bool,
@@ -251,6 +335,9 @@ impl BarChart {
             bar_radius: 3.0,
             show_values: false,
             show_background_track: false,
+            show_conversion_tags: false,
+            isometric_3d: false,
+            show_slider: false,
             show_legend: true,
             show_mode_toggle: false,
             show_orientation_toggle: false,
@@ -429,6 +516,21 @@ impl BarChart {
         self
     }
 
+    pub fn show_conversion_tags(mut self, show: bool) -> Self {
+        self.show_conversion_tags = show;
+        self
+    }
+
+    pub fn isometric_3d(mut self, enabled: bool) -> Self {
+        self.isometric_3d = enabled;
+        self
+    }
+
+    pub fn show_slider(mut self, show: bool) -> Self {
+        self.show_slider = show;
+        self
+    }
+
     pub fn show_legend(mut self, show: bool) -> Self {
         self.show_legend = show;
         self
@@ -551,6 +653,11 @@ impl BarChart {
                 .unwrap_or(0),
         );
 
+        let stack_groups = partition_stack_groups(&visible_series, active_mode);
+        let has_grouped_stack = active_mode == BarLayoutMode::Grouped
+            && stack_groups.iter().any(|g| g.len() > 1);
+        let use_iso = self.isometric_3d && active_mode != BarLayoutMode::Range;
+
         let cat_metric = |ci: usize| -> f64 {
             match active_mode {
                 BarLayoutMode::Range => visible_series
@@ -560,7 +667,25 @@ impl BarChart {
                         hi - lo
                     })
                     .sum(),
-                _ => visible_series
+                BarLayoutMode::Grouped if has_grouped_stack => stack_groups
+                    .iter()
+                    .map(|g| {
+                        g.iter()
+                            .filter_map(|&vi| visible_series[vi].1.values.get(ci).copied())
+                            .filter(|v| v.is_finite() && *v > 0.0)
+                            .sum::<f64>()
+                    })
+                    .fold(0.0_f64, f64::max),
+                BarLayoutMode::Stacked | BarLayoutMode::StackedPercent => stack_groups
+                    .iter()
+                    .map(|g| {
+                        g.iter()
+                            .filter_map(|&vi| visible_series[vi].1.values.get(ci).copied())
+                            .filter(|v| v.is_finite() && *v > 0.0)
+                            .sum::<f64>()
+                    })
+                    .fold(0.0_f64, f64::max),
+                BarLayoutMode::Grouped => visible_series
                     .iter()
                     .filter_map(|&(_, s, _)| s.values.get(ci).copied())
                     .filter(|v| v.is_finite() && *v > 0.0)
@@ -568,14 +693,16 @@ impl BarChart {
             }
         };
 
-        // Category index order honoring sort toggle + BrushX slice
+        // Category index order honoring sort toggle + BrushX / ChartSlider slice
         let mut full_order: Vec<usize> = (0..full_cat_count).collect();
         match active_sort {
             BarSortOrder::None => {}
             BarSortOrder::Asc => full_order.sort_by(|&a, &b| cat_metric(a).total_cmp(&cat_metric(b))),
             BarSortOrder::Desc => full_order.sort_by(|&a, &b| cat_metric(b).total_cmp(&cat_metric(a))),
         }
-        let (sl_lo, sl_hi) = if self.interaction.brush_x_filter && active_orient == BarOrientation::Vertical {
+        let slice_active = self.show_slider
+            || (self.interaction.brush_x_filter && active_orient == BarOrientation::Vertical);
+        let (sl_lo, sl_hi) = if slice_active {
             brush_state.slice_indices(full_order.len())
         } else {
             (0, full_order.len())
@@ -592,6 +719,9 @@ impl BarChart {
             let mut d_max = if is_range { f64::NEG_INFINITY } else { 0.0 };
             for &ci in &order {
                 match active_mode {
+                    BarLayoutMode::Grouped if has_grouped_stack => {
+                        d_max = d_max.max(cat_metric(ci));
+                    }
                     BarLayoutMode::Grouped => {
                         for &(_, s, _) in &visible_series {
                             if let Some(&v) = s.values.get(ci)
@@ -718,6 +848,7 @@ impl BarChart {
         let pad_bot = 6.0_f32;
         let pad_right = 26.0_f32;
         let mut label_cands: Vec<LabelCandidate> = Vec::new();
+        let mut conv_badge_els: Vec<El> = Vec::new();
         let mut ann_badges = Vec::new();
         let mut hover_band_layer = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert();
         let bars_layer: El;
@@ -789,6 +920,76 @@ impl BarChart {
                             .justify_center()
                             .inert();
                         match active_mode {
+                            BarLayoutMode::Grouped if use_iso || has_grouped_stack => {
+                                let ng = stack_groups.len().max(1);
+                                let grp_w = (slot_w * 0.62).clamp(10.0, (ng as f32) * 44.0);
+                                let gap = if ng > 1 { 5.0_f32 } else { 0.0 };
+                                let bw = ((grp_w - gap * (ng as f32 - 1.0)) / ng as f32).max(5.0);
+                                let sx = (slot_i as f32 + 0.5) * slot_w
+                                    - (bw * ng as f32 + gap * (ng as f32 - 1.0)) * 0.5;
+                                let iso_dx = (bw * 0.24).clamp(3.0, 7.0);
+                                let iso_dy = (iso_dx * 0.78).clamp(2.5, 6.0);
+                                for (gi, grp_idxs) in stack_groups.iter().enumerate() {
+                                    let bx = sx + gi as f32 * (bw + gap);
+                                    let mut running = 0.0_f64;
+                                    for &vi in grp_idxs {
+                                        let &(_, s, c) = &visible_series[vi];
+                                        let val = s.values.get(ci).copied().unwrap_or(0.0).max(0.0);
+                                        if val <= 0.0 {
+                                            continue;
+                                        }
+                                        let y_bot = pad_top + inner_h * (1.0 - ((running - v_min) / v_span).clamp(0.0, 1.0) as f32);
+                                        running += val;
+                                        let y_top = pad_top + inner_h * (1.0 - ((running - v_min) / v_span).clamp(0.0, 1.0) as f32);
+                                        let bh = (y_bot - y_top).max(1.0);
+                                        let is_sel = bar_matches_selection(&ui.selected_keys, &s.id, ci, cat_str);
+                                        let tok = resolve_state_token(
+                                            is_sel,
+                                            has_sel,
+                                            slot_is_hov || focused_sid == Some(s.id.as_str()),
+                                            hover_slot.is_some() || focused_sid.is_some(),
+                                            if focused_sid.is_some() { HighlightMode::ByColor } else { hl_mode },
+                                        );
+                                        let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
+                                            state_style.inactive_opacity
+                                        } else {
+                                            tok.opacity(&state_style)
+                                        };
+                                        let fill_c = if slot_is_hov || is_sel {
+                                            mix(Color::WHITE, c, 0.10)
+                                        } else {
+                                            c
+                                        };
+                                        if use_iso {
+                                            range_shape = paint_isometric_prism(
+                                                range_shape,
+                                                bx,
+                                                y_top,
+                                                bw,
+                                                bh,
+                                                iso_dx,
+                                                iso_dy,
+                                                fill_c,
+                                                s_alpha,
+                                            );
+                                        } else {
+                                            let is_top = vi == *grp_idxs.last().unwrap_or(&vi);
+                                            let r = if is_top { self.bar_radius.min(bw * 0.5).min(bh * 0.5) } else { 0.0 };
+                                            let poly = rounded_corners_poly([bx, y_top, bw, bh], [r, r, 0.0, 0.0]);
+                                            range_shape = range_shape.fill(poly.clone(), fill_c.alpha(s_alpha));
+                                            if is_sel {
+                                                range_shape = range_shape.stroke_with(
+                                                    poly,
+                                                    true,
+                                                    state_style.selected_border_width,
+                                                    LineCap::Round,
+                                                    sel_ring_c,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             BarLayoutMode::Grouped => {
                                 let ns = visible_series.len().max(1);
                                 let mut grp = row()
@@ -953,6 +1154,75 @@ impl BarChart {
                                     }
                                 }
                             }
+                            BarLayoutMode::Stacked | BarLayoutMode::StackedPercent if use_iso || stack_groups.len() > 1 => {
+                                let ng = stack_groups.len().max(1);
+                                let grp_w = (slot_w * 0.62).clamp(12.0, (ng as f32) * 52.0);
+                                let gap = if ng > 1 { 5.0_f32 } else { 0.0 };
+                                let bw = ((grp_w - gap * (ng as f32 - 1.0)) / ng as f32).max(6.0);
+                                let sx = (slot_i as f32 + 0.5) * slot_w
+                                    - (bw * ng as f32 + gap * (ng as f32 - 1.0)) * 0.5;
+                                let iso_dx = (bw * 0.24).clamp(3.0, 7.0);
+                                let iso_dy = (iso_dx * 0.78).clamp(2.5, 6.0);
+                                for (gi, grp_idxs) in stack_groups.iter().enumerate() {
+                                    let sum: f64 = grp_idxs
+                                        .iter()
+                                        .filter_map(|&vi| visible_series[vi].1.values.get(ci).copied())
+                                        .filter(|v| v.is_finite() && *v > 0.0)
+                                        .sum::<f64>()
+                                        .max(1e-9);
+                                    let bx = sx + gi as f32 * (bw + gap);
+                                    let mut running = 0.0_f64;
+                                    for &vi in grp_idxs {
+                                        let &(_, s, c) = &visible_series[vi];
+                                        let val = s.values.get(ci).copied().unwrap_or(0.0).max(0.0);
+                                        if val <= 0.0 {
+                                            continue;
+                                        }
+                                        let frac0 = if is_pct { running / sum } else { running / v_max.max(1e-6) };
+                                        running += val;
+                                        let frac1 = if is_pct { running / sum } else { running / v_max.max(1e-6) };
+                                        let y_bot = pad_top + inner_h * (1.0 - frac0.clamp(0.0, 1.0) as f32);
+                                        let y_top = pad_top + inner_h * (1.0 - frac1.clamp(0.0, 1.0) as f32);
+                                        let bh = (y_bot - y_top).max(1.0);
+                                        let is_sel = bar_matches_selection(&ui.selected_keys, &s.id, ci, cat_str);
+                                        let tok = resolve_state_token(
+                                            is_sel,
+                                            has_sel,
+                                            slot_is_hov || focused_sid == Some(s.id.as_str()),
+                                            hover_slot.is_some() || focused_sid.is_some(),
+                                            if focused_sid.is_some() { HighlightMode::ByColor } else { hl_mode },
+                                        );
+                                        let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
+                                            state_style.inactive_opacity
+                                        } else {
+                                            tok.opacity(&state_style)
+                                        };
+                                        let fill_c = if slot_is_hov || is_sel {
+                                            mix(Color::WHITE, c, 0.10)
+                                        } else {
+                                            c
+                                        };
+                                        if use_iso {
+                                            range_shape = paint_isometric_prism(
+                                                range_shape,
+                                                bx,
+                                                y_top,
+                                                bw,
+                                                bh,
+                                                iso_dx,
+                                                iso_dy,
+                                                fill_c,
+                                                s_alpha,
+                                            );
+                                        } else {
+                                            let is_top = vi == *grp_idxs.last().unwrap_or(&vi);
+                                            let r = if is_top { self.bar_radius.min(bw * 0.5).min(bh * 0.5) } else { 0.0 };
+                                            let poly = rounded_corners_poly([bx, y_top, bw, bh], [r, r, 0.0, 0.0]);
+                                            range_shape = range_shape.fill(poly, fill_c.alpha(s_alpha));
+                                        }
+                                    }
+                                }
+                            }
                             BarLayoutMode::Stacked | BarLayoutMode::StackedPercent => {
                                 let sum = cat_metric(ci).max(1e-9);
                                 let mut stack = col()
@@ -1043,6 +1313,49 @@ impl BarChart {
                         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                         .inert()
                         .children(slots);
+
+                    if self.show_conversion_tags && cat_count >= 2 && !is_range && !is_pct {
+                        for pair_i in 0..(cat_count - 1) {
+                            let v0 = cat_metric(order[pair_i]);
+                            let v1 = cat_metric(order[pair_i + 1]);
+                            if v0 <= 1e-9 || !v0.is_finite() || !v1.is_finite() {
+                                continue;
+                            }
+                            let rate = (v1 / v0) * 100.0;
+                            let lbl = if (rate - rate.round()).abs() < 0.05 {
+                                format!("{rate:.0}%")
+                            } else {
+                                format!("{rate:.1}%")
+                            };
+                            let x0 = (pair_i as f32 + 0.5) * slot_w;
+                            let x1 = (pair_i as f32 + 1.5) * slot_w;
+                            let mid_x = (x0 + x1) * 0.5;
+                            let y0 = pad_top + inner_h * (1.0 - ((v0 - v_min) / v_span).clamp(0.0, 1.0) as f32);
+                            let y1 = pad_top + inner_h * (1.0 - ((v1 - v_min) / v_span).clamp(0.0, 1.0) as f32);
+                            let tag_y = (y0.min(y1) - 18.0).clamp(2.0, (plot_h - 24.0).max(2.0));
+                            ann_shape = ann_shape
+                                .segment([x0 + 8.0, tag_y + 8.0], [x1 - 8.0, tag_y + 8.0], 1.0, LineCap::Butt, theme.color_border)
+                                .segment([x1 - 12.0, tag_y + 5.0], [x1 - 8.0, tag_y + 8.0], 1.0, LineCap::Butt, theme.color_border)
+                                .segment([x1 - 12.0, tag_y + 11.0], [x1 - 8.0, tag_y + 8.0], 1.0, LineCap::Butt, theme.color_border);
+                            let tag_fg = ensure_chart_aa_contrast(theme.primary.text, bg, theme.dark);
+                            conv_badge_els.push(
+                                el().key(format!("{}/conv-{pair_i}", self.key))
+                                    .pin(Some((mid_x - 22.0).max(2.0)), Some(tag_y), None, None)
+                                    .px(5.0)
+                                    .h(16.0)
+                                    .radius(3.0)
+                                    .fill(bg)
+                                    .border(1.0, theme.color_border_secondary)
+                                    .center()
+                                    .inert()
+                                    .child(
+                                        text(lbl)
+                                            .font(theme.font_tabular(9.0).lh(11.0))
+                                            .color(tag_fg),
+                                    ),
+                            );
+                        }
+                    }
                 }
                 BarOrientation::Horizontal => {
                     let inner_w = (plot_w - pad_right).max(24.0);
@@ -1090,6 +1403,56 @@ impl BarChart {
                             .justify_center()
                             .inert();
                         match active_mode {
+                            BarLayoutMode::Grouped if use_iso || has_grouped_stack => {
+                                let ng = stack_groups.len().max(1);
+                                let bh = ((slot_h * 0.68) / ng as f32).clamp(6.0, 22.0);
+                                let gap = if ng > 1 { 3.0_f32 } else { 0.0 };
+                                let grp_h = bh * ng as f32 + gap * (ng as f32 - 1.0);
+                                let sy = (slot_i as f32 + 0.5) * slot_h - grp_h * 0.5;
+                                let iso_dy = (bh * 0.25).clamp(2.5, 5.0);
+                                let iso_dx = (iso_dy * 1.15).clamp(3.0, 6.0);
+                                for (gi, grp_idxs) in stack_groups.iter().enumerate() {
+                                    let by = sy + gi as f32 * (bh + gap);
+                                    let mut running = 0.0_f64;
+                                    for &vi in grp_idxs {
+                                        let &(_, s, c) = &visible_series[vi];
+                                        let val = s.values.get(ci).copied().unwrap_or(0.0).max(0.0);
+                                        if val <= 0.0 {
+                                            continue;
+                                        }
+                                        let x0 = ((running - v_min) / v_span).clamp(0.0, 1.0) as f32 * inner_w;
+                                        running += val;
+                                        let x1 = ((running - v_min) / v_span).clamp(0.0, 1.0) as f32 * inner_w;
+                                        let bw = (x1 - x0).max(1.0);
+                                        let is_sel = bar_matches_selection(&ui.selected_keys, &s.id, ci, cat_str);
+                                        let tok = resolve_state_token(
+                                            is_sel,
+                                            has_sel,
+                                            slot_is_hov || focused_sid == Some(s.id.as_str()),
+                                            hover_slot.is_some() || focused_sid.is_some(),
+                                            if focused_sid.is_some() { HighlightMode::ByColor } else { hl_mode },
+                                        );
+                                        let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
+                                            state_style.inactive_opacity
+                                        } else {
+                                            tok.opacity(&state_style)
+                                        };
+                                        let fill_c = if slot_is_hov || is_sel {
+                                            mix(Color::WHITE, c, 0.10)
+                                        } else {
+                                            c
+                                        };
+                                        if use_iso {
+                                            range_shape = paint_isometric_prism(range_shape, x0, by, bw, bh, iso_dx, iso_dy, fill_c, s_alpha);
+                                        } else {
+                                            let is_end = vi == *grp_idxs.last().unwrap_or(&vi);
+                                            let r = if is_end { self.bar_radius.min(bh * 0.5).min(bw * 0.5) } else { 0.0 };
+                                            let poly = rounded_corners_poly([x0, by, bw, bh], [0.0, r, r, 0.0]);
+                                            range_shape = range_shape.fill(poly, fill_c.alpha(s_alpha));
+                                        }
+                                    }
+                                }
+                            }
                             BarLayoutMode::Grouped => {
                                 let ns = visible_series.len().max(1);
                                 let bh = ((plot_h / cat_count as f32 * 0.68) / ns as f32).clamp(6.0, 22.0);
@@ -1217,6 +1580,64 @@ impl BarChart {
                                     }
                                 }
                             }
+                            BarLayoutMode::Stacked | BarLayoutMode::StackedPercent if use_iso || stack_groups.len() > 1 => {
+                                let ng = stack_groups.len().max(1);
+                                let bh = ((slot_h * 0.62) / ng as f32).clamp(8.0, 26.0);
+                                let gap = if ng > 1 { 3.0_f32 } else { 0.0 };
+                                let grp_h = bh * ng as f32 + gap * (ng as f32 - 1.0);
+                                let sy = (slot_i as f32 + 0.5) * slot_h - grp_h * 0.5;
+                                let iso_dy = (bh * 0.25).clamp(2.5, 5.0);
+                                let iso_dx = (iso_dy * 1.15).clamp(3.0, 6.0);
+                                for (gi, grp_idxs) in stack_groups.iter().enumerate() {
+                                    let sum: f64 = grp_idxs
+                                        .iter()
+                                        .filter_map(|&vi| visible_series[vi].1.values.get(ci).copied())
+                                        .filter(|v| v.is_finite() && *v > 0.0)
+                                        .sum::<f64>()
+                                        .max(1e-9);
+                                    let by = sy + gi as f32 * (bh + gap);
+                                    let mut running = 0.0_f64;
+                                    for &vi in grp_idxs {
+                                        let &(_, s, c) = &visible_series[vi];
+                                        let val = s.values.get(ci).copied().unwrap_or(0.0).max(0.0);
+                                        if val <= 0.0 {
+                                            continue;
+                                        }
+                                        let frac0 = if is_pct { running / sum } else { running / v_max.max(1e-6) };
+                                        running += val;
+                                        let frac1 = if is_pct { running / sum } else { running / v_max.max(1e-6) };
+                                        let x0 = frac0.clamp(0.0, 1.0) as f32 * inner_w;
+                                        let x1 = frac1.clamp(0.0, 1.0) as f32 * inner_w;
+                                        let bw = (x1 - x0).max(1.0);
+                                        let is_sel = bar_matches_selection(&ui.selected_keys, &s.id, ci, cat_str);
+                                        let tok = resolve_state_token(
+                                            is_sel,
+                                            has_sel,
+                                            slot_is_hov || focused_sid == Some(s.id.as_str()),
+                                            hover_slot.is_some() || focused_sid.is_some(),
+                                            if focused_sid.is_some() { HighlightMode::ByColor } else { hl_mode },
+                                        );
+                                        let s_alpha = if focused_sid.is_some() && focused_sid != Some(s.id.as_str()) {
+                                            state_style.inactive_opacity
+                                        } else {
+                                            tok.opacity(&state_style)
+                                        };
+                                        let fill_c = if slot_is_hov || is_sel {
+                                            mix(Color::WHITE, c, 0.10)
+                                        } else {
+                                            c
+                                        };
+                                        if use_iso {
+                                            range_shape = paint_isometric_prism(range_shape, x0, by, bw, bh, iso_dx, iso_dy, fill_c, s_alpha);
+                                        } else {
+                                            let is_end = vi == *grp_idxs.last().unwrap_or(&vi);
+                                            let r = if is_end { self.bar_radius.min(bh * 0.5).min(bw * 0.5) } else { 0.0 };
+                                            let poly = rounded_corners_poly([x0, by, bw, bh], [0.0, r, r, 0.0]);
+                                            range_shape = range_shape.fill(poly, fill_c.alpha(s_alpha));
+                                        }
+                                    }
+                                }
+                            }
                             BarLayoutMode::Stacked | BarLayoutMode::StackedPercent => {
                                 let sum = cat_metric(ci).max(1e-9);
                                 let bh = (plot_h / cat_count as f32 * 0.54).clamp(10.0, 28.0);
@@ -1336,11 +1757,8 @@ impl BarChart {
 
         let mut plot_box = el()
             .key(format!("{}/plot", self.key))
-            .grow(1.0)
-            .min_w(120.0)
-            .h(plot_h)
-            .clip_x()
-            .clip_y()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .on_layout_any(move |rect, _tx| {
                 let prev = st_lay
                     .get::<BarChartUiState>(&sc_lay, &k_lay)
@@ -1359,21 +1777,25 @@ impl BarChart {
                     }
                     let idx = match active_orient {
                         BarOrientation::Vertical => {
-                            ((ev.x / ev.w.max(1.0)) * cat_count as f32).floor() as isize
+                            nearest_band_index(ev.x.clamp(0.0, ev.w.max(1.0)), cat_count, 0.0, ev.w.max(1.0))
                         }
                         BarOrientation::Horizontal => {
-                            ((ev.y / ev.h.max(1.0)) * cat_count as f32).floor() as isize
+                            nearest_band_index(ev.y.clamp(0.0, ev.h.max(1.0)), cat_count, 0.0, ev.h.max(1.0))
                         }
                     }
-                    .clamp(0, cat_count as isize - 1) as usize;
+                    .unwrap_or(0);
                     let cur = st_mv
                         .get::<BarChartUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default();
                     let changed_idx = cur.hover_cat != Some(idx);
-                    if changed_idx || cur.hover_x.is_none_or(|px| (px - ev.x).abs() > 8.0) {
+                    if changed_idx
+                        || cur.hover_x.is_none_or(|px| (px - ev.x).abs() > 8.0)
+                        || cur.hover_y.is_none_or(|py| (py - ev.y).abs() > 8.0)
+                    {
                         st_mv.update(&sc_mv, &k_mv, BarChartUiState::default, |u| {
                             u.hover_cat = Some(idx);
                             u.hover_x = Some(ev.x);
+                            u.hover_y = Some(ev.y);
                             u.tooltip_dismissed = true;
                         });
                     }
@@ -1415,6 +1837,7 @@ impl BarChart {
                         st_ex.update(&sc_ex, &k_ex, BarChartUiState::default, |u| {
                             u.hover_cat = None;
                             u.hover_x = None;
+                            u.hover_y = None;
                             u.tooltip_dismissed = true;
                         });
                     }
@@ -1456,10 +1879,10 @@ impl BarChart {
             let (st_s, sc_s, k_s) = (store.clone(), scope.clone(), self.key.clone());
             Some(Rc::new(move |sa: StateAccess<'_>, x: f32, y: f32, w: f32, h: f32, additive: bool, tx: &mut Tx| {
                 let slot_i = match active_orient {
-                    BarOrientation::Vertical => ((x / w.max(1.0)) * cat_count as f32).floor() as isize,
-                    BarOrientation::Horizontal => ((y / h.max(1.0)) * cat_count as f32).floor() as isize,
+                    BarOrientation::Vertical => nearest_band_index(x.clamp(0.0, w.max(1.0)), cat_count, 0.0, w.max(1.0)),
+                    BarOrientation::Horizontal => nearest_band_index(y.clamp(0.0, h.max(1.0)), cat_count, 0.0, h.max(1.0)),
                 }
-                .clamp(0, cat_count as isize - 1) as usize;
+                .unwrap_or(0);
                 let ci = pick_order[slot_i];
                 let (sid, vals) = &pick_series[0];
                 let val = vals.get(ci).copied().unwrap_or(0.0);
@@ -1493,6 +1916,9 @@ impl BarChart {
 
         for badge_el in render_annotation_badges(&self.key, ann_badges, plot_w, plot_h, theme) {
             plot_box = plot_box.child(badge_el);
+        }
+        for conv_el in conv_badge_els {
+            plot_box = plot_box.child(conv_el);
         }
         if !label_cands.is_empty() {
             let placed = place_non_overlapping_labels(label_cands, [2.0, 2.0, plot_w - 4.0, plot_h - 4.0], 2.0);
@@ -1551,35 +1977,28 @@ impl BarChart {
                     tip_rows.push(ChartTooltipRow::new(s.label.clone(), vs, Some(c)));
                 }
             }
-            let tip_w = 168.0_f32;
-            let anchor_x = match active_orient {
+            let (anchor_x, anchor_y) = match active_orient {
                 BarOrientation::Vertical => {
                     let slot_w = plot_w / cat_count.max(1) as f32;
-                    let slot_c = (slot_i as f32 + 0.5) * slot_w;
-                    if slot_c + tip_w + 14.0 <= plot_w - 4.0 {
-                        (slot_c + (slot_w * 0.30).min(36.0)).min((slot_i + 1) as f32 * slot_w)
-                    } else {
-                        (slot_c - (slot_w * 0.30).min(36.0)).max(slot_i as f32 * slot_w)
-                    }
+                    ((slot_i as f32 + 0.5) * slot_w, ui.hover_y.unwrap_or(plot_h * 0.35))
                 }
-                BarOrientation::Horizontal => ui.hover_x.unwrap_or(plot_w * 0.5),
-            };
-            let tip_x = place_tooltip_x(anchor_x, plot_w, tip_w);
-            let tip_y = match active_orient {
                 BarOrientation::Horizontal => {
                     let slot_h = plot_h / cat_count.max(1) as f32;
-                    ((slot_i as f32 * slot_h) + 4.0).clamp(4.0, (plot_h - 88.0).max(4.0))
+                    (ui.hover_x.unwrap_or(plot_w * 0.5), (slot_i as f32 + 0.5) * slot_h)
                 }
-                BarOrientation::Vertical => 8.0,
             };
-            (cat_lbl, tip_rows, [tip_x, tip_y])
+            (cat_lbl, tip_rows, [anchor_x, anchor_y])
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(BarChartPart::Tooltip, tip, theme);
-            plot_box = plot_box.child(tip);
-        }
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]);
+        let tip = self.parts.apply_part(BarChartPart::Tooltip, tip, theme);
+        let plot_host = el()
+            .grow(1.0)
+            .min_w(120.0)
+            .h(plot_h)
+            .child(plot_box)
+            .child(tip);
 
-        let plot_box = self.parts.apply_part(BarChartPart::Plot, plot_box, theme);
+        let plot_box = self.parts.apply_part(BarChartPart::Plot, plot_host, theme);
 
         let fmt_tick = |tv: f64| -> String {
             if is_pct {
@@ -1589,7 +2008,7 @@ impl BarChart {
             }
         };
 
-        let body = match active_orient {
+        let mut body = match active_orient {
             BarOrientation::Vertical => {
                 let mut y_col = col()
                     .w(44.0)
@@ -1662,6 +2081,33 @@ impl BarChart {
                     .child(x_ticks)
             }
         };
+
+        if self.show_slider && full_cat_count >= 2 {
+            let preview_vals: Vec<f64> = full_order
+                .iter()
+                .map(|&ci| cat_metric(ci))
+                .collect();
+            let slider_labels: Vec<String> = full_order
+                .iter()
+                .map(|&ci| self.categories.get(ci).cloned().unwrap_or_default())
+                .collect();
+            let (st_sl, sc_sl, k_sl) = (store.clone(), scope.clone(), self.key.clone());
+            let slider = ChartSlider::new(format!("{}/slider", self.key))
+                .range(brush_state.range.start, brush_state.range.end)
+                .labels(slider_labels)
+                .preview_values(preview_vals)
+                .on_change_rc(Rc::new(move |_, r, _| {
+                    write_brush_x(&st_sl, &sc_sl, &k_sl, r);
+                }));
+            let pad_left = if active_orient == BarOrientation::Vertical { 44.0 } else { 72.0 };
+            body = body.child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .child(el().w(pad_left).shrink_by(0.0))
+                    .child(el().grow(1.0).min_w(0.0).child(slider.build(cx))),
+            );
+        }
 
         // Header controls
         let mut hdr_ctrls = row().gap(4.0).flex_wrap().center_y();
@@ -1898,10 +2344,60 @@ mod tests {
         let plot_w = 540.0_f32;
         let slot_w = plot_w / 4.0;
         let slot_c = 0.5 * slot_w;
-        let tip_w = 168.0_f32;
-        let anchor_x = (slot_c + (slot_w * 0.30).min(36.0)).min(slot_w);
-        let tip_x = place_tooltip_x(anchor_x, plot_w, tip_w);
-        assert!(tip_x > slot_c + 42.0, "tooltip covered Q1 bar: tip_x={tip_x}, slot_c={slot_c}");
+        let rect = super::super::plot_kit::compute_tooltip_rect(
+            slot_c,
+            80.0,
+            plot_w,
+            240.0,
+            "Q1",
+            &[ChartTooltipRow::new("Rev", "120", None)],
+        );
+        assert!(rect.x >= slot_c + 12.0, "tooltip covered Q1 bar: rect={rect:?}, slot_c={slot_c}");
+    }
+
+    #[test]
+    fn bar_subvariants_gantt_grouped_stack_conversion_iso_slider() {
+        let cats: Vec<String> = ["Step 1", "Step 2", "Step 3", "Step 4"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let grouped_stacked = vec![
+            BarSeries::new("a1", "A1", vec![10.0, 20.0, 15.0, 25.0]).stack_group("G1"),
+            BarSeries::new("a2", "A2", vec![8.0, 12.0, 9.0, 14.0]).stack_group("G1"),
+            BarSeries::new("b1", "B1", vec![14.0, 16.0, 11.0, 18.0]).stack_group("G2"),
+        ];
+        let gantt = vec![BarSeries::gantt(
+            "task",
+            "Timeline",
+            vec![0.0, 2.0, 5.0, 7.0],
+            vec![3.0, 6.0, 8.0, 10.0],
+        )];
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = BarChart::new("b-gs", cats.clone(), grouped_stacked.clone())
+                .mode(BarLayoutMode::Grouped)
+                .show_conversion_tags(true)
+                .show_slider(true)
+                .build(&cx);
+            let _ = BarChart::new("b-iso", cats.clone(), grouped_stacked.clone())
+                .isometric_3d(true)
+                .build(&cx);
+            let _ = BarChart::new("b-iso-h", cats.clone(), grouped_stacked.clone())
+                .orientation(BarOrientation::Horizontal)
+                .isometric_3d(true)
+                .build(&cx);
+            let _ = BarChart::new("b-gantt", cats.clone(), gantt.clone())
+                .mode(BarLayoutMode::Range)
+                .orientation(BarOrientation::Horizontal)
+                .build(&cx);
+        }
+        let vis_tuples: Vec<(usize, &BarSeries, Color)> = grouped_stacked
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i, s, Color::WHITE))
+            .collect();
+        let parts = partition_stack_groups(&vis_tuples, BarLayoutMode::Grouped);
+        assert_eq!(parts, vec![vec![0, 1], vec![2]]);
     }
 
     #[test]

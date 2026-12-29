@@ -16,13 +16,13 @@ use rune::{
 };
 
 use super::common::{
-    ChartTooltipRow, build_chip_button, paint_crosshair, place_tooltip_x, rounded_corners_poly,
+    ChartTooltipRow, build_chip_button, paint_crosshair, rounded_corners_poly,
     smooth_monotone_points,
 };
 use super::plot_kit::{
     ChartAnimate, ChartHoverEvent, ChartHoverFn, ChartInteraction, ChartLinkFocus, ChartLinkGroup,
-    HighlightMode, chart_enter_progress, chart_hover_cb, render_gliding_tooltip,
-    resolve_state_token,
+    HighlightMode, chart_enter_progress, chart_hover_cb, nearest_band_index,
+    render_gliding_tooltip_placed, resolve_state_token,
 };
 use super::slider::{ChartSlider, ChartSliderChangeFn, ChartSliderRange};
 use super::theme::{
@@ -151,6 +151,11 @@ pub struct StockChart {
     scheme: Option<StockColorScheme>,
     default_scheme: StockColorScheme,
     show_ma: bool,
+    show_ma5: bool,
+    show_ma10: bool,
+    show_ma20: bool,
+    up_color: Option<Color>,
+    down_color: Option<Color>,
     show_volume: bool,
     show_slider: bool,
     default_slider_range: ChartSliderRange,
@@ -178,6 +183,11 @@ impl StockChart {
             scheme: None,
             default_scheme: StockColorScheme::RedUpGreenDown,
             show_ma: true,
+            show_ma5: true,
+            show_ma10: true,
+            show_ma20: true,
+            up_color: None,
+            down_color: None,
             show_volume: true,
             show_slider: true,
             default_slider_range: ChartSliderRange::default(),
@@ -214,6 +224,31 @@ impl StockChart {
 
     pub fn show_ma(mut self, show: bool) -> Self {
         self.show_ma = show;
+        self
+    }
+
+    pub fn show_ma5(mut self, show: bool) -> Self {
+        self.show_ma5 = show;
+        self
+    }
+
+    pub fn show_ma10(mut self, show: bool) -> Self {
+        self.show_ma10 = show;
+        self
+    }
+
+    pub fn show_ma20(mut self, show: bool) -> Self {
+        self.show_ma20 = show;
+        self
+    }
+
+    pub fn up_color(mut self, color: Color) -> Self {
+        self.up_color = Some(color);
+        self
+    }
+
+    pub fn down_color(mut self, color: Color) -> Self {
+        self.down_color = Some(color);
         self
     }
 
@@ -346,17 +381,23 @@ impl StockChart {
             .scheme
             .unwrap_or_else(|| ui.scheme_override.unwrap_or(self.default_scheme));
         let ma_on = ui.show_ma_override.unwrap_or(self.show_ma);
+        let ma5_on = ma_on && self.show_ma5;
+        let ma10_on = ma_on && self.show_ma10;
+        let ma20_on = ma_on && self.show_ma20;
+        let any_ma_on = ma5_on || ma10_on || ma20_on;
 
         let bg = chart_surface(theme);
         let rec = chart_recessed(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
 
-        let (up_c, down_c) = match (active_scheme, theme.dark) {
+        let (def_up_c, def_down_c) = match (active_scheme, theme.dark) {
             (StockColorScheme::RedUpGreenDown, false) => (hex(0xCF1322), hex(0x237804)),
             (StockColorScheme::RedUpGreenDown, true) => (hex(0xFF7875), hex(0x73D13D)),
             (StockColorScheme::GreenUpRedDown, false) => (hex(0x237804), hex(0xCF1322)),
             (StockColorScheme::GreenUpRedDown, true) => (hex(0x73D13D), hex(0xFF7875)),
         };
+        let up_c = self.up_color.unwrap_or(def_up_c);
+        let down_c = self.down_color.unwrap_or(def_down_c);
         let ma5_c = if theme.dark { hex(0xFFD04A) } else { hex(0xFAAD14) };
         let ma10_c = if theme.dark { hex(0x6FA3FF) } else { hex(0x1677FF) };
         let ma20_c = if theme.dark { hex(0xB37FEB) } else { hex(0x722ED1) };
@@ -386,8 +427,15 @@ impl StockChart {
             p_max = p_max.max(b.high);
             v_max = v_max.max(b.volume);
         }
-        if ma_on {
-            for arr in [&ma5_all[lo_i..hi_i], &ma10_all[lo_i..hi_i], &ma20_all[lo_i..hi_i]] {
+        if any_ma_on {
+            for (enabled, arr) in [
+                (ma5_on, &ma5_all[lo_i..hi_i]),
+                (ma10_on, &ma10_all[lo_i..hi_i]),
+                (ma20_on, &ma20_all[lo_i..hi_i]),
+            ] {
+                if !enabled {
+                    continue;
+                }
                 for v in arr.iter().flatten() {
                     if v.is_finite() {
                         p_min = p_min.min(*v);
@@ -509,8 +557,15 @@ impl StockChart {
                 sh = sh.rounded_rect([cx_b - body_w * 0.5, top, body_w, bh], 1.5_f32.min(bh * 0.5), c.alpha(alpha));
             }
 
-            if ma_on {
-                for (arr, mc) in [(&draw_ma5, ma5_c), (&draw_ma10, ma10_c), (&draw_ma20, ma20_c)] {
+            if any_ma_on {
+                for (enabled, arr, mc) in [
+                    (ma5_on, &draw_ma5, ma5_c),
+                    (ma10_on, &draw_ma10, ma10_c),
+                    (ma20_on, &draw_ma20, ma20_c),
+                ] {
+                    if !enabled {
+                        continue;
+                    }
                     let mut seg = Vec::new();
                     for (i, opt) in arr.iter().enumerate() {
                         if let Some(v) = opt {
@@ -615,13 +670,10 @@ impl StockChart {
         let hov_dates = vis_dates;
         let hov_closes: Vec<f64> = vis_bars.iter().map(|b| b.close).collect();
 
-        let mut price_box = el()
+        let price_clipped = el()
             .key(format!("{}/plot", self.key))
-            .grow(1.0)
-            .min_w(120.0)
-            .h(ph)
-            .clip_x()
-            .clip_y()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .cursor(Cursor::Pointer)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
@@ -639,9 +691,8 @@ impl StockChart {
                     if n_vis == 0 {
                         return;
                     }
-                    let idx = ((ev.x / ev.w.max(1.0)) * n_vis as f32)
-                        .floor()
-                        .clamp(0.0, (n_vis - 1) as f32) as usize;
+                    let idx = nearest_band_index(ev.x.clamp(0.0, ev.w.max(1.0)), n_vis, 0.0, ev.w.max(1.0))
+                        .unwrap_or(0);
                     let cur = st_mv
                         .get::<StockUiState>(&sc_mv, &k_mv)
                         .unwrap_or_default()
@@ -699,9 +750,8 @@ impl StockChart {
             }))
             .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
                 if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 && n_vis > 0 {
-                    let idx = ((d.x / d.w.max(1.0)) * n_vis as f32)
-                        .floor()
-                        .clamp(0.0, (n_vis - 1) as f32) as usize;
+                    let idx = nearest_band_index(d.x.clamp(0.0, d.w.max(1.0)), n_vis, 0.0, d.w.max(1.0))
+                        .unwrap_or(0);
                     let global_idx = lo_i + idx;
                     st_dn.update(&sc_dn, &k_dn, StockUiState::default, |u| {
                         u.selected_idx = if u.selected_idx == Some(global_idx) {
@@ -745,27 +795,37 @@ impl StockChart {
                 ),
                 ChartTooltipRow::new(loc.volume.clone(), format_chart_number(b.volume, 0), None),
             ];
-            if ma_on {
-                if let Some(Some(m5)) = ma5_all.get(lo_i + hi) {
-                    rows.push(ChartTooltipRow::new("MA5", format_chart_number(*m5, self.decimals), Some(ma5_c)));
-                }
-                if let Some(Some(m10)) = ma10_all.get(lo_i + hi) {
-                    rows.push(ChartTooltipRow::new("MA10", format_chart_number(*m10, self.decimals), Some(ma10_c)));
-                }
-                if let Some(Some(m20)) = ma20_all.get(lo_i + hi) {
-                    rows.push(ChartTooltipRow::new("MA20", format_chart_number(*m20, self.decimals), Some(ma20_c)));
-                }
+            if ma5_on
+                && let Some(Some(m5)) = ma5_all.get(lo_i + hi)
+            {
+                rows.push(ChartTooltipRow::new("MA5", format_chart_number(*m5, self.decimals), Some(ma5_c)));
+            }
+            if ma10_on
+                && let Some(Some(m10)) = ma10_all.get(lo_i + hi)
+            {
+                rows.push(ChartTooltipRow::new("MA10", format_chart_number(*m10, self.decimals), Some(ma10_c)));
+            }
+            if ma20_on
+                && let Some(Some(m20)) = ma20_all.get(lo_i + hi)
+            {
+                rows.push(ChartTooltipRow::new("MA20", format_chart_number(*m20, self.decimals), Some(ma20_c)));
             }
             let slot_w = if n_vis > 0 { plot_w / n_vis as f32 } else { plot_w };
-            let tx_px = place_tooltip_x((hi as f32 + 0.5) * slot_w, plot_w, 176.0);
-            Some((b.date.clone(), rows, [tx_px, 8.0]))
+            let inner_h = (ph - pad_t - pad_b).max(24.0);
+            let anchor_x = (hi as f32 + 0.5) * slot_w;
+            let anchor_y = pad_t + inner_h * (1.0 - ((b.close - y_lo) / y_span).clamp(0.0, 1.0) as f32);
+            Some((b.date.clone(), rows, [anchor_x, anchor_y]))
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(StockPart::Tooltip, tip, theme);
-            price_box = price_box.child(tip);
-        }
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, ph]);
+        let tip = self.parts.apply_part(StockPart::Tooltip, tip, theme);
+        let price_host = el()
+            .grow(1.0)
+            .min_w(120.0)
+            .h(ph)
+            .child(price_clipped)
+            .child(tip);
 
-        let price_box = self.parts.apply_part(StockPart::Plot, price_box, theme);
+        let price_box = self.parts.apply_part(StockPart::Plot, price_host, theme);
 
         let mut y_col = col()
             .w(50.0)
@@ -809,12 +869,28 @@ impl StockChart {
             );
         }
         let mut ctrls = row().gap(4.0).flex_wrap().center_y().shrink_by(0.0);
-        let ma_btn_lbl = "MA5/10/20";
+        let mut ma_lbl_parts: Vec<&str> = Vec::with_capacity(3);
+        if self.show_ma5 {
+            ma_lbl_parts.push("MA5");
+        }
+        if self.show_ma10 {
+            ma_lbl_parts.push("10");
+        }
+        if self.show_ma20 {
+            ma_lbl_parts.push("20");
+        }
+        let ma_btn_lbl = if ma_lbl_parts.is_empty() {
+            "MA".to_owned()
+        } else if self.show_ma5 {
+            ma_lbl_parts.join("/")
+        } else {
+            format!("MA{}", ma_lbl_parts.join("/"))
+        };
         let (st_ma, sc_ma, k_ma) = (store.clone(), scope.clone(), self.key.clone());
         ctrls = ctrls.child(build_chip_button(
             format!("{}/ma-toggle", self.key),
-            ma_btn_lbl,
-            ma_on,
+            &ma_btn_lbl,
+            any_ma_on,
             theme,
             TxHandler::from_erased(move |_, _| {
                 st_ma.update(&sc_ma, &k_ma, StockUiState::default, |u| {
@@ -852,12 +928,15 @@ impl StockChart {
             .map(|vi| lo_i + vi)
             .or_else(|| hi_i.checked_sub(1));
         let mut ma_chips = row().grow(1.0).min_w(0.0).gap(8.0).flex_wrap().center_y();
-        if ma_on {
-            for (lbl, arr, color) in [
-                ("MA5", &ma5_all, ma5_c),
-                ("MA10", &ma10_all, ma10_c),
-                ("MA20", &ma20_all, ma20_c),
+        if any_ma_on {
+            for (enabled, lbl, arr, color) in [
+                (ma5_on, "MA5", &ma5_all, ma5_c),
+                (ma10_on, "MA10", &ma10_all, ma10_c),
+                (ma20_on, "MA20", &ma20_all, ma20_c),
             ] {
+                if !enabled {
+                    continue;
+                }
                 let val_txt = ref_global_idx
                     .and_then(|gi| arr.get(gi).copied().flatten())
                     .map_or_else(|| "—".into(), |v| format_chart_number(v, self.decimals));
@@ -935,7 +1014,7 @@ impl StockChart {
             }))
             .child(header);
 
-        if ma_on || selected_idx.is_some() {
+        if any_ma_on || selected_idx.is_some() {
             root = root.child(ma_legend);
         }
         root = root.child(row().w_full().min_w(0.0).child(y_col).child(price_box));
@@ -961,8 +1040,7 @@ impl StockChart {
                     el().grow(1.0)
                         .min_w(120.0)
                         .h(vh)
-                        .clip_x()
-                        .clip_y()
+                        .clip_rounded(0.0)
                         .child(vol_canvas),
                 );
             root = root.child(self.parts.apply_part(StockPart::Volume, vol_el, theme));
@@ -1039,6 +1117,14 @@ mod tests {
             let cx = UiCtx::standalone_with(&theme, &loc);
             let _ = StockChart::new("stk-test", sample_bars(25))
                 .title("Stock")
+                .build(&cx);
+            let _ = StockChart::new("stk-custom", sample_bars(25))
+                .show_ma5(true)
+                .show_ma10(false)
+                .show_ma20(true)
+                .up_color(hex(0x00B96B))
+                .down_color(hex(0xFF4D4F))
+                .default_tooltip(20)
                 .build(&cx);
             let _ = StockChart::new("stk-empty", vec![]).build(&cx);
             let _ = StockChart::new("stk-bad", bad.clone()).build(&cx);
