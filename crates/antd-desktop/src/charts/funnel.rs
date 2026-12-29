@@ -10,13 +10,13 @@ use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
 use rune::{
     Color, Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
-    StateAccess, Tx, TxHandler, canvas_with, col, el, row, text,
+    StateAccess, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_chip_button, place_tooltip_x};
+use super::common::{ChartTooltipRow, build_chip_button};
 use super::plot_kit::{
-    ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress, render_gliding_tooltip,
-    resolve_state_token,
+    ChartAnimate, ChartInteraction, FunnelVariant, HighlightMode, chart_enter_progress,
+    render_gliding_tooltip_placed, resolve_state_token,
 };
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
@@ -42,6 +42,19 @@ pub enum FunnelShapeMode {
     Pyramid,
     /// Stage height/thickness proportional to each stage's value share.
     DynamicHeight,
+    /// Left-vs-right comparative mirror funnel anchored along a center spine.
+    Mirror,
+}
+
+impl From<FunnelVariant> for FunnelShapeMode {
+    fn from(v: FunnelVariant) -> Self {
+        match v {
+            FunnelVariant::Standard => Self::Standard,
+            FunnelVariant::Pyramid => Self::Pyramid,
+            FunnelVariant::DynamicHeight => Self::DynamicHeight,
+            FunnelVariant::Mirror => Self::Mirror,
+        }
+    }
 }
 
 /// One sequential conversion stage inside [`FunnelChart`].
@@ -141,7 +154,7 @@ pub fn compute_funnel_trapezoids(
     let usable = (total_len - gap * (n.saturating_sub(1) as f32)).max(16.0);
 
     match mode {
-        FunnelShapeMode::Standard => {
+        FunnelShapeMode::Standard | FunnelShapeMode::Mirror => {
             let step = (usable / n as f32).max(12.0);
             let mut out = Vec::with_capacity(n);
             for i in 0..n {
@@ -212,6 +225,7 @@ pub struct FunnelChart {
     key: String,
     title: Option<String>,
     stages: Vec<FunnelStage>,
+    compare_stages: Vec<FunnelStage>,
     orientation: Option<FunnelOrientation>,
     default_orientation: FunnelOrientation,
     show_orientation_toggle: bool,
@@ -235,6 +249,7 @@ impl FunnelChart {
             key: key.into(),
             title: None,
             stages,
+            compare_stages: Vec::new(),
             orientation: None,
             default_orientation: FunnelOrientation::Vertical,
             show_orientation_toggle: false,
@@ -255,6 +270,16 @@ impl FunnelChart {
 
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn compare_stages(mut self, stages: Vec<FunnelStage>) -> Self {
+        self.compare_stages = stages;
+        self
+    }
+
+    pub fn variant(mut self, variant: FunnelVariant) -> Self {
+        self.shape_mode = Some(FunnelShapeMode::from(variant));
         self
     }
 
@@ -381,7 +406,16 @@ impl FunnelChart {
 
         let n = self.stages.len();
         let values: Vec<f64> = self.stages.iter().map(|s| s.value).collect();
+        let compare_values: Vec<f64> = (0..n)
+            .map(|i| {
+                self.compare_stages
+                    .get(i)
+                    .map(|s| s.value)
+                    .unwrap_or_else(|| self.stages[i].value)
+            })
+            .collect();
         let first_v = self.stages.first().map_or(1.0, |s| s.value.max(1.0));
+        let first_cmp_v = compare_values.first().copied().unwrap_or(1.0).max(1.0);
         let plot_h = self.height;
         let hover_idx = ui.hover_idx.filter(|&i| i < n);
         let selected_idx = ui.selected_idx.filter(|&i| i < n);
@@ -393,17 +427,84 @@ impl FunnelChart {
             .enumerate()
             .map(|(i, s)| s.color.unwrap_or(palette[i % palette.len()]))
             .collect();
+        let cmp_colors: Vec<Color> = (0..n)
+            .map(|i| {
+                self.compare_stages
+                    .get(i)
+                    .and_then(|s| s.color)
+                    .unwrap_or(palette[(i + 1) % palette.len()])
+            })
+            .collect();
         let draw_colors = colors.clone();
+        let draw_cmp_colors = cmp_colors.clone();
         let draw_values = values.clone();
+        let draw_cmp_values = compare_values.clone();
         let show_conv = self.show_conversion;
         let outline_c = theme.primary.base;
         let arrow_c = scale_alpha(theme.color_text_tertiary, 0.75);
+        let spine_c = theme.color_border;
 
         let funnel_canvas = canvas_with(move |sz: [f32; 2], _sc: f32| {
             let cw = sz[0].max(1.0);
             let ch = sz[1].max(1.0);
-            let mut sh = Shape::with_capacity(n * 4 + 4);
+            let mut sh = Shape::with_capacity(n * 6 + 4);
             if n == 0 {
+                return sh;
+            }
+            if active_shape == FunnelShapeMode::Mirror {
+                let gap = 4.0_f32;
+                let center_gap = 96.0_f32.min(cw * 0.34);
+                let wing_max = ((cw - center_gap) * 0.5 - 6.0).max(18.0);
+                let left_edge = cw * 0.5 - center_gap * 0.5;
+                let right_edge = cw * 0.5 + center_gap * 0.5;
+                let max_both = draw_values
+                    .iter()
+                    .chain(draw_cmp_values.iter())
+                    .copied()
+                    .fold(0.0_f64, f64::max)
+                    .max(1.0);
+                let usable_h = (ch - gap * (n.saturating_sub(1) as f32)).max(16.0);
+                let step = (usable_h / n as f32).max(12.0);
+                sh = sh.segment([left_edge, 0.0], [left_edge, ch], 1.0, LineCap::Butt, spine_c);
+                sh = sh.segment([right_edge, 0.0], [right_edge, ch], 1.0, LineCap::Butt, spine_c);
+                for i in 0..n {
+                    let y0 = i as f32 * (step + gap);
+                    let y1 = y0 + step;
+                    let lv0 = draw_values[i];
+                    let lv1 = if i + 1 < n { draw_values[i + 1] } else { lv0 * 0.72 };
+                    let lw0 = ((lv0 / max_both).clamp(0.12, 1.0) as f32) * wing_max;
+                    let lw1 = ((lv1 / max_both).clamp(0.10, 1.0) as f32) * wing_max;
+                    let rv0 = draw_cmp_values[i];
+                    let rv1 = if i + 1 < n { draw_cmp_values[i + 1] } else { rv0 * 0.72 };
+                    let rw0 = ((rv0 / max_both).clamp(0.12, 1.0) as f32) * wing_max;
+                    let rw1 = ((rv1 / max_both).clamp(0.10, 1.0) as f32) * wing_max;
+                    let tok = resolve_state_token(
+                        selected_idx == Some(i),
+                        selected_idx.is_some(),
+                        hover_idx == Some(i),
+                        hover_idx.is_some(),
+                        hl_mode,
+                    );
+                    let alpha = tok.opacity(&state_style);
+                    let l_poly = vec![
+                        [left_edge - lw0, y0],
+                        [left_edge, y0],
+                        [left_edge, y1],
+                        [left_edge - lw1, y1],
+                    ];
+                    let r_poly = vec![
+                        [right_edge, y0],
+                        [right_edge + rw0, y0],
+                        [right_edge + rw1, y1],
+                        [right_edge, y1],
+                    ];
+                    sh = sh.fill(l_poly.clone(), scale_alpha(draw_colors[i], alpha));
+                    sh = sh.fill(r_poly.clone(), scale_alpha(draw_cmp_colors[i], alpha));
+                    if selected_idx == Some(i) {
+                        sh = sh.stroke_with(l_poly, true, 1.8, LineCap::Round, outline_c);
+                        sh = sh.stroke_with(r_poly, true, 1.8, LineCap::Round, outline_c);
+                    }
+                }
                 return sh;
             }
             match active_orient {
@@ -517,6 +618,69 @@ impl FunnelChart {
             } else {
                 1.0
             };
+            if active_shape == FunnelShapeMode::Mirror {
+                let lv = s.value;
+                let rv = compare_values[i];
+                let delta_pct = if lv > 1e-9 {
+                    ((rv - lv) / lv) * 100.0
+                } else {
+                    0.0
+                };
+                let delta_txt = format!("{delta_pct:+.0}%");
+                let center_pill = el()
+                    .key(format!("{}/lbl-{i}", self.key))
+                    .w(90.0)
+                    .shrink_by(0.0)
+                    .center()
+                    .child(
+                        col().items_center().gap(1.0).child(
+                            text(s.label.clone())
+                                .font(TextStyle::new(10.5, 600.0).lh(13.0))
+                                .color(ensure_chart_aa_contrast(theme.color_text, bg, theme.dark))
+                                .truncate(),
+                        ).child(
+                            text(delta_txt)
+                                .font(theme.font_tabular(9.5).lh(12.0))
+                                .color(if delta_pct >= 0.0 {
+                                    ensure_chart_aa_contrast(theme.success.base, bg, theme.dark)
+                                } else {
+                                    ensure_chart_aa_contrast(theme.error.base, bg, theme.dark)
+                                }),
+                        ),
+                    );
+                let l_pill = el()
+                    .px(6.0)
+                    .h(18.0)
+                    .radius(4.0)
+                    .fill(scale_alpha(bg, 0.88))
+                    .center()
+                    .child(
+                        text(format!("{}{}", format_chart_number(lv, self.decimals), self.unit))
+                            .font(theme.font_tabular(10.0).lh(12.0))
+                            .color(ensure_chart_aa_contrast(theme.color_text, bg, theme.dark)),
+                    );
+                let r_pill = el()
+                    .px(6.0)
+                    .h(18.0)
+                    .radius(4.0)
+                    .fill(scale_alpha(bg, 0.88))
+                    .center()
+                    .child(
+                        text(format!("{}{}", format_chart_number(rv, self.decimals), self.unit))
+                            .font(theme.font_tabular(10.0).lh(12.0))
+                            .color(ensure_chart_aa_contrast(theme.color_text, bg, theme.dark)),
+                    );
+                let r_el = row()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(18.0)
+                    .center_y()
+                    .child(el().grow(1.0).justify_end().items_end().pr(8.0).child(l_pill))
+                    .child(center_pill)
+                    .child(el().grow(1.0).justify_start().items_start().pl(8.0).child(r_pill));
+                vert_rows.push(r_el);
+                continue;
+            }
             match active_orient {
                 FunnelOrientation::Vertical => {
                     let txt = format!(
@@ -618,19 +782,30 @@ impl FunnelChart {
             }
         }
 
-        let overlay_layer = match active_orient {
-            FunnelOrientation::Vertical => col()
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .gap(3.0)
-                .inert()
-                .children(vert_rows),
-            FunnelOrientation::Horizontal => row()
+        let overlay_layer = if active_shape == FunnelShapeMode::Mirror {
+            col()
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .gap(4.0)
                 .inert()
-                .children(horiz_cols),
+                .children(vert_rows)
+        } else {
+            match active_orient {
+                FunnelOrientation::Vertical => col()
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .gap(3.0)
+                    .inert()
+                    .children(vert_rows),
+                FunnelOrientation::Horizontal => row()
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .gap(4.0)
+                    .inert()
+                    .children(horiz_cols),
+            }
         };
-        let shape_right = if active_orient == FunnelOrientation::Vertical && self.show_conversion {
+        let shape_right = if active_shape != FunnelShapeMode::Mirror
+            && active_orient == FunnelOrientation::Vertical
+            && self.show_conversion
+        {
             120.0
         } else {
             0.0
@@ -646,13 +821,10 @@ impl FunnelChart {
         let on_sel_cb = self.on_select;
         let plot_w = ui.measured_w.max(180.0);
 
-        let mut plot_box = el()
+        let plot_box = el()
             .key(format!("{}/plot", self.key))
-            .w_full()
-            .min_w(120.0)
-            .h(plot_h)
-            .clip_x()
-            .clip_y()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .cursor(Cursor::Pointer)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
@@ -670,9 +842,13 @@ impl FunnelChart {
                     if n == 0 {
                         return;
                     }
-                    let (pos, len, gap) = match active_orient {
-                        FunnelOrientation::Vertical => (ev.y, ev.h.max(1.0), 3.0),
-                        FunnelOrientation::Horizontal => (ev.x, ev.w.max(1.0), 4.0),
+                    let (pos, len, gap) = if active_shape == FunnelShapeMode::Mirror {
+                        (ev.y, ev.h.max(1.0), 4.0)
+                    } else {
+                        match active_orient {
+                            FunnelOrientation::Vertical => (ev.y, ev.h.max(1.0), 3.0),
+                            FunnelOrientation::Horizontal => (ev.x, ev.w.max(1.0), 4.0),
+                        }
                     };
                     let traps = compute_funnel_trapezoids(&mv_vals, active_shape, 100.0, len, gap);
                     let idx = hit_stage_along(pos, &traps);
@@ -708,9 +884,13 @@ impl FunnelChart {
                     return;
                 }
                 if d.phase == Phase::Up && !d.cancelled() && d.dx.hypot(d.dy) <= 4.0 && n > 0 {
-                    let (pos, len, gap) = match active_orient {
-                        FunnelOrientation::Vertical => (d.y, d.h.max(1.0), 3.0),
-                        FunnelOrientation::Horizontal => (d.x, d.w.max(1.0), 4.0),
+                    let (pos, len, gap) = if active_shape == FunnelShapeMode::Mirror {
+                        (d.y, d.h.max(1.0), 4.0)
+                    } else {
+                        match active_orient {
+                            FunnelOrientation::Vertical => (d.y, d.h.max(1.0), 3.0),
+                            FunnelOrientation::Horizontal => (d.x, d.w.max(1.0), 4.0),
+                        }
                     };
                     let traps = compute_funnel_trapezoids(&dn_vals, active_shape, 100.0, len, gap);
                     if let Some(idx) = hit_stage_along(pos, &traps) {
@@ -770,6 +950,26 @@ impl FunnelChart {
                         None,
                     ),
                 ];
+                if active_shape == FunnelShapeMode::Mirror {
+                    let rv = compare_values[hi];
+                    rows.push(ChartTooltipRow::new(
+                        if is_zh { "对比期" } else { "Compare" },
+                        format!(
+                            "{}{} ({:.1}%)",
+                            format_chart_number(rv, self.decimals),
+                            self.unit,
+                            (rv / first_cmp_v) * 100.0
+                        ),
+                        Some(cmp_colors[hi]),
+                    ));
+                    if s.value > 1e-9 {
+                        rows.push(ChartTooltipRow::new(
+                            if is_zh { "差值" } else { "Delta" },
+                            format!("{:+.1}%", ((rv - s.value) / s.value) * 100.0),
+                            None,
+                        ));
+                    }
+                }
                 if hi > 0 && self.stages[hi - 1].value > 0.0 {
                     rows.push(ChartTooltipRow::new(
                         conv_word,
@@ -777,28 +977,26 @@ impl FunnelChart {
                         None,
                     ));
                 }
-                let tx_px = if hover_idx.is_some() {
-                    place_tooltip_x(ui.hover_pos[0], plot_w, 160.0)
+                let anchor = if hover_idx.is_some() {
+                    ui.hover_pos
                 } else {
-                    8.0
+                    [plot_w * 0.5, ((hi as f32 + 0.5) / n.max(1) as f32) * plot_h]
                 };
-                let ty_px = if hover_idx.is_some() {
-                    if ui.hover_pos[1] > plot_h * 0.58 {
-                        (ui.hover_pos[1] - 84.0).max(6.0)
-                    } else {
-                        (ui.hover_pos[1] + 12.0).min((plot_h - 84.0).max(6.0))
-                    }
-                } else {
-                    8.0
-                };
-                (s.label.clone(), rows, [tx_px, ty_px])
+                (s.label.clone(), rows, anchor)
             });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(FunnelPart::Tooltip, tip, theme);
-            plot_box = plot_box.child(tip);
-        }
-
+        let tip = self.parts.apply_part(
+            FunnelPart::Tooltip,
+            render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]),
+            theme,
+        );
         let plot_box = self.parts.apply_part(FunnelPart::Plot, plot_box, theme);
+        let plot_wrap = el()
+            .key(format!("{}/plot-wrap", self.key))
+            .w_full()
+            .min_w(120.0)
+            .h(plot_h)
+            .child(plot_box)
+            .child(tip);
 
         let mut header = row()
             .w_full()
@@ -821,6 +1019,7 @@ impl FunnelChart {
                 (FunnelShapeMode::Standard, if is_zh { "标准" } else { "Standard" }),
                 (FunnelShapeMode::Pyramid, if is_zh { "金字塔" } else { "Pyramid" }),
                 (FunnelShapeMode::DynamicHeight, if is_zh { "动态高度" } else { "Dynamic" }),
+                (FunnelShapeMode::Mirror, if is_zh { "对比镜像" } else { "Mirror" }),
             ] {
                 let (st_s, sc_s, k_s) = (store.clone(), scope.clone(), self.key.clone());
                 ctrls = ctrls.child(build_chip_button(
@@ -878,7 +1077,7 @@ impl FunnelChart {
                 });
             }))
             .child(header)
-            .child(plot_box);
+            .child(plot_wrap);
 
         self.parts.apply_root(root, theme)
     }
@@ -931,6 +1130,33 @@ mod tests {
             .show_shape_toggle(true)
             .build(&cx);
             let _ = FunnelChart::new("fn-empty", vec![]).build(&cx);
+        }
+    }
+
+    #[test]
+    fn mirror_variant_builds_with_compare_stages() {
+        let primary = vec![
+            FunnelStage::new("Visit", 1000.0),
+            FunnelStage::new("Cart", 540.0),
+            FunnelStage::new("Order", 210.0),
+        ];
+        let compare = vec![
+            FunnelStage::new("Visit", 1200.0),
+            FunnelStage::new("Cart", 680.0),
+            FunnelStage::new("Order", 290.0),
+        ];
+        assert_eq!(FunnelShapeMode::from(FunnelVariant::Mirror), FunnelShapeMode::Mirror);
+        let mir_t = compute_funnel_trapezoids(&[1000.0, 540.0, 210.0], FunnelShapeMode::Mirror, 100.0, 180.0, 4.0);
+        assert_eq!(mir_t.len(), 3);
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = FunnelChart::new("fn-mirror", primary.clone())
+                .variant(FunnelVariant::Mirror)
+                .compare_stages(compare.clone())
+                .build(&cx);
+            let _ = FunnelChart::new("fn-mirror-self", primary.clone())
+                .shape_mode(FunnelShapeMode::Mirror)
+                .build(&cx);
         }
     }
 }

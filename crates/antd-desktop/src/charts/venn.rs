@@ -19,11 +19,11 @@ use rune::{
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, build_chip_button,
-    build_interactive_legend, paint_disc, paint_ring_stroke, place_tooltip_x,
-    update_hover_series,
+    build_interactive_legend, paint_disc, paint_ring_stroke, update_hover_series,
 };
 use super::plot_kit::{
-    ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress, render_gliding_tooltip,
+    ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress,
+    render_gliding_tooltip_placed,
 };
 use super::theme::{chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number};
 
@@ -85,6 +85,7 @@ pub struct VennIntersection {
     pub sets: Vec<String>,
     pub size: f64,
     pub label: Option<String>,
+    pub color: Option<Color>,
 }
 
 impl VennIntersection {
@@ -93,6 +94,7 @@ impl VennIntersection {
             sets,
             size,
             label: None,
+            color: None,
         }
     }
 
@@ -111,6 +113,11 @@ impl VennIntersection {
 
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
         self
     }
 }
@@ -804,7 +811,6 @@ impl VennChart {
             .radius(theme.border_radius_lg)
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
-            .clip_x()
             .on_escape_handler(TxHandler::from_erased(move |_, _| {
                 st_esc_r.update(&sc_esc_r, &k_esc_r, VennUiState::default, |u| {
                     u.selected_mask = 0;
@@ -871,21 +877,40 @@ impl VennChart {
                 };
                 shape = paint_disc(shape, c.cx, c.cy, c.r, scale_alpha(c.color, fill_alpha));
             }
+            // Resting custom intersection colors (when specified via `VennIntersection::color`).
+            let max_m = (1u8 << cs.len()).saturating_sub(1);
+            for m in 1u8..=max_m {
+                if m.count_ones() >= 2
+                    && m != active_mask
+                    && let Some(custom_c) = lookup_exact_inter(&draw_inters, &cs, m).and_then(|x| x.color)
+                    && let Some(poly) = intersection_lens_polygon(&cs, m)
+                {
+                    let a = if active_mask == 0 { 0.36 } else { 0.14 };
+                    shape = shape.fill(poly, scale_alpha(custom_c, a));
+                }
+            }
             if active_mask.count_ones() >= 2
                 && let Some(poly) = intersection_lens_polygon(&cs, active_mask)
             {
-                let mut blend = Color::WHITE;
-                let mut first = true;
-                for (i, c) in cs.iter().enumerate() {
-                    if (active_mask & (1u8 << i)) != 0 {
-                        blend = if first {
-                            first = false;
-                            c.color
-                        } else {
-                            mix(c.color, blend, 0.5)
-                        };
+                let blend = if let Some(custom_c) =
+                    lookup_exact_inter(&draw_inters, &cs, active_mask).and_then(|x| x.color)
+                {
+                    custom_c
+                } else {
+                    let mut b = Color::WHITE;
+                    let mut first = true;
+                    for (i, c) in cs.iter().enumerate() {
+                        if (active_mask & (1u8 << i)) != 0 {
+                            b = if first {
+                                first = false;
+                                c.color
+                            } else {
+                                mix(c.color, b, 0.5)
+                            };
+                        }
                     }
-                }
+                    b
+                };
                 shape = shape.fill(poly.clone(), scale_alpha(blend, 0.52));
                 shape = shape.stroke_with(poly, true, 2.0, LineCap::Round, draw_outline_c);
             }
@@ -926,11 +951,8 @@ impl VennChart {
 
         let mut plot = el()
             .key(format!("{}/plot", self.key))
-            .w_full()
-            .min_w(0.0)
-            .h(plot_h)
-            .clip_x()
-            .clip_y()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .role("img")
             .label(self.title.clone().unwrap_or_else(|| {
                 if is_zh { "韦恩图" } else { "Venn Diagram" }.into()
@@ -1197,21 +1219,22 @@ impl VennChart {
                     .or_else(|| find_region_seed(&circles, active_mask))
                     .unwrap_or([plot_w * 0.5, 24.0])
             };
-            let tx_px = place_tooltip_x(anchor[0], plot_w, 184.0);
-            let ty_px = if anchor[1] > plot_h * 0.58 {
-                (anchor[1] - 96.0).max(4.0)
-            } else {
-                (anchor[1] + 14.0).min((plot_h - 94.0).max(4.0))
-            };
-            (title, rows, [tx_px, ty_px])
+            (title, rows, anchor)
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(VennPart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
-
+        let tip = self.parts.apply_part(
+            VennPart::Tooltip,
+            render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]),
+            theme,
+        );
         let plot = self.parts.apply_part(VennPart::Plot, plot, theme);
-        root = root.child(plot);
+        let plot_wrap = el()
+            .key(format!("{}/plot-wrap", self.key))
+            .w_full()
+            .min_w(0.0)
+            .h(plot_h)
+            .child(plot)
+            .child(tip);
+        root = root.child(plot_wrap);
 
         if self.show_jaccard_breakdown && circles.len() >= 2 {
             let mut jac_row = row().w_full().flex_wrap().gap(6.0).center_y();
@@ -1463,9 +1486,11 @@ mod tests {
             let _ = VennChart::new(
                 "v-two",
                 vec![VennSet::new("a", "A", 100.0), VennSet::new("b", "B", 80.0)],
-                vec![VennIntersection::pair("a", "b", 28.0)],
+                vec![VennIntersection::pair("a", "b", 28.0).color(antd_tokens::types::hex(0x722ED1))],
             )
             .build(&cx);
         }
+        let custom = VennIntersection::pair("a", "b", 12.0).color(antd_tokens::types::hex(0xFF4D4F));
+        assert!(custom.color.is_some());
     }
 }

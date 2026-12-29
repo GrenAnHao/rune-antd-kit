@@ -16,10 +16,10 @@ use rune::{
     el, row, text,
 };
 
-use super::common::{ChartTooltipRow, place_tooltip_x};
+use super::common::ChartTooltipRow;
 use super::plot_kit::{
     AnimateType, ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress,
-    render_gliding_tooltip, resolve_state_token,
+    render_gliding_tooltip_placed, resolve_state_token,
 };
 use super::theme::{
     chart_palette_10, best_contrast_ink, chart_recessed, chart_surface, ensure_chart_aa_contrast,
@@ -228,21 +228,18 @@ fn build_tile(ctx: &TileBuildCtx<'_>, idx: usize, grow_weight: f32, vertical_str
         .focusable(true)
         .keyboard_focus_only()
         .press_on_return()
-        .clip_x()
-        .clip_y()
+        .clip_rounded(3.0)
         .on_hover_change_any(move |inside, _| {
-            let cur = st_h
-                .get::<TreemapUiState>(&sc_h, &k_h)
-                .unwrap_or_default()
-                .hover_id;
-            if inside && cur.as_deref() != Some(nid_h.as_str()) {
-                st_h.update(&sc_h, &k_h, TreemapUiState::default, |u| {
-                    u.hover_id = Some(nid_h.clone());
-                });
-            } else if !inside && cur.as_deref() == Some(nid_h.as_str()) {
-                st_h.update(&sc_h, &k_h, TreemapUiState::default, |u| {
-                    u.hover_id = None;
-                });
+            if inside {
+                let cur = st_h
+                    .get::<TreemapUiState>(&sc_h, &k_h)
+                    .unwrap_or_default()
+                    .hover_id;
+                if cur.as_deref() != Some(nid_h.as_str()) {
+                    st_h.update(&sc_h, &k_h, TreemapUiState::default, |u| {
+                        u.hover_id = Some(nid_h.clone());
+                    });
+                }
             }
         })
         .on_press(TxHandler::from_erased(move |sa, tx| {
@@ -423,6 +420,7 @@ pub struct TreemapChart {
     height: f32,
     unit: String,
     decimals: usize,
+    drill_depth_badge: bool,
     interaction: ChartInteraction,
     animate: ChartAnimate,
     replay_token: u64,
@@ -439,6 +437,7 @@ impl TreemapChart {
             height: 250.0,
             unit: String::new(),
             decimals: 0,
+            drill_depth_badge: false,
             interaction: ChartInteraction::default().element_select(true),
             animate: ChartAnimate::fade_in(),
             replay_token: 0,
@@ -464,6 +463,11 @@ impl TreemapChart {
 
     pub fn decimals(mut self, decimals: usize) -> Self {
         self.decimals = decimals.min(2);
+        self
+    }
+
+    pub fn drill_depth_badge(mut self, show: bool) -> Self {
+        self.drill_depth_badge = show;
         self
     }
 
@@ -605,13 +609,11 @@ impl TreemapChart {
 
         let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
-        let mut plot = el()
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
+        let plot = el()
             .key(format!("{}/plot", self.key))
-            .w_full()
-            .min_w(0.0)
-            .h(plot_h)
-            .clip_x()
-            .clip_y()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
                     .get::<TreemapUiState>(&sc_lay, &k_lay)
@@ -638,6 +640,19 @@ impl TreemapChart {
                     }
                 },
             ))
+            .on_hover_change_any(move |inside, _| {
+                if !inside {
+                    let cur = st_ex
+                        .get::<TreemapUiState>(&sc_ex, &k_ex)
+                        .unwrap_or_default()
+                        .hover_id;
+                    if cur.is_some() {
+                        st_ex.update(&sc_ex, &k_ex, TreemapUiState::default, |u| {
+                            u.hover_id = None;
+                        });
+                    }
+                }
+            })
             .child(tree_body);
 
         let tip_content = active_tip_id
@@ -664,20 +679,21 @@ impl TreemapChart {
                         None,
                     ),
                 ];
-                let tx_px = place_tooltip_x(ui.hover_pos[0], plot_w, 186.0);
-                let ty_px = if ui.hover_pos[1] > plot_h * 0.58 {
-                    (ui.hover_pos[1] - 88.0).max(6.0)
-                } else {
-                    (ui.hover_pos[1] + 12.0).min((plot_h - 86.0).max(6.0))
-                };
-                (node.label.clone(), tip_rows, [tx_px, ty_px])
+                (node.label.clone(), tip_rows, ui.hover_pos)
             });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(TreemapPart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
-
+        let tip = self.parts.apply_part(
+            TreemapPart::Tooltip,
+            render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]),
+            theme,
+        );
         let plot = self.parts.apply_part(TreemapPart::Plot, plot, theme);
+        let plot_wrap = el()
+            .key(format!("{}/plot-wrap", self.key))
+            .w_full()
+            .min_w(0.0)
+            .h(plot_h)
+            .child(plot)
+            .child(tip);
 
         // Breadcrumb bar
         let mut bc = row().gap(4.0).flex_wrap().center_y();
@@ -730,6 +746,25 @@ impl TreemapChart {
                 );
             }
         }
+        if self.drill_depth_badge && !active_drill.is_empty() {
+            let depth_lbl = format!("L{}", active_drill.len());
+            let d_fg = ensure_chart_aa_contrast(theme.primary.text, theme.primary.bg, theme.dark);
+            bc = bc.child(
+                el().key(format!("{}/depth-badge", self.key))
+                    .px(6.0)
+                    .h(18.0)
+                    .radius(4.0)
+                    .fill(theme.primary.bg)
+                    .border(1.0, theme.primary.border)
+                    .center()
+                    .inert()
+                    .child(
+                        text(depth_lbl)
+                            .font(theme.font_tabular(9.5).lh(12.0))
+                            .color(d_fg),
+                    ),
+            );
+        }
         let bc = self.parts.apply_part(TreemapPart::Breadcrumb, bc, theme);
 
         let mut header = row()
@@ -771,7 +806,7 @@ impl TreemapChart {
                 });
             }))
             .child(header)
-            .child(plot);
+            .child(plot_wrap);
 
         self.parts.apply_root(root, theme)
     }
@@ -802,7 +837,10 @@ mod tests {
             (AntTheme::dark(), AntLocale::zh_cn()),
         ] {
             let cx = UiCtx::standalone_with(&theme, &loc);
-            let _ = TreemapChart::new("tm-test", nodes.clone()).title("TM").build(&cx);
+            let _ = TreemapChart::new("tm-test", nodes.clone())
+                .title("TM")
+                .drill_depth_badge(true)
+                .build(&cx);
             let _ = TreemapChart::new("tm-empty", vec![]).build(&cx);
         }
     }

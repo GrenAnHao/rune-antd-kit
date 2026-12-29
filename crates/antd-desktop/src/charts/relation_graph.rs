@@ -35,7 +35,7 @@ use super::graph_chrome::{
     graph_connector_neutral, sanitize_zoom, scaled_zoom_metrics, sync_graph_camera_transition,
     zoom_around_center,
 };
-use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed};
 use super::theme::{
     best_contrast_ink, chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast,
     format_chart_number,
@@ -2122,25 +2122,9 @@ impl RelationGraph {
                 ));
             }
             let sc = tx_screen([pn.x + pn.w * 0.5, pn.y + pn.h * 0.5]);
-            let tip_w = 198.0_f32;
-            let tip_h = (44.0 + rows.len() as f32 * 20.0).min(148.0);
-            let tx_x = (if sc[0] > canvas_w * 0.58 {
-                sc[0] - tip_w - 14.0
-            } else {
-                sc[0] + 14.0
-            })
-            .clamp(6.0, (canvas_w - tip_w - 6.0).max(6.0));
-            let tx_y = (if sc[1] > canvas_h * 0.62 {
-                sc[1] - tip_h - 10.0
-            } else {
-                sc[1] + 10.0
-            })
-            .clamp(6.0, (canvas_h - tip_h - 6.0).max(6.0));
-            Some((n.title.clone(), rows, [tx_x, tx_y]))
+            Some((n.title.clone(), rows, sc))
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            canvas = canvas.child(tip);
-        }
+        let tip = render_gliding_tooltip_placed(cx, &self.key, tip_content, [canvas_w, canvas_h]);
 
         // Interactive real-time minimap pinned bottom-right when toggled open.
         if self.show_minimap && ui.vp.minimap_open {
@@ -2184,9 +2168,7 @@ impl RelationGraph {
 
         let canvas = el()
             .key(format!("{}/canvas", self.key))
-            .grow(1.0)
-            .min_w(180.0)
-            .h(canvas_h)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(theme.border_radius)
             .fill(rec)
             .clip_rounded(theme.border_radius)
@@ -2198,8 +2180,15 @@ impl RelationGraph {
                     .inert(),
             );
         let canvas = self.parts.apply_part(RelationGraphPart::Canvas, canvas, theme);
+        let canvas_wrap = el()
+            .key(format!("{}/canvas-wrap", self.key))
+            .grow(1.0)
+            .min_w(180.0)
+            .h(canvas_h)
+            .child(canvas)
+            .child(tip);
 
-        let mut body_row = row().w_full().min_w(0.0).gap(10.0).items_stretch().child(canvas);
+        let mut body_row = row().w_full().min_w(0.0).gap(10.0).items_stretch().child(canvas_wrap);
         if let Some(sel_id) = ui.selected_id.as_deref()
             && let Some(sel_node) = find_node(&self.root, sel_id)
         {

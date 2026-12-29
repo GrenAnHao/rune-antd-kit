@@ -18,16 +18,16 @@ use rune::{
 
 use super::common::{
     ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, paint_dashed_segment, paint_disc,
-    paint_ring_stroke, place_tooltip_x,
+    paint_ring_stroke,
 };
 use super::plot_kit::{
     AnnotationLayout, ChartAnimate, ChartAnnotation, ChartHoverEvent, ChartHoverFn,
     ChartInteraction, ChartLegendPosition, ChartLinkFocus, ChartLinkGroup, ChartSelectEvent,
-    ChartSelectFn, CrosshairMode, CrosshairSpec, HighlightMode, LegendFilterState, attach_brush_x,
-    build_brush_x_overlay, build_positioned_legend, chart_enter_progress, chart_hover_cb,
-    chart_select_cb, paint_annotations, paint_axis_crosshair, paint_brush_band, read_brush_x,
-    render_annotation_badges, render_gliding_tooltip, resolve_state_token, toggle_selection_key,
-    wrap_chart_with_legend, write_brush_x,
+    ChartSelectFn, CrosshairMode, CrosshairSpec, HighlightMode, LegendFilterState, ScatterShape,
+    attach_brush_x, build_brush_x_overlay, build_positioned_legend, chart_enter_progress,
+    chart_hover_cb, chart_select_cb, paint_annotations, paint_axis_crosshair, paint_brush_band,
+    read_brush_x, render_annotation_badges, render_gliding_tooltip_placed, resolve_state_token,
+    toggle_selection_key, wrap_chart_with_legend, write_brush_x,
 };
 use super::slider::ChartSliderRange;
 use super::theme::{
@@ -75,6 +75,7 @@ pub struct ScatterSeries {
     pub label: String,
     pub points: Vec<ScatterPoint>,
     pub color: Option<Color>,
+    pub shape: ScatterShape,
     pub visible: bool,
 }
 
@@ -85,12 +86,18 @@ impl ScatterSeries {
             label: label.into(),
             points,
             color: None,
+            shape: ScatterShape::Circle,
             visible: true,
         }
     }
 
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    pub fn shape(mut self, shape: ScatterShape) -> Self {
+        self.shape = shape;
         self
     }
 }
@@ -101,6 +108,7 @@ pub struct ScatterQuadrant {
     pub x_baseline: f64,
     pub y_baseline: f64,
     pub labels: [String; 4], // top-left, top-right, bottom-left, bottom-right
+    pub tinted: bool,
 }
 
 impl ScatterQuadrant {
@@ -110,6 +118,95 @@ impl ScatterQuadrant {
             x_baseline,
             y_baseline,
             labels: [tl.into(), tr.into(), bl.into(), br.into()],
+            tinted: false,
+        }
+    }
+
+    pub fn tinted(mut self, tinted: bool) -> Self {
+        self.tinted = tinted;
+        self
+    }
+}
+
+#[inline]
+fn deterministic_jitter(si: usize, pi: usize) -> f32 {
+    let mut h = (si as u64)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add((pi as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 27;
+    let frac = (h & 0xFFFF) as f32 / 65535.0;
+    frac * 2.0 - 1.0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_scatter_marker(
+    mut shape: Shape,
+    kind: ScatterShape,
+    px: f32,
+    py: f32,
+    r: f32,
+    fill_c: Color,
+    stroke_c: Color,
+    stroke_w: f32,
+    halo_c: Option<Color>,
+) -> Shape {
+    if let Some(hc) = halo_c {
+        shape = paint_disc(shape, px, py, r + 4.5, hc);
+    }
+    match kind {
+        ScatterShape::Circle => {
+            shape = paint_disc(shape, px, py, r, fill_c);
+            paint_ring_stroke(shape, px, py, r, stroke_w, stroke_c)
+        }
+        ScatterShape::Square => {
+            let s = r * 0.90;
+            let poly = vec![
+                [px - s, py - s],
+                [px + s, py - s],
+                [px + s, py + s],
+                [px - s, py + s],
+            ];
+            shape = shape.fill(poly.clone(), fill_c);
+            shape.stroke_with(poly, true, stroke_w, LineCap::Round, stroke_c)
+        }
+        ScatterShape::Triangle => {
+            let h = r * 1.15;
+            let w = r * 1.08;
+            let poly = vec![[px, py - h], [px + w, py + h * 0.72], [px - w, py + h * 0.72]];
+            shape = shape.fill(poly.clone(), fill_c);
+            shape.stroke_with(poly, true, stroke_w, LineCap::Round, stroke_c)
+        }
+        ScatterShape::Diamond => {
+            let d = r * 1.18;
+            let poly = vec![[px, py - d], [px + d, py], [px, py + d], [px - d, py]];
+            shape = shape.fill(poly.clone(), fill_c);
+            shape.stroke_with(poly, true, stroke_w, LineCap::Round, stroke_c)
+        }
+        ScatterShape::Plus => {
+            let arm = r * 1.05;
+            let w = (stroke_w + 0.9).max(2.0);
+            shape = shape.segment([px - arm, py], [px + arm, py], w, LineCap::Round, stroke_c);
+            shape.segment([px, py - arm], [px, py + arm], w, LineCap::Round, stroke_c)
+        }
+        ScatterShape::Cross => {
+            let arm = r * 0.85;
+            let w = (stroke_w + 0.8).max(2.0);
+            shape = shape.segment(
+                [px - arm, py - arm],
+                [px + arm, py + arm],
+                w,
+                LineCap::Round,
+                stroke_c,
+            );
+            shape.segment(
+                [px - arm, py + arm],
+                [px + arm, py - arm],
+                w,
+                LineCap::Round,
+                stroke_c,
+            )
         }
     }
 }
@@ -194,6 +291,8 @@ pub struct ScatterChart {
     x_label: Option<String>,
     y_label: Option<String>,
     size_range: (f32, f32),
+    bubble_log_scale: bool,
+    strip_1d: bool,
     quadrant: Option<ScatterQuadrant>,
     show_trendline: bool,
     crosshair: CrosshairMode,
@@ -222,6 +321,8 @@ impl ScatterChart {
             x_label: None,
             y_label: None,
             size_range: (5.0, 18.0),
+            bubble_log_scale: false,
+            strip_1d: false,
             quadrant: None,
             show_trendline: false,
             crosshair: CrosshairMode::XY,
@@ -364,6 +465,16 @@ impl ScatterChart {
         self
     }
 
+    pub fn bubble_log_scale(mut self, enabled: bool) -> Self {
+        self.bubble_log_scale = enabled;
+        self
+    }
+
+    pub fn strip_1d(mut self, enabled: bool) -> Self {
+        self.strip_1d = enabled;
+        self
+    }
+
     pub fn quadrant(mut self, q: ScatterQuadrant) -> Self {
         self.quadrant = Some(q);
         self
@@ -487,10 +598,26 @@ impl ScatterChart {
         let pad = 16.0_f32;
         let inner_w = (plot_w - pad * 2.0).max(24.0);
         let inner_h = (plot_h - pad * 2.0).max(24.0);
+        let strip_1d = self.strip_1d;
+        let bubble_log = self.bubble_log_scale;
         let to_x = |v: f64| pad + inner_w * ((v - x_lo) / x_span).clamp(0.0, 1.0) as f32;
+        let to_y = |yv: f64, si: usize, pi: usize| {
+            if strip_1d {
+                let jitter = deterministic_jitter(si, pi) * inner_h * 0.24;
+                pad + inner_h * 0.5 + jitter
+            } else {
+                pad + inner_h * (1.0 - ((yv - y_lo) / y_span).clamp(0.0, 1.0) as f32)
+            }
+        };
         let to_r = |sz: f64| {
             if (s_max - s_min).abs() < 1e-6 {
                 (self.size_range.0 + self.size_range.1) * 0.45
+            } else if bubble_log {
+                let l_lo = (s_min.max(0.0) + 1.0).ln();
+                let l_hi = (s_max.max(0.0) + 1.0).ln();
+                let t = (((sz.max(0.0) + 1.0).ln() - l_lo) / (l_hi - l_lo).max(1e-6)).clamp(0.0, 1.0)
+                    as f32;
+                self.size_range.0 + t * (self.size_range.1 - self.size_range.0)
             } else {
                 let t = ((sz - s_min) / s_span).clamp(0.0, 1.0) as f32;
                 self.size_range.0 + t.sqrt() * (self.size_range.1 - self.size_range.0)
@@ -509,7 +636,7 @@ impl ScatterChart {
                     continue;
                 }
                 let px = to_x(p.x);
-                let py = pad + inner_h * (1.0 - ((p.y - y_lo) / y_span).clamp(0.0, 1.0) as f32);
+                let py = to_y(p.y, si, pi);
                 let r = to_r(p.size);
                 hit_pts.push((
                     si,
@@ -546,7 +673,7 @@ impl ScatterChart {
         // Pre-compute crosshair axis capsule badges
         let ch_anchor = effective_hover_pt.and_then(|(si, pi)| {
             let p = self.series.get(si)?.points.get(pi)?;
-            Some([to_x(p.x), pad + inner_h * (1.0 - ((p.y - y_lo) / y_span).clamp(0.0, 1.0) as f32)])
+            Some([to_x(p.x), to_y(p.y, si, pi)])
         }).or(ui.hover_pos);
         let x_badge_lbl = ch_anchor.map(|pt| {
             let frac = ((pt[0] - pad) / inner_w).clamp(0.0, 1.0) as f64;
@@ -575,7 +702,7 @@ impl ScatterChart {
         };
 
         type ScatterDrawPt = (usize, f64, f64, f64);
-        type ScatterDrawSeries = (usize, String, Color, Vec<ScatterDrawPt>);
+        type ScatterDrawSeries = (usize, String, Color, ScatterShape, Vec<ScatterDrawPt>);
         // Snapshot data for 1:1 `canvas_with` closure
         let draw_series: Vec<ScatterDrawSeries> = vis_series
             .iter()
@@ -587,7 +714,7 @@ impl ScatterChart {
                     .filter(|(_, p)| p.x.is_finite() && p.y.is_finite() && p.x >= x_lo && p.x <= x_hi)
                     .map(|(pi, p)| (pi, p.x, p.y, p.size))
                     .collect();
-                (si, s.id.clone(), c, pts)
+                (si, s.id.clone(), c, s.shape, pts)
             })
             .collect();
         let draw_quad = self.quadrant.clone();
@@ -624,19 +751,37 @@ impl ScatterChart {
                 gx += x_step;
                 g += 1;
             }
-            let mut gy = y_lo;
-            g = 0;
-            while gy <= y_hi + y_step * 0.01 && g < 12 {
-                let py = py_of(gy);
-                shape = shape.segment([pad, py], [cw - pad, py], 1.0, LineCap::Butt, grid_theme.color_split);
-                gy += y_step;
-                g += 1;
+            if strip_1d {
+                let mid_y = pad + ih * 0.5;
+                shape = shape.segment([pad, mid_y], [cw - pad, mid_y], 1.2, LineCap::Butt, grid_theme.color_border);
+            } else {
+                let mut gy = y_lo;
+                g = 0;
+                while gy <= y_hi + y_step * 0.01 && g < 12 {
+                    let py = py_of(gy);
+                    shape = shape.segment([pad, py], [cw - pad, py], 1.0, LineCap::Butt, grid_theme.color_split);
+                    gy += y_step;
+                    g += 1;
+                }
             }
             if let Some(ref q) = grid_quad {
                 let qx = px_of(q.x_baseline);
                 let qy = py_of(q.y_baseline);
+                if q.tinted && !strip_1d {
+                    let tint_a = if grid_theme.dark { 0.11 } else { 0.065 };
+                    let tl_c = grid_theme.warning.base.alpha(tint_a);
+                    let tr_c = grid_theme.success.base.alpha(tint_a);
+                    let bl_c = grid_theme.color_text_tertiary.alpha(tint_a * 0.85);
+                    let br_c = grid_theme.primary.base.alpha(tint_a);
+                    shape = shape.fill(vec![[pad, pad], [qx, pad], [qx, qy], [pad, qy]], tl_c);
+                    shape = shape.fill(vec![[qx, pad], [cw - pad, pad], [cw - pad, qy], [qx, qy]], tr_c);
+                    shape = shape.fill(vec![[pad, qy], [qx, qy], [qx, ch - pad], [pad, ch - pad]], bl_c);
+                    shape = shape.fill(vec![[qx, qy], [cw - pad, qy], [cw - pad, ch - pad], [qx, ch - pad]], br_c);
+                }
                 shape = paint_dashed_segment(shape, [qx, pad], [qx, ch - pad], 1.25, [5.0, 4.0], grid_theme.color_text_tertiary);
-                shape = paint_dashed_segment(shape, [pad, qy], [cw - pad, qy], 1.25, [5.0, 4.0], grid_theme.color_text_tertiary);
+                if !strip_1d {
+                    shape = paint_dashed_segment(shape, [pad, qy], [cw - pad, qy], 1.25, [5.0, 4.0], grid_theme.color_text_tertiary);
+                }
             }
             let layout = AnnotationLayout::cartesian(pad, pad, iw, ih, x_lo, x_hi, y_lo, y_hi);
             let (s_ann, _) = paint_annotations(shape, &grid_anns, layout, &grid_theme);
@@ -653,9 +798,22 @@ impl ScatterChart {
             let ih = (ch - pad * 2.0).max(16.0);
             let px_of = |v: f64| pad + iw * ((v - x_lo) / x_span).clamp(0.0, 1.0) as f32;
             let py_of = |v: f64| pad + ih * (1.0 - ((v - y_lo) / y_span).clamp(0.0, 1.0) as f32);
+            let py_pt_of = |v: f64, si: usize, pi: usize| {
+                if strip_1d {
+                    pad + ih * 0.5 + deterministic_jitter(si, pi) * ih * 0.24
+                } else {
+                    py_of(v)
+                }
+            };
             let r_of = |sz_v: f64| {
                 if (s_max - s_min).abs() < 1e-6 {
                     (draw_sr.0 + draw_sr.1) * 0.45
+                } else if bubble_log {
+                    let l_lo = (s_min.max(0.0) + 1.0).ln();
+                    let l_hi = (s_max.max(0.0) + 1.0).ln();
+                    let t = (((sz_v.max(0.0) + 1.0).ln() - l_lo) / (l_hi - l_lo).max(1e-6))
+                        .clamp(0.0, 1.0) as f32;
+                    draw_sr.0 + t * (draw_sr.1 - draw_sr.0)
                 } else {
                     let t = ((sz_v - s_min) / s_span).clamp(0.0, 1.0) as f32;
                     draw_sr.0 + t.sqrt() * (draw_sr.1 - draw_sr.0)
@@ -663,7 +821,9 @@ impl ScatterChart {
             };
             let mut shape = Shape::with_capacity(32);
 
-            if let Some((slope, intercept, _)) = regression {
+            if !strip_1d
+                && let Some((slope, intercept, _)) = regression
+            {
                 let y0 = slope * x_lo + intercept;
                 let y1 = slope * x_hi + intercept;
                 shape = paint_dashed_segment(
@@ -681,10 +841,10 @@ impl ScatterChart {
             } else {
                 hl_mode
             };
-            for (si, sid, c, pts) in &draw_series {
+            for (si, sid, c, s_shape, pts) in &draw_series {
                 for &(pi, xv, yv, sv) in pts {
                     let px = px_of(xv);
-                    let py = py_of(yv);
+                    let py = py_pt_of(yv, *si, pi);
                     let r = r_of(sv);
                     let skey = format!("{sid}:{pi}");
                     let is_sel = draw_selected.contains(&skey);
@@ -709,29 +869,31 @@ impl ScatterChart {
                     } else {
                         0.58 * op_mul
                     };
-                    if is_hov || is_sel {
-                        shape = paint_disc(shape, px, py, r + 4.5, scale_alpha(*c, 0.22));
-                    }
-                    shape = paint_disc(shape, px, py, r, scale_alpha(*c, fill_a));
-                    shape = paint_ring_stroke(
+                    let stroke_w = if is_sel {
+                        state_style.selected_border_width.max(2.0)
+                    } else if is_hov {
+                        2.0
+                    } else {
+                        1.1
+                    };
+                    let stroke_c = if is_sel {
+                        data_theme.primary.base
+                    } else if is_hov {
+                        Color::WHITE
+                    } else {
+                        scale_alpha(*c, 0.95 * op_mul)
+                    };
+                    let halo = (is_hov || is_sel).then(|| scale_alpha(*c, 0.22));
+                    shape = paint_scatter_marker(
                         shape,
+                        *s_shape,
                         px,
                         py,
                         r,
-                        if is_sel {
-                            state_style.selected_border_width.max(2.0)
-                        } else if is_hov {
-                            2.0
-                        } else {
-                            1.1
-                        },
-                        if is_sel {
-                            data_theme.primary.base
-                        } else if is_hov {
-                            Color::WHITE
-                        } else {
-                            scale_alpha(*c, 0.95 * op_mul)
-                        },
+                        scale_alpha(*c, fill_a),
+                        stroke_c,
+                        stroke_w,
+                        halo,
                     );
                 }
             }
@@ -779,11 +941,8 @@ impl ScatterChart {
 
         let mut plot_box = el()
             .key(format!("{}/plot", self.key))
-            .grow(1.0)
-            .min_w(120.0)
-            .h(plot_h)
-            .clip_x()
-            .clip_y()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .on_layout_any(move |rect, _tx| {
                 let prev = st_lay
                     .get::<ScatterUiState>(&sc_lay, &k_lay)
@@ -992,21 +1151,22 @@ impl ScatterChart {
                     None,
                 ));
             }
-            let py_pt = pad + inner_h * (1.0 - ((p.y - y_lo) / y_span).clamp(0.0, 1.0) as f32);
-            let tx_px = place_tooltip_x(to_x(p.x), plot_w, 148.0);
-            let ty_px = if py_pt > plot_h * 0.58 {
-                (py_pt - 76.0).max(6.0)
-            } else {
-                (py_pt + 12.0).min((plot_h - 76.0).max(6.0))
-            };
-            Some((title, rows, [tx_px, ty_px]))
+            let py_pt = to_y(p.y, si, pi);
+            Some((title, rows, [to_x(p.x), py_pt]))
         });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(ScatterPart::Tooltip, tip, theme);
-            plot_box = plot_box.child(tip);
-        }
-
+        let tip = self.parts.apply_part(
+            ScatterPart::Tooltip,
+            render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]),
+            theme,
+        );
         let plot_box = self.parts.apply_part(ScatterPart::Plot, plot_box, theme);
+        let plot_wrap = el()
+            .key(format!("{}/plot-wrap", self.key))
+            .grow(1.0)
+            .min_w(120.0)
+            .h(plot_h)
+            .child(plot_box)
+            .child(tip);
 
         let mut y_col = col()
             .w(44.0)
@@ -1025,8 +1185,13 @@ impl ScatterChart {
             g += 1;
         }
         for tv in gy_vals.into_iter().rev() {
+            let label = if strip_1d {
+                String::new()
+            } else {
+                format_chart_number(tv, if y_step < 1.0 { 1 } else { 0 })
+            };
             y_col = y_col.child(
-                text(format_chart_number(tv, if y_step < 1.0 { 1 } else { 0 }))
+                text(label)
                     .font(theme.font_tabular(10.0).lh(13.0))
                     .color(sec_fg),
             );
@@ -1083,7 +1248,7 @@ impl ScatterChart {
             .w_full()
             .min_w(0.0)
             .gap(6.0)
-            .child(row().w_full().min_w(0.0).child(y_col).child(plot_box))
+            .child(row().w_full().min_w(0.0).child(y_col).child(plot_wrap))
             .child(x_row);
 
         let legend_el = if self.show_legend && !self.series.is_empty() {
@@ -1196,5 +1361,46 @@ mod tests {
                 .legend_position(ChartLegendPosition::Right)
                 .build(&cx);
         }
+    }
+
+    #[test]
+    fn builds_scatter_shapes_strip_log_and_tinted_quadrants() {
+        let shapes = [
+            ScatterShape::Circle,
+            ScatterShape::Square,
+            ScatterShape::Triangle,
+            ScatterShape::Diamond,
+            ScatterShape::Plus,
+            ScatterShape::Cross,
+        ];
+        let series: Vec<ScatterSeries> = shapes
+            .into_iter()
+            .enumerate()
+            .map(|(i, sh)| {
+                ScatterSeries::new(
+                    format!("s{i}"),
+                    format!("S{i}"),
+                    vec![
+                        ScatterPoint::new(i as f64 + 1.0, (i as f64 + 1.0) * 10.0)
+                            .size((i + 1) as f64 * 100.0),
+                        ScatterPoint::new(i as f64 + 1.5, (i as f64 + 2.0) * 8.0)
+                            .size((i + 2) as f64 * 500.0),
+                    ],
+                )
+                .shape(sh)
+            })
+            .collect();
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let cx = UiCtx::standalone(&theme);
+            let _ = ScatterChart::new("sc-shapes", series.clone())
+                .bubble_log_scale(true)
+                .quadrant(ScatterQuadrant::new(3.5, 30.0, ["Q1", "Q2", "Q3", "Q4"]).tinted(true))
+                .build(&cx);
+            let _ = ScatterChart::new("sc-strip", series.clone())
+                .strip_1d(true)
+                .build(&cx);
+        }
+        assert!(deterministic_jitter(0, 1).abs() <= 1.0);
+        assert_eq!(deterministic_jitter(2, 5), deterministic_jitter(2, 5));
     }
 }

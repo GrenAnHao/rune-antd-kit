@@ -20,7 +20,7 @@ use rune::{
 use super::common::{
     ChartTooltipRow, build_chip_button, paint_annular_sector, paint_disc, paint_ring_stroke,
 };
-use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip};
+use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed};
 use super::theme::{chart_palette_10, chart_recessed, chart_surface, ensure_chart_aa_contrast, format_chart_number};
 
 const FULL_RING_EPS: f32 = 1e-3;
@@ -689,29 +689,6 @@ fn compute_label_placements(layout: &ChordLayout, cw: f32, ch: f32) -> Vec<Place
     out
 }
 
-fn place_clamped_tooltip(
-    anchor: [f32; 2],
-    plot_w: f32,
-    plot_h: f32,
-    tip_w: f32,
-    tip_h: f32,
-) -> (f32, f32) {
-    let tx = if anchor[0] > plot_w * 0.56 {
-        anchor[0] - tip_w - 14.0
-    } else {
-        anchor[0] + 14.0
-    };
-    let ty = if anchor[1] > plot_h * 0.60 {
-        anchor[1] - tip_h - 10.0
-    } else {
-        anchor[1] + 10.0
-    };
-    (
-        tx.clamp(4.0, (plot_w - tip_w - 4.0).max(4.0)),
-        ty.clamp(4.0, (plot_h - tip_h - 4.0).max(4.0)),
-    )
-}
-
 /// Interactive circular [`ChordChart`] displaying symmetric or directed flow ribbons between
 /// proportional outer node arcs, with hover dimming, click-to-lock selection, `Esc` reset,
 /// non-overlapping clamped labels, and opaque tooltips.
@@ -941,8 +918,7 @@ impl ChordChart {
                 .radius(theme.border_radius)
                 .fill(rec)
                 .center()
-                .clip_x()
-                .clip_y()
+                .clip_rounded(theme.border_radius)
                 .child(
                     text(empty_label)
                         .font(TextStyle::new(12.5, 400.0).lh(16.0))
@@ -1136,13 +1112,10 @@ impl ChordChart {
                 .key(format!("{}/plot", self.key))
                 .role("region")
                 .label(a11y_label)
-                .w_full()
-                .min_w(160.0)
-                .h(plot_h)
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .focusable(true)
                 .keyboard_focus_only()
-                .clip_x()
-                .clip_y()
+                .clip_rounded(0.0)
                 .cursor(if hover_target.is_some() {
                     Cursor::Pointer
                 } else {
@@ -1362,10 +1335,7 @@ impl ChordChart {
                         None,
                     ));
                 }
-                let tip_w = 224.0_f32.min((plot_w - 8.0).max(120.0));
-                let tip_h = 34.0 + rows.len() as f32 * 18.0;
-                let (tx, ty) = place_clamped_tooltip(ui.hover_pos, plot_w, plot_h, tip_w, tip_h);
-                Some((title, rows, [tx, ty]))
+                Some((title, rows, ui.hover_pos))
             } else {
                 active_node_idx.map(|ni| {
                     let n = &layout.nodes[ni];
@@ -1465,23 +1435,27 @@ impl ChordChart {
                         ));
                     }
 
-                    let tip_h = 34.0 + rows.len() as f32 * 18.0;
-                    let (tx, ty) = if locked {
-                        (8.0, 8.0)
+                    let anchor = if locked {
+                        [8.0, 8.0]
                     } else {
-                        place_clamped_tooltip(ui.hover_pos, plot_w, plot_h, tip_max_w, tip_h)
+                        ui.hover_pos
                     };
-                    (title, rows, [tx, ty])
+                    (title, rows, anchor)
                 })
             };
-            if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-                let tip = self
-                    .parts
-                    .apply_part(ChordPart::Tooltip, tip.max_w(tip_max_w).clip_x(), theme);
-                plot = plot.child(tip);
-            }
-
-            self.parts.apply_part(ChordPart::Plot, plot, theme)
+            let tip = self.parts.apply_part(
+                ChordPart::Tooltip,
+                render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h])
+                    .max_w(tip_max_w),
+                theme,
+            );
+            let plot = self.parts.apply_part(ChordPart::Plot, plot, theme);
+            el().key(format!("{}/plot-wrap", self.key))
+                .w_full()
+                .min_w(160.0)
+                .h(plot_h)
+                .child(plot)
+                .child(tip)
         };
 
         let st_esc = store;

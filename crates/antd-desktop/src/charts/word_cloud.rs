@@ -12,14 +12,14 @@ use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::types::mix;
 use rune::{
-    Color, Cursor, El, LineCap, Shape, StateAccess, TextStyle, Tx, TxHandler, canvas_with, col,
-    el, row, text,
+    Color, Cursor, El, LineCap, PointerEvent, PointerHandler, Shape, StateAccess, TextStyle, Tx,
+    TxHandler, canvas_with, col, el, row, text,
 };
 
-use super::common::{ChartTooltipRow, build_chip_button, place_tooltip_x};
+use super::common::{ChartTooltipRow, build_chip_button};
 use super::plot_kit::{
     AnimateType, ChartAnimate, ChartInteraction, HighlightMode, chart_enter_progress,
-    render_gliding_tooltip, resolve_state_token,
+    render_gliding_tooltip_placed, resolve_state_token,
 };
 use super::theme::{chart_palette_10, chart_surface, ensure_chart_aa_contrast, format_chart_number};
 
@@ -36,6 +36,70 @@ pub enum WordCloudRotation {
     Horizontal,
     /// Deterministic mix of horizontal (`0°`) and vertical stacked (`90°`) words.
     Orthogonal,
+}
+
+/// Pure-Rust silhouette mask constraining Archimedean spiral word placement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WordCloudMask {
+    #[default]
+    None,
+    Circle,
+    Diamond,
+    Heart,
+    Cloud,
+}
+
+/// Pure-Rust SDF point-in-silhouette test for normalized coordinates `(nx, ny)` in `[-1.0, 1.0]`
+/// (`ny` positive downward).
+pub fn point_in_word_cloud_mask(mask: WordCloudMask, nx: f32, ny: f32) -> bool {
+    if !nx.is_finite() || !ny.is_finite() {
+        return false;
+    }
+    match mask {
+        WordCloudMask::None => true,
+        WordCloudMask::Circle => nx * nx + ny * ny <= 1.0,
+        WordCloudMask::Diamond => nx.abs() + ny.abs() <= 1.0,
+        WordCloudMask::Heart => {
+            let x = nx * 1.18;
+            let y = -ny * 1.18 + 0.14;
+            let a = x * x + y * y - 1.0;
+            a * a * a - x * x * y * y * y <= 0.0
+        }
+        WordCloudMask::Cloud => {
+            let in_c = |cx: f32, cy: f32, r: f32| {
+                let dx = nx - cx;
+                let dy = ny - cy;
+                dx * dx + dy * dy <= r * r
+            };
+            in_c(-0.46, 0.10, 0.40)
+                || in_c(-0.18, -0.18, 0.44)
+                || in_c(0.22, -0.12, 0.40)
+                || in_c(0.48, 0.12, 0.36)
+                || (nx.abs() <= 0.54 && (-0.06..=0.50).contains(&ny))
+        }
+    }
+}
+
+#[inline]
+fn box_in_mask(mask: WordCloudMask, x: f32, y: f32, w: f32, h: f32, cw: f32, ch: f32) -> bool {
+    if mask == WordCloudMask::None {
+        return true;
+    }
+    let rx = (cw * 0.5 - OUTER_PAD).max(1.0);
+    let ry = (ch * 0.5 - OUTER_PAD).max(1.0);
+    let norm = |px: f32, py: f32| ((px - cw * 0.5) / rx, (py - ch * 0.5) / ry);
+    let (cx, cy) = norm(x + w * 0.5, y + h * 0.5);
+    if !point_in_word_cloud_mask(mask, cx, cy) {
+        return false;
+    }
+    let ix = w * 0.35;
+    let iy = h * 0.35;
+    let (x0, y0) = norm(x + w * 0.5 - ix, y + h * 0.5 - iy);
+    let (x1, y1) = norm(x + w * 0.5 + ix, y + h * 0.5 + iy);
+    point_in_word_cloud_mask(mask, x0, y0)
+        && point_in_word_cloud_mask(mask, x1, y0)
+        && point_in_word_cloud_mask(mask, x0, y1)
+        && point_in_word_cloud_mask(mask, x1, y1)
 }
 
 /// One weighted word entry in [`WordCloudChart`].
@@ -112,6 +176,7 @@ struct WordCloudUiState {
     hovered_idx: Option<usize>,
     selected_idx: Option<usize>,
     rotation_override: Option<WordCloudRotation>,
+    mask_override: Option<WordCloudMask>,
     measured_w: f32,
 }
 
@@ -121,6 +186,7 @@ impl Default for WordCloudUiState {
             hovered_idx: None,
             selected_idx: None,
             rotation_override: None,
+            mask_override: None,
             measured_w: 520.0,
         }
     }
@@ -236,6 +302,33 @@ pub fn compute_word_cloud_layout_with_rotation(
     bg: Color,
     dark: bool,
 ) -> Vec<WordCloudPlacement> {
+    compute_word_cloud_layout_with_mask(
+        items,
+        width,
+        height,
+        font_range,
+        rotation,
+        WordCloudMask::None,
+        palette,
+        bg,
+        dark,
+    )
+}
+
+/// Computes a deterministic, strictly non-overlapping Archimedean spiral layout honoring both
+/// [`WordCloudRotation`] and pure-Rust silhouette SDF [`WordCloudMask`] rejection.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_word_cloud_layout_with_mask(
+    items: &[WordCloudItem],
+    width: f32,
+    height: f32,
+    font_range: [f32; 2],
+    rotation: WordCloudRotation,
+    mask: WordCloudMask,
+    palette: &[Color],
+    bg: Color,
+    dark: bool,
+) -> Vec<WordCloudPlacement> {
     if items.is_empty() || width < 40.0 || height < 40.0 || !width.is_finite() || !height.is_finite() {
         return Vec::new();
     }
@@ -330,6 +423,7 @@ pub fn compute_word_cloud_layout_with_rotation(
                         && py >= OUTER_PAD
                         && px + bw <= width - OUTER_PAD
                         && py + bh <= height - OUTER_PAD
+                        && box_in_mask(mask, px, py, bw, bh, width, height)
                     {
                         let collides = placed
                             .iter()
@@ -371,6 +465,9 @@ pub struct WordCloudChart {
     rotation: Option<WordCloudRotation>,
     default_rotation: WordCloudRotation,
     show_rotation_toggle: bool,
+    mask: Option<WordCloudMask>,
+    default_mask: WordCloudMask,
+    show_mask_toggle: bool,
     unit: String,
     decimals: usize,
     interaction: ChartInteraction,
@@ -392,6 +489,9 @@ impl WordCloudChart {
             rotation: None,
             default_rotation: WordCloudRotation::Horizontal,
             show_rotation_toggle: false,
+            mask: None,
+            default_mask: WordCloudMask::None,
+            show_mask_toggle: false,
             unit: String::new(),
             decimals: 0,
             interaction: ChartInteraction::default().element_select(true),
@@ -434,6 +534,21 @@ impl WordCloudChart {
 
     pub fn show_rotation_toggle(mut self, show: bool) -> Self {
         self.show_rotation_toggle = show;
+        self
+    }
+
+    pub fn mask(mut self, mask: WordCloudMask) -> Self {
+        self.mask = Some(mask);
+        self
+    }
+
+    pub fn default_mask(mut self, mask: WordCloudMask) -> Self {
+        self.default_mask = mask;
+        self
+    }
+
+    pub fn show_mask_toggle(mut self, show: bool) -> Self {
+        self.show_mask_toggle = show;
         self
     }
 
@@ -510,6 +625,10 @@ impl WordCloudChart {
         let active_rot = self
             .rotation
             .unwrap_or_else(|| ui.rotation_override.unwrap_or(self.default_rotation));
+        let ctrl_mask = self.mask.is_some();
+        let active_mask = self
+            .mask
+            .unwrap_or_else(|| ui.mask_override.unwrap_or(self.default_mask));
 
         let bg = chart_surface(theme);
         let sec_fg = ensure_chart_aa_contrast(theme.color_text_secondary, bg, theme.dark);
@@ -523,12 +642,13 @@ impl WordCloudChart {
         };
         let min_f = self.min_font_size;
         let max_f = self.max_font_size.max(min_f);
-        let placements = compute_word_cloud_layout_with_rotation(
+        let placements = compute_word_cloud_layout_with_mask(
             &self.items,
             plot_w,
             plot_h,
             [min_f, max_f],
             active_rot,
+            active_mask,
             &palette,
             bg,
             theme.dark,
@@ -571,6 +691,30 @@ impl WordCloudChart {
                 ));
             }
         }
+        if self.show_mask_toggle {
+            for (m, lbl) in [
+                (WordCloudMask::None, if is_zh { "自由" } else { "None" }),
+                (WordCloudMask::Circle, if is_zh { "圆形" } else { "Circle" }),
+                (WordCloudMask::Diamond, if is_zh { "菱形" } else { "Diamond" }),
+                (WordCloudMask::Heart, if is_zh { "心形" } else { "Heart" }),
+                (WordCloudMask::Cloud, if is_zh { "云朵" } else { "Cloud" }),
+            ] {
+                let (st_m, sc_m, k_m) = (store.clone(), scope.clone(), self.key.clone());
+                right = right.child(build_chip_button(
+                    format!("{}/mask-{m:?}", self.key),
+                    lbl,
+                    active_mask == m,
+                    theme,
+                    TxHandler::from_erased(move |_, _| {
+                        if !ctrl_mask {
+                            st_m.update(&sc_m, &k_m, WordCloudUiState::default, |u| {
+                                u.mask_override = Some(m);
+                            });
+                        }
+                    }),
+                ));
+            }
+        }
         if !placements.is_empty() {
             right = right.child(
                 text(if is_zh {
@@ -596,7 +740,6 @@ impl WordCloudChart {
             .radius(theme.border_radius_lg)
             .fill(bg)
             .border(1.0, theme.color_border_secondary)
-            .clip_x()
             .on_escape_handler(TxHandler::from_erased(move |_, _| {
                 st_esc_r.update(&sc_esc_r, &k_esc_r, WordCloudUiState::default, |u| {
                     u.selected_idx = None;
@@ -660,14 +803,17 @@ impl WordCloudChart {
         .inert();
 
         let (st_lay, sc_lay, k_lay) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
+        let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
         let (st_esc, sc_esc, k_esc) = (store.clone(), scope.clone(), self.key.clone());
+        let mv_boxes: Vec<(usize, [f32; 4])> = placements
+            .iter()
+            .map(|p| (p.index, [p.x, p.y, p.w, p.h]))
+            .collect();
         let mut plot = el()
             .key(format!("{}/plot", self.key))
-            .w_full()
-            .min_w(0.0)
-            .h(plot_h)
-            .clip_x()
-            .clip_y()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
             .role("group")
             .label(self.title.clone().unwrap_or_else(|| {
                 if is_zh { "词云图" } else { "Word Cloud" }.into()
@@ -678,6 +824,40 @@ impl WordCloudChart {
                     u.hovered_idx = None;
                 });
             }))
+            .on_pointer_move_local_handler(PointerHandler::from_erased(
+                move |_, ev: PointerEvent, _| {
+                    let hit = mv_boxes
+                        .iter()
+                        .find(|&&(_, [x, y, w, h])| {
+                            ev.x >= x - 2.0 && ev.x <= x + w + 2.0 && ev.y >= y - 2.0 && ev.y <= y + h + 2.0
+                        })
+                        .map(|&(idx, _)| idx);
+                    if let Some(idx) = hit {
+                        let cur = st_mv
+                            .get::<WordCloudUiState>(&sc_mv, &k_mv)
+                            .unwrap_or_default()
+                            .hovered_idx;
+                        if cur != Some(idx) {
+                            st_mv.update(&sc_mv, &k_mv, WordCloudUiState::default, |u| {
+                                u.hovered_idx = Some(idx);
+                            });
+                        }
+                    }
+                },
+            ))
+            .on_hover_change_any(move |inside, _| {
+                if !inside {
+                    let cur = st_ex
+                        .get::<WordCloudUiState>(&sc_ex, &k_ex)
+                        .unwrap_or_default()
+                        .hovered_idx;
+                    if cur.is_some() {
+                        st_ex.update(&sc_ex, &k_ex, WordCloudUiState::default, |u| {
+                            u.hovered_idx = None;
+                        });
+                    }
+                }
+            })
             .on_layout_any(move |rect, _| {
                 let prev = st_lay
                     .get::<WordCloudUiState>(&sc_lay, &k_lay)
@@ -761,18 +941,16 @@ impl WordCloudChart {
                 .press_on_return()
                 .opacity(word_op)
                 .on_hover_change_any(move |inside, _| {
-                    let cur = st_h
-                        .get::<WordCloudUiState>(&sc_h, &k_h)
-                        .unwrap_or_default()
-                        .hovered_idx;
-                    if inside && cur != Some(idx) {
-                        st_h.update(&sc_h, &k_h, WordCloudUiState::default, |u| {
-                            u.hovered_idx = Some(idx);
-                        });
-                    } else if !inside && cur == Some(idx) {
-                        st_h.update(&sc_h, &k_h, WordCloudUiState::default, |u| {
-                            u.hovered_idx = None;
-                        });
+                    if inside {
+                        let cur = st_h
+                            .get::<WordCloudUiState>(&sc_h, &k_h)
+                            .unwrap_or_default()
+                            .hovered_idx;
+                        if cur != Some(idx) {
+                            st_h.update(&sc_h, &k_h, WordCloudUiState::default, |u| {
+                                u.hovered_idx = Some(idx);
+                            });
+                        }
                     }
                 })
                 .on_press(TxHandler::from_erased(move |sa, tx| {
@@ -852,21 +1030,22 @@ impl WordCloudChart {
                         None,
                     ));
                 }
-                let tx_px = place_tooltip_x(p.x + p.w * 0.5, plot_w, 168.0);
-                let ty_px = if p.y > plot_h * 0.58 {
-                    (p.y - 84.0).max(4.0)
-                } else {
-                    (p.y + p.h + 6.0).min((plot_h - 84.0).max(4.0))
-                };
-                (p.text.clone(), rows, [tx_px, ty_px])
+                (p.text.clone(), rows, [p.x + p.w * 0.5, p.y + p.h * 0.5])
             });
-        if let Some(tip) = render_gliding_tooltip(cx, &self.key, tip_content) {
-            let tip = self.parts.apply_part(WordCloudPart::Tooltip, tip, theme);
-            plot = plot.child(tip);
-        }
-
+        let tip = self.parts.apply_part(
+            WordCloudPart::Tooltip,
+            render_gliding_tooltip_placed(cx, &self.key, tip_content, [plot_w, plot_h]),
+            theme,
+        );
         let plot = self.parts.apply_part(WordCloudPart::Plot, plot, theme);
-        root = root.child(plot);
+        let plot_wrap = el()
+            .key(format!("{}/plot-wrap", self.key))
+            .w_full()
+            .min_w(0.0)
+            .h(plot_h)
+            .child(plot)
+            .child(tip);
+        root = root.child(plot_wrap);
         self.parts.apply_root(root, theme)
     }
 }
@@ -1006,6 +1185,50 @@ mod tests {
                 .default_rotation(WordCloudRotation::Orthogonal)
                 .show_rotation_toggle(true)
                 .build(&cx);
+        }
+    }
+
+    #[test]
+    fn silhouette_masks_reject_outside_corners_and_stay_non_overlapping() {
+        assert!(point_in_word_cloud_mask(WordCloudMask::Circle, 0.0, 0.0));
+        assert!(!point_in_word_cloud_mask(WordCloudMask::Circle, 0.9, 0.9));
+        assert!(point_in_word_cloud_mask(WordCloudMask::Diamond, 0.4, 0.4));
+        assert!(!point_in_word_cloud_mask(WordCloudMask::Diamond, 0.65, 0.65));
+        assert!(point_in_word_cloud_mask(WordCloudMask::Heart, 0.0, 0.0));
+        assert!(!point_in_word_cloud_mask(WordCloudMask::Heart, 0.95, 0.95));
+        assert!(point_in_word_cloud_mask(WordCloudMask::Cloud, 0.0, 0.0));
+        assert!(!point_in_word_cloud_mask(WordCloudMask::Cloud, 0.98, -0.98));
+
+        let items = vec![
+            WordCloudItem::new("Rune", 100.0),
+            WordCloudItem::new("WGSL", 80.0),
+            WordCloudItem::new("DX12", 70.0),
+            WordCloudItem::new("Chart", 60.0),
+            WordCloudItem::new("Rust", 50.0),
+            WordCloudItem::new("Plot", 40.0),
+        ];
+        let theme = AntTheme::light();
+        let pal = chart_palette_10(&theme);
+        let bg = chart_surface(&theme);
+        for mask in [
+            WordCloudMask::Circle,
+            WordCloudMask::Diamond,
+            WordCloudMask::Heart,
+            WordCloudMask::Cloud,
+        ] {
+            let p = compute_word_cloud_layout_with_mask(
+                &items,
+                520.0,
+                300.0,
+                [11.0, 28.0],
+                WordCloudRotation::Horizontal,
+                mask,
+                &pal,
+                bg,
+                false,
+            );
+            assert!(!p.is_empty(), "mask {mask:?} should place words");
+            assert_strictly_valid(&p, 520.0, 300.0);
         }
     }
 }
