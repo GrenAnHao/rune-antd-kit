@@ -11,7 +11,7 @@ use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::alpha_over;
 use antd_tokens::locale::is_zh_cn_tag;
-use antd_tokens::types::mix;
+use antd_tokens::types::{contrast_ratio, hex, mix};
 use rune::{
     Color, Cursor, Drag, DragHandler, El, LineCap, Phase, PointerEvent, PointerHandler, Shape,
     StateAccess, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
@@ -1134,23 +1134,35 @@ impl VennChart {
             );
         }
 
-        // Intersection centroid badges.
+        // Intersection centroid labels rendered directly over the blended overlap (zero pill box).
         for (m, badge) in inter_badges {
             if let Some((_, [ix, iy])) = all_anchors.iter().find(|(am, _)| *am == m) {
-                let pill_bg = bg;
-                let pill_fg = ensure_chart_aa_contrast(theme.color_text, pill_bg, theme.dark);
-                let bw = (badge.chars().count() as f32 * 6.5 + 10.0).max(28.0);
+                let mut overlap_bg = bg;
+                for (i, c) in circles.iter().enumerate() {
+                    if (m & (1u8 << i)) != 0 {
+                        overlap_bg = Color {
+                            a: 1.0,
+                            ..alpha_over(scale_alpha(c.color, 0.28), overlap_bg)
+                        };
+                    }
+                }
+                let lbl_fg = ensure_chart_aa_contrast(theme.color_text, overlap_bg, theme.dark);
+                let halo = if contrast_ratio(lbl_fg, Color::BLACK)
+                    < contrast_ratio(lbl_fg, Color::WHITE)
+                {
+                    Color::WHITE.alpha(0.75)
+                } else {
+                    hex(0x0A0E14).alpha(0.68)
+                };
+                let bw = (badge.chars().count() as f32 * 6.5 + 4.0).max(24.0);
                 visual_layer = visual_layer.child(
                     el().key(format!("{}/inter-{m}", self.key))
                         .w(bw)
-                        .h(17.0)
-                        .radius(8.5)
-                        .fill(pill_bg)
-                        .border(1.0, theme.color_border_secondary)
+                        .h(16.0)
                         .center()
                         .pin(
                             Some((ix - bw * 0.5).clamp(2.0, (plot_w - bw - 2.0).max(2.0))),
-                            Some((iy - 8.5).clamp(2.0, (plot_h - 19.0).max(2.0))),
+                            Some((iy - 8.0).clamp(2.0, (plot_h - 18.0).max(2.0))),
                             None,
                             None,
                         )
@@ -1158,7 +1170,8 @@ impl VennChart {
                         .child(
                             text(badge)
                                 .font(theme.font_tabular(9.5).lh(12.0))
-                                .color(pill_fg)
+                                .color(lbl_fg)
+                                .text_stroke(0.7, halo)
                                 .truncate(),
                         ),
                 );

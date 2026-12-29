@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
+use antd_tokens::alpha_over;
 use antd_tokens::locale::is_zh_cn_tag;
 use rune::{
     BoolHandler, Color, El, LineCap, PointerEvent, PointerHandler, Shape, StateAccess, TextStyle,
@@ -1078,12 +1079,19 @@ impl ScatterChart {
         }
 
         if let Some(ref q) = self.quadrant {
+            let tint_a = if theme.dark { 0.11 } else { 0.065 };
+            let q_tints = [
+                theme.warning.base.alpha(tint_a),
+                theme.success.base.alpha(tint_a),
+                theme.color_text_tertiary.alpha(tint_a * 0.85),
+                theme.primary.base.alpha(tint_a),
+            ];
             let q_labels = [
-                (pad + 4.0, pad + 4.0, &q.labels[0]),
-                ((plot_w - pad - 88.0).max(pad + 4.0), pad + 4.0, &q.labels[1]),
-                (pad + 4.0, (plot_h - pad - 18.0).max(pad + 4.0), &q.labels[2]),
+                (pad + 6.0, pad + 4.0, &q.labels[0]),
+                ((plot_w - pad - 88.0).max(pad + 6.0), pad + 4.0, &q.labels[1]),
+                (pad + 6.0, (plot_h - pad - 18.0).max(pad + 4.0), &q.labels[2]),
                 (
-                    (plot_w - pad - 88.0).max(pad + 4.0),
+                    (plot_w - pad - 88.0).max(pad + 6.0),
                     (plot_h - pad - 18.0).max(pad + 4.0),
                     &q.labels[3],
                 ),
@@ -1092,16 +1100,22 @@ impl ScatterChart {
                 if ql.is_empty() {
                     continue;
                 }
+                let q_eff_bg = if q.tinted && !self.strip_1d {
+                    Color {
+                        a: 1.0,
+                        ..alpha_over(q_tints[qi], bg)
+                    }
+                } else {
+                    bg
+                };
+                let q_fg = ensure_chart_aa_contrast(theme.color_text_secondary, q_eff_bg, theme.dark);
                 plot_box = plot_box.child(
                     el().key(format!("{}/q-{qi}", self.key))
                         .pin(Some(qx), Some(qy), None, None)
-                        .px(4.0)
                         .h(16.0)
-                        .radius(3.0)
-                        .fill(scale_alpha(bg, 0.90))
                         .inert()
                         .center_y()
-                        .child(text(ql.clone()).font(TextStyle::new(9.5, 500.0).lh(12.0)).color(sec_fg)),
+                        .child(text(ql.clone()).font(TextStyle::new(9.5, 500.0).lh(12.0)).color(q_fg)),
                 );
             }
         }

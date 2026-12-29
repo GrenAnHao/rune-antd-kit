@@ -393,7 +393,7 @@ pub fn render_rose_funnel_liquid(meta: &'static ComponentMeta, s: &GalleryState,
         .child(
             el().grow(1.0).min_w(210.0).child(
                 LiquidChart::new("doc-liquid-circle", 0.68)
-                    .title(if is_zh { "水波球（五种容器 + 默认静止 0 FPS）" } else { "LiquidChart (5 Shapes, Static 0 FPS)" })
+                    .title(if is_zh { "水波球（六种容器 + 默认静止 0 FPS）" } else { "LiquidChart (6 Shapes, Static 0 FPS)" })
                     .subtitle(if is_zh { "磁盘水位" } else { "Disk Usage" })
                     .default_shape(LiquidShape::Circle)
                     .show_wave_toggle(true)

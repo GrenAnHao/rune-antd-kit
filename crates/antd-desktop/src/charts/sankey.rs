@@ -910,11 +910,9 @@ impl SankeyChart {
             } else {
                 (nx + nw + 6.0).min((plot_w - lbl_w - 2.0).max(2.0))
             };
-            let pill = el()
-                .px(4.0)
+            let lbl_halo = scale_alpha(bg, 0.78);
+            let lbl_el = el()
                 .h(18.0)
-                .radius(3.0)
-                .fill(scale_alpha(bg, 0.92))
                 .center_y()
                 .child(
                     text(format!("{} {}", n.label, format_chart_number(nv, self.decimals)))
@@ -924,6 +922,7 @@ impl SankeyChart {
                         } else {
                             sec_fg
                         })
+                        .text_stroke(0.75, lbl_halo)
                         .truncate(),
                 );
             let lbl_row = row()
@@ -937,7 +936,7 @@ impl SankeyChart {
             } else {
                 lbl_row.justify_start()
             };
-            inner_stage = inner_stage.child(lbl_row.child(pill));
+            inner_stage = inner_stage.child(lbl_row.child(lbl_el));
         }
 
         // Apply finite enter animation WITHOUT `.inert()` so node buttons & ribbons remain interactive.

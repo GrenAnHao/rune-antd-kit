@@ -648,36 +648,69 @@ impl FunnelChart {
                                 }),
                         ),
                     );
-                let l_pill = el()
-                    .px(6.0)
+                let cw = ui.measured_w.max(180.0);
+                let center_gap = 96.0_f32.min(cw * 0.34);
+                let wing_max = ((cw - center_gap) * 0.5 - 6.0).max(18.0);
+                let spine_inset = ((center_gap - 90.0) * 0.5).max(0.0);
+                let max_both = values
+                    .iter()
+                    .chain(compare_values.iter())
+                    .copied()
+                    .fold(0.0_f64, f64::max)
+                    .max(1.0);
+                let lv1 = if i + 1 < n { values[i + 1] } else { lv * 0.72 };
+                let lw0 = ((lv / max_both).clamp(0.12, 1.0) as f32) * wing_max;
+                let lw1 = ((lv1 / max_both).clamp(0.10, 1.0) as f32) * wing_max;
+                let lw_mid = 0.5 * (lw0 + lw1);
+                let rv1 = if i + 1 < n { compare_values[i + 1] } else { rv * 0.72 };
+                let rw0 = ((rv / max_both).clamp(0.12, 1.0) as f32) * wing_max;
+                let rw1 = ((rv1 / max_both).clamp(0.10, 1.0) as f32) * wing_max;
+                let rw_mid = 0.5 * (rw0 + rw1);
+
+                let l_txt = format!("{}{}", format_chart_number(lv, self.decimals), self.unit);
+                let r_txt = format!("{}{}", format_chart_number(rv, self.decimals), self.unit);
+                let l_txt_w = l_txt.chars().count() as f32 * 6.4;
+                let r_txt_w = r_txt.chars().count() as f32 * 6.4;
+                let l_inside = lw_mid >= l_txt_w + 14.0;
+                let r_inside = rw_mid >= r_txt_w + 14.0;
+                let l_fg = if l_inside {
+                    best_contrast_ink(colors[i])
+                } else {
+                    ensure_chart_aa_contrast(theme.color_text, bg, theme.dark)
+                };
+                let r_fg = if r_inside {
+                    best_contrast_ink(cmp_colors[i])
+                } else {
+                    ensure_chart_aa_contrast(theme.color_text, bg, theme.dark)
+                };
+                let l_pad_r = spine_inset + if l_inside { 8.0 } else { lw_mid + 6.0 };
+                let r_pad_l = spine_inset + if r_inside { 8.0 } else { rw_mid + 6.0 };
+                let l_lbl = el()
+                    .key(format!("{}/mlbl-l-{i}", self.key))
                     .h(18.0)
-                    .radius(4.0)
-                    .fill(scale_alpha(bg, 0.88))
                     .center()
                     .child(
-                        text(format!("{}{}", format_chart_number(lv, self.decimals), self.unit))
+                        text(l_txt)
                             .font(theme.font_tabular(10.0).lh(12.0))
-                            .color(ensure_chart_aa_contrast(theme.color_text, bg, theme.dark)),
+                            .color(l_fg),
                     );
-                let r_pill = el()
-                    .px(6.0)
+                let r_lbl = el()
+                    .key(format!("{}/mlbl-r-{i}", self.key))
                     .h(18.0)
-                    .radius(4.0)
-                    .fill(scale_alpha(bg, 0.88))
                     .center()
                     .child(
-                        text(format!("{}{}", format_chart_number(rv, self.decimals), self.unit))
+                        text(r_txt)
                             .font(theme.font_tabular(10.0).lh(12.0))
-                            .color(ensure_chart_aa_contrast(theme.color_text, bg, theme.dark)),
+                            .color(r_fg),
                     );
                 let r_el = row()
                     .w_full()
                     .grow(1.0)
                     .min_h(18.0)
                     .center_y()
-                    .child(el().grow(1.0).justify_end().items_end().pr(8.0).child(l_pill))
+                    .child(el().grow(1.0).justify_end().items_end().pr(l_pad_r).child(l_lbl))
                     .child(center_pill)
-                    .child(el().grow(1.0).justify_start().items_start().pl(8.0).child(r_pill));
+                    .child(el().grow(1.0).justify_start().items_start().pl(r_pad_l).child(r_lbl));
                 vert_rows.push(r_el);
                 continue;
             }

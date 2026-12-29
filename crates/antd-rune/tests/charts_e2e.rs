@@ -3971,3 +3971,180 @@ fn sprint34_tiny_sparkline_top_tooltips_zero_occlusion_and_zero_fps_idle() {
         );
     }
 }
+
+#[test]
+fn sprint35_liquid_chart_zero_backdrop_plate_and_mirror_funnel_transparent_labels() {
+    let shapes = [
+        ("circle", LiquidShape::Circle, 0.68, 0.50_f32),
+        ("pin", LiquidShape::Pin, 0.58, 0.39_f32),
+        ("star", LiquidShape::Star, 0.72, 0.53_f32),
+        ("diamond", LiquidShape::Diamond, 0.61, 0.50_f32),
+        ("rect", LiquidShape::RoundedRect, 0.54, 0.50_f32),
+        ("tri", LiquidShape::Triangle, 0.65, 0.63_f32),
+    ];
+
+    for dark in [false, true] {
+        let mut theme_cfg = antd_rune::ThemeConfig::default();
+        if dark {
+            theme_cfg.algorithms.push(antd_rune::ThemeAlgorithm::Dark);
+        }
+        let mut h = RuneTestHarness::with_config(
+            (),
+            move |_, cx| {
+                let theme = cx.theme();
+                let mut liquids = row().w_full().flex_wrap().gap(10.0);
+                for &(id, shape, pct, _) in &shapes {
+                    let color = match shape {
+                        LiquidShape::Pin => theme.success.base,
+                        LiquidShape::Star => theme.warning.base,
+                        _ => theme.primary.base,
+                    };
+                    let mut chart = LiquidChart::new(format!("s35-lq-{id}"), pct)
+                        .subtitle("Water")
+                        .shape(shape)
+                        .color(color)
+                        .size(160.0);
+                    if id == "circle" {
+                        chart = chart.default_animated(false).show_wave_toggle(true);
+                    }
+                    liquids = liquids.child(chart.build(cx));
+                }
+                let mirror = FunnelChart::new(
+                    "s35-mirror",
+                    vec![
+                        FunnelStage::new("Impr", 12000.0),
+                        FunnelStage::new("Click", 6800.0),
+                        FunnelStage::new("Signup", 3400.0),
+                        FunnelStage::new("Paid", 1400.0),
+                    ],
+                )
+                .compare_stages(vec![
+                    FunnelStage::new("Impr", 10400.0),
+                    FunnelStage::new("Click", 5200.0),
+                    FunnelStage::new("Signup", 2900.0),
+                    FunnelStage::new("Paid", 1180.0),
+                ])
+                .variant(FunnelVariant::Mirror)
+                .height(230.0)
+                .build(cx);
+
+                col().w_full().gap(12.0).child(liquids).child(mirror)
+            },
+            (1160.0, 900.0),
+            theme_cfg,
+            antd_rune::AntLocale::en_us(),
+        );
+        settle_chart_enter(&mut h);
+        assert!(
+            !h.runtime_mut().animating() && h.next_wake().is_none(),
+            "[dark={dark}] LiquidChart (animate=false default) + Mirror Funnel must rest at 0 FPS"
+        );
+
+        let els = h.elements();
+        let theme = h.theme();
+        let card_bg = if dark {
+            theme.color_bg_elevated
+        } else {
+            theme.color_bg_container
+        };
+        for &(id, shape, pct, expected_cy) in &shapes {
+            let vessel_k = format!("s35-lq-{id}/vessel");
+            let center_k = format!("s35-lq-{id}/center");
+            let vessel = els
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(vessel_k.as_str()))
+                .unwrap_or_else(|| panic!("[dark={dark}] missing `{vessel_k}`"));
+            let center = els
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(center_k.as_str()))
+                .unwrap_or_else(|| panic!("[dark={dark}] missing `{center_k}`"));
+            let eff_fill = center.effective_fill.unwrap_or(center.fill);
+            assert!(
+                eff_fill.a <= 0.001,
+                "[dark={dark} {shape:?}] LiquidChart center must have transparent backdrop (alpha==0.0), got {eff_fill:?}"
+            );
+            let actual_cy = (center.rect[1] + center.rect[3] * 0.5 - vessel.rect[1]) / vessel.rect[3];
+            assert!(
+                (actual_cy - expected_cy).abs() <= 0.03,
+                "[dark={dark} {shape:?}] LiquidChart centroid mismatch: actual={actual_cy:.3} expected={expected_cy:.3} (vessel={:?} center={:?})",
+                vessel.rect,
+                center.rect
+            );
+            let pct_txt = format!("{:.0}%", pct * 100.0);
+            let txt_el = els
+                .iter()
+                .find(|e| {
+                    !e.exiting
+                        && e.path.starts_with(&center.path)
+                        && e.text.as_deref() == Some(pct_txt.as_str())
+                })
+                .unwrap_or_else(|| panic!("[dark={dark} {shape:?}] missing `{pct_txt}` inside `{center_k}`"));
+            let fill_c = match shape {
+                LiquidShape::Pin => theme.success.base,
+                LiquidShape::Star => theme.warning.base,
+                _ => theme.primary.base,
+            };
+            let interior_bg = antd_rune::types::mix(fill_c, card_bg, 0.08);
+            let back_wave = antd_rune::types::mix(fill_c, interior_bg, 0.36);
+            let front_wave = antd_rune::types::mix(fill_c, back_wave, 0.78);
+            let fg = txt_el.text_color.expect("liquid percentage text_color");
+            let cr_best = contrast_ratio(fg, front_wave).max(contrast_ratio(fg, interior_bg));
+            assert!(
+                cr_best >= 4.5,
+                "[dark={dark} {shape:?}] liquid percentage ink {fg:?} has low contrast {cr_best:.2} vs front_wave={front_wave:?} / air={interior_bg:?}"
+            );
+        }
+
+        // Verify wave toggle ON activates continuous clock and OFF returns strictly to 0 FPS idle.
+        let toggle_k = "s35-lq-circle/wave-toggle";
+        assert!(
+            els.iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some(toggle_k)),
+            "[dark={dark}] missing `{toggle_k}`"
+        );
+        h.click_key(toggle_k);
+        h.pump_rendered_frames(3, 1.0 / 60.0);
+        assert!(
+            (h.runtime_mut().animating() || h.next_wake().is_some())
+                && h.runtime_mut().element_shaders().iter().any(|d| {
+                    d.params[0][2] > 0.5
+                        && d.spec.content_hash() == liquid_shader_spec().content_hash()
+                }),
+            "[dark={dark}] wave toggle ON must activate LiquidChart GPU clock"
+        );
+        h.click_key(toggle_k);
+        settle_chart_enter(&mut h);
+        assert!(
+            !h.runtime_mut().animating() && h.next_wake().is_none(),
+            "[dark={dark}] wave toggle OFF must drop strictly back to 0 FPS idle"
+        );
+
+        // Assert Mirror Comparative Funnel value labels are 100% transparent with readable ink.
+        let els_after = h.elements();
+        let pal = chart_palette_10(&theme);
+        for i in 0..4 {
+            for (side, bar_c) in [("l", pal[i % pal.len()]), ("r", pal[(i + 1) % pal.len()])] {
+                let lbl_k = format!("s35-mirror/mlbl-{side}-{i}");
+                let lbl_el = els_after
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(lbl_k.as_str()))
+                    .unwrap_or_else(|| panic!("[dark={dark}] missing Mirror Funnel label `{lbl_k}`"));
+                let eff = lbl_el.effective_fill.unwrap_or(lbl_el.fill);
+                assert!(
+                    eff.a <= 0.001,
+                    "[dark={dark}] Mirror Funnel label `{lbl_k}` must be transparent (alpha==0.0), got {eff:?}"
+                );
+                let txt_node = els_after
+                    .iter()
+                    .find(|e| !e.exiting && e.path.starts_with(&lbl_el.path) && e.text.is_some())
+                    .unwrap_or_else(|| panic!("[dark={dark}] missing text inside `{lbl_k}`"));
+                let fg = txt_node.text_color.expect("mirror funnel label text_color");
+                let r_max = contrast_ratio(fg, bar_c).max(contrast_ratio(fg, card_bg));
+                assert!(
+                    r_max >= 4.5,
+                    "[dark={dark}] Mirror Funnel label `{lbl_k}` ink {fg:?} contrast too low ({r_max:.2}) vs bar={bar_c:?} / bg={card_bg:?}"
+                );
+            }
+        }
+    }
+}

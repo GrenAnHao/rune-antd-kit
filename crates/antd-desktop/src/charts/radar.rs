@@ -586,7 +586,8 @@ impl RadarChart {
                     .shape(shape),
             );
 
-        // Clean radial value ring labels along the top spoke.
+        // Clean radial value ring labels along the top spoke (transparent backdrop + per-glyph halo).
+        let tick_halo = scale_alpha(bg, 0.78);
         for ring_i in 1..=rings {
             let r = outer_r * (ring_i as f32 / rings as f32);
             let val = max_v * (ring_i as f64 / rings as f64);
@@ -594,21 +595,19 @@ impl RadarChart {
             visual_layer = visual_layer.child(
                 el().key(format!("{}/tick-{ring_i}", self.key))
                     .pin(
-                        Some(cx_p + 4.0),
+                        Some(cx_p + 5.0),
                         Some((cy_p - r - 6.0).clamp(2.0, (canvas_h - 14.0).max(2.0))),
                         None,
                         None,
                     )
-                    .px(3.0)
                     .h(12.0)
-                    .radius(2.0)
-                    .fill(scale_alpha(bg, 0.85))
                     .inert()
                     .center_y()
                     .child(
                         text(format_chart_number(val, dec))
                             .font(theme.font_tabular(8.5).lh(10.5))
-                            .color(sec_fg),
+                            .color(sec_fg)
+                            .text_stroke(0.8, tick_halo),
                     ),
             );
         }

@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 use antd_primitives::context::UiCtx;
 use antd_primitives::primitives::PartModifiers;
 use antd_tokens::locale::is_zh_cn_tag;
-use antd_tokens::types::linear_to_srgb;
+use antd_tokens::types::{contrast_ratio, hex, linear_to_srgb, mix};
 use rune::{
     Color, El, ElementShader, LineCap, PointerEvent, PointerHandler, ShaderSpec, ShaderStatus,
     ShaderUniforms, Shape, TextStyle, TxHandler, col, el, row, text,
@@ -21,7 +21,7 @@ use rune::{
 
 use super::common::{ChartTooltipRow, build_chip_button};
 use super::plot_kit::{ChartAnimate, chart_enter_progress, render_gliding_tooltip_placed};
-use super::theme::{chart_surface, ensure_chart_aa_contrast};
+use super::theme::chart_surface;
 use crate::locale::DesktopLocale;
 
 /// Outer container silhouette for [`LiquidChart`].
@@ -184,12 +184,84 @@ pub fn shader_spec() -> ShaderSpec {
         .clone()
 }
 
-#[inline]
-fn scale_alpha(c: Color, mul: f32) -> Color {
-    Color {
-        a: (c.a * mul).clamp(0.0, 1.0),
-        ..c
+/// Returns the visual vertical centroid ratio (`0.0..=1.0` of vessel height) for each
+/// [`LiquidShape`] so center typography sits inside the widest, visually balanced core.
+pub fn liquid_center_y_ratio(shape: LiquidShape) -> f32 {
+    match shape {
+        LiquidShape::Circle | LiquidShape::RoundedRect | LiquidShape::Diamond => 0.50,
+        LiquidShape::Pin => 0.39,
+        LiquidShape::Triangle => 0.63,
+        LiquidShape::Star => 0.53,
     }
+}
+
+/// Returns `(pct_font_size, pct_line_height, sub_font_size, sub_line_height)` scaled per shape
+/// so narrow silhouettes (`Star`, `Pin`, `Triangle`) keep typography clear of the outer stroke.
+fn liquid_font_metrics(shape: LiquidShape, sz: f32) -> (f32, f32, f32, f32) {
+    match shape {
+        LiquidShape::Circle | LiquidShape::RoundedRect | LiquidShape::Diamond => {
+            let pct_sz = (sz * 0.165).clamp(16.0, 26.0);
+            (pct_sz, (pct_sz * 1.12).ceil(), 10.5, 13.0)
+        }
+        LiquidShape::Pin | LiquidShape::Triangle => {
+            let pct_sz = (sz * 0.145).clamp(15.0, 23.0);
+            (pct_sz, (pct_sz * 1.12).ceil(), 10.0, 12.5)
+        }
+        LiquidShape::Star => {
+            let pct_sz = (sz * 0.132).clamp(14.0, 21.0);
+            (pct_sz, (pct_sz * 1.12).ceil(), 9.5, 11.5)
+        }
+    }
+}
+
+/// Returns `(ink_color, per_glyph_halo_color)` with luminance-aware contrast matching the
+/// exact sRGB layer stack rendered by `LIQUID_WAVE_WGSL` (transparent text backdrop).
+pub fn liquid_text_ink_and_halo(
+    fill: Color,
+    bg: Color,
+    percent: f32,
+    shape: LiquidShape,
+) -> (Color, Color) {
+    let interior_bg = mix(fill, bg, 0.08);
+    let back_wave = mix(fill, interior_bg, 0.36);
+    let front_wave = mix(fill, back_wave, 0.78);
+    let cy = liquid_center_y_ratio(shape);
+    // Approximate fill percentage where the wave meniscus crosses the shape's visual centroid.
+    let centroid_pct = (0.5 - (cy - 0.5) * (0.5 / 0.42)).clamp(0.0, 1.0);
+
+    let white = Color::WHITE;
+    let dark_ink = hex(0x141414);
+    let ink = if percent >= centroid_pct + 0.12 {
+        // Predominantly submerged in the front wave.
+        if contrast_ratio(white, front_wave) > contrast_ratio(dark_ink, front_wave) {
+            white
+        } else {
+            dark_ink
+        }
+    } else if percent <= centroid_pct - 0.12 {
+        // Predominantly in the unfilled air region above the wave.
+        if contrast_ratio(white, interior_bg) > contrast_ratio(dark_ink, interior_bg) {
+            white
+        } else {
+            dark_ink
+        }
+    } else {
+        // Meniscus crosses the text band: maximize the worst-case contrast across air and wave.
+        let min_white = contrast_ratio(white, front_wave).min(contrast_ratio(white, interior_bg));
+        let min_dark =
+            contrast_ratio(dark_ink, front_wave).min(contrast_ratio(dark_ink, interior_bg));
+        if min_white > min_dark {
+            white
+        } else {
+            dark_ink
+        }
+    };
+    let halo = if contrast_ratio(ink, Color::BLACK) < contrast_ratio(ink, Color::WHITE) {
+        Color::WHITE.alpha(0.72)
+    } else {
+        hex(0x0A0E14).alpha(0.68)
+    };
+    (ink, halo)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -587,7 +659,7 @@ impl LiquidChart {
             LiquidShape::Pin => 4.0_f32,
             LiquidShape::Star => 5.0_f32,
         };
-        let interior_bg = antd_tokens::types::mix(color, bg, 0.08);
+        let interior_bg = mix(color, bg, 0.08);
         let uniforms = ShaderUniforms::new()
             .vec4([self.percent as f32, shape_id, if is_anim { 1.0 } else { 0.0 }, 3.5])
             .vec4(srgb4(color, 0.78))
@@ -618,30 +690,47 @@ impl LiquidChart {
             ));
         }
 
-        let pill_bg = bg;
-        let mut center_pill = col()
+        let (ink, halo) =
+            liquid_text_ink_and_halo(color, bg, self.percent as f32, active_shape);
+        let (pct_sz, pct_lh, sub_sz, sub_lh) = liquid_font_metrics(active_shape, sz);
+        let has_sub = self.subtitle.is_some();
+        let center_box_h = pct_lh + if has_sub { sub_lh + 1.0 } else { 0.0 };
+        let center_y = sz * liquid_center_y_ratio(active_shape);
+        let max_label_w = match active_shape {
+            LiquidShape::Star => (sz * 0.46).max(52.0),
+            LiquidShape::Pin => (sz * 0.50).max(58.0),
+            LiquidShape::Triangle => (sz * 0.58).max(64.0),
+            _ => (sz * 0.72).max(76.0),
+        };
+        let mut center_label = col()
             .key(format!("{}/center", self.key))
-            .px(10.0)
-            .py(4.0)
-            .radius(theme.border_radius_sm)
-            .fill(pill_bg)
-            .border(1.0, scale_alpha(theme.color_border_secondary, 0.6))
+            .pin(
+                Some(0.0),
+                Some(center_y - center_box_h * 0.5),
+                Some(0.0),
+                None,
+            )
+            .h(center_box_h)
+            .gap(1.0)
             .center()
             .inert()
             .child(
                 text(format!("{:.0}%", self.percent * 100.0))
-                    .font(theme.font_tabular((sz * 0.16).clamp(16.0, 26.0)).lh(28.0))
-                    .color(ensure_chart_aa_contrast(theme.color_text, pill_bg, theme.dark)),
+                    .font(theme.font_tabular(pct_sz).lh(pct_lh))
+                    .color(ink)
+                    .text_stroke(0.9, halo),
             );
         if let Some(sub) = self.subtitle {
-            center_pill = center_pill.child(
+            center_label = center_label.child(
                 text(sub)
-                    .font(TextStyle::new(10.5, 500.0).lh(13.0))
-                    .color(ensure_chart_aa_contrast(theme.color_text_secondary, pill_bg, theme.dark))
+                    .max_w(max_label_w)
+                    .font(TextStyle::new(sub_sz, 500.0).lh(sub_lh))
+                    .color(ink)
+                    .text_stroke(0.6, halo)
                     .truncate(),
             );
         }
-        let center_pill = self.parts.apply_part(LiquidPart::Center, center_pill, theme);
+        let center_label = self.parts.apply_part(LiquidPart::Center, center_label, theme);
 
         let (st_mv, sc_mv, k_mv) = (store.clone(), scope.clone(), self.key.clone());
         let (st_ex, sc_ex, k_ex) = (store.clone(), scope.clone(), self.key.clone());
@@ -683,7 +772,7 @@ impl LiquidChart {
                     .center()
                     .inert()
                     .child(vessel_el.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-                    .child(center_pill),
+                    .child(center_label),
             ));
 
         let shape_label = match active_shape {
@@ -861,6 +950,45 @@ mod tests {
                 .default_shape(LiquidShape::Star)
                 .show_shape_toggle(true)
                 .build(&cx);
+        }
+    }
+
+    #[test]
+    fn sprint35_liquid_centroids_and_adaptive_contrast_all_shapes() {
+        let expected_y = [
+            (LiquidShape::Circle, 0.50),
+            (LiquidShape::RoundedRect, 0.50),
+            (LiquidShape::Diamond, 0.50),
+            (LiquidShape::Pin, 0.39),
+            (LiquidShape::Triangle, 0.63),
+            (LiquidShape::Star, 0.53),
+        ];
+        for (shape, cy) in expected_y {
+            assert!((liquid_center_y_ratio(shape) - cy).abs() < 1e-4);
+        }
+        for theme in [AntTheme::light(), AntTheme::dark()] {
+            let bg = chart_surface(&theme);
+            for fill in [theme.primary.base, theme.success.base, theme.warning.base] {
+                let interior = mix(fill, bg, 0.08);
+                let back = mix(fill, interior, 0.36);
+                let front = mix(fill, back, 0.78);
+                for pct in [0.20, 0.54, 0.58, 0.61, 0.68, 0.72, 0.90] {
+                    let (ink, halo) =
+                        liquid_text_ink_and_halo(fill, bg, pct, LiquidShape::Circle);
+                    assert!(halo.a > 0.6, "per-glyph halo must remain visible");
+                    // High contrast against either air or front wave (and crisp halo for meniscus split).
+                    let best_r = contrast_ratio(ink, front).max(contrast_ratio(ink, interior));
+                    assert!(
+                        best_r >= 4.5,
+                        "expected adaptive ink contrast >= 4.5 (dark={} pct={pct:.2} best={best_r:.2})",
+                        theme.dark
+                    );
+                }
+            }
+            // Very dark custom wave deeply submerging text flips cleanly to crisp white ink.
+            let (dark_wave_ink, _) =
+                liquid_text_ink_and_halo(hex(0x001B4D), bg, 0.90, LiquidShape::Circle);
+            assert_eq!(dark_wave_ink, Color::WHITE);
         }
     }
 }
