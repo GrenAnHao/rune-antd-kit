@@ -6,19 +6,25 @@
 //! Strict `#![forbid(unsafe_code)]`, zero `thread_local!`, strict `0-FPS` idle, WCAG AA contrast
 //! across Light/Dark [`AntTheme`], and full boundary safety against empty or non-finite inputs.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::OnceLock;
+use std::time::Duration;
 
+use antd_primitives::context::UiCtx;
 use antd_primitives::store::WidgetStore;
 use antd_tokens::theme::AntTheme;
-use antd_tokens::types::hex;
+use antd_tokens::types::{hex, linear_to_srgb};
 use rune::{
-    Color, Cursor, Drag, DragHandler, El, LineCap, Phase, Shadow, Shape, StateAccess, TextStyle,
-    Tx, TxHandler, col, el, row, text,
+    Anim, Color, Cursor, Curve, Drag, DragHandler, Easing, El, ElementShader, LineCap, Live,
+    LiveRev, Phase, ShaderSpec, ShaderStatus, ShaderUniforms, Shadow, Shape, StateAccess,
+    TextStyle, Transition, Tween, Tx, TxHandler, col, el, row, text,
 };
 
 use super::common::{
-    ChartLegendEntry, LegendMarkerKind, paint_dashed_segment, paint_disc, paint_ring_stroke,
+    ChartLegendEntry, ChartTooltipRow, LegendMarkerKind, paint_dashed_segment, paint_disc,
+    paint_ring_stroke,
 };
 use super::slider::ChartSliderRange;
 use super::theme::{
@@ -695,21 +701,25 @@ pub fn chart_select_cb<S: 'static>(
 }
 
 /// Declarative interaction capabilities enabled on a chart (`@ant-design/plots` v2 parity).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChartInteraction {
     pub element_highlight: bool,
+    pub highlight_mode: HighlightMode,
     pub element_select: bool,
     pub multi_select: bool,
     pub brush_x_filter: bool,
+    pub state_style: ChartStateStyle,
 }
 
 impl Default for ChartInteraction {
     fn default() -> Self {
         Self {
-            element_highlight: true,
+            element_highlight: false,
+            highlight_mode: HighlightMode::None,
             element_select: false,
             multi_select: false,
             brush_x_filter: false,
+            state_style: ChartStateStyle::default(),
         }
     }
 }
@@ -717,7 +727,35 @@ impl Default for ChartInteraction {
 impl ChartInteraction {
     pub fn element_highlight(mut self, enabled: bool) -> Self {
         self.element_highlight = enabled;
+        if enabled {
+            if self.highlight_mode == HighlightMode::None {
+                self.highlight_mode = HighlightMode::Single;
+            }
+        } else {
+            self.highlight_mode = HighlightMode::None;
+        }
         self
+    }
+
+    pub fn highlight_mode(mut self, mode: HighlightMode) -> Self {
+        self.highlight_mode = mode;
+        self.element_highlight = mode != HighlightMode::None;
+        self
+    }
+
+    pub fn state_style(mut self, style: ChartStateStyle) -> Self {
+        self.state_style = style;
+        self
+    }
+
+    pub fn effective_highlight(&self) -> HighlightMode {
+        if self.highlight_mode != HighlightMode::None {
+            self.highlight_mode
+        } else if self.element_highlight {
+            HighlightMode::Single
+        } else {
+            HighlightMode::None
+        }
     }
 
     pub fn element_select(mut self, enabled: bool) -> Self {
@@ -733,6 +771,1006 @@ impl ChartInteraction {
     pub fn brush_x_filter(mut self, enabled: bool) -> Self {
         self.brush_x_filter = enabled;
         self
+    }
+}
+
+/// Element highlight scoping strategy aligned with `@ant-design/plots` v2.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HighlightMode {
+    #[default]
+    None,
+    Single,
+    ByX,
+    ByColor,
+}
+
+/// Canonical element interaction state token.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ElementStateToken {
+    #[default]
+    Default,
+    Active,
+    Inactive,
+    Selected,
+    Unselected,
+}
+
+impl ElementStateToken {
+    pub fn opacity(self, style: &ChartStateStyle) -> f32 {
+        match self {
+            Self::Default => 1.0,
+            Self::Active => style.active_opacity,
+            Self::Inactive => style.inactive_opacity,
+            Self::Selected => style.selected_opacity,
+            Self::Unselected => style.unselected_opacity,
+        }
+    }
+}
+
+/// Opacity and stroke weights applied to [`ElementStateToken`] states.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartStateStyle {
+    pub active_opacity: f32,
+    pub inactive_opacity: f32,
+    pub selected_opacity: f32,
+    pub unselected_opacity: f32,
+    pub active_stroke_boost: f32,
+    pub selected_border_width: f32,
+}
+
+impl Default for ChartStateStyle {
+    fn default() -> Self {
+        Self {
+            active_opacity: 1.0,
+            inactive_opacity: 0.45,
+            selected_opacity: 1.0,
+            unselected_opacity: 0.50,
+            active_stroke_boost: 0.9,
+            selected_border_width: 2.0,
+        }
+    }
+}
+
+/// Resolves the canonical [`ElementStateToken`] for an element given selection and hover flags.
+pub fn resolve_state_token(
+    is_selected: bool,
+    has_selection: bool,
+    is_hovered: bool,
+    has_hover: bool,
+    highlight_mode: HighlightMode,
+) -> ElementStateToken {
+    if is_selected {
+        ElementStateToken::Selected
+    } else if has_selection {
+        ElementStateToken::Unselected
+    } else if highlight_mode != HighlightMode::None && is_hovered {
+        ElementStateToken::Active
+    } else if highlight_mode != HighlightMode::None && has_hover {
+        ElementStateToken::Inactive
+    } else if is_hovered {
+        ElementStateToken::Active
+    } else {
+        ElementStateToken::Default
+    }
+}
+
+/// Payload emitted when hovering (or leaving) a chart datum.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartHoverEvent {
+    pub chart_key: String,
+    pub series_id: Option<String>,
+    pub category: String,
+    pub index: usize,
+    pub value: Option<f64>,
+}
+
+/// Type-erased callback invoked when a chart's hover focus changes (`None` on pointer leave).
+pub type ChartHoverFn = Rc<dyn Fn(StateAccess<'_>, Option<ChartHoverEvent>, &mut Tx)>;
+
+/// Convenience wrapper turning a typed closure into a [`ChartHoverFn`].
+pub fn chart_hover_cb<S: 'static>(
+    f: impl Fn(&mut S, Option<ChartHoverEvent>, &mut Tx) + 'static,
+) -> ChartHoverFn {
+    Rc::new(move |sa, ev, tx| {
+        f(sa.downcast::<S>(), ev, tx);
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 2b. Finite One-Shot Enter Animations, Sector Sweep Shader & Live Sync
+// ---------------------------------------------------------------------------
+
+/// Timing curve presets aligned with Ant Design Charts v2 / AntV G2 v5.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ChartEasing {
+    /// `cubic-bezier(0.23, 1.0, 0.32, 1.0)` (AntV G2 / Ant Design enter benchmark).
+    #[default]
+    EaseOutQuint,
+    /// `cubic-bezier(0.215, 0.61, 0.355, 1.0)` (smooth graph camera/layout tween).
+    EaseOutCubic,
+    EaseInOut,
+    Linear,
+}
+
+impl ChartEasing {
+    pub const fn to_rune_easing(self) -> Easing {
+        match self {
+            Self::EaseOutQuint => Easing::cubic(0.23, 1.0, 0.32, 1.0),
+            Self::EaseOutCubic => Easing::cubic(0.215, 0.61, 0.355, 1.0),
+            Self::EaseInOut => Easing::EASE_IN_OUT,
+            Self::Linear => Easing::LINEAR,
+        }
+    }
+
+    pub fn eval(self, t: f32) -> f32 {
+        let x = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.to_rune_easing().eval(x)
+    }
+
+    pub const fn shader_mode(self) -> f32 {
+        match self {
+            Self::EaseOutQuint => 0.0,
+            Self::EaseOutCubic => 1.0,
+            Self::EaseInOut => 2.0,
+            Self::Linear => 3.0,
+        }
+    }
+}
+
+/// Finite one-shot enter animation shape for charts and graphs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AnimateType {
+    GrowInX,
+    GrowInY,
+    ScaleInY,
+    ScaleInX,
+    PathIn,
+    SectorIn,
+    WaveIn,
+    #[default]
+    FadeIn,
+    ZoomIn,
+    Morphing,
+    None,
+}
+
+/// Finite one-shot enter and update animation settings (strictly settles to `0 FPS` idle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChartAnimate {
+    pub enabled: bool,
+    pub enter_type: AnimateType,
+    pub duration_ms: u32,
+    pub easing: ChartEasing,
+    pub update_duration_ms: u32,
+    pub respect_reduced_motion: bool,
+}
+
+impl Default for ChartAnimate {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            enter_type: AnimateType::FadeIn,
+            duration_ms: 420,
+            easing: ChartEasing::EaseOutQuint,
+            update_duration_ms: 280,
+            respect_reduced_motion: true,
+        }
+    }
+}
+
+impl ChartAnimate {
+    pub const fn disabled() -> Self {
+        Self {
+            enabled: false,
+            enter_type: AnimateType::None,
+            duration_ms: 0,
+            easing: ChartEasing::EaseOutQuint,
+            update_duration_ms: 0,
+            respect_reduced_motion: true,
+        }
+    }
+
+    pub const fn enter(enter_type: AnimateType, duration_ms: u32) -> Self {
+        Self {
+            enabled: !matches!(enter_type, AnimateType::None) && duration_ms > 0,
+            enter_type,
+            duration_ms,
+            easing: ChartEasing::EaseOutQuint,
+            update_duration_ms: 280,
+            respect_reduced_motion: true,
+        }
+    }
+
+    pub const fn grow_in_x() -> Self {
+        Self::enter(AnimateType::GrowInX, 420)
+    }
+
+    pub const fn scale_in_y() -> Self {
+        Self::enter(AnimateType::ScaleInY, 420)
+    }
+
+    pub const fn scale_in_x() -> Self {
+        Self::enter(AnimateType::ScaleInX, 420)
+    }
+
+    pub const fn sector_in() -> Self {
+        Self::enter(AnimateType::SectorIn, 450)
+    }
+
+    pub const fn wave_in() -> Self {
+        Self::enter(AnimateType::WaveIn, 450)
+    }
+
+    pub const fn zoom_in() -> Self {
+        Self::enter(AnimateType::ZoomIn, 400)
+    }
+
+    pub const fn fade_in() -> Self {
+        Self::enter(AnimateType::FadeIn, 380)
+    }
+
+    pub const fn gauge_sweep() -> Self {
+        Self::enter(AnimateType::SectorIn, 480)
+    }
+
+    pub const fn graph_tween() -> Self {
+        Self {
+            enabled: true,
+            enter_type: AnimateType::Morphing,
+            duration_ms: 250,
+            easing: ChartEasing::EaseOutCubic,
+            update_duration_ms: 250,
+            respect_reduced_motion: true,
+        }
+    }
+
+    pub const fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub const fn enter_type(mut self, enter_type: AnimateType) -> Self {
+        self.enter_type = enter_type;
+        self
+    }
+
+    pub const fn duration_ms(mut self, duration_ms: u32) -> Self {
+        self.duration_ms = duration_ms;
+        self
+    }
+
+    pub const fn easing(mut self, easing: ChartEasing) -> Self {
+        self.easing = easing;
+        self
+    }
+
+    pub const fn update_duration_ms(mut self, update_duration_ms: u32) -> Self {
+        self.update_duration_ms = update_duration_ms;
+        self
+    }
+
+    pub const fn respect_reduced_motion(mut self, respect: bool) -> Self {
+        self.respect_reduced_motion = respect;
+        self
+    }
+
+    pub fn is_active(&self, theme: &AntTheme) -> bool {
+        self.enabled
+            && self.enter_type != AnimateType::None
+            && self.duration_ms > 0
+            && (!self.respect_reduced_motion || theme.motion)
+    }
+
+    pub fn enter_anim(&self, theme: &AntTheme) -> Anim {
+        if self.is_active(theme) {
+            Curve::tween_proportional(self.duration_ms as f32 / 1000.0, self.easing.to_rune_easing())
+        } else {
+            Anim::INSTANT
+        }
+    }
+
+    pub fn update_anim(&self, theme: &AntTheme) -> Anim {
+        if self.enabled
+            && self.update_duration_ms > 0
+            && (!self.respect_reduced_motion || theme.motion)
+        {
+            Curve::tween_proportional(
+                self.update_duration_ms as f32 / 1000.0,
+                self.easing.to_rune_easing(),
+            )
+        } else {
+            Anim::INSTANT
+        }
+    }
+}
+
+const SECTOR_SWEEP_WGSL: &str = r#"
+const TAU: f32 = 6.28318530718;
+
+fn ease_progress(t_raw: f32, mode: u32) -> f32 {
+    let t = clamp(t_raw, 0.0, 1.0);
+    if (mode == 0u) {
+        let u = 1.0 - t;
+        return 1.0 - u * u * u * u * u;
+    } else if (mode == 1u) {
+        let u = 1.0 - t;
+        return 1.0 - u * u * u;
+    } else if (mode == 2u) {
+        return select(
+            1.0 - pow(-2.0 * t + 2.0, 3.0) * 0.5,
+            4.0 * t * t * t,
+            t < 0.5
+        );
+    }
+    return t;
+}
+
+@fragment
+fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
+    let start_rad = u_rune.params[0u].x;
+    let sweep_rad = u_rune.params[0u].y;
+    let mode = u32(u_rune.params[0u].z + 0.5);
+    let raw_t = u_rune.params[2u].x;
+    let p = ease_progress(raw_t, mode);
+    if (p >= 0.999 || sweep_rad <= 1e-4) {
+        return vec4<f32>(0.0);
+    }
+    let revealed = sweep_rad * p;
+    let mask_srgb = u_rune.params[1u];
+    let size = u_rune.pixel_size;
+    let center = size * 0.5;
+    let base_p = in.uv * size - center;
+    let edge_px = max(0.015, 1.25 / max(min(size.x, size.y) * 0.5, 12.0));
+
+    var hidden_sum = 0.0;
+    for (var s = 0u; s < 4u; s = s + 1u) {
+        var off = vec2<f32>(-0.125, 0.375);
+        if (s == 0u) { off = vec2<f32>(-0.375, -0.125); }
+        else if (s == 1u) { off = vec2<f32>(0.125, -0.375); }
+        else if (s == 2u) { off = vec2<f32>(0.375, 0.125); }
+        let sp = base_p + off;
+        let rel_raw = atan2(sp.y, sp.x) - start_rad;
+        let rel = rel_raw - TAU * floor(rel_raw / TAU);
+        if (rel <= sweep_rad) {
+            let cov = clamp((rel - revealed) / edge_px + 0.5, 0.0, 1.0);
+            hidden_sum = hidden_sum + cov;
+        }
+    }
+    let cov = hidden_sum * 0.25;
+    if (cov <= 0.002) {
+        return vec4<f32>(0.0);
+    }
+    return rune_from_srgb(vec4<f32>(mask_srgb.rgb, mask_srgb.a * cov));
+}
+"#;
+
+static SECTOR_SWEEP_SHADER: OnceLock<ShaderSpec> = OnceLock::new();
+
+/// Shared 4× RGSS WGSL clockwise angular sweep mask shader (`clock = false`, strict `0 FPS` idle).
+pub fn chart_sector_sweep_shader_spec() -> ShaderSpec {
+    SECTOR_SWEEP_SHADER
+        .get_or_init(|| ShaderSpec::new(SECTOR_SWEEP_WGSL))
+        .clone()
+}
+
+#[inline]
+fn color_to_srgb_vec4(c: Color) -> [f32; 4] {
+    [
+        linear_to_srgb(c.r),
+        linear_to_srgb(c.g),
+        linear_to_srgb(c.b),
+        c.a.clamp(0.0, 1.0),
+    ]
+}
+
+#[derive(Clone)]
+struct ChartEnterStoreEntry {
+    replay_token: u64,
+    duration_ms: u32,
+    enter_type: AnimateType,
+    easing: ChartEasing,
+    tween: Tween<f32>,
+    scale_tween: Tween<f32>,
+    trim_tween: Tween<[f32; 2]>,
+}
+
+#[derive(Clone)]
+struct ChartRotTweenEntry {
+    replay_token: u64,
+    from_bits: u32,
+    to_bits: u32,
+    duration_ms: u32,
+    tween: Tween<f32>,
+}
+
+/// Active or settled finite one-shot enter animation handle returned by [`chart_enter_progress`].
+#[derive(Clone)]
+pub struct ChartEnterAnim {
+    active: bool,
+    enter_type: AnimateType,
+    duration_ms: u32,
+    easing: ChartEasing,
+    replay_token: u64,
+    tween: Option<Tween<f32>>,
+    scale_tween: Option<Tween<f32>>,
+    trim_tween: Option<Tween<[f32; 2]>>,
+}
+
+impl ChartEnterAnim {
+    pub fn settled() -> Self {
+        Self {
+            active: false,
+            enter_type: AnimateType::None,
+            duration_ms: 0,
+            easing: ChartEasing::EaseOutQuint,
+            replay_token: 0,
+            tween: None,
+            scale_tween: None,
+            trim_tween: None,
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub fn initial_progress(&self) -> f32 {
+        if self.active { 0.0 } else { 1.0 }
+    }
+
+    pub fn eval_at(&self, elapsed_ms: f32) -> f32 {
+        if !self.active || self.duration_ms == 0 {
+            return 1.0;
+        }
+        let raw = (elapsed_ms / self.duration_ms as f32).clamp(0.0, 1.0);
+        self.easing.eval(raw)
+    }
+
+    pub fn enter_type(&self) -> AnimateType {
+        self.enter_type
+    }
+
+    pub fn duration_ms(&self) -> u32 {
+        self.duration_ms
+    }
+
+    pub fn easing(&self) -> ChartEasing {
+        self.easing
+    }
+
+    pub fn replay_token(&self) -> u64 {
+        self.replay_token
+    }
+
+    pub fn progress_tween(&self) -> Option<&Tween<f32>> {
+        self.tween.as_ref()
+    }
+
+    /// Wraps a chart's data layer in a fixed-topology `{chart_key}/enter-reveal` container driven
+    /// by finite render-time [`Tween`] tracks that settle strictly to `0 FPS` idle.
+    pub fn wrap_plot(&self, chart_key: &str, plot_layer: El) -> El {
+        let base = el()
+            .key(format!("{chart_key}/enter-reveal"))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+        if !self.active {
+            return base.child(plot_layer);
+        }
+        let Some(ref tw) = self.tween else {
+            return base.child(plot_layer);
+        };
+        match self.enter_type {
+            AnimateType::GrowInX | AnimateType::ScaleInX => {
+                base.origin(0.0, 0.5).clip_x().live_w_frac(tw).child(plot_layer)
+            }
+            AnimateType::ScaleInY | AnimateType::GrowInY => {
+                base.origin(0.5, 1.0).clip_soft(0.0).live_h_frac(tw).child(plot_layer)
+            }
+            AnimateType::ZoomIn | AnimateType::SectorIn | AnimateType::WaveIn => {
+                let stw = self.scale_tween.as_ref().unwrap_or(tw);
+                base.origin(0.5, 0.5)
+                    .live_scale(stw)
+                    .live_opacity(tw)
+                    .child(plot_layer)
+            }
+            AnimateType::PathIn => {
+                let wrapped = if let Some(ref trim_tw) = self.trim_tween {
+                    plot_layer.live_trim(trim_tw)
+                } else {
+                    plot_layer
+                };
+                base.child(wrapped)
+            }
+            AnimateType::FadeIn | AnimateType::Morphing => base.live_opacity(tw).child(plot_layer),
+            AnimateType::None => base.child(plot_layer),
+        }
+    }
+
+    /// Wraps a polar/radial chart layer with finite scale + clockwise WGSL angular sweep reveal
+    /// (`clock = false`, strict `0 FPS` idle once `t == 1.0`).
+    pub fn wrap_sector_plot(
+        &self,
+        cx: &UiCtx,
+        chart_key: &str,
+        plot_layer: El,
+        bg: Color,
+        start_rad: f32,
+        sweep_rad: f32,
+    ) -> El {
+        let base = el()
+            .key(format!("{chart_key}/enter-reveal"))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert();
+        if !self.active {
+            return base.child(plot_layer);
+        }
+        let Some(ref tw) = self.tween else {
+            return base.child(plot_layer);
+        };
+        let stw = self.scale_tween.as_ref().unwrap_or(tw);
+        let mut container = base.origin(0.5, 0.5).live_scale(stw).child(plot_layer);
+        let spec = chart_sector_sweep_shader_spec();
+        let status = cx.shader_status(&spec);
+        if status != Some(ShaderStatus::Failed) {
+            let ready_bit = if status == Some(ShaderStatus::Ready) {
+                1.0
+            } else {
+                0.0
+            };
+            let uniforms = ShaderUniforms::new()
+                .vec4([start_rad, sweep_rad, self.easing.shader_mode(), ready_bit])
+                .vec4(color_to_srgb_vec4(bg))
+                .live_f32(tw);
+            container = container.child(
+                el().key(format!("{chart_key}/enter-sweep"))
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .inert()
+                    .shader(ElementShader::new(spec).uniforms(uniforms)),
+            );
+        }
+        container
+    }
+
+    /// Returns a `WidgetStore`-backed finite rotation tween (`from_rad -> to_rad`) synchronized
+    /// with this enter animation (used by `GaugeChart` needle sweep).
+    pub fn sync_rotation_tween(
+        &self,
+        cx: &UiCtx,
+        key: &str,
+        from_rad: f32,
+        to_rad: f32,
+    ) -> Option<Tween<f32>> {
+        if !self.active || self.duration_ms == 0 {
+            return None;
+        }
+        let from_bits = from_rad.to_bits();
+        let to_bits = to_rad.to_bits();
+        let store = cx.store();
+        let scope = cx.scope();
+        if let Some(entry) = store.get::<ChartRotTweenEntry>(scope, key)
+            && entry.replay_token == self.replay_token
+            && entry.from_bits == from_bits
+            && entry.to_bits == to_bits
+            && entry.duration_ms == self.duration_ms
+        {
+            return Some(entry.tween);
+        }
+        let tween = Tween::linear(
+            from_rad,
+            to_rad,
+            Duration::from_millis(self.duration_ms as u64),
+        );
+        store.set_silent(
+            scope,
+            key,
+            ChartRotTweenEntry {
+                replay_token: self.replay_token,
+                from_bits,
+                to_bits,
+                duration_ms: self.duration_ms,
+                tween: tween.clone(),
+            },
+        );
+        Some(tween)
+    }
+}
+
+/// Returns a `WidgetStore`-backed finite one-shot enter animation handle keyed by
+/// `(cx.scope(), chart_key)` and restarted whenever `replay_token` changes (zero `thread_local!`).
+pub fn chart_enter_progress(
+    cx: &UiCtx,
+    chart_key: &str,
+    animate: ChartAnimate,
+    replay_token: u64,
+) -> ChartEnterAnim {
+    if !animate.is_active(cx.theme()) {
+        return ChartEnterAnim::settled();
+    }
+    let store = cx.store();
+    let scope = cx.scope();
+    let key = format!("{chart_key}/enter-anim");
+    if let Some(entry) = store.get::<ChartEnterStoreEntry>(scope, &key)
+        && entry.replay_token == replay_token
+        && entry.duration_ms == animate.duration_ms
+        && entry.enter_type == animate.enter_type
+        && entry.easing == animate.easing
+    {
+        return ChartEnterAnim {
+            active: true,
+            enter_type: entry.enter_type,
+            duration_ms: entry.duration_ms,
+            easing: entry.easing,
+            replay_token: entry.replay_token,
+            tween: Some(entry.tween),
+            scale_tween: Some(entry.scale_tween),
+            trim_tween: Some(entry.trim_tween),
+        };
+    }
+    let dur = Duration::from_millis(animate.duration_ms as u64);
+    let entry = ChartEnterStoreEntry {
+        replay_token,
+        duration_ms: animate.duration_ms,
+        enter_type: animate.enter_type,
+        easing: animate.easing,
+        tween: Tween::linear(0.0_f32, 1.0_f32, dur),
+        scale_tween: Tween::linear(0.84_f32, 1.0_f32, dur),
+        trim_tween: Tween::linear([0.0_f32, 0.0_f32], [0.0_f32, 1.0_f32], dur),
+    };
+    store.set_silent(scope, &key, entry.clone());
+    ChartEnterAnim {
+        active: true,
+        enter_type: entry.enter_type,
+        duration_ms: entry.duration_ms,
+        easing: entry.easing,
+        replay_token: entry.replay_token,
+        tween: Some(entry.tween),
+        scale_tween: Some(entry.scale_tween),
+        trim_tween: Some(entry.trim_tween),
+    }
+}
+
+#[derive(Clone)]
+struct ChartLiveF32Entry {
+    live: Live<f32>,
+    last: f32,
+}
+
+/// Syncs a `WidgetStore`-backed `Live<f32>` to `target`, snapping on first mount or reduced
+/// motion and smoothly animating subsequent updates via `animate.update_anim(theme)`.
+pub fn sync_chart_live_f32(
+    cx: &UiCtx,
+    key: &str,
+    target: f32,
+    animate: &ChartAnimate,
+) -> rune::live::Binding<f32> {
+    let val = if target.is_finite() { target } else { 0.0 };
+    let store = cx.store();
+    let scope = cx.scope();
+    let anim_on = animate.enabled && animate.update_duration_ms > 0 && (!animate.respect_reduced_motion || cx.theme().motion);
+    let live = match store.get::<ChartLiveF32Entry>(scope, key) {
+        Some(mut entry) => {
+            if (entry.last - val).abs() > 1e-4 {
+                if anim_on {
+                    entry.live.set(val);
+                } else {
+                    entry.live.snap(val);
+                }
+                entry.last = val;
+                store.set_silent(scope, key, entry.clone());
+            }
+            entry.live
+        }
+        None => {
+            let live = Live::new(val);
+            store.set_silent(scope, key, ChartLiveF32Entry { live: live.clone(), last: val });
+            live
+        }
+    };
+    if anim_on {
+        live.smooth_with(animate.update_anim(cx.theme()))
+    } else {
+        rune::live::Binding::from(&live)
+    }
+}
+
+#[derive(Clone)]
+struct ChartLiveVec2Entry {
+    live: Live<[f32; 2]>,
+    last: [f32; 2],
+}
+
+/// Syncs a `WidgetStore`-backed `Live<[f32; 2]>` to `target`, snapping on first mount or reduced
+/// motion and smoothly animating subsequent updates via `animate.update_anim(theme)`.
+pub fn sync_chart_live_vec2(
+    cx: &UiCtx,
+    key: &str,
+    target: [f32; 2],
+    animate: &ChartAnimate,
+) -> rune::live::Binding<[f32; 2]> {
+    let val = [
+        if target[0].is_finite() { target[0] } else { 0.0 },
+        if target[1].is_finite() { target[1] } else { 0.0 },
+    ];
+    let store = cx.store();
+    let scope = cx.scope();
+    let anim_on = animate.enabled && animate.update_duration_ms > 0 && (!animate.respect_reduced_motion || cx.theme().motion);
+    let live = match store.get::<ChartLiveVec2Entry>(scope, key) {
+        Some(mut entry) => {
+            if (entry.last[0] - val[0]).abs() > 0.05 || (entry.last[1] - val[1]).abs() > 0.05 {
+                if anim_on {
+                    entry.live.set(val);
+                } else {
+                    entry.live.snap(val);
+                }
+                entry.last = val;
+                store.set_silent(scope, key, entry.clone());
+            }
+            entry.live
+        }
+        None => {
+            let live = Live::new(val);
+            store.set_silent(scope, key, ChartLiveVec2Entry { live: live.clone(), last: val });
+            live
+        }
+    };
+    if anim_on {
+        live.smooth_with(animate.update_anim(cx.theme()))
+    } else {
+        rune::live::Binding::from(&live)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2c. Gliding `.g2-tooltip` & Cross-Chart Link Group
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct GlidingTooltipState {
+    pos: Live<[f32; 2]>,
+    last_target: [f32; 2],
+    was_visible: bool,
+}
+
+/// Builds a `.g2-tooltip` card matching live `ant-design-charts.antgroup.com` styling:
+/// `rgba(255,255,255,0.96)` (dark `#1F1F1F`), `0 6px 12px rgba(0,0,0,0.12)`, `4px` radius,
+/// `10-12px` padding, `min-width: 120px`, `12px` text, `pointer-events: none` (`.inert()`),
+/// bound to `pos` for smooth finite ease-out glide settling to `0 FPS` idle.
+pub fn build_gliding_tooltip_card(
+    key: String,
+    title: impl Into<String>,
+    rows: Vec<ChartTooltipRow>,
+    pos: &Live<[f32; 2]>,
+    theme: &AntTheme,
+) -> El {
+    let tip_bg = if theme.dark {
+        hex(0x1F1F1F)
+    } else {
+        Color::WHITE.alpha(0.96)
+    };
+    let contrast_bg = chart_tooltip_surface(theme);
+    let border_c = if theme.dark {
+        hex(0x303030)
+    } else {
+        hex(0xF0F0F0)
+    };
+    let lbl_fg = ensure_chart_aa_contrast(theme.color_text_secondary, contrast_bg, theme.dark);
+    let title_fg = ensure_chart_aa_contrast(theme.color_text, contrast_bg, theme.dark);
+    let mut tip = col()
+        .key(key)
+        .pin(Some(0.0), Some(0.0), None, None)
+        .min_w(120.0)
+        .px(12.0)
+        .py(10.0)
+        .gap(5.0)
+        .radius(4.0)
+        .fill(tip_bg)
+        .border(1.0, border_c)
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: 6.0,
+            blur: 12.0,
+            spread: 0.0,
+            color: Color::BLACK.alpha(if theme.dark { 0.44 } else { 0.12 }),
+            ..Shadow::default()
+        })
+        .inert()
+        .child(
+            text(title.into())
+                .font(TextStyle::new(12.0, 600.0).lh(16.0))
+                .color(title_fg),
+        );
+    for item in rows {
+        let mut left = row().gap(6.0).center_y().shrink_by(0.0);
+        if let Some(c) = item.color {
+            left = left.child(el().size(6.0, 6.0).radius(3.0).shrink_by(0.0).fill(c));
+        }
+        left = left.child(
+            text(item.label)
+                .font(TextStyle::new(12.0, 400.0).lh(16.0))
+                .color(lbl_fg),
+        );
+        let mut val_font = theme.font_tabular(12.0).lh(16.0);
+        val_font.weight = 600.0;
+        let r = row()
+            .w_full()
+            .justify_between()
+            .gap(16.0)
+            .center_y()
+            .child(left)
+            .child(text(item.value).font(val_font).color(title_fg).shrink_by(0.0));
+        tip = tip.child(r);
+    }
+    if theme.motion {
+        tip.live_offset(pos.smooth_with(Curve::tween_proportional(
+            0.28,
+            ChartEasing::EaseOutQuint.to_rune_easing(),
+        )))
+        .transition(Transition::asymmetric(
+            Transition::opacity(),
+            Transition::none(),
+        ))
+        .transition_motion(
+            Curve::tween(0.20, ChartEasing::EaseOutQuint.to_rune_easing()),
+            Anim::INSTANT,
+        )
+    } else {
+        tip.live_offset(pos)
+            .transition(Transition::none())
+            .transition_motion(Anim::INSTANT, Anim::INSTANT)
+    }
+}
+
+/// Renders a `WidgetStore`-backed gliding `.g2-tooltip` under key `"{chart_key}/tooltip"`.
+/// Returns `None` immediately when `content` is `None` (zero lingering exits, strict `0 FPS` idle).
+pub fn render_gliding_tooltip(
+    cx: &UiCtx,
+    chart_key: &str,
+    content: Option<(String, Vec<ChartTooltipRow>, [f32; 2])>,
+) -> Option<El> {
+    let store = cx.store();
+    let scope = cx.scope();
+    let tip_key = format!("{chart_key}/glide-tip");
+    let theme = cx.theme();
+    let Some((title, rows, raw_pos)) = content else {
+        if let Some(mut st) = store.get::<GlidingTooltipState>(scope, &tip_key)
+            && st.was_visible
+        {
+            st.was_visible = false;
+            store.set_silent(scope, &tip_key, st);
+        }
+        return None;
+    };
+    let target = [
+        if raw_pos[0].is_finite() { raw_pos[0] } else { 0.0 },
+        if raw_pos[1].is_finite() { raw_pos[1] } else { 0.0 },
+    ];
+    let pos_live = match store.get::<GlidingTooltipState>(scope, &tip_key) {
+        Some(mut st) => {
+            if !st.was_visible || !theme.motion {
+                st.pos.snap(target);
+            } else if (st.last_target[0] - target[0]).abs() > 0.25
+                || (st.last_target[1] - target[1]).abs() > 0.25
+            {
+                st.pos.set(target);
+            }
+            st.last_target = target;
+            st.was_visible = true;
+            store.set_silent(scope, &tip_key, st.clone());
+            st.pos
+        }
+        None => {
+            let live = Live::new(target);
+            store.set_silent(
+                scope,
+                &tip_key,
+                GlidingTooltipState {
+                    pos: live.clone(),
+                    last_target: target,
+                    was_visible: true,
+                },
+            );
+            live
+        }
+    };
+    Some(build_gliding_tooltip_card(
+        format!("{chart_key}/tooltip"),
+        title,
+        rows,
+        &pos_live,
+        theme,
+    ))
+}
+
+/// Shared focus datum broadcast through a [`ChartLinkGroup`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChartLinkFocus {
+    pub source_chart: String,
+    pub index: usize,
+    pub category: String,
+    pub series_id: Option<String>,
+    pub value: Option<f64>,
+}
+
+/// Lightweight handle enabling bidirectional cross-chart hover, crosshair, and tooltip sync
+/// (`Line <-> Column`). Backed by `Rc<RefCell<Option<ChartLinkFocus>>>` + `rune::LiveRev` (zero
+/// `thread_local!`).
+#[derive(Clone, Debug)]
+pub struct ChartLinkGroup {
+    id: String,
+    focus: Rc<RefCell<Option<ChartLinkFocus>>>,
+    rev: LiveRev,
+}
+
+impl Default for ChartLinkGroup {
+    fn default() -> Self {
+        Self::new("default")
+    }
+}
+
+impl ChartLinkGroup {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            focus: Rc::new(RefCell::new(None)),
+            rev: LiveRev::new(),
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn get(&self) -> Option<ChartLinkFocus> {
+        self.focus.borrow().clone()
+    }
+
+    pub fn set(&self, focus: Option<ChartLinkFocus>) -> bool {
+        let mut slot = self.focus.borrow_mut();
+        if *slot == focus {
+            return false;
+        }
+        *slot = focus;
+        drop(slot);
+        self.rev.bump();
+        true
+    }
+
+    /// Clears focus only when it originated from `source_chart`, preventing sibling hover-leave
+    /// events from clobbering another active chart's focus.
+    pub fn clear_from(&self, source_chart: &str) -> bool {
+        let mut slot = self.focus.borrow_mut();
+        if slot
+            .as_ref()
+            .is_some_and(|f| f.source_chart == source_chart)
+        {
+            *slot = None;
+            drop(slot);
+            self.rev.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Resolves the matching index inside `categories` (matching category label first, then
+    /// falling back to `index < categories.len()`).
+    pub fn resolve_index(&self, categories: &[String]) -> Option<usize> {
+        let slot = self.focus.borrow();
+        let f = slot.as_ref()?;
+        if !f.category.is_empty()
+            && let Some(pos) = categories.iter().position(|c| c == &f.category)
+        {
+            return Some(pos);
+        }
+        (f.index < categories.len()).then_some(f.index)
+    }
+
+    pub fn rev(&self) -> &LiveRev {
+        &self.rev
     }
 }
 
@@ -1910,5 +2948,96 @@ mod tests {
             boxes[0],
             boxes[1]
         );
+    }
+
+    #[test]
+    fn chart_animate_and_state_token_contracts() {
+        let light = AntTheme::light();
+        let no_motion = antd_tokens::theme::ConfigProvider::new().motion(false).resolve();
+        let anim = ChartAnimate::grow_in_x();
+        assert!(anim.is_active(&light));
+        assert!(!anim.is_active(&no_motion));
+        assert_ne!(anim.enter_anim(&light), Anim::INSTANT);
+        assert_eq!(anim.enter_anim(&no_motion), Anim::INSTANT);
+        assert!(!ChartAnimate::disabled().is_active(&light));
+        assert!((ChartEasing::EaseOutQuint.eval(0.0) - 0.0).abs() < 1e-4);
+        assert!((ChartEasing::EaseOutQuint.eval(1.0) - 1.0).abs() < 1e-4);
+        assert!(ChartEasing::EaseOutQuint.eval(0.5) > 0.75);
+
+        let st = ChartStateStyle::default();
+        assert_eq!(st.unselected_opacity, 0.50);
+        assert_eq!(
+            resolve_state_token(true, true, false, false, HighlightMode::None),
+            ElementStateToken::Selected
+        );
+        assert_eq!(
+            resolve_state_token(false, true, false, false, HighlightMode::None),
+            ElementStateToken::Unselected
+        );
+        assert_eq!(
+            resolve_state_token(false, false, false, true, HighlightMode::None),
+            ElementStateToken::Default
+        );
+        assert_eq!(
+            resolve_state_token(false, false, false, true, HighlightMode::Single),
+            ElementStateToken::Inactive
+        );
+        assert_eq!(ElementStateToken::Unselected.opacity(&st), 0.50);
+    }
+
+    #[test]
+    fn enter_progress_gliding_tooltip_and_link_group_work() {
+        let light = AntTheme::light();
+        let cx = UiCtx::standalone(&light);
+
+        let e0 = chart_enter_progress(&cx, "c1", ChartAnimate::grow_in_x(), 0);
+        assert!(e0.is_active());
+        assert_eq!(e0.initial_progress(), 0.0);
+        assert!(e0.eval_at(0.0) < 0.01 && e0.eval_at(420.0) >= 0.999);
+        assert!(e0.sync_rotation_tween(&cx, "c1/rot", 0.0, 2.0).is_some());
+
+        let settled = chart_enter_progress(&cx, "c2", ChartAnimate::disabled(), 0);
+        assert!(!settled.is_active());
+        assert_eq!(settled.initial_progress(), 1.0);
+        assert!(settled.sync_rotation_tween(&cx, "c2/rot", 0.0, 2.0).is_none());
+
+        let no_motion_cx = UiCtx::standalone(
+            &antd_tokens::theme::ConfigProvider::new().motion(false).resolve(),
+        );
+        let reduced = chart_enter_progress(&no_motion_cx, "c3", ChartAnimate::scale_in_y(), 0);
+        assert!(!reduced.is_active());
+        assert_eq!(reduced.initial_progress(), 1.0);
+
+        // Gliding tooltip shows and clears cleanly.
+        assert!(render_gliding_tooltip(&cx, "gt", None).is_none());
+        let tip = render_gliding_tooltip(
+            &cx,
+            "gt",
+            Some((
+                "Jan".into(),
+                vec![ChartTooltipRow::new("Rev", "42", Some(hex(0x5B8FF9)))],
+                [80.0, 40.0],
+            )),
+        );
+        assert!(tip.is_some());
+        assert!(render_gliding_tooltip(&cx, "gt", None).is_none());
+
+        // ChartLinkGroup bidirectional sync & clear_from isolation.
+        let link = ChartLinkGroup::new("sync");
+        assert!(link.set(Some(ChartLinkFocus {
+            source_chart: "line".into(),
+            index: 1,
+            category: "Tue".into(),
+            series_id: None,
+            value: Some(42.0),
+        })));
+        assert_eq!(link.rev().get(), 1);
+        let cats = vec!["Mon".into(), "Tue".into(), "Wed".into()];
+        assert_eq!(link.resolve_index(&cats), Some(1));
+        assert_eq!(link.resolve_index(&["Wed".into(), "Tue".into()]), Some(1));
+        assert!(!link.clear_from("bar"));
+        assert!(link.get().is_some());
+        assert!(link.clear_from("line"));
+        assert!(link.get().is_none());
     }
 }

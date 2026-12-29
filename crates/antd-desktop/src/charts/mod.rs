@@ -108,12 +108,15 @@ pub use geo_map::{
 };
 pub use geo_projection::MapProjection;
 pub use graph_chrome::{
-    DetailCardSpec, GRAPH_MAX_PAN, GRAPH_MAX_ZOOM, GRAPH_MIN_ZOOM, GraphMinimapSpec,
-    GraphToolbarCallbacks, GraphToolbarSpec, GraphViewportState, MINIMAP_DEFAULT_H,
-    MINIMAP_DEFAULT_W, MinimapEdgeSeg, MinimapNodeBox, build_detail_card, build_graph_minimap,
-    build_graph_toolbar, center_on_node, clamp_pan, collect_match_ids, compute_visible_world_rect,
-    count_descendants, fit_view_transform, graph_icon_button, matches_query, minimap_transform,
-    sanitize_zoom, zoom_around_center,
+    ActiveGraphChain, DetailCardSpec, GRAPH_MAX_PAN, GRAPH_MAX_ZOOM, GRAPH_MIN_ZOOM,
+    GRAPH_TRANSITION_MS, GraphCameraTransition, GraphMinimapSpec, GraphToolbarCallbacks,
+    GraphToolbarSpec, GraphViewportState, MINIMAP_DEFAULT_H, MINIMAP_DEFAULT_W, MinimapEdgeSeg,
+    MinimapNodeBox, apply_graph_node_motion, build_detail_card, build_graph_minimap,
+    build_graph_toolbar, center_on_node, clamp_pan, collect_match_ids,
+    compute_graph_active_chain, compute_graph_active_neighbors, compute_tree_active_chain,
+    compute_visible_world_rect, count_descendants, fit_view_transform, graph_chain_opacity,
+    graph_icon_button, graph_layout_anim, matches_query, minimap_transform, sanitize_zoom,
+    sync_graph_camera_transition, zoom_around_center,
 };
 pub use heatmap::{CalendarCell, Heatmap, HeatmapCellFn, HeatmapMode, HeatmapPart, HeatmapScale};
 pub use histogram::{
@@ -140,13 +143,17 @@ pub use network_graph::{
 };
 pub use pie_donut::{PieDonutChart, PieDonutChartPart, PieLabelMode, PieSlice, PieSliceToggleFn};
 pub use plot_kit::{
-    AnnotationBadge, AnnotationLayout, BrushXState, ChartAnnotation, ChartElementVisualState,
-    ChartInteraction, ChartLegendPosition, ChartSelectEvent, ChartSelectFn, CrosshairMode,
-    CrosshairSpec, DataLabelPlacement, LabelCandidate, LegendFilterState, PlacedLabel,
-    PlotClickFn, attach_brush_x, build_brush_x_overlay, chart_select_cb, estimate_label_size,
-    paint_annotations, paint_axis_crosshair, place_non_overlapping_labels, read_brush_x,
-    render_annotation_badges, render_placed_labels, resolve_element_state, toggle_selection_key,
-    wrap_chart_with_legend, write_brush_x,
+    AnimateType, AnnotationBadge, AnnotationLayout, BrushXState, ChartAnimate, ChartAnnotation,
+    ChartEasing, ChartElementVisualState, ChartEnterAnim, ChartHoverEvent, ChartHoverFn,
+    ChartInteraction, ChartLegendPosition, ChartLinkFocus, ChartLinkGroup, ChartSelectEvent,
+    ChartSelectFn, ChartStateStyle, CrosshairMode, CrosshairSpec, DataLabelPlacement,
+    ElementStateToken, HighlightMode, LabelCandidate, LegendFilterState, PlacedLabel,
+    PlotClickFn, attach_brush_x, build_brush_x_overlay, build_gliding_tooltip_card,
+    chart_enter_progress, chart_hover_cb, chart_sector_sweep_shader_spec, chart_select_cb,
+    estimate_label_size, paint_annotations, paint_axis_crosshair, place_non_overlapping_labels,
+    read_brush_x, render_annotation_badges, render_gliding_tooltip, render_placed_labels,
+    resolve_element_state, resolve_state_token, sync_chart_live_f32, sync_chart_live_vec2,
+    toggle_selection_key, wrap_chart_with_legend, write_brush_x,
 };
 pub use radar::{RadarChart, RadarGridShape, RadarPart, RadarSeries};
 pub use relation_graph::{

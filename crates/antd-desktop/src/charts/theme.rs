@@ -325,9 +325,9 @@ pub(crate) fn chart_recessed(theme: &AntTheme) -> Color {
 /// `Color::alpha` replaces alpha rather than multiplying it).
 pub(crate) fn chart_hover_band(theme: &AntTheme) -> Color {
     if theme.dark {
-        Color::WHITE.alpha(0.06)
+        Color::WHITE.alpha(0.05)
     } else {
-        Color::BLACK.alpha(0.04)
+        Color::BLACK.alpha(0.035)
     }
 }
 

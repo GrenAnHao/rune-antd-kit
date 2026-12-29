@@ -4,6 +4,7 @@
 //! Zero `thread_local!`, strict `0-FPS` idle, `#![forbid(unsafe_code)]`, 1:1 `canvas_with`
 //! geometry, and 1:1 drag math with `Escape` rollback via `d.set_data_rect(...)`.
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
@@ -16,11 +17,12 @@ use antd_tokens::alpha_over;
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::theme::AntTheme;
 use rune::{
-    Align, Color, Cursor, Drag, DragHandler, El, Icon, InputPressHandler, Key, KeyHandler,
-    LineCap, Phase, Shape, TextEdit, TextStyle, Tx, TxHandler, canvas_with, col, el, row, text,
-    text_input,
+    Align, Anim, Color, Cursor, Curve, Drag, DragHandler, El, Icon, InputPressHandler, Key,
+    KeyHandler, LineCap, Live, Phase, Shape, TextEdit, TextStyle, Tx, TxHandler, canvas_with, col,
+    el, row, text, text_input,
 };
 
+use super::plot_kit::ChartEasing;
 use super::theme::{
     best_contrast_ink, chart_recessed, chart_tooltip_surface, ensure_chart_aa_contrast,
 };
@@ -1226,6 +1228,276 @@ pub fn build_detail_card(spec: DetailCardSpec<'_>, cx: &UiCtx) -> El {
     card
 }
 
+// ---------------------------------------------------------------------------
+// Finite Camera/Layout Transitions & Chain/Neighbor Highlighting
+// ---------------------------------------------------------------------------
+
+/// Default finite graph layout and camera transition duration (`~250ms EaseOutCubic`).
+pub const GRAPH_TRANSITION_MS: u32 = 250;
+
+/// Returns the finite `250ms EaseOutCubic` curve for graph layout & camera transitions,
+/// collapsing to [`Anim::INSTANT`] when reduced motion is active.
+pub fn graph_layout_anim(theme: &AntTheme) -> Anim {
+    if theme.motion {
+        Curve::tween_proportional(
+            GRAPH_TRANSITION_MS as f32 / 1000.0,
+            ChartEasing::EaseOutCubic.to_rune_easing(),
+        )
+    } else {
+        Anim::INSTANT
+    }
+}
+
+/// Applies smooth finite layout & opacity motion to a positioned graph node card while keeping
+/// live drags instant (`animated = false`).
+pub fn apply_graph_node_motion(node_el: El, theme: &AntTheme, animated: bool) -> El {
+    if animated && theme.motion {
+        node_el
+            .animated_changes()
+            .frame_motion(graph_layout_anim(theme))
+            .opacity_motion(Curve::tween_proportional(
+                0.20,
+                ChartEasing::EaseOutCubic.to_rune_easing(),
+            ))
+    } else {
+        node_el.instant_changes().frame_motion(Anim::INSTANT)
+    }
+}
+
+#[derive(Clone)]
+struct GraphCamStoreState {
+    pan: Live<[f32; 2]>,
+    zoom: Live<f32>,
+    last_pan: [f32; 2],
+    last_zoom: f32,
+}
+
+/// `WidgetStore`-backed live camera transform handle for finite `250ms EaseOutCubic` transitions
+/// on Fit View, Reset, Search Jump, Zoom buttons, and Direction switches.
+#[derive(Clone)]
+pub struct GraphCameraTransition {
+    pan: Live<[f32; 2]>,
+    zoom: Live<f32>,
+    animated: bool,
+}
+
+impl GraphCameraTransition {
+    pub fn pan_binding(&self, theme: &AntTheme) -> rune::live::Binding<[f32; 2]> {
+        if self.animated && theme.motion {
+            self.pan.smooth_with(graph_layout_anim(theme))
+        } else {
+            rune::live::Binding::from(&self.pan)
+        }
+    }
+
+    pub fn zoom_binding(&self, theme: &AntTheme) -> rune::live::Binding<f32> {
+        if self.animated && theme.motion {
+            self.zoom.smooth_with(graph_layout_anim(theme))
+        } else {
+            rune::live::Binding::from(&self.zoom)
+        }
+    }
+
+    pub fn pan_live(&self) -> &Live<[f32; 2]> {
+        &self.pan
+    }
+
+    pub fn zoom_live(&self) -> &Live<f32> {
+        &self.zoom
+    }
+
+    /// Wraps `canvas_el` inside nested pan/zoom transform containers that animate smoothly via
+    /// `250ms EaseOutCubic` and settle strictly to `0 FPS` idle.
+    pub fn apply_transform(&self, canvas_el: El, theme: &AntTheme) -> El {
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .live_offset(self.pan_binding(theme))
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .origin(0.5, 0.5)
+                    .live_scale(self.zoom_binding(theme))
+                    .child(canvas_el),
+            )
+    }
+}
+
+/// Synchronizes a `WidgetStore`-backed [`GraphCameraTransition`] with `(pan, zoom)`.
+/// Snaps immediately on first mount, when `snap == true` (live dragging), or under reduced motion.
+pub fn sync_graph_camera_transition(
+    cx: &UiCtx,
+    graph_key: &str,
+    pan: [f32; 2],
+    zoom: f32,
+    snap: bool,
+) -> GraphCameraTransition {
+    let clean_pan = clamp_pan(pan, GRAPH_MAX_PAN);
+    let clean_zoom = sanitize_zoom(zoom);
+    let store = cx.store();
+    let scope = cx.scope();
+    let key = format!("{graph_key}/cam-tx");
+    let animated = !snap && cx.theme().motion;
+    let (pan_live, zoom_live) = match store.get::<GraphCamStoreState>(scope, &key) {
+        Some(mut st) => {
+            let pan_changed = (st.last_pan[0] - clean_pan[0]).abs() > 0.25
+                || (st.last_pan[1] - clean_pan[1]).abs() > 0.25;
+            let zoom_changed = (st.last_zoom - clean_zoom).abs() > 1e-4;
+            if pan_changed {
+                if animated {
+                    st.pan.set(clean_pan);
+                } else {
+                    st.pan.snap(clean_pan);
+                }
+                st.last_pan = clean_pan;
+            }
+            if zoom_changed {
+                if animated {
+                    st.zoom.set(clean_zoom);
+                } else {
+                    st.zoom.snap(clean_zoom);
+                }
+                st.last_zoom = clean_zoom;
+            }
+            if pan_changed || zoom_changed {
+                store.set_silent(scope, &key, st.clone());
+            }
+            (st.pan, st.zoom)
+        }
+        None => {
+            let pan_live = Live::new(clean_pan);
+            let zoom_live = Live::new(clean_zoom);
+            store.set_silent(
+                scope,
+                &key,
+                GraphCamStoreState {
+                    pan: pan_live.clone(),
+                    zoom: zoom_live.clone(),
+                    last_pan: clean_pan,
+                    last_zoom: clean_zoom,
+                },
+            );
+            (pan_live, zoom_live)
+        }
+    };
+    GraphCameraTransition {
+        pan: pan_live,
+        zoom: zoom_live,
+        animated,
+    }
+}
+
+/// Active highlighted node IDs and edge indices produced by chain/neighborhood BFS helpers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActiveGraphChain {
+    pub nodes: HashSet<String>,
+    pub edge_indices: HashSet<usize>,
+}
+
+/// Cycle-safe upstream + downstream chain trace for directed DAGs/workflows (`hover-activate-chain`).
+pub fn compute_graph_active_chain(
+    focus_id: &str,
+    edges: &[(String, String)],
+) -> ActiveGraphChain {
+    let mut fwd: HashMap<&str, Vec<(&str, usize)>> = HashMap::new();
+    let mut rev: HashMap<&str, Vec<(&str, usize)>> = HashMap::new();
+    for (i, (src, dst)) in edges.iter().enumerate() {
+        fwd.entry(src.as_str()).or_default().push((dst.as_str(), i));
+        rev.entry(dst.as_str()).or_default().push((src.as_str(), i));
+    }
+    let mut nodes = HashSet::new();
+    let mut edge_indices = HashSet::new();
+    nodes.insert(focus_id.to_owned());
+
+    let mut q = VecDeque::new();
+    let mut seen_fwd = HashSet::new();
+    seen_fwd.insert(focus_id);
+    q.push_back(focus_id);
+    while let Some(cur) = q.pop_front() {
+        if let Some(adj) = fwd.get(cur) {
+            for &(next, eidx) in adj {
+                edge_indices.insert(eidx);
+                if seen_fwd.insert(next) {
+                    nodes.insert(next.to_owned());
+                    q.push_back(next);
+                }
+            }
+        }
+    }
+
+    let mut seen_rev = HashSet::new();
+    seen_rev.insert(focus_id);
+    q.push_back(focus_id);
+    while let Some(cur) = q.pop_front() {
+        if let Some(adj) = rev.get(cur) {
+            for &(prev, eidx) in adj {
+                edge_indices.insert(eidx);
+                if seen_rev.insert(prev) {
+                    nodes.insert(prev.to_owned());
+                    q.push_back(prev);
+                }
+            }
+        }
+    }
+
+    ActiveGraphChain {
+        nodes,
+        edge_indices,
+    }
+}
+
+/// Ancestors up to root + descendants down to leaves for hierarchical trees (`hover-activate-chain`).
+pub fn compute_tree_active_chain(
+    focus_id: &str,
+    edges: &[(String, String)],
+) -> ActiveGraphChain {
+    compute_graph_active_chain(focus_id, edges)
+}
+
+/// Undirected `max_hops`-hop neighborhood trace for general network graphs (`hover-activate-neighbors`).
+pub fn compute_graph_active_neighbors(
+    focus_id: &str,
+    edges: &[(String, String)],
+    max_hops: usize,
+) -> ActiveGraphChain {
+    let mut adj: HashMap<&str, Vec<(&str, usize)>> = HashMap::new();
+    for (i, (src, dst)) in edges.iter().enumerate() {
+        adj.entry(src.as_str()).or_default().push((dst.as_str(), i));
+        adj.entry(dst.as_str()).or_default().push((src.as_str(), i));
+    }
+    let mut nodes = HashSet::new();
+    let mut edge_indices = HashSet::new();
+    let mut visited: HashMap<&str, usize> = HashMap::new();
+    let mut q = VecDeque::new();
+    nodes.insert(focus_id.to_owned());
+    visited.insert(focus_id, 0);
+    q.push_back((focus_id, 0usize));
+
+    while let Some((cur, depth)) = q.pop_front() {
+        if depth >= max_hops {
+            continue;
+        }
+        if let Some(list) = adj.get(cur) {
+            for &(nb, eidx) in list {
+                edge_indices.insert(eidx);
+                if !visited.contains_key(nb) {
+                    visited.insert(nb, depth + 1);
+                    nodes.insert(nb.to_owned());
+                    q.push_back((nb, depth + 1));
+                }
+            }
+        }
+    }
+
+    ActiveGraphChain {
+        nodes,
+        edge_indices,
+    }
+}
+
+/// Standard dimming opacity multiplier for nodes/edges during chain or neighborhood highlight.
+#[inline]
+pub fn graph_chain_opacity(is_active: bool, has_focus: bool) -> f32 {
+    if !has_focus || is_active { 1.0 } else { 0.32 }
+}
+
 #[cfg(test)]
 mod tests {
     use antd_tokens::theme::AntTheme;
@@ -1393,5 +1665,45 @@ mod tests {
                 &cx,
             );
         }
+    }
+
+    #[test]
+    fn graph_chain_neighbors_and_camera_transition_helpers() {
+        let edges = vec![
+            ("a".into(), "b".into()),
+            ("b".into(), "c".into()),
+            ("c".into(), "d".into()),
+            ("c".into(), "e".into()),
+            ("x".into(), "y".into()),
+        ];
+        let chain = compute_graph_active_chain("b", &edges);
+        assert!(chain.nodes.contains("a") && chain.nodes.contains("b") && chain.nodes.contains("c"));
+        assert!(chain.nodes.contains("d") && chain.nodes.contains("e"));
+        assert!(!chain.nodes.contains("x") && !chain.nodes.contains("y"));
+        assert!(chain.edge_indices.contains(&0) && chain.edge_indices.contains(&3));
+        assert!(!chain.edge_indices.contains(&4));
+
+        let tree_chain = compute_tree_active_chain("c", &edges);
+        assert!(tree_chain.nodes.contains("a") && tree_chain.nodes.contains("e"));
+
+        let n1 = compute_graph_active_neighbors("b", &edges, 1);
+        assert!(n1.nodes.contains("a") && n1.nodes.contains("b") && n1.nodes.contains("c"));
+        assert!(!n1.nodes.contains("d"));
+        let n2 = compute_graph_active_neighbors("b", &edges, 2);
+        assert!(n2.nodes.contains("d") && n2.nodes.contains("e"));
+
+        assert_eq!(graph_chain_opacity(true, true), 1.0);
+        assert_eq!(graph_chain_opacity(false, false), 1.0);
+        assert!((graph_chain_opacity(false, true) - 0.32).abs() < 1e-4);
+
+        let light = AntTheme::light();
+        let cx = UiCtx::standalone(&light);
+        let cam0 = sync_graph_camera_transition(&cx, "g1", [0.0, 0.0], 1.0, false);
+        assert_eq!(cam0.pan_live().get(), [0.0, 0.0]);
+        let cam1 = sync_graph_camera_transition(&cx, "g1", [50.0, -25.0], 1.5, false);
+        assert_eq!(cam1.pan_live().get(), [50.0, -25.0]);
+        assert!((cam1.zoom_live().get() - 1.5).abs() < 1e-4);
+        let _ = apply_graph_node_motion(el().size(80.0, 32.0), &light, true);
+        let _ = cam1.apply_transform(el().size(200.0, 120.0), &light);
     }
 }
