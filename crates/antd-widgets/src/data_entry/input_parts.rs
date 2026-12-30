@@ -9,6 +9,7 @@ use rune::{
 
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
+use crate::ime::{mirror_slot_edit, read_slot_state, read_slot_text, write_slot_edit, write_slot_text};
 use crate::primitives::{FieldChrome, FieldClearButton, IconSource};
 use crate::theme::AntTheme;
 use crate::types::{ComponentSize, ValidateStatus, Variant};
@@ -16,10 +17,6 @@ use crate::types::{ComponentSize, ValidateStatus, Variant};
 pub(crate) type CountStrategyFn = Rc<dyn Fn(&str) -> usize>;
 pub(crate) type ExceedFormatterFn = Rc<dyn Fn(&str, usize) -> String>;
 pub(crate) type CountFormatFn = Rc<dyn Fn(usize, Option<usize>) -> String>;
-
-/// Persistent uncontrolled `TextEdit` state stored in [`crate::WidgetStore`].
-#[derive(Clone, Default)]
-pub(crate) struct InputTextState(pub(crate) TextEdit);
 
 /// Persistent uncontrolled `PasswordInput` visibility state stored in [`crate::WidgetStore`].
 #[derive(Clone, Copy, Default)]
@@ -86,19 +83,14 @@ pub fn focus_uncontrolled_input(
     cursor: FocusCursor,
     tx: &mut Tx,
 ) {
-    cx.store().update(
-        cx.scope(),
-        key,
-        || InputTextState(TextEdit::new(seed)),
-        |st| focus_edit(&mut st.0, key, cursor, tx),
-    );
+    let mut ed = cx.resolve_pooled_text_edit(key, &TextEdit::new(seed));
+    focus_edit(&mut ed, key, cursor, tx);
+    write_slot_edit(cx.store(), cx.scope(), key, ed);
 }
 
 /// Reads the current text buffer of an uncontrolled `Input` / `PasswordInput` / `TextArea`.
 pub fn read_uncontrolled_input(store: &crate::store::WidgetStore, scope: &str, key: &str) -> String {
-    store
-        .get::<InputTextState>(scope, key)
-        .map_or_else(String::new, |st| st.0.text.clone())
+    read_slot_text(store, scope, key)
 }
 
 /// Writes/resets the text buffer of an uncontrolled `Input` / `PasswordInput` / `TextArea`.
@@ -108,12 +100,7 @@ pub fn write_uncontrolled_input(
     key: &str,
     text: impl Into<String>,
 ) {
-    let txt = text.into();
-    if txt.is_empty() {
-        store.remove::<InputTextState>(scope, key);
-    } else {
-        store.set(scope, key, InputTextState(TextEdit::new(txt)));
-    }
+    write_slot_text(store, scope, key, text);
 }
 
 /// Extended Ant Design `count` configuration (`show`, `max`, `strategy`, `exceed_formatter`, `formatter`).
@@ -385,10 +372,7 @@ pub(crate) fn resolve_uncontrolled_edit(
     if has_lens {
         seed.clone()
     } else {
-        cx.store()
-            .get::<InputTextState>(cx.scope(), key)
-            .map(|s| s.0)
-            .unwrap_or_else(|| seed.clone())
+        cx.resolve_pooled_text_edit(key, seed)
     }
 }
 
@@ -431,24 +415,19 @@ pub(crate) fn wire_uncontrolled_text_field_with_count(
                 sub.call(s, tx);
                 return true;
             }
-            let mut text_changed = false;
-            let mut caret_changed = false;
-            store.update(
-                &scope,
-                &key,
-                || InputTextState(seed.clone()),
-                |st| {
-                    let (tc, cc) =
-                        apply_uncontrolled_text_key_diff(&mut st.0, ev, multi_line, max_len);
-                    let ex = apply_exceed_formatter(&mut st.0, count_cfg.as_ref());
-                    text_changed = tc || ex;
-                    caret_changed = cc;
-                },
-            );
+            let mut next_ed = read_slot_state(&store, &scope, &key)
+                .map_or_else(|| seed.clone(), |st| st.edit);
+            let (tc, cc) =
+                apply_uncontrolled_text_key_diff(&mut next_ed, ev, multi_line, max_len);
+            let ex = apply_exceed_formatter(&mut next_ed, count_cfg.as_ref());
+            let text_changed = tc || ex;
+            if text_changed || cc {
+                mirror_slot_edit(&store, &scope, &key, &next_ed);
+            }
             if text_changed && let Some(ch) = &user_on_change {
                 ch.call(s, tx);
             }
-            text_changed || caret_changed
+            text_changed || cc
         }))
 }
 
@@ -558,11 +537,17 @@ pub(crate) fn input_clear_button_with_icon(
         .press_color(theme.color_text)
         .on_press(TxHandler::from_erased(move |mut s, tx| {
             if !has_lens {
-                store.set(&scope, &focus_target, InputTextState(TextEdit::default()));
+                write_slot_text(&store, &scope, &focus_target, "");
+                if let Some(lens) = &edit_lens
+                    && let Some(ed) = lens.try_call(s.reborrow())
+                {
+                    *ed = TextEdit::default();
+                }
             }
             if let Some(h) = &user_clear {
                 h.call(s.reborrow(), tx);
-            } else if let Some(lens) = &edit_lens
+            } else if has_lens
+                && let Some(lens) = &edit_lens
                 && let Some(ed) = lens.try_call(s.reborrow())
             {
                 *ed = TextEdit::default();

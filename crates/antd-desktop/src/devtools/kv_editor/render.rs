@@ -311,24 +311,30 @@ pub(crate) fn build_kv_editor(spec: KeyValueEditor, cx: &UiCtx) -> El {
         let k_b = spec.key.clone();
         let rows_b = rows.clone();
         let on_ch_b = spec.on_change.clone();
-        let field = text_input(&ui.bulk_draft, TextStyle::new(12.0, 400.0).mono().lh(19.0))
-            .key(bulk_key)
+        let bulk_init = cx.resolve_pooled_text_edit(&bulk_key, &ui.bulk_draft);
+        let pool_lens = cx.pooled_text_edit_lens(&bulk_key, bulk_init.clone());
+        let mut field = text_input(&bulk_init, TextStyle::new(12.0, 400.0).mono().lh(19.0))
+            .key(bulk_key.clone())
             .label(loc.kv_mode_bulk.clone())
             .w_full()
             .min_h(170.0)
             .color(ensure_dev_aa(theme.color_text, code_bg, theme.dark))
             .caret(theme.color_text, theme.primary.base.alpha(0.24))
-            .placeholder(loc.kv_bulk_hint.clone(), theme.color_text_placeholder)
-            .focusable(true)
-            .on_input_press_handler(InputPressHandler::any(move |_, tx| {
-                tx.focus(&bulk_focus, false);
-                true
-            }))
-            .on_input_key_handler(KeyHandler::from_erased(move |sa, ev, tx| {
-                let mut parsed_out = None;
-                let mut handled = false;
-                st_b.update(&sc_b, &k_b, KeyValueEditorUiState::default, |u| {
-                    if crate::devtools::text_edit_step(&mut u.bulk_draft, ev) {
+            .placeholder(loc.kv_bulk_hint.clone(), theme.color_text_placeholder);
+        if let Some(lens) = pool_lens {
+            let lc = lens.clone();
+            field = field
+                .on_edit_handler(lens)
+                .on_input_press_handler(InputPressHandler::any(move |_, tx| {
+                    tx.focus(&bulk_focus, false);
+                    false
+                }))
+                .on_input_change_handler(TxHandler::from_erased(move |mut sa, tx| {
+                    let Some(ed) = lc.try_call(sa.reborrow()) else { return };
+                    let snap = ed.clone();
+                    let mut parsed_out = None;
+                    st_b.update(&sc_b, &k_b, KeyValueEditorUiState::default, |u| {
+                        u.bulk_draft = snap;
                         let existing = u.rows.clone().unwrap_or_else(|| rows_b.clone());
                         let parsed = parse_dotenv_to_rows(&u.bulk_draft.text, &existing);
                         u.key_drafts.clear();
@@ -340,14 +346,43 @@ pub(crate) fn build_kv_editor(spec: KeyValueEditor, cx: &UiCtx) -> El {
                         u.rows = Some(parsed.clone());
                         parsed_out = Some(parsed);
                         tx.instant();
-                        handled = true;
+                    });
+                    if let (Some(next), Some(cb)) = (parsed_out, &on_ch_b) {
+                        cb(sa, next, tx);
                     }
-                });
-                if let (Some(next), Some(cb)) = (parsed_out, &on_ch_b) {
-                    cb(sa, next, tx);
-                }
-                handled
-            }));
+                }));
+        } else {
+            field = field
+                .focusable(true)
+                .on_input_press_handler(InputPressHandler::any(move |_, tx| {
+                    tx.focus(&bulk_focus, false);
+                    true
+                }))
+                .on_input_key_handler(KeyHandler::from_erased(move |sa, ev, tx| {
+                    let mut parsed_out = None;
+                    let mut handled = false;
+                    st_b.update(&sc_b, &k_b, KeyValueEditorUiState::default, |u| {
+                        if crate::devtools::text_edit_step(&mut u.bulk_draft, ev) {
+                            let existing = u.rows.clone().unwrap_or_else(|| rows_b.clone());
+                            let parsed = parse_dotenv_to_rows(&u.bulk_draft.text, &existing);
+                            u.key_drafts.clear();
+                            u.val_drafts.clear();
+                            for r in &parsed {
+                                u.key_drafts.insert(r.id.clone(), TextEdit::new(r.key.clone()));
+                                u.val_drafts.insert(r.id.clone(), TextEdit::new(r.value.clone()));
+                            }
+                            u.rows = Some(parsed.clone());
+                            parsed_out = Some(parsed);
+                            tx.instant();
+                            handled = true;
+                        }
+                    });
+                    if let (Some(next), Some(cb)) = (parsed_out, &on_ch_b) {
+                        cb(sa, next, tx);
+                    }
+                    handled
+                }));
+        }
         col()
             .w_full()
             .padding(10.0)

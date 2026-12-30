@@ -6,6 +6,10 @@ use rune::{Color, Cursor, El, KeyHandler, TextStyle, Tx, TxHandler, row, text};
 use crate::context::UiCtx;
 use crate::core_icons::SEARCH;
 use crate::icons::AntIcon;
+use crate::ime::{
+    ImeCommitFn, active_app_ime_preedit, clear_app_ime_preedit, is_app_ime_focused,
+    set_app_ime_focus, sync_app_ime_target,
+};
 use crate::primitives::field_clear::FieldClearButton;
 
 /// Focusable inline search bar used inside floating option popups and transfer panels.
@@ -31,6 +35,7 @@ pub struct PopupSearchBox {
     on_key: Option<KeyHandler>,
     on_escape: Option<TxHandler>,
     on_clear: Option<TxHandler>,
+    on_ime_commit: Option<ImeCommitFn>,
 }
 
 impl PopupSearchBox {
@@ -62,6 +67,7 @@ impl PopupSearchBox {
             on_key: None,
             on_escape: None,
             on_clear: None,
+            on_ime_commit: None,
         }
     }
 
@@ -173,6 +179,12 @@ impl PopupSearchBox {
         self
     }
 
+    /// Attaches a UTF-8 IME commit callback used when this custom search box owns `AppCursor`.
+    pub fn on_ime_commit(mut self, handler: ImeCommitFn) -> Self {
+        self.on_ime_commit = Some(handler);
+        self
+    }
+
     /// Wraps an external `text_input` element inside the standard 28px popup search chrome.
     pub fn wrap_input(
         cx: &UiCtx,
@@ -212,9 +224,78 @@ impl PopupSearchBox {
         let is_empty = self.query.is_empty();
         let focus_sk = self.key.clone();
         let clear_k = self.clear_key.unwrap_or_else(|| format!("{}-clear", self.key));
+        let store = cx.store();
+        let scope = cx.scope();
+        let is_focused = !self.disabled && is_app_ime_focused(store, scope, &self.key);
+        let preedit = if is_focused {
+            sync_app_ime_target(store, scope, &self.key, self.on_ime_commit.clone());
+            active_app_ime_preedit(store, scope, &self.key)
+        } else {
+            None
+        };
+        let has_preedit = preedit.is_some();
+        let show_placeholder = is_empty && !has_preedit;
+        let caret_h = (font.line_height.max(font.size + 4.0)).min((self.height - 8.0).max(12.0));
+
+        let mut content_row = rune::row()
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .clip_x()
+            .center_y()
+            .gap(0.0);
+        if show_placeholder {
+            if is_focused {
+                content_row = content_row.child(
+                    rune::el()
+                        .key(format!("{}/ime-caret", self.key))
+                        .w(1.5)
+                        .h(caret_h)
+                        .shrink_by(0.0)
+                        .fill(theme.primary.base)
+                        .ime_cursor(),
+                );
+            }
+            content_row = content_row.child(
+                text(self.placeholder)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate()
+                    .font(font)
+                    .color(theme.color_text_placeholder),
+            );
+        } else {
+            if !is_empty {
+                content_row = content_row.child(
+                    text(self.query)
+                        .shrink_by(0.0)
+                        .font(font)
+                        .color(theme.color_text),
+                );
+            }
+            if let Some((pre_txt, _)) = preedit {
+                content_row = content_row.child(
+                    rune::el()
+                        .shrink_by(0.0)
+                        .border_sides([0.0, 0.0, 1.0, 0.0], theme.primary.base)
+                        .child(text(pre_txt).font(font).color(theme.color_text)),
+                );
+            }
+            if is_focused {
+                content_row = content_row.child(
+                    rune::el()
+                        .key(format!("{}/ime-caret", self.key))
+                        .w(1.5)
+                        .h(caret_h)
+                        .shrink_by(0.0)
+                        .fill(theme.primary.base)
+                        .ime_cursor(),
+                );
+            }
+        }
 
         let mut sb = row()
-            .key(self.key)
+            .key(self.key.clone())
             .role("textbox")
             .label(self.label)
             .w_full()
@@ -233,26 +314,18 @@ impl PopupSearchBox {
             .focusable(!self.disabled)
             .focus_on_press()
             .child(AntIcon::new(&SEARCH).size(self.icon_size).color(icon_c).build(cx))
-            .child(
-                text(if is_empty {
-                    self.placeholder
-                } else {
-                    self.query
-                })
-                .grow(1.0)
-                .truncate()
-                .font(font)
-                .color(if is_empty {
-                    theme.color_text_placeholder
-                } else {
-                    theme.color_text
-                }),
-            );
+            .child(content_row);
 
         if self.disabled {
             return sb.disabled(true).cursor(Cursor::NotAllowed);
         }
 
+        let (st_f, sc_f, k_f, commit_f) = (
+            store.clone(),
+            scope.to_owned(),
+            self.key.clone(),
+            self.on_ime_commit.clone(),
+        );
         sb = sb
             .hover_border(theme.primary.hover)
             .focus_border(theme.primary.base)
@@ -261,22 +334,34 @@ impl PopupSearchBox {
             .preserve_focus_on_press(self.preserve_focus_on_press)
             .on_press(TxHandler::any(move |tx: &mut Tx| {
                 tx.focus(&focus_sk, false);
+            }))
+            .on_focus_change_handler(rune::BoolHandler::from_erased(move |_, focused, tx| {
+                set_app_ime_focus(&st_f, &sc_f, &k_f, focused, commit_f.clone());
+                tx.instant();
             }));
 
         if let Some(kh) = self.on_key {
             sb = sb.on_key_handler(kh);
         }
         if let Some(eh) = self.on_escape {
-            sb = sb.on_escape_handler(eh);
+            let (st_e, sc_e, k_e) = (store.clone(), scope.to_owned(), self.key.clone());
+            sb = sb.on_escape_handler(TxHandler::from_erased(move |s, tx| {
+                clear_app_ime_preedit(&st_e, &sc_e, &k_e);
+                eh.call(s, tx);
+            }));
         }
-        if !is_empty
+        if (!is_empty || has_preedit)
             && let Some(ch) = self.on_clear
         {
+            let (st_c, sc_c, k_c) = (store.clone(), scope.to_owned(), self.key.clone());
             sb = sb.child(
                 FieldClearButton::new(clear_k, self.clear_label)
                     .focusable(self.clear_focusable)
                     .preserve_focus_on_press(self.clear_preserve_focus)
-                    .on_press(ch)
+                    .on_press(TxHandler::from_erased(move |s, tx| {
+                        clear_app_ime_preedit(&st_c, &sc_c, &k_c);
+                        ch.call(s, tx);
+                    }))
                     .build(cx),
             );
         }

@@ -10,9 +10,10 @@ use rune::{
 };
 
 use super::input_parts::{
-    InputTextState, OtpFocusedCellState, field_colors, field_focus_halo, field_hover_border,
+    OtpFocusedCellState, field_colors, field_focus_halo, field_hover_border,
     field_radius, field_text_color, resolve_uncontrolled_edit,
 };
+use crate::ime::{read_slot_state, write_slot_edit};
 use super::input_styles::{OtpStyleInfo, OtpStyles};
 use crate::context::UiCtx;
 use crate::types::{ComponentSize, ValidateStatus, Variant};
@@ -340,9 +341,8 @@ impl<'a> OtpInput<'a> {
                         {
                             ed.text.clone()
                         } else {
-                            store_op
-                                .get::<InputTextState>(&scope_op, &k_op)
-                                .map(|e| e.0.text.clone())
+                            read_slot_state(&store_op, &scope_op, &k_op)
+                                .map(|e| e.edit.text.clone())
                                 .unwrap_or_else(|| seed_txt.clone())
                         };
                         if clear_cell && inserted.is_empty() && cur_txt.chars().nth(i).is_none() {
@@ -367,7 +367,7 @@ impl<'a> OtpInput<'a> {
                             {
                                 *ed = next_ed;
                             } else {
-                                store_op.set(&scope_op, &k_op, InputTextState(next_ed));
+                                write_slot_edit(&store_op, &scope_op, &k_op, next_ed);
                             }
                             if let Some(ih) = &inp_h {
                                 ih(s.reborrow(), &cells_vec, tx);

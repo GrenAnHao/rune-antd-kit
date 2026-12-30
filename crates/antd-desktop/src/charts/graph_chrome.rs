@@ -651,8 +651,10 @@ pub fn build_graph_toolbar(spec: GraphToolbarSpec, cx: &UiCtx) -> El {
         let step_k = spec.callbacks.on_search_step.clone();
         let change_k = on_change.clone();
 
-        let input = text_input(&active_edit, theme.font_sm())
-            .key(input_key)
+        let active_edit = cx.resolve_pooled_text_edit(&input_key, &active_edit);
+        let pool_lens = cx.pooled_text_edit_lens(&input_key, active_edit.clone());
+        let mut input = text_input(&active_edit, theme.font_sm())
+            .key(input_key.clone())
             .label(if is_zh { "搜索图节点" } else { "Search graph nodes" })
             .single_line()
             .focusable(true)
@@ -662,46 +664,79 @@ pub fn build_graph_toolbar(spec: GraphToolbarSpec, cx: &UiCtx) -> El {
             .align_y(Align::Center)
             .color(theme.color_text)
             .caret(theme.color_text, theme.primary.base.alpha(0.22))
-            .placeholder(placeholder, theme.color_text_placeholder)
-            .on_input_press_handler(InputPressHandler::any(move |_, tx| {
-                tx.focus(&fkey, false);
-                true
-            }))
-            .on_input_key_handler(KeyHandler::from_erased(move |_, ev, tx| {
-                if matches!(ev.key, Key::Escape | Key::Tab) {
-                    return false;
-                }
-                if ev.key == Key::Enter {
-                    if let Some(ref step) = step_k {
+            .placeholder(placeholder, theme.color_text_placeholder);
+        if let Some(lens) = pool_lens {
+            let lc = lens.clone();
+            let (st_c, sc_c, k_c, ik_c) = (st_k.clone(), sc_k.clone(), k_k.clone(), input_key);
+            let chg_c = change_k.clone();
+            input = input
+                .on_edit_handler(lens)
+                .on_input_press_handler(InputPressHandler::any(move |_, tx| {
+                    tx.focus(&fkey, false);
+                    false
+                }))
+                .on_input_change_handler(TxHandler::from_erased(move |mut sa, tx| {
+                    let Some(ed) = lc.try_call(sa.reborrow()) else { return };
+                    let snap = ed.clone();
+                    let next_q = snap.text.clone();
+                    antd_primitives::mirror_slot_edit(&st_c, &sc_c, &ik_c, ed);
+                    st_c.update(&sc_c, &k_c, ToolbarSearchEdit::default, |st| {
+                        st.edit = snap;
+                    });
+                    chg_c(next_q, tx);
+                }))
+                .on_input_key_handler(KeyHandler::from_erased(move |_, ev, tx| {
+                    if ev.key == Key::Enter
+                        && let Some(ref step) = step_k
+                    {
                         let delta = if ev.mods.shift { -1 } else { 1 };
                         step(delta, tx);
                         return true;
                     }
-                    return false;
-                }
-                let mut next_query = None;
-                let mut handled = false;
-                st_k.update(&sc_k, &k_k, ToolbarSearchEdit::default, |st| {
-                    let prev = st.edit.text.clone();
-                    st.edit.set_return_inserts_newline(false);
-                    let outcome = st.edit.key(ev, None);
-                    if st.edit.text != prev {
-                        next_query = Some(st.edit.text.clone());
-                        handled = true;
-                    } else {
-                        handled = outcome.copy.is_some()
-                            || matches!(
-                                ev.key,
-                                Key::Backspace | Key::Delete | Key::Left | Key::Right | Key::Home | Key::End
-                            )
-                            || ev.edit_command().is_some();
+                    false
+                }));
+        } else {
+            input = input
+                .on_input_press_handler(InputPressHandler::any(move |_, tx| {
+                    tx.focus(&fkey, false);
+                    true
+                }))
+                .on_input_key_handler(KeyHandler::from_erased(move |_, ev, tx| {
+                    if matches!(ev.key, Key::Escape | Key::Tab) {
+                        return false;
                     }
-                });
-                if let Some(q) = next_query {
-                    change_k(q, tx);
-                }
-                handled
-            }));
+                    if ev.key == Key::Enter {
+                        if let Some(ref step) = step_k {
+                            let delta = if ev.mods.shift { -1 } else { 1 };
+                            step(delta, tx);
+                            return true;
+                        }
+                        return false;
+                    }
+                    let mut next_query = None;
+                    let mut handled = false;
+                    st_k.update(&sc_k, &k_k, ToolbarSearchEdit::default, |st| {
+                        let prev = st.edit.text.clone();
+                        st.edit.set_return_inserts_newline(false);
+                        let outcome = st.edit.key(ev, None);
+                        if st.edit.text != prev {
+                            next_query = Some(st.edit.text.clone());
+                            handled = true;
+                        } else {
+                            handled = outcome.copy.is_some()
+                                || matches!(
+                                    ev.key,
+                                    Key::Backspace | Key::Delete | Key::Left | Key::Right | Key::Home | Key::End
+                                )
+                                || ev.edit_command().is_some();
+                        }
+                    });
+                    if let Some(q) = next_query {
+                        change_k(q, tx);
+                    }
+                    handled
+                }));
+        }
 
         let mut search_bar = row()
             .w(158.0)

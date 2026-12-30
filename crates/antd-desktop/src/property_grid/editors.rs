@@ -404,6 +404,10 @@ fn render_text_editor(
     };
     let input_key = format!("{}-text-input-{}", ectx.grid_key, item.key);
     let fkey = input_key.clone();
+    let draft = cx.resolve_pooled_text_edit(&input_key, &draft);
+    let pool_lens = (!locked)
+        .then(|| cx.pooled_text_edit_lens(&input_key, draft.clone()))
+        .flatten();
     let font = if is_datetime {
         theme.font_tabular(if ectx.is_dense { theme.font_size_sm } else { theme.font_size })
     } else if ectx.is_dense {
@@ -414,7 +418,7 @@ fn render_text_editor(
 
     let mut field = build_inline_text_input(
         cx,
-        input_key,
+        input_key.clone(),
         item.label.clone(),
         &draft,
         font,
@@ -431,14 +435,6 @@ fn render_text_editor(
             item.key.clone(),
             ectx.callbacks.clone(),
         );
-        field = field.on_input_press_handler(InputPressHandler::from_erased(
-            move |sa, _, tx| {
-                select_active_property(&st_p, &sc_p, &gk_p, &ik_p, &cb_p, sa, tx);
-                tx.focus(&fkey, false);
-                true
-            },
-        ));
-
         let (st_k, sc_k, gk_k, ik_k, snap_k, cb_k, cur_k) = (
             ectx.store.clone(),
             ectx.scope.to_owned(),
@@ -448,32 +444,60 @@ fn render_text_editor(
             ectx.callbacks.clone(),
             cur,
         );
-        field = field.on_input_key_handler(KeyHandler::from_erased(move |mut sa, ev, tx| {
-            if matches!(ev.key, Key::Escape | Key::Tab) {
-                return false;
-            }
-            let mut next_text: Option<String> = None;
-            let mut handled = false;
-            st_k.update(&sc_k, &gk_k, PropertyGridStoreState::default, |s| {
-                let entry = s.draft_edits.entry(ik_k.clone()).or_insert_with(|| (cur_k.clone(), TextEdit::new(&cur_k)));
-                let prev = entry.1.text.clone();
-                entry.1.set_return_inserts_newline(false);
-                let outcome = entry.1.key(ev, None);
-                if entry.1.text != prev {
-                    let txt = entry.1.text.clone();
-                    entry.0 = txt.clone();
-                    next_text = Some(txt);
-                    handled = true;
-                } else if outcome.copy.is_some() || matches!(ev.key, Key::Left | Key::Right | Key::Home | Key::End) {
-                    handled = true;
-                }
-            });
-            if let Some(txt) = next_text {
-                let val = if is_datetime { PropertyValue::DateTime(txt) } else { PropertyValue::Text(txt) };
-                commit_property_value(&st_k, &sc_k, &gk_k, &ik_k, &snap_k, val, &cb_k, sa.reborrow(), tx);
-            }
-            handled
-        }));
+        if let Some(lens) = pool_lens {
+            let lc = lens.clone();
+            field = field
+                .on_edit_handler(lens)
+                .on_input_press_handler(InputPressHandler::from_erased(move |sa, _, tx| {
+                    select_active_property(&st_p, &sc_p, &gk_p, &ik_p, &cb_p, sa, tx);
+                    tx.focus(&fkey, false);
+                    false
+                }))
+                .on_input_change_handler(TxHandler::from_erased(move |mut sa, tx| {
+                    let Some(ed) = lc.try_call(sa.reborrow()) else { return };
+                    let snap = ed.clone();
+                    let txt = snap.text.clone();
+                    antd_primitives::mirror_slot_edit(&st_k, &sc_k, &input_key, ed);
+                    st_k.update(&sc_k, &gk_k, PropertyGridStoreState::default, |s| {
+                        s.draft_edits.insert(ik_k.clone(), (txt.clone(), snap));
+                    });
+                    let val = if is_datetime { PropertyValue::DateTime(txt) } else { PropertyValue::Text(txt) };
+                    commit_property_value(&st_k, &sc_k, &gk_k, &ik_k, &snap_k, val, &cb_k, sa, tx);
+                }));
+        } else {
+            field = field
+                .on_input_press_handler(InputPressHandler::from_erased(move |sa, _, tx| {
+                    select_active_property(&st_p, &sc_p, &gk_p, &ik_p, &cb_p, sa, tx);
+                    tx.focus(&fkey, false);
+                    true
+                }))
+                .on_input_key_handler(KeyHandler::from_erased(move |mut sa, ev, tx| {
+                    if matches!(ev.key, Key::Escape | Key::Tab) {
+                        return false;
+                    }
+                    let mut next_text: Option<String> = None;
+                    let mut handled = false;
+                    st_k.update(&sc_k, &gk_k, PropertyGridStoreState::default, |s| {
+                        let entry = s.draft_edits.entry(ik_k.clone()).or_insert_with(|| (cur_k.clone(), TextEdit::new(&cur_k)));
+                        let prev = entry.1.text.clone();
+                        entry.1.set_return_inserts_newline(false);
+                        let outcome = entry.1.key(ev, None);
+                        if entry.1.text != prev {
+                            let txt = entry.1.text.clone();
+                            entry.0 = txt.clone();
+                            next_text = Some(txt);
+                            handled = true;
+                        } else if outcome.copy.is_some() || matches!(ev.key, Key::Left | Key::Right | Key::Home | Key::End) {
+                            handled = true;
+                        }
+                    });
+                    if let Some(txt) = next_text {
+                        let val = if is_datetime { PropertyValue::DateTime(txt) } else { PropertyValue::Text(txt) };
+                        commit_property_value(&st_k, &sc_k, &gk_k, &ik_k, &snap_k, val, &cb_k, sa.reborrow(), tx);
+                    }
+                    handled
+                }));
+        }
     }
 
     let mut inner = row().w_full().h_full().center_y().gap(6.0);
@@ -841,6 +865,10 @@ fn render_path_editor(
     };
     let input_key = format!("{}-path-input-{}", ectx.grid_key, item.key);
     let fkey = input_key.clone();
+    let draft = cx.resolve_pooled_text_edit(&input_key, &draft);
+    let pool_lens = (!locked)
+        .then(|| cx.pooled_text_edit_lens(&input_key, draft.clone()))
+        .flatten();
     let fg = if item.disabled {
         theme.color_text_disabled
     } else if item.read_only {
@@ -849,7 +877,7 @@ fn render_path_editor(
         theme.color_text
     };
     let mut field = text_input(&draft, if ectx.is_dense { theme.font_sm() } else { theme.font_base() })
-        .key(input_key)
+        .key(input_key.clone())
         .label(item.label.clone())
         .single_line()
         .grow(1.0)
@@ -870,14 +898,6 @@ fn render_path_editor(
             item.key.clone(),
             ectx.callbacks.clone(),
         );
-        field = field.focusable(true).on_input_press_handler(InputPressHandler::from_erased(
-            move |sa, _, tx| {
-                select_active_property(&st_p, &sc_p, &gk_p, &ik_p, &cb_p, sa, tx);
-                tx.focus(&fkey, false);
-                true
-            },
-        ));
-
         let (st_k, sc_k, gk_k, ik_k, snap_k, cb_k, cur_k) = (
             ectx.store.clone(),
             ectx.scope.to_owned(),
@@ -887,31 +907,59 @@ fn render_path_editor(
             ectx.callbacks.clone(),
             cur,
         );
-        field = field.on_input_key_handler(KeyHandler::from_erased(move |mut sa, ev, tx| {
-            if matches!(ev.key, Key::Escape | Key::Tab) {
-                return false;
-            }
-            let mut next_path: Option<String> = None;
-            let mut handled = false;
-            st_k.update(&sc_k, &gk_k, PropertyGridStoreState::default, |s| {
-                let entry = s.draft_edits.entry(ik_k.clone()).or_insert_with(|| (cur_k.clone(), TextEdit::new(&cur_k)));
-                let prev = entry.1.text.clone();
-                entry.1.set_return_inserts_newline(false);
-                let outcome = entry.1.key(ev, None);
-                if entry.1.text != prev {
-                    let txt = entry.1.text.clone();
-                    entry.0 = txt.clone();
-                    next_path = Some(txt);
-                    handled = true;
-                } else if outcome.copy.is_some() || matches!(ev.key, Key::Left | Key::Right | Key::Home | Key::End) {
-                    handled = true;
-                }
-            });
-            if let Some(txt) = next_path {
-                commit_property_value(&st_k, &sc_k, &gk_k, &ik_k, &snap_k, PropertyValue::Path(PathBuf::from(txt)), &cb_k, sa.reborrow(), tx);
-            }
-            handled
-        }));
+        if let Some(lens) = pool_lens {
+            let lc = lens.clone();
+            field = field
+                .on_edit_handler(lens)
+                .on_input_press_handler(InputPressHandler::from_erased(move |sa, _, tx| {
+                    select_active_property(&st_p, &sc_p, &gk_p, &ik_p, &cb_p, sa, tx);
+                    tx.focus(&fkey, false);
+                    false
+                }))
+                .on_input_change_handler(TxHandler::from_erased(move |mut sa, tx| {
+                    let Some(ed) = lc.try_call(sa.reborrow()) else { return };
+                    let snap = ed.clone();
+                    let txt = snap.text.clone();
+                    antd_primitives::mirror_slot_edit(&st_k, &sc_k, &input_key, ed);
+                    st_k.update(&sc_k, &gk_k, PropertyGridStoreState::default, |s| {
+                        s.draft_edits.insert(ik_k.clone(), (txt.clone(), snap));
+                    });
+                    commit_property_value(&st_k, &sc_k, &gk_k, &ik_k, &snap_k, PropertyValue::Path(PathBuf::from(txt)), &cb_k, sa, tx);
+                }));
+        } else {
+            field = field
+                .focusable(true)
+                .on_input_press_handler(InputPressHandler::from_erased(move |sa, _, tx| {
+                    select_active_property(&st_p, &sc_p, &gk_p, &ik_p, &cb_p, sa, tx);
+                    tx.focus(&fkey, false);
+                    true
+                }))
+                .on_input_key_handler(KeyHandler::from_erased(move |mut sa, ev, tx| {
+                    if matches!(ev.key, Key::Escape | Key::Tab) {
+                        return false;
+                    }
+                    let mut next_path: Option<String> = None;
+                    let mut handled = false;
+                    st_k.update(&sc_k, &gk_k, PropertyGridStoreState::default, |s| {
+                        let entry = s.draft_edits.entry(ik_k.clone()).or_insert_with(|| (cur_k.clone(), TextEdit::new(&cur_k)));
+                        let prev = entry.1.text.clone();
+                        entry.1.set_return_inserts_newline(false);
+                        let outcome = entry.1.key(ev, None);
+                        if entry.1.text != prev {
+                            let txt = entry.1.text.clone();
+                            entry.0 = txt.clone();
+                            next_path = Some(txt);
+                            handled = true;
+                        } else if outcome.copy.is_some() || matches!(ev.key, Key::Left | Key::Right | Key::Home | Key::End) {
+                            handled = true;
+                        }
+                    });
+                    if let Some(txt) = next_path {
+                        commit_property_value(&st_k, &sc_k, &gk_k, &ik_k, &snap_k, PropertyValue::Path(PathBuf::from(txt)), &cb_k, sa.reborrow(), tx);
+                    }
+                    handled
+                }));
+        }
     }
 
     let mut chrome_builder = FieldChrome::new(format!("{}-path-chrome-{}", ectx.grid_key, item.key))

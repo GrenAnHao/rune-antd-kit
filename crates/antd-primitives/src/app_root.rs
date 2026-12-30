@@ -170,7 +170,13 @@ impl AntApp {
             ))
         };
         let _ = cx.finish_frame();
+        cx.release_text_pool_snap();
         built
+    }
+
+    /// Convenience alias for [`crate::ime::handle_ime`] suitable for `AppSpec::on_ime`.
+    pub fn handle_ime(store: &crate::store::WidgetStore, ime: &rune::Ime, tx: &mut rune::Tx) -> bool {
+        crate::ime::handle_ime(store, ime, tx)
     }
 }
 

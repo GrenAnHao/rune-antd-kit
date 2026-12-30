@@ -148,15 +148,59 @@ pub fn doc_tag(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
             .radius(theme.border_radius_sm)
             .fill(theme.color_bg_container)
             .border(1.0, theme.primary.base)
-            .child(
-                text_input(ed, theme.font_sm())
+            .child({
+                let ed_init = cx.resolve_pooled_text_edit(in_key, ed);
+                let tag_lens = cx.pooled_text_edit_lens(in_key, ed_init.clone());
+                let mut f = text_input(&ed_init, theme.font_sm())
                     .key(in_key.to_owned())
                     .single_line()
                     .grow(1.0)
                     .color(theme.color_text)
-                    .caret(theme.color_text, theme.primary.base.alpha(0.22))
-                    .focusable(true)
-                    .on_input_key_handler(KeyHandler::from_erased(move |s, ev: &KeyEvent, _| {
+                    .caret(theme.color_text, theme.primary.base.alpha(0.22));
+                if let Some(lens) = tag_lens {
+                    let lc = lens.clone();
+                    let lk = lens.clone();
+                    let store_c = cx.store().clone();
+                    let scope_c = cx.scope().to_owned();
+                    let key_c = in_key.to_owned();
+                    f = f
+                        .on_edit_handler(lens)
+                        .on_input_change_handler(rune::TxHandler::from_erased(move |mut s, _| {
+                            let txt = lc.try_call(s.reborrow()).map(|e| e.text.clone()).unwrap_or_default();
+                            let gs = s.downcast::<GalleryState>();
+                            mutate_doc::<TagDocState>(gs, "tag", "state", |d| {
+                                d.control_edit = TextEdit::new(txt);
+                            });
+                        }))
+                        .on_input_key_handler(KeyHandler::from_erased(move |mut s, ev: &KeyEvent, _| {
+                            match &ev.key {
+                                Key::Enter => {
+                                    let trimmed = lk.try_call(s.reborrow()).map(|e| e.text.trim().to_owned()).unwrap_or_default();
+                                    antd_rune::write_slot_text(&store_c, &scope_c, &key_c, "");
+                                    let gs = s.downcast::<GalleryState>();
+                                    mutate_doc::<TagDocState>(gs, "tag", "state", |d| {
+                                        if !trimmed.is_empty() && !d.control_tags.contains(&trimmed) {
+                                            d.control_tags.push(trimmed);
+                                        }
+                                        d.control_edit.text.clear();
+                                        d.control_adding = false;
+                                    });
+                                    true
+                                }
+                                Key::Escape => {
+                                    antd_rune::write_slot_text(&store_c, &scope_c, &key_c, "");
+                                    let gs = s.downcast::<GalleryState>();
+                                    mutate_doc::<TagDocState>(gs, "tag", "state", |d| {
+                                        d.control_edit.text.clear();
+                                        d.control_adding = false;
+                                    });
+                                    true
+                                }
+                                _ => false,
+                            }
+                        }));
+                } else {
+                    f = f.focusable(true).on_input_key_handler(KeyHandler::from_erased(move |s, ev: &KeyEvent, _| {
                         let gs = s.downcast::<GalleryState>();
                         let mut handled = false;
                         mutate_doc::<TagDocState>(gs, "tag", "state", |d| {
@@ -187,8 +231,10 @@ pub fn doc_tag(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                             }
                         });
                         handled
-                    })),
-            )
+                    }));
+                }
+                f
+            })
     };
 
     let d_control = row()

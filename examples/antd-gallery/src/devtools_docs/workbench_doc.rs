@@ -15,7 +15,7 @@ use antd_rune::prelude::*;
 use antd_rune::types::{contrast_ratio, hex, mix};
 use antd_rune::alpha_over;
 use rune::{
-    Color, Cursor, El, InputPressHandler, KeyHandler, ScrollSpec, TextStyle, TxHandler, col, el,
+    Color, Cursor, El, ScrollSpec, TextStyle, TxHandler, col, el,
     row, text, text_input,
 };
 
@@ -153,22 +153,7 @@ fn render_sidebar_body(s: &GalleryState, cx: &UiCtx, is_zh: bool) -> El {
                             theme.color_text_placeholder,
                         )
                         .focusable(true)
-                        .on_input_press_handler(InputPressHandler::any(|_, tx| {
-                            tx.focus("wb-global-search", false);
-                            true
-                        }))
-                        .on_input_key_handler(KeyHandler::from_erased(|sa, ev, tx| {
-                            let st = sa.downcast::<GalleryState>();
-                            let prev = st.devtools.global_search.text.clone();
-                            let out = st.devtools.global_search.key(ev, None);
-                            let changed = st.devtools.global_search.text != prev
-                                || out.copy.is_some()
-                                || matches!(ev.key, rune::Key::Left | rune::Key::Right);
-                            if changed {
-                                tx.instant();
-                            }
-                            changed
-                        })),
+                        .on_edit(|st: &mut GalleryState| &mut st.devtools.global_search),
                 );
 
             let mut list = col().w_full().min_w(0.0).gap(3.0);

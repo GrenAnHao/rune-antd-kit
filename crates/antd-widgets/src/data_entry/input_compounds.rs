@@ -138,6 +138,10 @@ impl<'a> PasswordInput<'a> {
 
         let has_lens = self.edit_lens.is_some();
         let effective_edit = resolve_uncontrolled_edit(cx, &self.key, self.edit, has_lens);
+        let pool_lens = (!has_lens && !self.disabled)
+            .then(|| cx.pooled_text_edit_lens(&self.key, effective_edit.clone()))
+            .flatten();
+        let active_lens = self.edit_lens.clone().or(pool_lens.clone());
         let is_visible = if self.on_toggle_visible.is_some() {
             self.visible
         } else {
@@ -155,12 +159,28 @@ impl<'a> PasswordInput<'a> {
             .placeholder(self.placeholder.clone(), theme.color_text_placeholder)
             .read_only(self.disabled);
         if self.status == Some(ValidateStatus::Error) { field = field.invalid(true); }
-        if !has_lens {
+        if has_lens {
+            field = self.acts.apply(field, self.disabled);
+        } else if let Some(lens) = &pool_lens {
+            field = field.on_edit_handler(lens.clone());
+            let lens_chg = lens.clone();
+            let store_chg = cx.store().clone();
+            let scope_chg = cx.scope().to_owned();
+            let key_chg = self.key.clone();
+            let user_chg = self.on_change.clone();
+            field = field.on_input_change_handler(TxHandler::from_erased(move |mut s, tx| {
+                if let Some(ed) = lens_chg.try_call(s.reborrow()) {
+                    crate::ime::mirror_slot_edit(&store_chg, &scope_chg, &key_chg, ed);
+                }
+                if let Some(ch) = &user_chg {
+                    ch.call(s, tx);
+                }
+            }));
+        } else {
             field = wire_uncontrolled_text_field_with_count(
                 cx, field, self.key.clone(), effective_edit.clone(), false, None, None, self.on_change.clone(), None, None, self.disabled,
             );
         }
-        field = self.acts.apply(field, self.disabled);
 
         let mut wrap = row()
             .key(format!("{}/box", self.key))
@@ -179,7 +199,7 @@ impl<'a> PasswordInput<'a> {
                 self.clear_icon.unwrap_or_else(|| IconSource::from(&crate::icons::CLOSE_CIRCLE_FILLED)),
                 resolved_styles.clear_color,
                 self.on_clear,
-                self.edit_lens,
+                active_lens,
                 self.on_change,
                 self.key.clone(),
                 has_lens,
@@ -349,6 +369,10 @@ impl<'a> TextArea<'a> {
 
         let has_lens = self.edit_lens.is_some();
         let effective_edit = resolve_uncontrolled_edit(cx, &self.key, self.edit, has_lens);
+        let pool_lens = (!has_lens && !self.disabled)
+            .then(|| cx.pooled_text_edit_lens(&self.key, effective_edit.clone()))
+            .flatten();
+        let active_lens = self.edit_lens.clone().or(pool_lens);
         let count_limit = self.count_max.or(self.max_length);
         let (count_str, over_limit) = format_count_config(&effective_edit.text, self.count_cfg.as_ref(), count_limit);
         let eff_status = if over_limit && self.status.is_none() {
@@ -383,19 +407,23 @@ impl<'a> TextArea<'a> {
         if let Some(max) = self.max_length { field = field.max_len(max); }
         if eff_status == Some(ValidateStatus::Error) { field = field.invalid(true); }
 
-        if has_lens {
-            if let Some(lens) = &self.edit_lens {
-                field = field.on_edit_handler(lens.clone());
-            }
+        if let Some(lens) = &active_lens {
+            field = field.on_edit_handler(lens.clone());
             if !self.disabled {
-                let lens_chg = self.edit_lens.clone();
+                let lens_chg = active_lens.clone();
                 let cfg_chg = self.count_cfg.clone();
                 let user_chg = self.on_change.clone();
+                let store_chg = cx.store().clone();
+                let scope_chg = cx.scope().to_owned();
+                let key_chg = self.key.clone();
                 field = field.on_input_change_handler(TxHandler::from_erased(move |mut s, tx| {
                     if let Some(lens) = &lens_chg
                         && let Some(ed) = lens.try_call(s.reborrow())
                     {
                         apply_exceed_formatter(ed, cfg_chg.as_ref());
+                        if !has_lens {
+                            crate::ime::mirror_slot_edit(&store_chg, &scope_chg, &key_chg, ed);
+                        }
                     }
                     if let Some(ch) = &user_chg {
                         ch.call(s, tx);
@@ -472,7 +500,7 @@ impl<'a> TextArea<'a> {
                 self.clear_icon.unwrap_or_else(|| IconSource::from(&crate::icons::CLOSE_CIRCLE_FILLED)),
                 None,
                 self.on_clear,
-                self.edit_lens,
+                active_lens,
                 self.on_change,
                 self.key.clone(),
                 has_lens,

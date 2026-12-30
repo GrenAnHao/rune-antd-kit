@@ -230,7 +230,18 @@ pub(crate) fn render_select_popup(cx: &UiCtx, args: SelectPopupArgs<'_>) -> El {
         )
         .label("Search options")
         .on_key(args.key_handler_search_builtin)
-        .on_escape(args.close_handler.clone());
+        .on_escape(args.close_handler.clone())
+        .on_ime_commit({
+            let k_ime = args.key.to_owned();
+            let store_ime = store.clone();
+            let scope_ime = scope.to_owned();
+            Rc::new(move |txt: &str, _| {
+                store_ime.update(&scope_ime, &k_ime, SelectUiState::default, |st| {
+                    st.query.push_str(txt);
+                });
+                true
+            })
+        });
         if !args.query.is_empty() {
             let k_q = args.key.to_owned();
             let store_q = store.clone();

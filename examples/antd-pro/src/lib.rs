@@ -53,6 +53,7 @@ pub struct ProState {
     pub density: DensityProfile,
     pub locale: AntLocale,
     pub store: WidgetStore,
+    pub text_edits: TextEditPool,
     pub host: Rc<dyn DesktopHost>,
     pub user_menu_open: bool,
     pub palette_open: bool,
@@ -164,6 +165,7 @@ pub fn init_state() -> ProState {
         density: DensityProfile::Standard,
         locale: AntLocale::en_us(),
         store: WidgetStore::new(),
+        text_edits: TextEditPool::new(),
         host: Rc::new(antd_rune::NoopHost),
         user_menu_open: false,
         palette_open: false,
@@ -333,6 +335,7 @@ pub fn view(s: &ProState, cx: &mut Cx<ProState>) -> El {
         s.store.clone(),
         Rc::clone(&s.host),
     )
+    .with_text_edit_pool(&s.text_edits, |st: &mut ProState| &mut st.text_edits)
     .with_rune_shader_statuses(cx, builtin_shaders_slice())
     .with_rune_window_titlebar_height(cx, PRO_TITLEBAR_H);
     let ui = &ui_ctx;
@@ -756,7 +759,10 @@ pub fn build_app() -> rune::App<ProState> {
     rune::App::new(AppSpec {
         scenes: SCENES,
         families: default_font_families(),
-        poll: Some(|st, now, tx| st.messages.tick(now, tx) | st.notifications.tick(now, tx)),
+        poll: Some(|st, now, tx| {
+            let _ = st.text_edits.gc_stale(&st.store);
+            st.messages.tick(now, tx) | st.notifications.tick(now, tx)
+        }),
         ..AppSpec::new(
             concat!("Ant Design Pro v", env!("CARGO_PKG_VERSION"), " — Enterprise Console"),
             (1280.0, 820.0),
@@ -765,6 +771,7 @@ pub fn build_app() -> rune::App<ProState> {
         )
     })
     .prewarm_shaders(antd_rune::builtin_shaders())
+    .on_ime(|st, ime, tx| antd_rune::handle_ime(&st.store, ime, tx))
     .titlebar(rune::Titlebar::new(PRO_TITLEBAR_H))
     .font_smoothing(default_font_smoothing())
     .script_fallback(*b"Hani", "Microsoft YaHei, PingFang SC, Noto Sans CJK SC")

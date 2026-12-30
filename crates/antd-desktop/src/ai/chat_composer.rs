@@ -263,18 +263,34 @@ impl<'a> ChatComposer<'a> {
         let sc_ed = scope.clone();
         let k_ed = self.key.clone();
         let has_edit_lens = self.on_edit.is_some();
+        let active_edit = if is_controlled {
+            active_edit
+        } else {
+            cx.resolve_pooled_text_edit(&input_key, &active_edit)
+        };
+        let pool_lens = (!is_controlled && !has_edit_lens && !self.disabled)
+            .then(|| cx.pooled_text_edit_lens(&input_key, active_edit.clone()))
+            .flatten();
+        let effective_lens = self.on_edit.clone().or(pool_lens.clone());
+        let has_active_lens = effective_lens.is_some();
         let draft_seed = active_edit.clone();
 
         let st_send = store.clone();
         let sc_send = scope.clone();
         let k_send = self.key.clone();
+        let ik_send = input_key.clone();
+        let lens_send = pool_lens.clone();
         let on_send_cb = self.on_send.clone();
         let ctrl_text_for_send = active_edit.text.clone();
         let allow_empty = self.allow_empty_send;
         let has_attachments = !self.attachments.is_empty();
-        let send_action = Rc::new(move |sa: StateAccess<'_>, tx: &mut Tx| {
+        let send_action = Rc::new(move |mut sa: StateAccess<'_>, tx: &mut Tx| {
             let msg = if is_controlled {
                 ctrl_text_for_send.clone()
+            } else if let Some(lens) = &lens_send
+                && let Some(ed) = lens.try_call(sa.reborrow())
+            {
+                ed.text.clone()
             } else {
                 st_send
                     .get::<ChatComposerUiState>(&sc_send, &k_send)
@@ -285,6 +301,12 @@ impl<'a> ChatComposer<'a> {
                 return;
             }
             if !is_controlled {
+                antd_primitives::write_slot_text(&st_send, &sc_send, &ik_send, "");
+                if let Some(lens) = &lens_send
+                    && let Some(ed) = lens.try_call(sa.reborrow())
+                {
+                    *ed = TextEdit::default();
+                }
                 st_send.update(&sc_send, &k_send, ChatComposerUiState::default, |s| {
                     s.draft = TextEdit::default();
                 });
@@ -313,7 +335,7 @@ impl<'a> ChatComposer<'a> {
                 }
                 return true;
             }
-            if !is_controlled && !has_edit_lens && !matches!(&ev.key, Key::Escape | Key::Tab) {
+            if !is_controlled && !has_active_lens && !matches!(&ev.key, Key::Escape | Key::Tab) {
                 let mut next = st_ed
                     .get::<ChatComposerUiState>(&sc_ed, &k_ed)
                     .map(|s| s.draft)
@@ -341,7 +363,7 @@ impl<'a> ChatComposer<'a> {
 
         let fkey = input_key.clone();
         let mut field = text_input(&active_edit, font)
-            .key(input_key)
+            .key(input_key.clone())
             .label(placeholder.clone())
             .w_full()
             .min_w(0.0)
@@ -361,8 +383,20 @@ impl<'a> ChatComposer<'a> {
                 true
             }))
             .on_input_key_handler(key_handler);
-        if let Some(lens) = self.on_edit {
+        if let Some(lens) = effective_lens {
             field = field.on_edit_handler(lens);
+            if !is_controlled && let Some(plens) = pool_lens {
+                let (st_c, sc_c, k_c, ik_c) = (store.clone(), scope.clone(), self.key.clone(), input_key);
+                field = field.on_input_change_handler(TxHandler::from_erased(move |mut sa, _| {
+                    if let Some(ed) = plens.try_call(sa.reborrow()) {
+                        antd_primitives::mirror_slot_edit(&st_c, &sc_c, &ik_c, ed);
+                        let snap = ed.clone();
+                        st_c.update(&sc_c, &k_c, ChatComposerUiState::default, |s| {
+                            s.draft = snap;
+                        });
+                    }
+                }));
+            }
         }
         if self.disabled {
             field = field.inert();

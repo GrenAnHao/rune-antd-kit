@@ -5,7 +5,7 @@ use std::rc::Rc;
 use rune::{Color, Cursor, EditLens, El, TextEdit, Tx, TxHandler, row, text};
 
 use super::Input;
-use super::input_parts::{AffixContent, InputTextState, field_radius};
+use super::input_parts::{AffixContent, field_radius};
 use super::input_styles::{InputStyles, SearchStyleInfo, SearchStyles};
 use crate::context::UiCtx;
 use crate::icons::AntIcon;
@@ -201,7 +201,7 @@ impl<'a> SearchInput<'a> {
             let scope_c = cx.scope().to_owned();
             inp.on_clear = Some(TxHandler::from_erased(move |mut s, tx| {
                 if !has_lens {
-                    store_c.set(&scope_c, &k_c, InputTextState(TextEdit::default()));
+                    crate::ime::write_slot_text(&store_c, &scope_c, &k_c, "");
                 }
                 if let Some(h) = &uc {
                     h.call(s.reborrow(), tx);

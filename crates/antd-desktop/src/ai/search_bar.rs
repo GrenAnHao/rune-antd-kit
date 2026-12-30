@@ -185,13 +185,29 @@ impl<'a> SearchBar<'a> {
         let current_txt_for_sub = active_edit.text.clone();
         let on_submit = self.on_submit;
         let on_change = self.on_change;
+        let on_change_pool = on_change.clone();
         let has_edit_lens = self.on_edit.is_some();
+        let active_edit = if is_controlled {
+            active_edit
+        } else {
+            cx.resolve_pooled_text_edit(&input_key, &active_edit)
+        };
+        let pool_lens = (!is_controlled && !has_edit_lens && !self.disabled)
+            .then(|| cx.pooled_text_edit_lens(&input_key, active_edit.clone()))
+            .flatten();
+        let effective_lens = self.on_edit.clone().or(pool_lens.clone());
+        let has_active_lens = effective_lens.is_some();
         let draft_seed = active_edit.clone();
-        let key_handler = KeyHandler::from_erased(move |sa, ev, tx| {
+        let lens_sub = pool_lens.clone();
+        let key_handler = KeyHandler::from_erased(move |mut sa, ev, tx| {
             if ev.key == Key::Enter {
                 if let Some(cb) = &on_submit {
                     let q = if is_controlled {
                         current_txt_for_sub.clone()
+                    } else if let Some(lens) = &lens_sub
+                        && let Some(ed) = lens.try_call(sa.reborrow())
+                    {
+                        ed.text.clone()
                     } else {
                         st_sub
                             .get::<SearchBarUiState>(&sc_sub, &k_sub)
@@ -202,7 +218,7 @@ impl<'a> SearchBar<'a> {
                 }
                 return true;
             }
-            if !is_controlled && !has_edit_lens && !matches!(&ev.key, Key::Escape | Key::Tab) {
+            if !is_controlled && !has_active_lens && !matches!(&ev.key, Key::Escape | Key::Tab) {
                 let mut next = st_sub
                     .get::<SearchBarUiState>(&sc_sub, &k_sub)
                     .map(|s| s.draft)
@@ -236,7 +252,7 @@ impl<'a> SearchBar<'a> {
 
         let fkey = input_key.clone();
         let mut field = text_input(&active_edit, font)
-            .key(input_key)
+            .key(input_key.clone())
             .label(placeholder.clone())
             .single_line()
             .grow(1.0)
@@ -257,8 +273,26 @@ impl<'a> SearchBar<'a> {
                 true
             }))
             .on_input_key_handler(key_handler);
-        if let Some(lens) = self.on_edit {
+        if let Some(lens) = effective_lens {
             field = field.on_edit_handler(lens);
+            if !is_controlled && let Some(plens) = pool_lens {
+                let (st_c, sc_c, k_c, ik_c) = (store.clone(), scope.clone(), self.key.clone(), input_key);
+                let on_chg = on_change_pool;
+                field = field.on_input_change_handler(TxHandler::from_erased(move |mut sa, tx| {
+                    let mut next_txt = None;
+                    if let Some(ed) = plens.try_call(sa.reborrow()) {
+                        antd_primitives::mirror_slot_edit(&st_c, &sc_c, &ik_c, ed);
+                        let snap = ed.clone();
+                        next_txt = Some(snap.text.clone());
+                        st_c.update(&sc_c, &k_c, SearchBarUiState::default, |s| {
+                            s.draft = snap;
+                        });
+                    }
+                    if let (Some(txt), Some(cb)) = (next_txt.as_deref(), &on_chg) {
+                        cb(sa, txt, tx);
+                    }
+                }));
+            }
         }
 
         if self.disabled {

@@ -196,6 +196,10 @@ impl<'a> Input<'a> {
 
         let has_lens = self.edit_lens.is_some();
         let effective_edit = resolve_uncontrolled_edit(cx, &self.key, self.edit, has_lens);
+        let pool_lens = (!has_lens && !self.read_only && !self.disabled)
+            .then(|| cx.pooled_text_edit_lens(&self.key, effective_edit.clone()))
+            .flatten();
+        let active_lens = self.edit_lens.clone().or(pool_lens);
         let count_limit = self.count_max.or(self.max_length);
         let (count_str, over_limit) = format_count_config(&effective_edit.text, self.count_cfg.as_ref(), count_limit);
         let eff_status = if over_limit && self.status.is_none() {
@@ -239,19 +243,25 @@ impl<'a> Input<'a> {
         if let Some(desc) = self.described_by { field = field.described_by(desc); }
         if eff_status == Some(ValidateStatus::Error) { field = field.invalid(true); }
 
-        if has_lens && !self.read_only {
-            if let Some(lens) = &self.edit_lens {
-                field = field.on_edit_handler(lens.clone());
-            }
+        if let Some(lens) = &active_lens
+            && !self.read_only
+        {
+            field = field.on_edit_handler(lens.clone());
             if !self.disabled {
-                let lens_chg = self.edit_lens.clone();
+                let lens_chg = active_lens.clone();
                 let cfg_chg = self.count_cfg.clone();
                 let user_chg = self.on_change.clone();
+                let store_chg = cx.store().clone();
+                let scope_chg = cx.scope().to_owned();
+                let key_chg = self.key.clone();
                 field = field.on_input_change_handler(TxHandler::from_erased(move |mut s, tx| {
                     if let Some(lens) = &lens_chg
                         && let Some(ed) = lens.try_call(s.reborrow())
                     {
                         apply_exceed_formatter(ed, cfg_chg.as_ref());
+                        if !has_lens {
+                            crate::ime::mirror_slot_edit(&store_chg, &scope_chg, &key_chg, ed);
+                        }
                     }
                     if let Some(ch) = &user_chg {
                         ch.call(s, tx);
@@ -313,7 +323,7 @@ impl<'a> Input<'a> {
                 self.clear_icon.unwrap_or_else(|| IconSource::from(&crate::icons::CLOSE_CIRCLE_FILLED)),
                 resolved_styles.clear_color,
                 self.on_clear,
-                self.edit_lens,
+                active_lens,
                 self.on_change,
                 self.key.clone(),
                 has_lens,

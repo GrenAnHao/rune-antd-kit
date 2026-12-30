@@ -333,56 +333,113 @@ pub(crate) fn build_editable_display(
         let controlled_cb = on_change_cb.is_some();
         let return_focus_key = format!("{key}-edit-btn");
 
-        let mut field = text_input(&st_snap.draft, style)
+        let draft_init = cx.resolve_pooled_text_edit(&input_key, &st_snap.draft);
+        let pool_lens = cx.pooled_text_edit_lens(&input_key, draft_init.clone());
+        let mut field = text_input(&draft_init, style)
             .key(input_key.clone())
             .label("Edit text")
             .single_line()
             .grow(1.0)
             .min_w(0.0)
             .color(fg)
-            .caret(theme.color_text, theme.primary.base.alpha(0.22))
-            .focusable(true)
-            .on_input_key_handler(KeyHandler::from_erased(move |mut s, ev: &KeyEvent, tx| {
-                match &ev.key {
-                    Key::Enter => {
-                        let mut committed_txt = String::new();
-                        st_k.update(&sc_k, &key_k, TypographyEditState::default, |u| {
-                            committed_txt = u.draft.text.clone();
-                            if !ctrl_editing {
-                                u.editing = false;
-                            }
-                            if !controlled_cb {
-                                u.committed = Some(committed_txt.clone());
-                            }
+            .caret(theme.color_text, theme.primary.base.alpha(0.22));
+        if let Some(lens) = &pool_lens {
+            let lens_k = lens.clone();
+            let lens_chg = lens.clone();
+            let (st_c, sc_c, key_c) = (store.clone(), scope.to_owned(), key.to_owned());
+            field = field
+                .on_edit_handler(lens.clone())
+                .on_input_change_handler(rune::TxHandler::from_erased(move |mut s, _| {
+                    if let Some(ed) = lens_chg.try_call(s.reborrow()) {
+                        let snap = ed.clone();
+                        st_c.update(&sc_c, &key_c, TypographyEditState::default, |u| {
+                            u.draft = snap;
                         });
-                        if let Some(cb) = &on_change_cb {
-                            cb(s.reborrow(), committed_txt, tx);
+                    }
+                }))
+                .on_input_key_handler(KeyHandler::from_erased(move |mut s, ev: &KeyEvent, tx| {
+                    match &ev.key {
+                        Key::Enter => {
+                            let committed_txt = lens_k
+                                .try_call(s.reborrow())
+                                .map(|ed| ed.text.clone())
+                                .unwrap_or_default();
+                            st_k.update(&sc_k, &key_k, TypographyEditState::default, |u| {
+                                u.draft = TextEdit::new(committed_txt.clone());
+                                if !ctrl_editing {
+                                    u.editing = false;
+                                }
+                                if !controlled_cb {
+                                    u.committed = Some(committed_txt.clone());
+                                }
+                            });
+                            if let Some(cb) = &on_change_cb {
+                                cb(s.reborrow(), committed_txt, tx);
+                            }
+                            tx.focus(&return_focus_key, false);
+                            true
                         }
-                        tx.focus(&return_focus_key, false);
-                        true
-                    }
-                    Key::Escape => {
-                        st_k.update(&sc_k, &key_k, TypographyEditState::default, |u| {
-                            u.draft = TextEdit::new(u.backup.clone());
-                            if !ctrl_editing {
-                                u.editing = false;
+                        Key::Escape => {
+                            st_k.update(&sc_k, &key_k, TypographyEditState::default, |u| {
+                                u.draft = TextEdit::new(u.backup.clone());
+                                if !ctrl_editing {
+                                    u.editing = false;
+                                }
+                            });
+                            if let Some(cb) = &on_cancel_cb {
+                                cb.call(s, tx);
                             }
-                        });
-                        if let Some(cb) = &on_cancel_cb {
-                            cb.call(s, tx);
+                            tx.focus(&return_focus_key, false);
+                            true
                         }
-                        tx.focus(&return_focus_key, false);
-                        true
+                        _ => false,
                     }
-                    _ => {
-                        let mut changed = false;
-                        st_k.update(&sc_k, &key_k, TypographyEditState::default, |u| {
-                            changed = apply_inline_edit_key(&mut u.draft, ev, max_len);
-                        });
-                        changed
+                }));
+        } else {
+            field = field
+                .focusable(true)
+                .on_input_key_handler(KeyHandler::from_erased(move |mut s, ev: &KeyEvent, tx| {
+                    match &ev.key {
+                        Key::Enter => {
+                            let mut committed_txt = String::new();
+                            st_k.update(&sc_k, &key_k, TypographyEditState::default, |u| {
+                                committed_txt = u.draft.text.clone();
+                                if !ctrl_editing {
+                                    u.editing = false;
+                                }
+                                if !controlled_cb {
+                                    u.committed = Some(committed_txt.clone());
+                                }
+                            });
+                            if let Some(cb) = &on_change_cb {
+                                cb(s.reborrow(), committed_txt, tx);
+                            }
+                            tx.focus(&return_focus_key, false);
+                            true
+                        }
+                        Key::Escape => {
+                            st_k.update(&sc_k, &key_k, TypographyEditState::default, |u| {
+                                u.draft = TextEdit::new(u.backup.clone());
+                                if !ctrl_editing {
+                                    u.editing = false;
+                                }
+                            });
+                            if let Some(cb) = &on_cancel_cb {
+                                cb.call(s, tx);
+                            }
+                            tx.focus(&return_focus_key, false);
+                            true
+                        }
+                        _ => {
+                            let mut changed = false;
+                            st_k.update(&sc_k, &key_k, TypographyEditState::default, |u| {
+                                changed = apply_inline_edit_key(&mut u.draft, ev, max_len);
+                            });
+                            changed
+                        }
                     }
-                }
-            }));
+                }));
+        }
         if let Some(m) = max_len {
             field = field.max_len(m);
         }

@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub use antd_primitives::{
-    circular_arc, context, core_icons, drawer, host, motion, overlay, primitives, store, wave,
+    circular_arc, context, core_icons, drawer, host, ime, motion, overlay, primitives, store, wave,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use antd_primitives::testing;

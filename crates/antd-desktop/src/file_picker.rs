@@ -449,13 +449,39 @@ impl PathInput {
 
         let input_key = format!("{}-input", self.key);
         let fkey = input_key.clone();
-        let mut field = text_input(&effective_edit, theme.font_base()).key(input_key)
+        let effective_edit = if self.edit_lens.is_some() {
+            effective_edit
+        } else {
+            cx.resolve_pooled_text_edit(&input_key, &effective_edit)
+        };
+        let pool_lens = (self.edit_lens.is_none() && !self.disabled && !self.read_only)
+            .then(|| cx.pooled_text_edit_lens(&input_key, effective_edit.clone()))
+            .flatten();
+        let mut field = text_input(&effective_edit, theme.font_base()).key(input_key.clone())
             .label(placeholder.clone()).single_line().grow(1.0).min_w(0.0).h_full().align_y(Align::Center)
             .color(fg).caret(theme.color_text, theme.primary.base.alpha(0.22))
             .placeholder(placeholder, theme.color_text_placeholder).read_only(self.read_only || self.disabled);
 
         if let Some(lens) = &self.edit_lens {
             field = field.on_edit_handler(lens.clone());
+        } else if let Some(lens) = &pool_lens {
+            let (s_k, sc_k, k_k, ik_k, oc_k) = (store.clone(), scope.clone(), self.key.clone(), input_key, self.on_change.clone());
+            let lens_chg = lens.clone();
+            field = field
+                .on_edit_handler(lens.clone())
+                .on_input_press_handler(rune::InputPressHandler::any(move |_, tx| { tx.focus(&fkey, false); false }))
+                .on_input_change_handler(TxHandler::from_erased(move |mut state, tx| {
+                    let Some(ed) = lens_chg.try_call(state.reborrow()) else { return };
+                    let cur = ed.text.clone();
+                    antd_primitives::mirror_slot_edit(&s_k, &sc_k, &ik_k, ed);
+                    s_k.update(&sc_k, &k_k, PathInputState::default, |ps| {
+                        ps.edit = TextEdit::new(&cur);
+                        ps.error = None;
+                    });
+                    if let Some(cb) = &oc_k {
+                        cb(HostState::Access(state), &cur, tx);
+                    }
+                }));
         } else if !self.disabled && !self.read_only {
             let (s_k, sc_k, k_k, oc_k) = (store.clone(), scope.clone(), self.key.clone(), self.on_change.clone());
             field = field.focusable(true)

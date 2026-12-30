@@ -612,6 +612,7 @@ impl BlocklyWorkspace {
         };
 
         let ctx = BuildEnv {
+            cx,
             key: &key,
             scope: &scope,
             store: &store,
@@ -730,6 +731,7 @@ impl BlocklyWorkspace {
 }
 
 struct BuildEnv<'a> {
+    cx: &'a UiCtx,
     key: &'a str,
     scope: &'a str,
     store: &'a WidgetStore,
@@ -2383,7 +2385,10 @@ fn build_inline_field_editor(env: &BuildEnv<'_>, ie: &InlineFieldEdit) -> El {
 
     let commit_k = Rc::clone(&commit_edit);
     let (st_k, sc_k, k_k) = (env.store.clone(), env.scope.to_owned(), env.key.to_owned());
-    let seed = ie.draft.clone();
+    let ie_init = env.cx.resolve_pooled_text_edit(&input_key, &ie.draft);
+    let pool_lens = env.cx.pooled_text_edit_lens(&input_key, ie_init.clone());
+    let has_pool = pool_lens.is_some();
+    let seed = ie_init.clone();
     let key_h = KeyHandler::from_erased(move |sa, ev: &KeyEvent, tx| match ev.key {
         Key::Enter => {
             commit_k(sa, tx);
@@ -2398,6 +2403,9 @@ fn build_inline_field_editor(env: &BuildEnv<'_>, ie: &InlineFieldEdit) -> El {
             true
         }
         _ => {
+            if has_pool {
+                return false;
+            }
             let mut next = st_k
                 .get::<BlocklyUiState>(&sc_k, &k_k)
                 .and_then(|u| u.inline_edit.map(|x| x.draft))
@@ -2421,7 +2429,7 @@ fn build_inline_field_editor(env: &BuildEnv<'_>, ie: &InlineFieldEdit) -> El {
     });
 
     let commit_blur = Rc::clone(&commit_edit);
-    let field = text_input(&ie.draft, TextStyle::new(12.0, 500.0).lh(15.0))
+    let mut field = text_input(&ie_init, TextStyle::new(12.0, 500.0).lh(15.0))
         .key(input_key)
         .label(format!("Edit {}", ie.field_name))
         .single_line()
@@ -2436,6 +2444,23 @@ fn build_inline_field_editor(env: &BuildEnv<'_>, ie: &InlineFieldEdit) -> El {
         .on_focus_lost_handler(TxHandler::from_erased(move |sa, tx| {
             commit_blur(sa, tx);
         }));
+    if let Some(lens) = pool_lens {
+        let lc = lens.clone();
+        let (st_c, sc_c, k_c) = (env.store.clone(), env.scope.to_owned(), env.key.to_owned());
+        field = field
+            .on_edit_handler(lens)
+            .on_input_change_handler(TxHandler::from_erased(move |mut sa, tx| {
+                if let Some(ed) = lc.try_call(sa.reborrow()) {
+                    let snap = ed.clone();
+                    st_c.update(&sc_c, &k_c, BlocklyUiState::default, |u| {
+                        if let Some(ref mut ie_st) = u.inline_edit {
+                            ie_st.draft = snap;
+                        }
+                    });
+                    tx.instant();
+                }
+            }));
+    }
 
     el().pin(Some(ie.screen_rect[0]), Some(ie.screen_rect[1]), None, None)
         .w(w)

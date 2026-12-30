@@ -196,11 +196,14 @@ impl EditableText {
         let input_key = format!("{}/input", self.key);
 
         if editing {
-            let draft = if ui.editing || is_controlled_edit {
+            let base_draft = if ui.editing || is_controlled_edit {
                 ui.draft
             } else {
                 TextEdit::new(current_val.clone())
             };
+            let draft = cx.resolve_pooled_text_edit(&input_key, &base_draft);
+            let pool_lens = cx.pooled_text_edit_lens(&input_key, draft.clone());
+            let has_pool_lens = pool_lens.is_some();
 
             let st_edit = store.clone();
             let sc_edit = scope.clone();
@@ -210,13 +213,20 @@ impl EditableText {
             let st_commit = store.clone();
             let sc_commit = scope.clone();
             let k_commit = self.key.clone();
+            let lens_commit = pool_lens.clone();
             let on_commit = self.on_commit.clone();
             let on_ed_chg = self.on_editing_change.clone();
             let commit_fn = Rc::new(move |mut sa: StateAccess<'_>, tx: &mut Tx| {
-                let final_text = st_commit
-                    .get::<EditableTextUiState>(&sc_commit, &k_commit)
-                    .map(|s| s.draft.text.trim().to_owned())
-                    .unwrap_or_default();
+                let final_text = if let Some(lens) = &lens_commit
+                    && let Some(ed) = lens.try_call(sa.reborrow())
+                {
+                    ed.text.trim().to_owned()
+                } else {
+                    st_commit
+                        .get::<EditableTextUiState>(&sc_commit, &k_commit)
+                        .map(|s| s.draft.text.trim().to_owned())
+                        .unwrap_or_default()
+                };
                 st_commit.update(&sc_commit, &k_commit, EditableTextUiState::default, |s| {
                     if !is_controlled_edit {
                         s.editing = false;
@@ -236,9 +246,11 @@ impl EditableText {
             let st_cancel = store.clone();
             let sc_cancel = scope.clone();
             let k_cancel = self.key.clone();
+            let ik_cancel = input_key.clone();
             let orig_val = current_val.clone();
             let on_ed_cancel = self.on_editing_change.clone();
             let cancel_fn = Rc::new(move |sa: StateAccess<'_>, tx: &mut Tx| {
+                antd_primitives::write_slot_text(&st_cancel, &sc_cancel, &ik_cancel, &orig_val);
                 st_cancel.update(&sc_cancel, &k_cancel, EditableTextUiState::default, |s| {
                     if !is_controlled_edit {
                         s.editing = false;
@@ -262,7 +274,7 @@ impl EditableText {
                     true
                 }
                 _ => {
-                    if ev.key == Key::Tab {
+                    if has_pool_lens || ev.key == Key::Tab {
                         return false;
                     }
                     let mut next = st_edit
@@ -305,6 +317,21 @@ impl EditableText {
                 .placeholder(placeholder, theme.color_text_placeholder)
                 .focusable(true)
                 .on_input_key_handler(key_handler);
+            if let Some(lens) = pool_lens {
+                let lens_chg = lens.clone();
+                let (st_c, sc_c, k_c, ik_c) = (store.clone(), scope.clone(), self.key.clone(), input_key.clone());
+                field = field
+                    .on_edit_handler(lens)
+                    .on_input_change_handler(TxHandler::from_erased(move |mut sa, _| {
+                        if let Some(ed) = lens_chg.try_call(sa.reborrow()) {
+                            antd_primitives::mirror_slot_edit(&st_c, &sc_c, &ik_c, ed);
+                            let snap = ed.clone();
+                            st_c.update(&sc_c, &k_c, EditableTextUiState::default, |s| {
+                                s.draft = snap;
+                            });
+                        }
+                    }));
+            }
 
             if self.commit_on_blur {
                 let commit_blur = commit_fn.clone();

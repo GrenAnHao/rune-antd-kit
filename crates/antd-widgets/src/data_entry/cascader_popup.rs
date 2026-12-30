@@ -1,6 +1,8 @@
 //! Shared multi-column list, search list, search input, and anchored popup builders
 //! for [`Cascader`](super::Cascader) and [`CascaderPanel`](super::CascaderPanel).
 
+use std::rc::Rc;
+
 use rune::{Color, Cursor, El, KeyHandler, ScrollSpec, Tx, TxHandler, col, el, row, text};
 
 use super::cascader_parts::{
@@ -502,7 +504,19 @@ pub(crate) fn render_cascader_popup(
         )
         .label("Search cascader")
         .on_key(search_key_handler)
-        .on_escape(close_handler);
+        .on_escape(close_handler)
+        .on_ime_commit({
+            let k_ime = widget_key.to_owned();
+            let store_ime = store.clone();
+            let scope_ime = scope.to_owned();
+            Rc::new(move |txt: &str, _| {
+                store_ime.update(&scope_ime, &k_ime, CascaderUiState::default, |st| {
+                    st.query.push_str(txt);
+                    st.search_cursor = None;
+                });
+                true
+            })
+        });
         if !query.is_empty() {
             let k_q = widget_key.to_owned();
             let store_q = store.clone();

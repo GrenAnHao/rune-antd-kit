@@ -91,31 +91,54 @@ pub(crate) fn build_card_drawer(
         .radius(theme.border_radius_sm)
         .fill(rec)
         .border(1.0, theme.color_border_secondary)
-        .child(
-            text_input(&ui.drawer_desc, theme.font_sm())
-                .key(desc_key)
+        .child({
+            let desc_init = cx.resolve_pooled_text_edit(&desc_key, &ui.drawer_desc);
+            let pool_lens = cx.pooled_text_edit_lens(&desc_key, desc_init.clone());
+            let mut f = text_input(&desc_init, theme.font_sm())
+                .key(desc_key.clone())
                 .label(loc.kanban_field_desc.clone())
                 .w_full()
                 .min_h(56.0)
                 .color(ensure_dev_aa(theme.color_text, rec, theme.dark))
                 .caret(theme.color_text, theme.primary.base.alpha(0.24))
-                .placeholder(loc.kanban_field_desc.clone(), theme.color_text_placeholder)
-                .focusable(true)
-                .on_input_press_handler(InputPressHandler::any(move |_, tx| {
-                    tx.focus(&desc_focus, false);
-                    true
-                }))
-                .on_input_key_handler(KeyHandler::from_erased(move |_, ev, tx| {
-                    let mut handled = false;
-                    st_d.update(&sc_d, &k_d, KanbanUiState::default, |u| {
-                        if crate::devtools::text_edit_step(&mut u.drawer_desc, ev) {
+                .placeholder(loc.kanban_field_desc.clone(), theme.color_text_placeholder);
+            if let Some(lens) = pool_lens {
+                let lc = lens.clone();
+                f = f
+                    .on_edit_handler(lens)
+                    .on_input_press_handler(InputPressHandler::any(move |_, tx| {
+                        tx.focus(&desc_focus, false);
+                        false
+                    }))
+                    .on_input_change_handler(TxHandler::from_erased(move |mut sa, tx| {
+                        if let Some(ed) = lc.try_call(sa.reborrow()) {
+                            let snap = ed.clone();
+                            st_d.update(&sc_d, &k_d, KanbanUiState::default, |u| {
+                                u.drawer_desc = snap;
+                            });
                             tx.instant();
-                            handled = true;
                         }
-                    });
-                    handled
-                })),
-        );
+                    }));
+            } else {
+                f = f
+                    .focusable(true)
+                    .on_input_press_handler(InputPressHandler::any(move |_, tx| {
+                        tx.focus(&desc_focus, false);
+                        true
+                    }))
+                    .on_input_key_handler(KeyHandler::from_erased(move |_, ev, tx| {
+                        let mut handled = false;
+                        st_d.update(&sc_d, &k_d, KanbanUiState::default, |u| {
+                            if crate::devtools::text_edit_step(&mut u.drawer_desc, ev) {
+                                tx.instant();
+                                handled = true;
+                            }
+                        });
+                        handled
+                    }));
+            }
+            f
+        });
 
     // Priority pills
     let mut prio_row = row().gap(5.0).flex_wrap().center_y();

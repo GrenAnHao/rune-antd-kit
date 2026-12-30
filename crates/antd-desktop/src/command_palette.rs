@@ -351,29 +351,56 @@ impl CommandPalette {
     ) -> El {
         let (store_in, scope_in, key_in, input_key) = (store.clone(), scope.to_owned(), self.key.clone(), format!("{}-input", self.key));
         let fkey = input_key.clone();
-        let input = text_input(&session.query, theme.font_lg())
-            .key(input_key).label(placeholder.to_owned()).single_line().focusable(true).autofocus()
+        let query_init = cx.resolve_pooled_text_edit(&input_key, &session.query);
+        let pool_lens = cx.pooled_text_edit_lens(&input_key, query_init.clone());
+        let mut input = text_input(&query_init, theme.font_lg())
+            .key(input_key.clone()).label(placeholder.to_owned()).single_line().focusable(true).autofocus()
             .grow(1.0).min_w(0.0).h(theme.control_height_lg).align_y(Align::Center).color(theme.color_text)
             .caret(theme.color_text, theme.primary.base.alpha(0.22))
-            .placeholder(placeholder.to_owned(), theme.color_text_placeholder)
-            .on_input_press_handler(rune::InputPressHandler::any(move |_, tx| { tx.focus(&fkey, false); true }))
-            .on_input_key_handler(KeyHandler::from_erased(move |app_state, ev, tx| {
-                if matches!(ev.key, Key::Escape | Key::Tab) { return false; }
-                if nav.handle_key(ev, tx, app_state) { return true; }
-                let mut handled = false;
-                store_in.update(&scope_in, &key_in, PaletteSessionState::default, |st| {
-                    let prev = st.query.text.clone();
-                    st.query.set_return_inserts_newline(false);
-                    let outcome = st.query.key(ev, None);
-                    let changed = st.query.text != prev;
-                    if changed { st.selected_index = 0; }
-                    handled = changed || outcome.copy.is_some()
-                        || matches!(ev.key, Key::Backspace | Key::Delete | Key::Left | Key::Right | Key::Home | Key::End)
-                        || matches!(&ev.key, Key::Text(s) if !s.is_empty() && !ev.mods.ctrl && !ev.mods.cmd && !ev.mods.logo)
-                        || ev.edit_command().is_some();
-                });
-                handled
-            }));
+            .placeholder(placeholder.to_owned(), theme.color_text_placeholder);
+        if let Some(lens) = &pool_lens {
+            let lens_chg = lens.clone();
+            let (st_c, sc_c, k_c, ik_c) = (store_in.clone(), scope_in.clone(), key_in.clone(), input_key.clone());
+            input = input
+                .on_edit_handler(lens.clone())
+                .on_input_press_handler(rune::InputPressHandler::any(move |_, tx| { tx.focus(&fkey, false); false }))
+                .on_input_change_handler(TxHandler::from_erased(move |mut app_state, _| {
+                    if let Some(ed) = lens_chg.try_call(app_state.reborrow()) {
+                        antd_primitives::mirror_slot_edit(&st_c, &sc_c, &ik_c, ed);
+                        let snap = ed.clone();
+                        st_c.update(&sc_c, &k_c, PaletteSessionState::default, |st| {
+                            if st.query.text != snap.text {
+                                st.selected_index = 0;
+                            }
+                            st.query = snap;
+                        });
+                    }
+                }))
+                .on_input_key_handler(KeyHandler::from_erased(move |app_state, ev, tx| {
+                    if matches!(ev.key, Key::Escape | Key::Tab) { return false; }
+                    nav.handle_key(ev, tx, app_state)
+                }));
+        } else {
+            input = input
+                .on_input_press_handler(rune::InputPressHandler::any(move |_, tx| { tx.focus(&fkey, false); true }))
+                .on_input_key_handler(KeyHandler::from_erased(move |app_state, ev, tx| {
+                    if matches!(ev.key, Key::Escape | Key::Tab) { return false; }
+                    if nav.handle_key(ev, tx, app_state) { return true; }
+                    let mut handled = false;
+                    store_in.update(&scope_in, &key_in, PaletteSessionState::default, |st| {
+                        let prev = st.query.text.clone();
+                        st.query.set_return_inserts_newline(false);
+                        let outcome = st.query.key(ev, None);
+                        let changed = st.query.text != prev;
+                        if changed { st.selected_index = 0; }
+                        handled = changed || outcome.copy.is_some()
+                            || matches!(ev.key, Key::Backspace | Key::Delete | Key::Left | Key::Right | Key::Home | Key::End)
+                            || matches!(&ev.key, Key::Text(s) if !s.is_empty() && !ev.mods.ctrl && !ev.mods.cmd && !ev.mods.logo)
+                            || ev.edit_command().is_some();
+                    });
+                    handled
+                }));
+        }
 
         let count_text = dl.command_palette.format_results_count(visible_count);
         let mut r = row().key(format!("{}-search", self.key)).w_full().items_center().gap(8.0).px(14.0).py(10.0)
@@ -389,7 +416,13 @@ impl CommandPalette {
                     .icon_size(14.0)
                     .color(theme.color_text_tertiary)
                     .hover_fill(theme.color_bg_text_hover)
-                    .on_press(TxHandler::any(move |_| {
+                    .on_press(TxHandler::from_erased(move |mut sa, _| {
+                        antd_primitives::write_slot_text(&s_clr, &sc_clr, &format!("{k_clr}-input"), "");
+                        if let Some(lens) = &pool_lens
+                            && let Some(ed) = lens.try_call(sa.reborrow())
+                        {
+                            *ed = TextEdit::default();
+                        }
                         s_clr.update(&sc_clr, &k_clr, PaletteSessionState::default, |st| {
                             st.query = TextEdit::default();
                             st.selected_index = 0;

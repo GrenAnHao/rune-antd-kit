@@ -22,6 +22,11 @@ pub use crate::host::{
     FileDropHooks, FileFilter, HeadlessHost, HostState, NoopHost, WindowAction,
     WindowControlProvider,
 };
+pub use crate::ime::{
+    ImeCommitFn, TextEditPool, active_app_ime_preedit, clear_app_ime_preedit, handle_ime,
+    is_app_ime_focused, mirror_slot_edit, mirror_slot_text, read_slot_text, set_app_ime_focus,
+    sync_app_ime_target, write_slot_edit, write_slot_text,
+};
 pub use crate::icons::{
     self, AntIcon, BrandIconCategory, BrandIconMeta, BrandIconVariant, DEFAULT_STROKE_WIDTH,
     IconAvatarShape, IconSizePreset,

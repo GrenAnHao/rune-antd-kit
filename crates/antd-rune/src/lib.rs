@@ -57,7 +57,7 @@ pub use antd_widgets::navigation;
 #[cfg(feature = "other")]
 pub use antd_widgets::other;
 
-pub use antd_primitives::{context, dnd, host, motion, overlay, plot, primitives, store, wave};
+pub use antd_primitives::{context, dnd, host, ime, motion, overlay, plot, primitives, store, wave};
 #[cfg(any(test, feature = "testing"))]
 pub use antd_primitives::testing;
 pub use antd_tokens::{breakpoint, calendar, locale, types};
@@ -102,6 +102,12 @@ pub use host::{
     ClipboardData, ClipboardProvider, DesktopHost, FileDialogOptions, FileDialogProvider,
     FileDropHooks, FileFilter, HeadlessHost, HostState, NoopHost, WindowAction,
     WindowControlProvider,
+};
+pub use ime::{
+    ImeCommitFn, TextEditPool, TextEditPoolSnap, TextEditSlotState, active_app_ime_preedit,
+    clear_app_ime_preedit, handle_ime, is_app_ime_focused, mirror_slot_edit, mirror_slot_text,
+    read_slot_state, read_slot_text, set_app_ime_focus, sweep_stale_app_ime, sync_app_ime_target,
+    touch_text_slot_alive, write_slot_edit, write_slot_text,
 };
 pub use icons::{
     AntIcon, BrandIconCategory, BrandIconMeta, BrandIconVariant, DEFAULT_STROKE_WIDTH,
@@ -217,6 +223,11 @@ pub mod prelude {
         ClipboardData, ClipboardProvider, DesktopHost, FileDialogOptions, FileDialogProvider,
         FileDropHooks, FileFilter, HeadlessHost, HostState, NoopHost, WindowAction,
         WindowControlProvider,
+    };
+    pub use crate::ime::{
+        ImeCommitFn, TextEditPool, active_app_ime_preedit, clear_app_ime_preedit, handle_ime,
+        is_app_ime_focused, mirror_slot_edit, mirror_slot_text, read_slot_text, set_app_ime_focus,
+        sync_app_ime_target, write_slot_edit, write_slot_text,
     };
     pub use crate::icons::{
         self, AntIcon, BrandIconCategory, BrandIconMeta, BrandIconVariant, DEFAULT_STROKE_WIDTH,

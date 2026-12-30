@@ -63,18 +63,32 @@ pub fn doc_qrcode(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
         .radius(theme.border_radius)
         .fill(theme.color_bg_container)
         .border(1.0, theme.color_border)
-        .child(
-            text_input(&st.base_edit, theme.font_base())
+        .child({
+            let qr_init = cx.resolve_pooled_text_edit("qr-doc-base-in", &st.base_edit);
+            let qr_lens = cx.pooled_text_edit_lens("qr-doc-base-in", qr_init.clone());
+            let mut f = text_input(&qr_init, theme.font_base())
                 .key("qr-doc-base-in")
                 .label("QR Code content")
                 .single_line()
+                .max_len(60)
                 .grow(1.0)
                 .min_w(0.0)
                 .color(theme.color_text)
                 .caret(theme.color_text, theme.primary.base.alpha(0.22))
-                .placeholder("-", theme.color_text_placeholder)
-                .focusable(true)
-                .on_input_key_handler(KeyHandler::from_erased(|s, ev: &KeyEvent, _| {
+                .placeholder("-", theme.color_text_placeholder);
+            if let Some(lens) = qr_lens {
+                let lc = lens.clone();
+                f = f.on_edit_handler(lens).on_input_change_handler(rune::TxHandler::from_erased(
+                    move |mut s, _| {
+                        let txt = lc.try_call(s.reborrow()).map(|e| e.text.clone()).unwrap_or_default();
+                        let gs = s.downcast::<GalleryState>();
+                        mutate_doc::<QrDocState>(gs, "qrcode", "state", |d| {
+                            d.base_edit = TextEdit::new(txt);
+                        });
+                    },
+                ));
+            } else {
+                f = f.focusable(true).on_input_key_handler(KeyHandler::from_erased(|s, ev: &KeyEvent, _| {
                     let gs = s.downcast::<GalleryState>();
                     let mut handled = false;
                     mutate_doc::<QrDocState>(gs, "qrcode", "state", |d| match &ev.key {
@@ -89,8 +103,10 @@ pub fn doc_qrcode(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                         _ => {}
                     });
                     handled
-                })),
-        );
+                }));
+            }
+            f
+        });
     let d_base = col()
         .gap(12.0)
         .items_center()

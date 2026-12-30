@@ -267,8 +267,13 @@ impl<'a> AutoComplete<'a> {
         let effective_edit = if has_lens {
             self.edit.clone()
         } else {
-            snap.edit.clone().unwrap_or_else(|| self.edit.clone())
+            cx.resolve_pooled_text_edit(&self.key, self.edit)
         };
+        let pool_lens = (!has_lens && !self.disabled)
+            .then(|| cx.pooled_text_edit_lens(&self.key, effective_edit.clone()))
+            .flatten();
+        let active_lens = self.edit_lens.clone().or(pool_lens);
+        let has_active_lens = active_lens.is_some();
         let is_open = self.open.unwrap_or(snap.open) && !self.disabled;
 
         let (entries, flat_matches) = resolve_entries(
@@ -350,13 +355,14 @@ impl<'a> AutoComplete<'a> {
         });
 
         let k_sel = self.key.clone();
-        let lens_sel = self.edit_lens.clone();
+        let lens_sel = active_lens.clone();
         let user_select = self.on_select;
         let user_chg_sel = self.on_change.clone();
         let store_sel = store.clone();
         let scope_sel = scope.to_owned();
         let emit_select: StrHandler = Rc::new(move |mut s, val, tx| {
             if !has_lens {
+                crate::ime::write_slot_text(&store_sel, &scope_sel, &k_sel, val);
                 store_sel.update(&scope_sel, &k_sel, AutoUiState::default, |st| {
                     st.edit = Some(TextEdit::new(val));
                     st.open = false;
@@ -366,7 +372,9 @@ impl<'a> AutoComplete<'a> {
             }
             if let Some(h) = &user_select {
                 h(s.reborrow(), val, tx);
-            } else if let Some(lens) = &lens_sel
+            }
+            if let Some(lens) = &lens_sel
+                && (!has_lens || user_select.is_none())
                 && let Some(ed) = lens.try_call(s.reborrow())
             {
                 *ed = TextEdit::new(val);
@@ -408,7 +416,7 @@ impl<'a> AutoComplete<'a> {
         } else {
             field.single_line().h_full().align_y(rune::Align::Center)
         };
-        if let Some(lens) = &self.edit_lens
+        if let Some(lens) = &active_lens
             && !self.disabled
         {
             field = field.on_edit_handler(lens.clone());
@@ -421,7 +429,7 @@ impl<'a> AutoComplete<'a> {
             let open_click = open_handler.clone();
             field = field.on_input_press_handler(InputPressHandler::from_erased(move |s, _, tx| {
                 open_click.call(s, tx);
-                if !has_lens {
+                if !has_active_lens {
                     tx.focus(&fkey, false);
                     true
                 } else {
@@ -429,7 +437,7 @@ impl<'a> AutoComplete<'a> {
                 }
             }));
 
-            let lens_chg = self.edit_lens.clone();
+            let lens_chg = active_lens.clone();
             let open_chg = open_handler.clone();
             let search_chg = self.on_search.clone();
             let chg_user = self.on_change.clone();
@@ -437,17 +445,27 @@ impl<'a> AutoComplete<'a> {
             let store_act = store.clone();
             let scope_act = scope.to_owned();
             field = field.on_input_change_handler(TxHandler::from_erased(move |mut s, tx| {
+                let mut cur_txt = None;
+                if let Some(lens) = &lens_chg
+                    && let Some(ed) = lens.try_call(s.reborrow())
+                {
+                    if !has_lens {
+                        crate::ime::mirror_slot_edit(&store_act, &scope_act, &k_act, ed);
+                    }
+                    cur_txt = Some(ed.text.clone());
+                }
                 store_act.update(&scope_act, &k_act, AutoUiState::default, |st| {
                     st.active_idx = default_idx;
                     st.pointer_hovered_idx = None;
+                    if !has_lens && let Some(t) = &cur_txt {
+                        st.edit = Some(TextEdit::new(t.clone()));
+                    }
                 });
                 open_chg.call(s.reborrow(), tx);
                 if let Some(sh) = &search_chg
-                    && let Some(lens) = &lens_chg
-                    && let Some(ed) = lens.try_call(s.reborrow())
+                    && let Some(txt) = cur_txt.as_deref()
                 {
-                    let txt = ed.text.clone();
-                    sh(s.reborrow(), &txt, tx);
+                    sh(s.reborrow(), txt, tx);
                 }
                 if let Some(uh) = &chg_user {
                     uh.call(s, tx);
@@ -462,17 +480,19 @@ impl<'a> AutoComplete<'a> {
             let nav_search = self.on_search.clone();
             let nav_chg = self.on_change.clone();
             let nav_user_key = self.on_input_key;
-            let nav_lens = self.edit_lens.clone();
+            let nav_lens = active_lens.clone();
             let init_edit = effective_edit.clone();
             let backfill = self.backfill;
             let store_bf = store.clone();
             let scope_bf = scope.to_owned();
             let apply_backfill = Rc::new(move |mut s: rune::StateAccess<'_>, val: &str| {
                 if !has_lens {
+                    crate::ime::write_slot_text(&store_bf, &scope_bf, &nav_key, val);
                     store_bf.update(&scope_bf, &nav_key, AutoUiState::default, |st| {
                         st.edit = Some(TextEdit::new(val));
                     });
-                } else if let Some(lens) = &nav_lens
+                }
+                if let Some(lens) = &nav_lens
                     && let Some(ed) = lens.try_call(s.reborrow())
                 {
                     *ed = TextEdit::new(val);
@@ -540,7 +560,7 @@ impl<'a> AutoComplete<'a> {
                     }
                     _ => {}
                 }
-                if !has_lens {
+                if !has_active_lens {
                     let (mut text_changed, mut caret_changed, mut next_txt) = (false, false, String::new());
                     store_nav.update(&scope_nav, &k_nav, AutoUiState::default, |st| {
                         let cur = st.edit.get_or_insert_with(|| init_edit.clone());
@@ -622,13 +642,16 @@ impl<'a> AutoComplete<'a> {
 
         if self.allow_clear && !self.disabled && !effective_edit.text.is_empty() {
             let k_clr = self.key.clone();
-            let lens_clr = self.edit_lens.clone();
+            let lens_clr = active_lens.clone();
             let user_clr = self.on_clear;
             let clr_search = self.on_search.clone();
             let clr_chg = self.on_change.clone();
             let store_clr = store.clone();
             let scope_clr = scope.to_owned();
             let clear_h = TxHandler::from_erased(move |mut s, tx| {
+                if !has_lens {
+                    crate::ime::write_slot_text(&store_clr, &scope_clr, &k_clr, "");
+                }
                 store_clr.update(&scope_clr, &k_clr, AutoUiState::default, |st| {
                     if !has_lens {
                         st.edit = Some(TextEdit::default());
@@ -639,7 +662,9 @@ impl<'a> AutoComplete<'a> {
                 tx.focus(&k_clr, false);
                 if let Some(h) = &user_clr {
                     h.call(s.reborrow(), tx);
-                } else if let Some(lens) = &lens_clr
+                }
+                if let Some(lens) = &lens_clr
+                    && (!has_lens || user_clr.is_none())
                     && let Some(ed) = lens.try_call(s.reborrow())
                 {
                     *ed = TextEdit::default();

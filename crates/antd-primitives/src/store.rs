@@ -478,6 +478,24 @@ impl WidgetStore {
         }
     }
 
+    /// Updates an existing entry in-place without inserting, touching `last_seen_epoch`, or
+    /// bumping `scope_revision`. Returns `true` when the entry existed.
+    pub(crate) fn update_existing_silent<T: 'static>(
+        &self,
+        scope: &str,
+        key: &str,
+        f: impl FnOnce(&mut T),
+    ) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if let Some(entry) = inner.entry_mut::<T>(scope, key)
+            && let Some(val) = entry.value.downcast_mut::<T>()
+        {
+            f(val);
+            return true;
+        }
+        false
+    }
+
     /// Updates all existing entries of type `T` across all scopes in-place without bumping
     /// `last_seen_epoch` or `scope_revision`. Useful for resetting transient drag-hover state on
     /// route transitions without hardcoding widget keys.
@@ -594,6 +612,16 @@ impl WidgetStore {
         };
         entry.last_seen_epoch = epoch;
         true
+    }
+
+    /// Returns `true` if a typed entry exists without touching its `last_seen_epoch` (for GC sweeps).
+    pub(crate) fn contains_no_touch<T: 'static>(&self, scope: &str, key: &str) -> bool {
+        self.inner
+            .borrow()
+            .entries
+            .get(scope)
+            .and_then(|s| s.get(key))
+            .is_some_and(|m| m.contains_key(&TypeId::of::<T>()))
     }
 
     /// Resolves unified controlled/uncontrolled widget state.

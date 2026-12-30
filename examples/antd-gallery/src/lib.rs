@@ -108,6 +108,7 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
         s.store.clone(),
         Rc::clone(&s.host),
     )
+    .with_text_edit_pool(&s.text_edits, |st: &mut GalleryState| &mut st.text_edits)
     .with_window_key_opt(cx.window_key())
     .with_rune_shader_statuses(cx, builtin_shaders_slice());
     #[cfg(not(target_arch = "wasm32"))]
@@ -772,6 +773,7 @@ pub fn build_app() -> rune::App<GalleryState> {
             let mmd_queue_changed =
                 antd_rune::desktop::tick_mermaid_web_queue(&st.store, now, tx);
             let math_changed = antd_rune::desktop::Markdown::tick(&st.store, tx);
+            let _ = st.text_edits.gc_stale(&st.store);
             #[cfg(target_arch = "wasm32")]
             let web_host_changed = {
                 let h = std::rc::Rc::clone(&st.host_handle);
@@ -870,6 +872,7 @@ pub fn build_app() -> rune::App<GalleryState> {
     let app_handle = app.handle();
     let app = app
         .on_window_event(handle_gallery_window_event)
+        .on_ime(|st, ime, tx| antd_rune::handle_ime(&st.store, ime, tx))
         .init(move || {
             let mut s = init_state();
             if s.isolate_demo.is_none() {

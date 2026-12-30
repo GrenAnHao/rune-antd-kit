@@ -155,6 +155,7 @@ pub struct GalleryState {
     pub density: DensityProfile,
     pub locale: AntLocale,
     pub store: WidgetStore,
+    pub text_edits: TextEditPool,
     pub host: Rc<dyn DesktopHost>,
     #[cfg(not(target_arch = "wasm32"))]
     pub host_handle: Rc<antd_rune::RuneNativeHost<GalleryState>>,
@@ -456,6 +457,7 @@ pub fn base_state() -> GalleryState {
         density: DensityProfile::Standard,
         locale: AntLocale::zh_cn(),
         store: WidgetStore::new(),
+        text_edits: TextEditPool::new(),
         host: Rc::clone(&host_handle) as Rc<dyn DesktopHost>,
         host_handle,
         preset: PresetColor::Blue,

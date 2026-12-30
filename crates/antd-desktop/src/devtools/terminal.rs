@@ -358,8 +358,19 @@ impl TerminalPanel {
             theme.dark,
         );
 
-        let field = text_input(&ui.input, TextStyle::new(12.0, 400.0).mono().lh(17.0))
-            .key(input_key)
+        let term_init = cx.resolve_pooled_text_edit(&input_key, &ui.input);
+        let pool_lens = cx.pooled_text_edit_lens(&input_key, term_init.clone());
+        let has_pool = pool_lens.is_some();
+        let lens_k = pool_lens.clone();
+        let ik_k = input_key.clone();
+        let (st_chg, sc_chg, k_chg, ik_chg) = (
+            st_in.clone(),
+            sc_in.clone(),
+            k_in.clone(),
+            input_key.clone(),
+        );
+        let mut field = text_input(&term_init, TextStyle::new(12.0, 400.0).mono().lh(17.0))
+            .key(input_key.clone())
             .label(loc.term_title.clone())
             .single_line()
             .grow(1.0)
@@ -370,14 +381,26 @@ impl TerminalPanel {
             .focusable(true)
             .on_input_press_handler(InputPressHandler::any(move |_, tx| {
                 tx.focus(&input_focus, false);
-                true
+                !has_pool
             }))
-            .on_input_key_handler(KeyHandler::from_erased(move |sa, ev, tx| {
+            .on_input_key_handler(KeyHandler::from_erased(move |mut sa, ev, tx| {
                 match ev.key {
                     Key::Enter => {
-                        let mut submitted = String::new();
+                        let submitted = if let Some(lens) = &lens_k
+                            && let Some(ed) = lens.try_call(sa.reborrow())
+                        {
+                            let s = ed.text.trim().to_owned();
+                            ed.clear();
+                            s
+                        } else {
+                            let mut s = String::new();
+                            st_in.update(&sc_in, &k_in, TerminalUiState::default, |u| {
+                                s = u.input.text.trim().to_owned();
+                            });
+                            s
+                        };
+                        antd_primitives::write_slot_text(&st_in, &sc_in, &ik_k, "");
                         st_in.update(&sc_in, &k_in, TerminalUiState::default, |u| {
-                            submitted = u.input.text.trim().to_owned();
                             u.input.clear();
                             u.history_idx = None;
                             u.history_draft.clear();
@@ -391,6 +414,7 @@ impl TerminalPanel {
                         return true;
                     }
                     Key::Up => {
+                        let mut next_txt = None;
                         st_in.update(&sc_in, &k_in, TerminalUiState::default, |u| {
                             if u.history.is_empty() {
                                 return;
@@ -404,24 +428,47 @@ impl TerminalPanel {
                             };
                             u.history_idx = Some(next);
                             u.input = TextEdit::new(u.history[next].clone());
+                            next_txt = Some(u.history[next].clone());
                         });
+                        if let Some(t) = next_txt {
+                            antd_primitives::write_slot_text(&st_in, &sc_in, &ik_k, &t);
+                            if let Some(lens) = &lens_k
+                                && let Some(ed) = lens.try_call(sa.reborrow())
+                            {
+                                *ed = TextEdit::new(t);
+                            }
+                        }
                         return true;
                     }
                     Key::Down => {
+                        let mut next_txt = None;
                         st_in.update(&sc_in, &k_in, TerminalUiState::default, |u| {
                             if let Some(i) = u.history_idx {
                                 if i + 1 < u.history.len() {
                                     u.history_idx = Some(i + 1);
                                     u.input = TextEdit::new(u.history[i + 1].clone());
+                                    next_txt = Some(u.history[i + 1].clone());
                                 } else {
                                     u.history_idx = None;
                                     u.input = TextEdit::new(u.history_draft.clone());
+                                    next_txt = Some(u.history_draft.clone());
                                 }
                             }
                         });
+                        if let Some(t) = next_txt {
+                            antd_primitives::write_slot_text(&st_in, &sc_in, &ik_k, &t);
+                            if let Some(lens) = &lens_k
+                                && let Some(ed) = lens.try_call(sa.reborrow())
+                            {
+                                *ed = TextEdit::new(t);
+                            }
+                        }
                         return true;
                     }
                     _ => {}
+                }
+                if has_pool {
+                    return false;
                 }
                 let mut handled = false;
                 st_in.update(&sc_in, &k_in, TerminalUiState::default, |u| {
@@ -433,6 +480,22 @@ impl TerminalPanel {
                 });
                 handled
             }));
+        if let Some(lens) = pool_lens {
+            let lc = lens.clone();
+            field = field
+                .on_edit_handler(lens)
+                .on_input_change_handler(TxHandler::from_erased(move |mut sa, tx| {
+                    if let Some(ed) = lc.try_call(sa.reborrow()) {
+                        antd_primitives::mirror_slot_edit(&st_chg, &sc_chg, &ik_chg, ed);
+                        let snap = ed.clone();
+                        st_chg.update(&sc_chg, &k_chg, TerminalUiState::default, |u| {
+                            u.input = snap;
+                            u.history_idx = None;
+                        });
+                        tx.instant();
+                    }
+                }));
+        }
 
         let prompt_bar = self.parts.apply_part(TerminalPart::Prompt, row()
                 .w_full()

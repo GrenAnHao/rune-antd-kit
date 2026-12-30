@@ -215,6 +215,7 @@ pub mod dnd;
 pub mod drawer;
 pub mod host;
 pub mod icons;
+pub mod ime;
 pub mod motion;
 pub mod overlay;
 pub mod plot;
@@ -251,6 +252,12 @@ pub use host::{
     ClipboardData, ClipboardProvider, DesktopHost, FileDialogOptions, FileDialogProvider,
     FileDropHooks, FileFilter, HeadlessHost, HostState, NoopHost, WindowAction,
     WindowControlProvider,
+};
+pub use ime::{
+    ImeCommitFn, TextEditPool, TextEditPoolSnap, TextEditSlotState, active_app_ime_preedit,
+    clear_app_ime_preedit, handle_ime, is_app_ime_focused, mirror_slot_edit, mirror_slot_text,
+    read_slot_state, read_slot_text, set_app_ime_focus, sweep_stale_app_ime, sync_app_ime_target,
+    touch_text_slot_alive, write_slot_edit, write_slot_text,
 };
 pub use icons::{
     AntIcon, BrandIconCategory, BrandIconMeta, BrandIconVariant, DEFAULT_STROKE_WIDTH,

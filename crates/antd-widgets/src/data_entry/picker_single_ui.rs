@@ -192,16 +192,22 @@ pub(crate) fn build_mask_trigger_inner(
     if let Some(pre) = prefix {
         trigger = trigger.child(pre);
     }
-    let init_ed = mask_edit.unwrap_or_else(|| TextEdit::new(cur_val_formatted.unwrap_or_default()));
-    let k_mk = key.to_owned();
     let fkey = format!("{key}/input");
+    let init_ed = cx.resolve_pooled_text_edit(
+        &fkey,
+        &mask_edit.unwrap_or_else(|| TextEdit::new(cur_val_formatted.unwrap_or_default())),
+    );
+    let pool_lens = (!disabled)
+        .then(|| cx.pooled_text_edit_lens(&fkey, init_ed.clone()))
+        .flatten();
+    let k_mk = key.to_owned();
     let fmt_for_parse = eff_fmt.to_owned();
     let ec_mk = emit_commit.clone();
     let vw_mk = emit_view.clone();
     let k_press = key.to_owned();
     let fkey_press = fkey.clone();
     let mut field = text_input(&init_ed, label_font)
-        .key(fkey)
+        .key(fkey.clone())
         .label(ph.to_owned())
         .single_line();
     field = if constrained {
@@ -222,43 +228,88 @@ pub(crate) fn build_mask_trigger_inner(
         let scope_p = cx.scope().to_owned();
         let store_k = cx.store().clone();
         let scope_k = cx.scope().to_owned();
-        field = field
-            .focusable(true)
-            .on_input_press_handler(InputPressHandler::from_erased(move |_, _, tx| {
-                update_date_ui(&store_p, &scope_p, &k_press, |st| st.open = true);
-                tx.focus(&fkey_press, false);
-                true
-            }))
-            .on_input_key_handler(KeyHandler::from_erased(move |mut s, ev: &KeyEvent, tx| {
-                let mut changed_masked: Option<String> = None;
-                let mut caret_changed = false;
-                update_date_ui(&store_k, &scope_k, &k_mk, |st| {
-                    let ed = st.mask_edit.get_or_insert_with(|| init_seed.clone());
+        if let Some(lens) = &pool_lens {
+            let lens_chg = lens.clone();
+            let k_chg = key.to_owned();
+            let fmt_chg = eff_fmt.to_owned();
+            let ec_chg = emit_commit.clone();
+            let vw_chg = emit_view.clone();
+            let st_chg = cx.store().clone();
+            let sc_chg = cx.scope().to_owned();
+            field = field
+                .on_edit_handler(lens.clone())
+                .on_input_press_handler(InputPressHandler::from_erased(move |_, _, tx| {
+                    update_date_ui(&store_p, &scope_p, &k_press, |st| st.open = true);
+                    tx.focus(&fkey_press, false);
+                    false
+                }))
+                .on_input_change_handler(TxHandler::from_erased(move |mut s, tx| {
+                    let Some(ed) = lens_chg.try_call(s.reborrow()) else {
+                        return;
+                    };
+                    if ed.is_composing() {
+                        return;
+                    }
                     let prev = ed.text.clone();
-                    let (tc, cc) = apply_uncontrolled_text_key_diff(ed, ev, false, None);
-                    caret_changed = cc;
-                    if tc {
-                        let masked = apply_mask_edit(&prev, &ed.text, &fmt_for_parse);
+                    let masked = apply_mask_edit(&prev, &ed.text, &fmt_chg);
+                    if masked != ed.text {
                         let end = masked.len();
                         ed.text = masked.clone();
                         ed.anchor = end;
                         ed.focus = end;
-                        changed_masked = Some(masked);
                     }
-                });
-                if let Some(masked) = changed_masked {
+                    let ed_snap = ed.clone();
+                    update_date_ui(&st_chg, &sc_chg, &k_chg, |st| {
+                        st.mask_edit = Some(ed_snap);
+                    });
                     if let Some((parsed_d, parsed_t)) =
-                        CalendarDate::parse_patterns(&masked, &[&fmt_for_parse], buddhist_era)
+                        CalendarDate::parse_patterns(&masked, &[&fmt_chg], buddhist_era)
                     {
-                        vw_mk(s.reborrow(), CalendarDate::new(parsed_d.year, parsed_d.month, 1), tx);
-                        ec_mk(s, Some(parsed_d), parsed_t, tx);
+                        vw_chg(s.reborrow(), CalendarDate::new(parsed_d.year, parsed_d.month, 1), tx);
+                        ec_chg(s, Some(parsed_d), parsed_t, tx);
                     } else if masked.is_empty() {
-                        ec_mk(s, None, None, tx);
+                        ec_chg(s, None, None, tx);
                     }
-                    return true;
-                }
-                caret_changed
-            }));
+                }));
+        } else {
+            field = field
+                .focusable(true)
+                .on_input_press_handler(InputPressHandler::from_erased(move |_, _, tx| {
+                    update_date_ui(&store_p, &scope_p, &k_press, |st| st.open = true);
+                    tx.focus(&fkey_press, false);
+                    true
+                }))
+                .on_input_key_handler(KeyHandler::from_erased(move |mut s, ev: &KeyEvent, tx| {
+                    let mut changed_masked: Option<String> = None;
+                    let mut caret_changed = false;
+                    update_date_ui(&store_k, &scope_k, &k_mk, |st| {
+                        let ed = st.mask_edit.get_or_insert_with(|| init_seed.clone());
+                        let prev = ed.text.clone();
+                        let (tc, cc) = apply_uncontrolled_text_key_diff(ed, ev, false, None);
+                        caret_changed = cc;
+                        if tc {
+                            let masked = apply_mask_edit(&prev, &ed.text, &fmt_for_parse);
+                            let end = masked.len();
+                            ed.text = masked.clone();
+                            ed.anchor = end;
+                            ed.focus = end;
+                            changed_masked = Some(masked);
+                        }
+                    });
+                    if let Some(masked) = changed_masked {
+                        if let Some((parsed_d, parsed_t)) =
+                            CalendarDate::parse_patterns(&masked, &[&fmt_for_parse], buddhist_era)
+                        {
+                            vw_mk(s.reborrow(), CalendarDate::new(parsed_d.year, parsed_d.month, 1), tx);
+                            ec_mk(s, Some(parsed_d), parsed_t, tx);
+                        } else if masked.is_empty() {
+                            ec_mk(s, None, None, tx);
+                        }
+                        return true;
+                    }
+                    caret_changed
+                }));
+        }
     }
     trigger.child(field)
 }

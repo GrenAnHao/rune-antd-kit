@@ -8,8 +8,9 @@ use rune::{
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::icons::{AntIcon, CARET_DOWN, RIGHT};
-use antd_primitives::primitives::{DragOutcome, DragSession};
+use antd_primitives::primitives::{DragOutcome, DragSession, FieldChrome, FieldClearButton};
 use antd_tokens::theme::{AntTheme, DensityProfile};
+use antd_tokens::types::{ComponentSize, Variant};
 
 use crate::inline_controls::{InlineSearchSpec, build_inline_search_box};
 use crate::locale::DesktopLocale;
@@ -271,48 +272,119 @@ fn build_search_bar(
         grid.key.clone(),
     );
 
-    let box_el = build_inline_search_box(
-        cx,
-        InlineSearchSpec {
-            chrome_key: format!("{}-search-chrome", grid.key),
-            input_key: format!("{}-search-input", grid.key),
-            clear_key: format!("{}-search-clear", grid.key),
-            draft: &state.search,
-            placeholder: ph,
-            clear_label: pl.clear_search.clone(),
-            height: 26.0,
-            show_icon: true,
-            on_key: KeyHandler::any(move |ev, _| {
-                if matches!(ev.key, Key::Escape | Key::Tab) {
-                    return false;
-                }
-                let mut handled = false;
-                st_k.update(&sc_k, &gk_k, PropertyGridStoreState::default, |s| {
-                    let prev = s.search.text.clone();
-                    s.search.set_return_inserts_newline(false);
-                    let outcome = s.search.key(ev, None);
-                    handled = s.search.text != prev
-                        || outcome.copy.is_some()
-                        || matches!(
-                            ev.key,
-                            Key::Backspace
-                                | Key::Delete
-                                | Key::Left
-                                | Key::Right
-                                | Key::Home
-                                | Key::End
-                        )
-                        || ev.edit_command().is_some();
-                });
-                handled
-            }),
-            on_clear: TxHandler::any(move |_| {
-                st_c.update(&sc_c, &gk_c, PropertyGridStoreState::default, |s| {
-                    s.search = TextEdit::default();
-                });
-            }),
-        },
+    let search_key = format!("{}-search-input", grid.key);
+    let search_draft = cx.resolve_pooled_text_edit(&search_key, &state.search);
+    let pool_lens = cx.pooled_text_edit_lens(&search_key, search_draft.clone());
+    let has_pool = pool_lens.is_some();
+    let clear_lens = pool_lens.clone();
+    let (st_ch, sc_ch, gk_ch, sk_ch) = (
+        cx.store().clone(),
+        cx.scope().to_owned(),
+        grid.key.clone(),
+        search_key.clone(),
     );
+    let box_el = if let Some(lens) = pool_lens {
+        let lc = lens.clone();
+        let fkey = search_key.clone();
+        let clear_sk = search_key.clone();
+        let theme = cx.theme();
+        let field = crate::inline_controls::build_inline_text_input(
+            cx,
+            search_key,
+            ph.clone(),
+            &search_draft,
+            theme.font_sm(),
+            Some(ph.as_str()),
+            false,
+            false,
+        )
+        .on_edit_handler(lens)
+        .on_input_press_handler(rune::InputPressHandler::any(move |_, tx| {
+            tx.focus(&fkey, false);
+            false
+        }))
+        .on_input_change_handler(TxHandler::from_erased(move |mut sa, _| {
+            if let Some(ed) = lc.try_call(sa.reborrow()) {
+                let snap = ed.clone();
+                antd_primitives::mirror_slot_edit(&st_ch, &sc_ch, &sk_ch, ed);
+                st_ch.update(&sc_ch, &gk_ch, PropertyGridStoreState::default, |s| {
+                    s.search = snap;
+                });
+            }
+        }));
+        let mut inner = row().w_full().h_full().center_y().gap(5.0)
+            .child(AntIcon::new(&antd_primitives::icons::SEARCH).size(13.0).color(theme.color_text_tertiary).build(cx))
+            .child(field);
+        if !search_draft.text.is_empty() {
+            inner = inner.child(
+                FieldClearButton::new(format!("{}-search-clear", grid.key), pl.clear_search.clone())
+                    .padded(2.0, theme.border_radius_xs)
+                    .preserve_focus_on_press(true)
+                    .on_press(TxHandler::from_erased(move |mut sa, tx| {
+                        antd_primitives::write_slot_text(&st_c, &sc_c, &clear_sk, "");
+                        if let Some(lens) = &clear_lens
+                            && let Some(ed) = lens.try_call(sa.reborrow())
+                        {
+                            *ed = TextEdit::default();
+                        }
+                        st_c.update(&sc_c, &gk_c, PropertyGridStoreState::default, |s| {
+                            s.search = TextEdit::default();
+                        });
+                        tx.focus(&clear_sk, false);
+                    }))
+                    .build(cx),
+            );
+        }
+        let _ = has_pool;
+        FieldChrome::new(format!("{}-search-chrome", grid.key))
+            .variant(Variant::Outlined)
+            .size(ComponentSize::Small)
+            .shell(inner, cx)
+            .h(26.0)
+    } else {
+        build_inline_search_box(
+            cx,
+            InlineSearchSpec {
+                chrome_key: format!("{}-search-chrome", grid.key),
+                input_key: search_key,
+                clear_key: format!("{}-search-clear", grid.key),
+                draft: &state.search,
+                placeholder: ph,
+                clear_label: pl.clear_search.clone(),
+                height: 26.0,
+                show_icon: true,
+                on_key: KeyHandler::any(move |ev, _| {
+                    if matches!(ev.key, Key::Escape | Key::Tab) {
+                        return false;
+                    }
+                    let mut handled = false;
+                    st_k.update(&sc_k, &gk_k, PropertyGridStoreState::default, |s| {
+                        let prev = s.search.text.clone();
+                        s.search.set_return_inserts_newline(false);
+                        let outcome = s.search.key(ev, None);
+                        handled = s.search.text != prev
+                            || outcome.copy.is_some()
+                            || matches!(
+                                ev.key,
+                                Key::Backspace
+                                    | Key::Delete
+                                    | Key::Left
+                                    | Key::Right
+                                    | Key::Home
+                                    | Key::End
+                            )
+                            || ev.edit_command().is_some();
+                    });
+                    handled
+                }),
+                on_clear: TxHandler::any(move |_| {
+                    st_c.update(&sc_c, &gk_c, PropertyGridStoreState::default, |s| {
+                        s.search = TextEdit::default();
+                    });
+                }),
+            },
+        )
+    };
 
     let bar = row()
         .key(format!("{}-search-bar", grid.key))

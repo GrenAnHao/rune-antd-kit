@@ -269,8 +269,13 @@ impl<'a> Mentions<'a> {
         let effective_edit = if self.has_edit_lens {
             self.edit.clone()
         } else {
-            snap.edit.clone().unwrap_or_else(|| self.edit.clone())
+            cx.resolve_pooled_text_edit(&self.key, self.edit)
         };
+        let pool_lens = (!self.has_edit_lens && !self.disabled && !self.read_only)
+            .then(|| cx.pooled_text_edit_lens(&self.key, effective_edit.clone()))
+            .flatten();
+        let active_lens = self.edit_lens.clone().or(pool_lens.clone());
+        let has_active_lens = active_lens.is_some();
 
         let active_match = if !self.disabled && !self.read_only && is_focused {
             find_active_mention(&effective_edit.text, &self.prefixes, &self.split).and_then(
@@ -332,7 +337,7 @@ impl<'a> Mentions<'a> {
         let sc_pk = scope.to_owned();
         let has_lens = self.has_edit_lens;
         let user_pick = self.on_pick.clone();
-        let edit_lens_pick = self.edit_lens.clone();
+        let edit_lens_pick = active_lens.clone();
         let base_text = effective_edit.text.clone();
         let split_tok = self.split.clone();
         let active_idx_pref = active_match
@@ -344,19 +349,21 @@ impl<'a> Mentions<'a> {
                     let prefix_part = &base_text[..*p_idx];
                     let next = format!("{prefix_part}{pref}{val}{split_tok}");
                     if !has_lens {
+                        crate::ime::write_slot_text(&st_pk, &sc_pk, &k_pk, &next);
                         let _ = st_pk.update::<MentionsUiState>(
                             &sc_pk,
                             &k_pk,
                             MentionsUiState::default,
                             |st| {
-                                st.edit = Some(TextEdit::new(next));
+                                st.edit = Some(TextEdit::new(next.clone()));
                                 st.active_idx = None;
                                 st.dismissed_sig = None;
                             },
                         );
-                    } else if let Some(lens) = &edit_lens_pick
+                    }
+                    if let Some(lens) = &edit_lens_pick
                         && let Some(ed) = lens.try_call(s.reborrow())
-                        && user_pick.is_none()
+                        && (!has_lens || user_pick.is_none())
                     {
                         *ed = TextEdit::new(next);
                     }
@@ -366,25 +373,41 @@ impl<'a> Mentions<'a> {
                 }
             });
 
-        if self.on_user_change.is_some() || self.on_search.is_some() {
+        if self.on_user_change.is_some() || self.on_search.is_some() || (!self.has_edit_lens && pool_lens.is_some()) {
             let user_chg = self.on_user_change.take();
             let search_cb = self.on_search.clone();
-            let chg_lens = self.edit_lens.clone();
+            let chg_lens = active_lens.clone();
             let prefs_chg = self.prefixes.clone();
             let split_chg = self.split.clone();
+            let has_user_lens = self.has_edit_lens;
+            let (st_chg, sc_chg, k_chg) = (store.clone(), scope.to_owned(), self.key.clone());
             self.acts.change_handler(rune::TxHandler::from_erased(move |mut s, tx| {
-                if let Some(sh) = &search_cb
-                    && let Some(lens) = &chg_lens
+                let mut cur_txt = None;
+                if let Some(lens) = &chg_lens
+                    && let Some(ed) = lens.try_call(s.reborrow())
                 {
-                    let active = lens
-                        .try_call(s.reborrow())
-                        .and_then(|ed| {
-                            find_active_mention(&ed.text, &prefs_chg, &split_chg)
-                                .map(|(_, p, q)| (p.to_owned(), q.to_owned()))
-                        });
-                    if let Some((pref, q)) = active {
-                        sh(s.reborrow(), &q, &pref, tx);
+                    if !has_user_lens {
+                        crate::ime::mirror_slot_edit(&st_chg, &sc_chg, &k_chg, ed);
                     }
+                    cur_txt = Some(ed.text.clone());
+                }
+                if !has_user_lens && let Some(t) = &cur_txt {
+                    let _ = st_chg.update::<MentionsUiState>(
+                        &sc_chg,
+                        &k_chg,
+                        MentionsUiState::default,
+                        |st| {
+                            st.edit = Some(TextEdit::new(t.clone()));
+                            st.dismissed_sig = None;
+                            st.active_idx = None;
+                        },
+                    );
+                }
+                if let Some(sh) = &search_cb
+                    && let Some(t) = cur_txt.as_deref()
+                    && let Some((_, pref, q)) = find_active_mention(t, &prefs_chg, &split_chg)
+                {
+                    sh(s.reborrow(), q, pref, tx);
                 }
                 if let Some(uc) = &user_chg {
                     uc.call(s, tx);
@@ -401,7 +424,7 @@ impl<'a> Mentions<'a> {
             let nav_st = store.clone();
             let nav_sc = scope.to_owned();
             let nav_pick = emit_pick.clone();
-            let nav_unc = !self.has_edit_lens;
+            let nav_unc = !has_active_lens;
             let nav_search = self.on_search.clone();
             let nav_prefs = self.prefixes.clone();
             let nav_split = self.split.clone();
@@ -491,7 +514,7 @@ impl<'a> Mentions<'a> {
                 .h_full()
                 .align_y(Align::Center);
         }
-        if !self.has_edit_lens && !self.disabled && !self.read_only {
+        if !has_active_lens && !self.disabled && !self.read_only {
             let fkey = self.key.clone();
             field = field
                 .focusable(true)
@@ -499,6 +522,9 @@ impl<'a> Mentions<'a> {
                     tx.focus(&fkey, false);
                     true
                 }));
+        }
+        if !self.has_edit_lens && let Some(lens) = &pool_lens {
+            self.acts.edit_lens(lens.clone());
         }
         if self.status == Some(ValidateStatus::Error) {
             field = field.invalid(true);
@@ -518,10 +544,11 @@ impl<'a> Mentions<'a> {
             let k_clr = self.key.clone();
             let st_clr = store.clone();
             let sc_clr = scope.to_owned();
-            let lens_clr = self.edit_lens.clone();
+            let lens_clr = active_lens.clone();
             let unc = !self.has_edit_lens;
             let clear_h = rune::TxHandler::from_erased(move |mut s, tx| {
                 if unc {
+                    crate::ime::write_slot_text(&st_clr, &sc_clr, &k_clr, "");
                     let _ = st_clr.update::<MentionsUiState>(
                         &sc_clr,
                         &k_clr,
@@ -532,8 +559,9 @@ impl<'a> Mentions<'a> {
                             st.dismissed_sig = None;
                         },
                     );
-                } else if user_clr.is_none()
-                    && let Some(lens) = &lens_clr
+                }
+                if let Some(lens) = &lens_clr
+                    && (unc || user_clr.is_none())
                     && let Some(ed) = lens.try_call(s.reborrow())
                 {
                     *ed = TextEdit::default();

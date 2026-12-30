@@ -160,6 +160,23 @@ pub(crate) fn build_panel_search_bar(
         let k_q = base_key.to_owned();
         let st_q = store.clone();
         let sc_q = scope.to_owned();
+        let (st_ime, sc_ime, k_ime) = (store.clone(), scope.to_owned(), base_key.to_owned());
+        sb = sb.on_ime_commit(Rc::new(move |txt: &str, tx| {
+            let _ = st_ime.update::<TransferSearchState>(
+                &sc_ime,
+                &k_ime,
+                TransferSearchState::default,
+                |entry| {
+                    if is_right {
+                        entry.1.push_str(txt);
+                    } else {
+                        entry.0.push_str(txt);
+                    }
+                },
+            );
+            tx.instant();
+            true
+        }));
         sb = sb.on_key(KeyHandler::from_erased(move |_, ev: &KeyEvent, tx| match &ev.key {
             Key::Text(txt) if !txt.chars().all(char::is_control) => {
                 let _ = st_q.update::<TransferSearchState>(

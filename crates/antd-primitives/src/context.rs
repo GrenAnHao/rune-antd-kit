@@ -12,6 +12,9 @@ use std::rc::Rc;
 use rune::{El, IntoMemoKey, ShaderSpec, ShaderStatus, Tx};
 
 use crate::host::{ClipboardData, DesktopHost, HostState, NoopHost};
+use crate::ime::{
+    TextEditPool, TextEditPoolCtx, TextEditSlotState, read_slot_state,
+};
 use antd_tokens::locale::{AntLocale, CustomLocale};
 use crate::overlay::{CaptureFrame, OverlayCollector, OverlayLayer, OverlaySink, OverlaySlice, OverlayTier};
 use crate::store::WidgetStore;
@@ -175,6 +178,7 @@ pub struct UiCtx {
     field_scope: FieldScope,
     shader_statuses: Option<Rc<[(u64, ShaderStatus)]>>,
     shader_status_fingerprint: u64,
+    text_pool: Option<TextEditPoolCtx>,
 }
 
 impl fmt::Debug for UiCtx {
@@ -222,6 +226,7 @@ impl UiCtx {
             field_scope: FieldScope::default(),
             shader_statuses: None,
             shader_status_fingerprint: 0,
+            text_pool: None,
         }
     }
 
@@ -249,6 +254,7 @@ impl UiCtx {
             field_scope: FieldScope::default(),
             shader_statuses: None,
             shader_status_fingerprint: 0,
+            text_pool: None,
         }
     }
 
@@ -356,6 +362,7 @@ impl UiCtx {
             field_scope: self.field_scope,
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: self.text_pool.clone(),
         }
     }
 
@@ -381,6 +388,7 @@ impl UiCtx {
             field_scope: self.field_scope,
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: self.text_pool.clone(),
         }
     }
 
@@ -401,6 +409,7 @@ impl UiCtx {
             field_scope: self.field_scope,
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: self.text_pool.clone(),
         }
     }
 
@@ -431,6 +440,7 @@ impl UiCtx {
             field_scope: self.field_scope,
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: self.text_pool.clone(),
         }
     }
 
@@ -457,6 +467,7 @@ impl UiCtx {
             field_scope: self.field_scope,
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: self.text_pool.clone(),
         }
     }
 
@@ -477,6 +488,7 @@ impl UiCtx {
             field_scope: self.field_scope,
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: self.text_pool.clone(),
         }
     }
 
@@ -503,6 +515,7 @@ impl UiCtx {
             field_scope: self.field_scope,
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: self.text_pool.clone(),
         }
     }
 
@@ -537,6 +550,7 @@ impl UiCtx {
             field_scope: self.field_scope,
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: self.text_pool.clone(),
         }
     }
 
@@ -558,6 +572,7 @@ impl UiCtx {
             field_scope: self.field_scope,
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: self.text_pool.clone(),
         }
     }
 
@@ -609,6 +624,7 @@ impl UiCtx {
             field_scope: self.field_scope,
             shader_statuses: Some(Rc::from(entries)),
             shader_status_fingerprint: fingerprint,
+            text_pool: self.text_pool.clone(),
         }
     }
 
@@ -645,6 +661,7 @@ impl UiCtx {
             field_scope: self.field_scope,
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: self.text_pool.clone(),
         };
         if base.shader_statuses.is_none() {
             base.with_rune_shader_statuses(cx, crate::builtin_shaders_slice())
@@ -684,6 +701,75 @@ impl UiCtx {
             field_scope: FieldScope::merge(self.field_scope, scope),
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: self.text_pool.clone(),
+        }
+    }
+
+    /// Attaches an app-owned [`TextEditPool`] so uncontrolled `rune::text_input` widgets bind
+    /// genuine [`rune::EditLens`] projections (`WebImeTarget::Field`) for native Web & Desktop IME.
+    pub fn with_text_edit_pool<S: 'static>(
+        &self,
+        pool: &TextEditPool,
+        proj: fn(&mut S) -> &mut TextEditPool,
+    ) -> Self {
+        Self {
+            theme: Rc::clone(&self.theme),
+            locale: Rc::clone(&self.locale),
+            overlays: Rc::clone(&self.overlays),
+            paste_handlers: Rc::clone(&self.paste_handlers),
+            window_focus_handlers: Rc::clone(&self.window_focus_handlers),
+            store: self.store.clone(),
+            host: Rc::clone(&self.host),
+            scope: Rc::clone(&self.scope),
+            window_key: self.window_key.clone(),
+            window_chrome: self.window_chrome,
+            popup_boundary: self.popup_boundary.clone(),
+            field_scope: self.field_scope,
+            shader_statuses: self.shader_statuses.clone(),
+            shader_status_fingerprint: self.shader_status_fingerprint,
+            text_pool: Some(TextEditPoolCtx::new(pool.snapshot(), proj)),
+        }
+    }
+
+    /// Returns `true` when the root app attached a [`TextEditPool`].
+    pub fn has_text_edit_pool(&self) -> bool {
+        self.text_pool.is_some()
+    }
+
+    /// Resolves the live [`rune::TextEdit`] for an uncontrolled slot keyed by `(self.scope(), key)`,
+    /// honoring explicit programmatic overrides (`write_slot_text` / `write_slot_edit`) over pooled
+    /// edits while keeping live IME preedit and selection intact.
+    pub fn resolve_pooled_text_edit(&self, key: &str, seed: &rune::TextEdit) -> rune::TextEdit {
+        let store_slot: Option<TextEditSlotState> = read_slot_state(&self.store, self.scope(), key);
+        if let Some(pool) = &self.text_pool
+            && let Some(pooled) = pool.read_entry(self.scope(), key)
+        {
+            if let Some(st) = store_slot
+                && st.write_gen != pooled.synced_gen
+            {
+                return st.edit;
+            }
+            return pooled.edit;
+        }
+        store_slot.map_or_else(|| seed.clone(), |st| st.edit)
+    }
+
+    /// Returns an [`rune::EditLens`] backed by the app's [`TextEditPool`] for `(self.scope(), key)`
+    /// (and marks the slot alive for GC), or `None` when no [`TextEditPool`] is attached.
+    pub fn pooled_text_edit_lens(
+        &self,
+        key: &str,
+        seed: rune::TextEdit,
+    ) -> Option<rune::EditLens> {
+        self.text_pool
+            .as_ref()
+            .map(|pool| pool.lens(&self.store, self.scope(), key, seed))
+    }
+
+    /// Drops the view-time [`TextEditPool`] snapshot so `Rc::make_mut` stays O(1) during events.
+    pub(crate) fn release_text_pool_snap(&self) {
+        if let Some(pool) = &self.text_pool {
+            pool.release_snap();
         }
     }
 
@@ -776,6 +862,7 @@ impl UiCtx {
 
     /// Advances the [`WidgetStore`] frame epoch and sweeps expired unmounted entries.
     pub fn finish_frame(&self) -> usize {
+        crate::ime::sweep_stale_app_ime(&self.store);
         self.store.finish_frame()
     }
 
