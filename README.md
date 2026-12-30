@@ -4,12 +4,12 @@
 
 <p align="center">
   <strong>Native GPU-rendered Ant Design v6 component suite in 100% Safe Rust — single codebase cross-compiled to Windows (DX12), macOS (Metal), Linux (Vulkan) &amp; Web (WASM / WebGPU)</strong><br />
-  <sub><code>v1.0.1</code> Stable · 142 Component Pages + 3 Shell Pages = 145 Gallery Routes across 8 Groups · Zero DOM / Zero Electron / Zero WebView · Full 3-Tier Design Tokens &amp; 618 Vector Icons</sub>
+  <sub><code>v1.0.2</code> Stable · 142 Component Pages + 3 Shell Pages = 145 Gallery Routes across 8 Groups · Zero DOM / Zero Electron / Zero WebView · Full 3-Tier Design Tokens &amp; 618 Vector Icons</sub>
 </p>
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://grenanhao.github.io/rune-antd-kit/"><strong>Live Web Demo (WASM / WebGPU)</strong></a></p>
 
-<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1677FF?style=flat-square&logo=github" alt="Live Web Demo" /></a> <a href="#-cross-platform-compilation--native-gpu-backends"><img src="https://img.shields.io/badge/Cross--Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Web%20WASM-1677FF?style=flat-square" alt="Cross-Platform" /></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.1%20Stable-52C41A?style=flat-square" alt="v1.0.1 Stable" /></a> <a href="#-key-features"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-live-app-previews"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-13C2C2?style=flat-square" alt="Native GPU Backends" /></a> <a href="#-all-71-components-showcase"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-component-matrix-v100"><img src="https://img.shields.io/badge/Routes-142%20Comp%20%2B%203%20Shell%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
+<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1677FF?style=flat-square&logo=github" alt="Live Web Demo" /></a> <a href="#-cross-platform-compilation--native-gpu-backends"><img src="https://img.shields.io/badge/Cross--Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Web%20WASM-1677FF?style=flat-square" alt="Cross-Platform" /></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.2%20Stable-52C41A?style=flat-square" alt="v1.0.2 Stable" /></a> <a href="#-key-features"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-live-app-previews"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-13C2C2?style=flat-square" alt="Native GPU Backends" /></a> <a href="#-all-71-components-showcase"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-component-matrix-v100"><img src="https://img.shields.io/badge/Routes-142%20Comp%20%2B%203%20Shell%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
 
 <p align="center">
   <a href="#-cross-platform-compilation--native-gpu-backends">Cross-Platform</a> ·
@@ -1521,11 +1521,11 @@ By default `antd-rune` enables `default = ["widgets-full", "desktop", "ai", "ind
 | `testing` | `antd-primitives/testing` (and enabled upper-crate test hooks) | Exposes `RuneTestHarness`, `HeadlessHost`, `run_matrix`, and `ScriptBuilder` |
 
 ```toml
-# Cargo.toml — pick everything (v1.0.1 default)
-antd-rune = "1.0.1"
+# Cargo.toml — pick everything (v1.0.2 default)
+antd-rune = "1.0.2"
 
 # Or opt into a lightweight subset (e.g. Charts + DevTools + NodeGraph)
-antd-rune = { version = "1.0.1", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
+antd-rune = { version = "1.0.2", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
 ```
 
 ```rust

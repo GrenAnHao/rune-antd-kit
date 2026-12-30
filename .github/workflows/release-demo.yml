@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.1). Defaults to v<Cargo.toml version> when omitted.'
+        description: 'Release tag (e.g. v1.0.2). Defaults to v<Cargo.toml version> when omitted.'
         required: false
         type: string
 
@@ -348,11 +348,11 @@ jobs:
           - **\`antd-pro\`** — Enterprise admin console (\`antd-pro-kit\`) featuring Dashboard, CRUD Work Orders, 100k-row \`VirtualDataGrid\`, and Release Wizard
           - **Web WASM Bundle** — Self-contained \`target/web\` static bundle (\`index.html\`, \`app.js\`, \`app_bg.wasm\`, \`Inter-*.ttf\`, \`highlights.wasm\`, \`mermaid.wasm\`, \`math/ratex-math.wasm.deflate\`, \`.nojekyll\`) ready to host on any static HTTP server
 
-          ### Highlights (Sprints 28–35)
-          - **Full \`@ant-design/charts\` v2 Parity (20 Chart Pages)**: All 5 Heatmap variants including KDE Density, \`BidirectionalBar\`, \`DualAxes\`/\`Pareto\`, Streamgraph/Difference/Range, Gantt/2.5D, Mirror Funnel, Wind Rose, Star/Diamond/Rect/Triangle/Pin Liquid, \`FacetRect\`/SPLOM, \`ChartBrushRegion\`, Tiny 5-piece suite, \`FlowGraph\`, \`DotMap\`, and \`MindMapStyle\`.
-          - **Unified Flicker-Free Gliding Tooltips**: Always-mounted gliding tooltips with auto-flip viewport bounds, gap-bridging hover across Cartesian/Polar/Heatmap/Relational/Map charts, snappy live-chase heatmap tooltips, and top-placed non-occluding KPI Sparkline/Tiny tooltips.
-          - **Ant Design v5/v6 \`Notification\` 1:1 Parity & Real \`Affix\`**: 3D stack deck, hover fan-out, \`pauseOnHover\`, gradient live progress bar, expiry rebuild fix, and real zero-lag viewport scroll-pinning \`Affix\` with elevated z-index/lanes.
-          - **Industrial & Direct-Label Visual Polish**: \`DialGauge\` tick-label clearance (\`1420 RPM\` / \`4.35 bar\`), \`RadialBar · sectorIn\` smooth clockwise rounded-cap sweep, and transparent direct labels (zero opaque sticker plates) in \`LiquidChart\`, Mirror Funnel, \`Venn\`, \`Radar\`, \`Sankey\`, and \`Scatter\`.
+          ### Highlights (Since v1.0.1)
+          - **Web File Picker, Drag-Drop & Paste Bridge (\`8cb4559\`, \`e4ff22f\`)**: Full HTML5 file picker, drag-and-drop, and clipboard paste bridge for Web WASM alongside route-scoped drag/paste cleanup and live-audited component fixes.
+          - **Web Mermaid & Markdown Reliability (\`e4ff22f\`, \`7e57297\`, \`fdafa37\`)**: Serialized Web Mermaid render coordinator with readiness wakeups, cold-start embedded Mermaid settle/retry inside \`Markdown Renderer\`, and async Vector Architecture Badge decoding & lightbox support.
+          - **Full Web + Desktop CJK IME Parity (\`ffce7ee\`, \`fdafa37\`)**: Activated Web & Desktop IME via \`TextEditPool\` and \`AppCursor::on_ime\` across \`Input\`, \`TextArea\`, \`Select\`/\`TreeSelect\`/\`Cascader\` search, \`AutoComplete\`, \`Mentions\`, \`ChatComposer\`, \`CommandPalette\`, and DevTools editors, plus \`TextArea\` lower blank-area click-to-focus forwarding.
+          - **Notification Polish (\`1615224\`)**: Hidden buried stack text, fixed icon clipping, budgeted desktop \`WorkArea\`, and prevented preview clipping.
 
           ### Downloads & Verification
           | Platform | Target / Architecture | Archive |

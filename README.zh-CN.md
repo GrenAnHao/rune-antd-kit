@@ -4,12 +4,12 @@
 
 <p align="center">
   <strong>原生 GPU 渲染的 Ant Design v6 组件库 — 一套 100% Safe Rust 代码跨平台交叉编译至 Windows (DX12) · macOS (Metal) · Linux (Vulkan) · Web (WASM / WebGPU)</strong><br />
-  <sub><code>v1.0.1</code> 稳定版 · 8 大分组 142 个组件页 + 3 个框架页 = 145 路由 · 零 DOM / 零 Electron / 零 WebView · 完整三层 Design Token 与 618 枚矢量图标</sub>
+  <sub><code>v1.0.2</code> 稳定版 · 8 大分组 142 个组件页 + 3 个框架页 = 145 路由 · 零 DOM / 零 Electron / 零 WebView · 完整三层 Design Token 与 618 枚矢量图标</sub>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong> · <a href="https://grenanhao.github.io/rune-antd-kit/"><strong>在线 Web Demo (WASM / WebGPU)</strong></a></p>
 
-<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1677FF?style=flat-square&logo=github" alt="Live Web Demo" /></a> <a href="#-一套代码跨平台交叉编译与原生-gpu-渲染"><img src="https://img.shields.io/badge/跨平台-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Web%20WASM-1677FF?style=flat-square" alt="跨平台支持" /></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.1%20Stable-52C41A?style=flat-square" alt="v1.0.1 Stable" /></a> <a href="#-核心特性"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-应用与主题实机预览"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-13C2C2?style=flat-square" alt="原生 GPU 后端" /></a> <a href="#-71-个组件全览快照"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-分类组件矩阵v100"><img src="https://img.shields.io/badge/路由总数-142%20组件%20%2B%203%20框架%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
+<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1677FF?style=flat-square&logo=github" alt="Live Web Demo" /></a> <a href="#-一套代码跨平台交叉编译与原生-gpu-渲染"><img src="https://img.shields.io/badge/跨平台-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Web%20WASM-1677FF?style=flat-square" alt="跨平台支持" /></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.2%20Stable-52C41A?style=flat-square" alt="v1.0.2 Stable" /></a> <a href="#-核心特性"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-应用与主题实机预览"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-13C2C2?style=flat-square" alt="原生 GPU 后端" /></a> <a href="#-71-个组件全览快照"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-分类组件矩阵v100"><img src="https://img.shields.io/badge/路由总数-142%20组件%20%2B%203%20框架%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
 
 <p align="center">
   <a href="#-一套代码跨平台交叉编译与原生-gpu-渲染">跨平台编译</a> ·
@@ -1522,11 +1522,11 @@ antd-widgets       antd-desktop         (71 个标准组件 + full-icons；16 �
 | `testing` | `antd-primitives/testing`（并透传至已启用的上层测试支持） | 公开 `RuneTestHarness`、`HeadlessHost`、`run_matrix` 与 `ScriptBuilder` |
 
 ```toml
-# Cargo.toml — 默认全量（v1.0.1）
-antd-rune = "1.0.1"
+# Cargo.toml — 默认全量（v1.0.2）
+antd-rune = "1.0.2"
 
 # 或按需裁剪轻量级子集（如仅 Charts + DevTools + NodeGraph）
-antd-rune = { version = "1.0.1", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
+antd-rune = { version = "1.0.2", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
 ```
 
 ```rust
