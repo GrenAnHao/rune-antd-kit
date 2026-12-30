@@ -374,17 +374,22 @@ fn data_grid_100k_virtual_scroll_resize_escape_rollback_and_tsv_copy() {
     h.pump_frames(2, 0.016);
 
     // Bounded O(viewport) rendered elements even for 100,000 rows.
+    let e2e_row_prefix = antd_rune::desktop::grid_row_key_prefix("e2e-grid");
     let initial_mounted = h
         .elements()
         .into_iter()
-        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("e2e-grid-row-")))
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(&e2e_row_prefix)))
         .count();
     assert!(initial_mounted > 0 && initial_mounted < 60, "mounted={initial_mounted}");
 
     // Virtual scroll to middle (~row 50,000) keeps mounted rows bounded.
     h.update_state(|_, tx| tx.scroll_to_instant_f64("e2e-grid-viewport", 0.0, 1_400_000.0));
     h.pump_frames(3, 0.016);
-    assert!(h.elements().into_iter().any(|e| e.key.as_deref() == Some("e2e-grid-row-row-050000")));
+    assert!(
+        h.elements()
+            .into_iter()
+            .any(|e| e.key.as_deref() == Some(antd_rune::desktop::grid_row_element_key("e2e-grid", "row-050000").as_str()))
+    );
 
     // 1:1 column resize drag + Escape rollback preserves original width `160.0`.
     h.drag_and_cancel_with_escape("e2e-grid-resize-svc", (90.0, 0.0), 4);

@@ -282,7 +282,7 @@ pub use crate::{
     find_previous, find_refresh, find_set_options, find_set_search_value, find_state,
     find_total_matches, flash_transaction_cells,
     flatten_nested_tree, format_block_title, fuzzy_match_score, generate_code, get_advanced_filter,
-    get_note, hit_test,
+    get_note, grid_row_element_key, grid_row_key_prefix, hit_test,
     infer_data_type, infinite_refresh, infinite_stats, is_batch_editing, is_column_group_opened,
     is_copy_shortcut, is_formula_text, is_mermaid_supported, is_pivot_mode, layout_workspace,
     load_preset, measure_block, mermaid_themes,

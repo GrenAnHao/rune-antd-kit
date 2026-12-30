@@ -1489,6 +1489,9 @@ fn find_demo_slug_and_isolated_data_grid_short_circuit() {
     let _lang_guard = lock_global_lang_read();
     assert_eq!(antd_gallery::find_demo_slug("ddg-virtual-100k").as_deref(), Some("desktop-data-grid"));
     assert_eq!(antd_gallery::find_demo_slug("ddg-hr-org").as_deref(), Some("desktop-data-grid"));
+    assert_eq!(antd_gallery::find_demo_slug("dmm-playground").as_deref(), Some("desktop-mermaid"));
+    assert_eq!(antd_gallery::find_demo_slug("dw-titlebar").as_deref(), Some("desktop-window-chrome"));
+    assert_eq!(antd_gallery::find_demo_slug("dcps-compare").as_deref(), Some("desktop-compare-preview-sliders"));
     assert_eq!(antd_gallery::find_demo_slug("ntf-desktop-modes").as_deref(), Some("notification"));
     assert_eq!(antd_gallery::find_demo_slug("no-such-demo-id"), None);
 
