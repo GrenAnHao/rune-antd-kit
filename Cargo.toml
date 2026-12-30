@@ -23,11 +23,11 @@ antd-widgets = { path = "crates/antd-widgets" }
 antd-desktop = { path = "crates/antd-desktop" }
 antd-pro-kit = { path = "crates/antd-pro-kit" }
 antd-rune = { path = "crates/antd-rune" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "1bdd76cff6eb87317b854ca6e9db1b7e2a9671db" }
-rune-headless = { git = "https://github.com/anomalyco/rune", rev = "1bdd76cff6eb87317b854ca6e9db1b7e2a9671db" }
-rune-knobs = { git = "https://github.com/anomalyco/rune", rev = "1bdd76cff6eb87317b854ca6e9db1b7e2a9671db" }
-rune-mermaid = { git = "https://github.com/anomalyco/rune", rev = "1bdd76cff6eb87317b854ca6e9db1b7e2a9671db" }
-rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "1bdd76cff6eb87317b854ca6e9db1b7e2a9671db", default-features = false, features = ["markdown", "syntax", "mermaid", "math"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "08f34d9e8789480cb0285aad6dedb102ddcc7a0d" }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "08f34d9e8789480cb0285aad6dedb102ddcc7a0d" }
+rune-knobs = { git = "https://github.com/anomalyco/rune", rev = "08f34d9e8789480cb0285aad6dedb102ddcc7a0d" }
+rune-mermaid = { git = "https://github.com/anomalyco/rune", rev = "08f34d9e8789480cb0285aad6dedb102ddcc7a0d" }
+rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "08f34d9e8789480cb0285aad6dedb102ddcc7a0d", default-features = false, features = ["markdown", "syntax", "mermaid", "math"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wasm-bindgen = "0.2"
