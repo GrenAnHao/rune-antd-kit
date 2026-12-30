@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "antd-desktop"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "antd-primitives",
  "antd-tokens",
@@ -18,7 +18,7 @@ dependencies = [
 
 [[package]]
 name = "antd-gallery"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "antd-rune",
  "rune",
@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "antd-primitives"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "antd-tokens",
  "rune",
@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "antd-pro"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "antd-rune",
  "rune",
@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "antd-pro-kit"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "antd-desktop",
  "antd-primitives",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "antd-rune"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "antd-desktop",
  "antd-primitives",
@@ -79,14 +79,14 @@ dependencies = [
 
 [[package]]
 name = "antd-tokens"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "rune",
 ]
 
 [[package]]
 name = "antd-widgets"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "antd-primitives",
  "antd-tokens",

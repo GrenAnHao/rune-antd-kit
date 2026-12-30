@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.2). Defaults to v<Cargo.toml version> when omitted.'
+        description: 'Release tag (e.g. v1.0.3). Defaults to v<Cargo.toml version> when omitted.'
         required: false
         type: string
 
@@ -348,11 +348,10 @@ jobs:
           - **\`antd-pro\`** — Enterprise admin console (\`antd-pro-kit\`) featuring Dashboard, CRUD Work Orders, 100k-row \`VirtualDataGrid\`, and Release Wizard
           - **Web WASM Bundle** — Self-contained \`target/web\` static bundle (\`index.html\`, \`app.js\`, \`app_bg.wasm\`, \`Inter-*.ttf\`, \`highlights.wasm\`, \`mermaid.wasm\`, \`math/ratex-math.wasm.deflate\`, \`.nojekyll\`) ready to host on any static HTTP server
 
-          ### Highlights (Since v1.0.1)
-          - **Web File Picker, Drag-Drop & Paste Bridge (\`8cb4559\`, \`e4ff22f\`)**: Full HTML5 file picker, drag-and-drop, and clipboard paste bridge for Web WASM alongside route-scoped drag/paste cleanup and live-audited component fixes.
-          - **Web Mermaid & Markdown Reliability (\`e4ff22f\`, \`7e57297\`, \`fdafa37\`)**: Serialized Web Mermaid render coordinator with readiness wakeups, cold-start embedded Mermaid settle/retry inside \`Markdown Renderer\`, and async Vector Architecture Badge decoding & lightbox support.
-          - **Full Web + Desktop CJK IME Parity (\`ffce7ee\`, \`fdafa37\`)**: Activated Web & Desktop IME via \`TextEditPool\` and \`AppCursor::on_ime\` across \`Input\`, \`TextArea\`, \`Select\`/\`TreeSelect\`/\`Cascader\` search, \`AutoComplete\`, \`Mentions\`, \`ChatComposer\`, \`CommandPalette\`, and DevTools editors, plus \`TextArea\` lower blank-area click-to-focus forwarding.
-          - **Notification Polish (\`1615224\`)**: Hidden buried stack text, fixed icon clipping, budgeted desktop \`WorkArea\`, and prevented preview clipping.
+          ### Highlights (Since v1.0.2)
+          - **Blockly Workspace Flyout & Code Panel Polish (\`508fa2e\`, \`1a28259\`)**: Rendered full flyout block labels and fields with clear flyout framing and code-panel clipping fixes, plus flyout drag-out spawning, unobscured click-to-spawn placement, and a visible flyout scrollbar.
+          - **Web Gallery Deep-Linking & Bilingual UX (\`d0ec04e\`)**: Added \`?scene=\` preset deep-linking (including \`signal-dsp-lab\` / \`signal-dsp-lab-dark\`), explicit \`?dark=\` toggle support, automatic browser language detection (\`en-US\` / \`zh-CN\`), bilingual WASM loading screen, and Open Graph / \`social-preview.png\` metadata.
+          - **Repository Docs, License & Live Interaction Previews (\`d0ec04e\`, \`41075ea\`)**: Added MIT \`LICENSE\`, \`CONTRIBUTING.md\`, social preview banner, and 4 real DX12 60fps looping interaction GIFs (\`dsp-lab\`, \`flow-canvas\`, \`switches\`, \`finance-grid\`) across \`README.md\` and \`README.zh-CN.md\`.
 
           ### Downloads & Verification
           | Platform | Target / Architecture | Archive |
