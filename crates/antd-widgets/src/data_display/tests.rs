@@ -290,6 +290,11 @@ fn widget_store_isolation_and_unmount_gc_across_display_components() {
     let mut h1 = RuneTestHarness::new(TestState { mounted: true }, build_view, (800.0, 600.0));
     let h2 = RuneTestHarness::new(TestState { mounted: true }, build_view, (800.0, 600.0));
 
+    let h1_before = h1.store().active_entry_count();
+    let h2_before = h2.store().active_entry_count();
+    assert_eq!(h1_before, 1, "only Segmented's Live thumb state should register on initial mount");
+    assert_eq!(h2_before, h1_before);
+
     h1.click_key("card-iso/tab-t2");
     h1.click_key("col-iso/hdr-p1");
     h1.click_key("car-iso/next");
@@ -297,9 +302,30 @@ fn widget_store_isolation_and_unmount_gc_across_display_components() {
     h1.click_key("ctag-iso");
     h1.click_key("tip-iso/hit");
 
-    assert!(h1.store().active_entry_count() > 0);
-    // Second independent harness must never see h1's WidgetStore entries or tooltip overlay.
-    assert_eq!(h2.store().active_entry_count(), 0);
+    assert!(
+        h1.store().active_entry_count() > h1_before,
+        "interacting with h1 must populate WidgetStore entries beyond baseline"
+    );
+    // Second independent harness must never see h1's WidgetStore entries, expanded panel, or tooltip overlay.
+    assert_eq!(
+        h2.store().active_entry_count(),
+        h2_before,
+        "second independent harness must never see h1's WidgetStore entries"
+    );
+    let h1_panel_h = h1
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("col-iso/panel-p1"))
+        .map(|e| e.rect[3])
+        .unwrap_or(0.0);
+    let h2_panel_h = h2
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("col-iso/panel-p1"))
+        .map(|e| e.rect[3])
+        .unwrap_or(0.0);
+    assert!(h1_panel_h > 0.0, "Collapse panel must expand in h1 (h={h1_panel_h})");
+    assert!(h2_panel_h <= 0.5, "Collapse panel must remain collapsed in h2 (h={h2_panel_h})");
     assert!(h1.find("tip-iso/tip").is_some());
     assert!(h2.find("tip-iso/tip").is_none());
 
