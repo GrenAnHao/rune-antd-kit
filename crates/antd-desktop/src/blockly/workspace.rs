@@ -33,22 +33,74 @@ use super::model::{
 use super::presets::{catalog_by_category, find_definition, load_preset};
 use super::renderer::{
     BlockViewport, FieldBox, HitTarget, MeasuredRow, PaintOverlayState, SnapCandidate,
-    SnapTargetKind, WorkspaceLayout, block_label_ink, compute_fit_viewport, find_nearest_snap,
-    hit_test, layout_workspace, paint_grid_background, paint_single_block_preview, paint_workspace,
-    scaled_field_chevron_font_size, scaled_field_font_size, scaled_field_gap,
-    scaled_field_line_height, scaled_field_padding_x, scaled_label_box_width,
-    scaled_label_font_size, scaled_label_line_height, scaled_mutator_font_size,
-    scaled_mutator_line_height,
+    SnapTargetKind, WorkspaceLayout, block_label_ink, build_single_block_preview_scene,
+    compute_fit_viewport_with_insets, compute_preview_viewport, find_nearest_snap, hit_test,
+    layout_workspace, paint_grid_background, paint_workspace, scaled_field_chevron_font_size,
+    scaled_field_font_size, scaled_field_gap, scaled_field_line_height, scaled_field_padding_x,
+    scaled_label_box_width, scaled_label_font_size, scaled_label_line_height,
+    scaled_mutator_font_size, scaled_mutator_line_height,
 };
 use super::runtime::{BlocklyRuntime, RuntimeStatus};
 
 const TOOLBOX_W_FULL: f32 = 122.0;
 const TOOLBOX_W_COMPACT: f32 = 42.0;
-const FLYOUT_W_DEFAULT: f32 = 228.0;
+const FLYOUT_W_DEFAULT: f32 = 256.0;
 const INSPECTOR_BREAKPOINT: f32 = 820.0;
 const TRASH_SIZE: f32 = 44.0;
 const TRASH_MARGIN: f32 = 14.0;
 const SNAP_THRESHOLD_PX: f32 = 34.0;
+
+fn flyout_width_for_canvas(canvas_w: f32) -> f32 {
+    (canvas_w - 24.0).clamp(168.0, FLYOUT_W_DEFAULT)
+}
+
+fn active_flyout_inset(
+    show_toolbox: bool,
+    active_category: Option<BlockCategory>,
+    canvas_w: f32,
+) -> f32 {
+    if show_toolbox && active_category.is_some() {
+        flyout_width_for_canvas(canvas_w)
+    } else {
+        0.0
+    }
+}
+
+fn compute_inspector_width(eff_width: f32, show_toolbox: bool) -> f32 {
+    if eff_width >= 1160.0 {
+        348.0
+    } else if eff_width >= 960.0 {
+        312.0
+    } else if eff_width >= INSPECTOR_BREAKPOINT {
+        272.0
+    } else {
+        (eff_width - if show_toolbox { TOOLBOX_W_COMPACT } else { 0.0 } - 16.0).clamp(200.0, 272.0)
+    }
+}
+
+fn ensure_blocks_clear_flyout(u: &mut BlocklyUiState, layout: &WorkspaceLayout) {
+    let Some([bx, by, bw, bh]) = layout.world_bounds else {
+        return;
+    };
+    let cw = u.canvas_size.0;
+    let ch = u.canvas_size.1;
+    if cw <= 40.0 || ch <= 40.0 {
+        return;
+    }
+    let fw = flyout_width_for_canvas(cw);
+    let left_margin = fw + 16.0;
+    let screen_left = u.viewport.world_to_screen([bx, by])[0];
+    let screen_right = u.viewport.world_to_screen([bx + bw, by + bh])[0];
+    if screen_left >= left_margin {
+        return;
+    }
+    let shift = left_margin - screen_left;
+    if screen_right + shift <= cw - 16.0 {
+        u.viewport.pan_x += shift;
+    } else {
+        u.viewport = compute_fit_viewport_with_insets(layout, cw, ch, fw, 0.0);
+    }
+}
 
 const COLOUR_SWATCHES: [&str; 12] = [
     "#FF4D4F", "#FAAD14", "#52C41A", "#1677FF", "#13C2C2", "#722ED1", "#EB2F96", "#FFAB19",
@@ -197,7 +249,7 @@ impl Default for BlocklyUiState {
             status_toast: None,
             canvas_size: (640.0, 480.0),
             canvas_origin: (0.0, 0.0),
-            root_width: 960.0,
+            root_width: 0.0,
             canvas_measured: false,
             last_prop_focus_mode: false,
             needs_initial_fit: true,
@@ -518,13 +570,8 @@ impl BlocklyWorkspace {
                 && inspector_override.unwrap_or(eff_w >= INSPECTOR_BREAKPOINT);
             let insp_w = if !insp_vis {
                 0.0
-            } else if eff_w >= 1080.0 {
-                304.0
-            } else if eff_w >= INSPECTOR_BREAKPOINT {
-                268.0
             } else {
-                (eff_w - if show_toolbox { TOOLBOX_W_COMPACT } else { 0.0 } - 16.0)
-                    .clamp(200.0, 272.0)
+                compute_inspector_width(eff_w, show_toolbox)
             };
             let cw = (eff_w - tb_w - insp_w - 2.0).max(200.0);
             let ch = (total_height - if show_controls { 37.0 } else { 0.0 } - 2.0).max(200.0);
@@ -568,16 +615,23 @@ impl BlocklyWorkspace {
                     dark,
                 );
                 if st.canvas_measured && !focus_changed {
-                    st.viewport = compute_fit_viewport(
-                        &init_layout,
-                        st.canvas_size.0.max(200.0),
-                        st.canvas_size.1.max(200.0),
-                    );
+                    let cw = st.canvas_size.0.max(200.0);
+                    let ch = st.canvas_size.1.max(200.0);
+                    let left_inset = active_flyout_inset(show_toolbox, st.active_category, cw);
+                    st.viewport =
+                        compute_fit_viewport_with_insets(&init_layout, cw, ch, left_inset, 0.0);
                     st.needs_initial_fit = false;
                 } else {
                     let (est_cw, est_ch) =
                         estimate_canvas(st.root_width, st.inspector_open_override);
-                    st.viewport = compute_fit_viewport(&init_layout, est_cw, est_ch);
+                    let left_inset = active_flyout_inset(show_toolbox, st.active_category, est_cw);
+                    st.viewport = compute_fit_viewport_with_insets(
+                        &init_layout,
+                        est_cw,
+                        est_ch,
+                        left_inset,
+                        0.0,
+                    );
                     st.needs_initial_fit = true;
                 }
             } else if focus_changed
@@ -586,7 +640,14 @@ impl BlocklyWorkspace {
                 let refit_layout = layout_workspace(existing, st.renderer, is_zh, dark);
                 let (est_cw, est_ch) =
                     estimate_canvas(st.root_width, st.inspector_open_override);
-                st.viewport = compute_fit_viewport(&refit_layout, est_cw, est_ch);
+                let left_inset = active_flyout_inset(show_toolbox, st.active_category, est_cw);
+                st.viewport = compute_fit_viewport_with_insets(
+                    &refit_layout,
+                    est_cw,
+                    est_ch,
+                    left_inset,
+                    0.0,
+                );
                 st.needs_initial_fit = true;
             }
             ui = st.clone();
@@ -602,14 +663,7 @@ impl BlocklyWorkspace {
         let compact_toolbox = eff_width < 680.0;
         let inspector_visible =
             self.show_inspector && ui.inspector_open_override.unwrap_or(eff_width >= INSPECTOR_BREAKPOINT);
-        let inspector_w = if eff_width >= 1080.0 {
-            304.0
-        } else if eff_width >= INSPECTOR_BREAKPOINT {
-            268.0
-        } else {
-            (eff_width - if self.show_toolbox { TOOLBOX_W_COMPACT } else { 0.0 } - 16.0)
-                .clamp(200.0, 272.0)
-        };
+        let inspector_w = compute_inspector_width(eff_width, self.show_toolbox);
 
         let ctx = BuildEnv {
             cx,
@@ -620,6 +674,7 @@ impl BlocklyWorkspace {
             theme,
             dark,
             is_zh,
+            show_toolbox: self.show_toolbox,
             on_change: self.on_change.as_ref(),
             on_renderer_change: self.on_renderer_change.as_ref(),
             on_focus_toggle: self.on_focus_toggle.as_ref(),
@@ -739,6 +794,7 @@ struct BuildEnv<'a> {
     theme: &'a AntTheme,
     dark: bool,
     is_zh: bool,
+    show_toolbox: bool,
     on_change: Option<&'a BlocklyWorkspaceChangeFn>,
     on_renderer_change: Option<&'a BlocklyRendererChangeFn>,
     on_focus_toggle: Option<&'a BlocklyActionFn>,
@@ -1082,6 +1138,7 @@ fn build_controls_bar(
         key.to_owned(),
         env.on_change.cloned(),
     );
+    let show_toolbox_cl = env.show_toolbox;
     let cleanup_btn = build_ctrl_btn(
         cx,
         format!("{key}-act-cleanup"),
@@ -1098,11 +1155,10 @@ fn build_controls_bar(
                     w.push_undo_snapshot();
                     w.clean_up_blocks();
                     let lay = layout_workspace(w, u.renderer, is_zh, dark);
-                    u.viewport = compute_fit_viewport(
-                        &lay,
-                        u.canvas_size.0.max(200.0),
-                        u.canvas_size.1.max(200.0),
-                    );
+                    let cw = u.canvas_size.0.max(200.0);
+                    let ch = u.canvas_size.1.max(200.0);
+                    let left_inset = active_flyout_inset(show_toolbox_cl, u.active_category, cw);
+                    u.viewport = compute_fit_viewport_with_insets(&lay, cw, ch, left_inset, 0.0);
                     u.needs_initial_fit = !u.canvas_measured;
                     next_ws = Some(w.clone());
                 } else {
@@ -1268,6 +1324,7 @@ fn build_controls_bar(
 
     let (st_zf, sc_zf, k_zf) = (env.store.clone(), env.scope.to_owned(), key.to_owned());
     let fit_layout = layout.clone();
+    let show_toolbox_zf = env.show_toolbox;
     let zoom_fit_btn = build_ctrl_btn(
         cx,
         format!("{key}-zoom-fit"),
@@ -1279,11 +1336,11 @@ fn build_controls_bar(
         false,
         TxHandler::from_erased(move |_, tx| {
             st_zf.update(&sc_zf, &k_zf, BlocklyUiState::default, |u| {
-                u.viewport = compute_fit_viewport(
-                    &fit_layout,
-                    u.canvas_size.0.max(200.0),
-                    u.canvas_size.1.max(200.0),
-                );
+                let cw = u.canvas_size.0.max(200.0);
+                let ch = u.canvas_size.1.max(200.0);
+                let left_inset = active_flyout_inset(show_toolbox_zf, u.active_category, cw);
+                u.viewport =
+                    compute_fit_viewport_with_insets(&fit_layout, cw, ch, left_inset, 0.0);
                 u.needs_initial_fit = false;
             });
             tx.instant();
@@ -1420,6 +1477,8 @@ fn build_toolbox(
             row_bg,
         );
         let (st_c, sc_c, k_c) = (env.store.clone(), env.scope.to_owned(), env.key.to_owned());
+        let is_zh_c = env.is_zh;
+        let dark_c = env.dark;
         let mut item = row()
             .key(format!("{}-cat-{}", env.key, cat.id()))
             .role("button")
@@ -1441,11 +1500,14 @@ fn build_toolbox(
                 st_c.update(&sc_c, &k_c, BlocklyUiState::default, |u| {
                     u.popup = None;
                     u.trashcan_open = false;
-                    u.active_category = if u.active_category == Some(cat) {
-                        None
-                    } else {
-                        Some(cat)
-                    };
+                    let opening = u.active_category != Some(cat);
+                    u.active_category = if opening { Some(cat) } else { None };
+                    if opening
+                        && let Some(ref w) = u.ws
+                    {
+                        let lay = layout_workspace(w, u.renderer, is_zh_c, dark_c);
+                        ensure_blocks_clear_flyout(u, &lay);
+                    }
                 });
                 tx.instant();
             }))
@@ -1488,7 +1550,7 @@ fn build_flyout_drawer(
     let bg = if dark { hex(0x161B22) } else { hex(0xF8FAFC) };
     let card_bg = if dark { hex(0x1F242D) } else { hex(0xFFFFFF) };
     let border_c = if dark { hex(0x334155) } else { hex(0xCBD5E1) };
-    let fw = (canvas_w - 24.0).clamp(168.0, FLYOUT_W_DEFAULT);
+    let fw = flyout_width_for_canvas(canvas_w);
     let defs = catalog_by_category(cat);
 
     let (st_x, sc_x, k_x) = (env.store.clone(), env.scope.to_owned(), env.key.to_owned());
@@ -1609,14 +1671,58 @@ fn build_flyout_card(
     } else {
         def.tooltip.clone()
     };
-    let preview_kind = kind_s.clone();
-    let preview_h = 46.0_f32;
-    let preview_canvas = canvas_with(move |box_sz, _| {
-        paint_single_block_preview(&preview_kind, style, is_zh, dark, box_sz).0
-    })
-    .w_full()
-    .h(preview_h)
-    .inert();
+    let card_w = card_w.max(120.0);
+    let preview_w = (card_w - 16.0).max(104.0);
+    let preview_scene = build_single_block_preview_scene(&kind_s, style, is_zh, dark);
+    let preview_h = if let Some((_, ref lay)) = preview_scene
+        && let Some([_, _, bw_w, bh_w]) = lay.world_bounds
+    {
+        let fit_w_scale = ((preview_w - 16.0) / bw_w.max(1.0)).clamp(0.4, 0.92);
+        (bh_w * fit_w_scale + 16.0).clamp(44.0, 118.0)
+    } else {
+        46.0
+    };
+    let preview_vp = preview_scene
+        .as_ref()
+        .map(|(_, lay)| compute_preview_viewport(lay, [preview_w, preview_h]))
+        .unwrap_or_default();
+    let preview_box = if let Some((p_ws, p_lay)) = preview_scene {
+        let ws_draw = p_ws.clone();
+        let lay_draw = p_lay.clone();
+        let preview_canvas = canvas_with(move |_box_sz, _| {
+            paint_workspace(
+                &ws_draw,
+                &lay_draw,
+                preview_vp,
+                style,
+                dark,
+                &PaintOverlayState::default(),
+            )
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .clip_rounded(0.0)
+        .inert();
+        let preview_labels = render_block_text_layer(
+            &p_ws,
+            &p_lay,
+            preview_vp,
+            is_zh,
+            dark,
+            None,
+            None,
+            format!("{}-flyout-labels-{}", env.key, def.kind),
+        );
+        el().key(format!("{}-flyout-preview-{}", env.key, def.kind))
+            .w(preview_w)
+            .h(preview_h)
+            .clip_rounded(0.0)
+            .inert()
+            .a11y_hidden()
+            .child(preview_canvas)
+            .child(preview_labels)
+    } else {
+        el().w(preview_w).h(preview_h).inert().a11y_hidden()
+    };
 
     let (st_p, sc_p, k_p, cb_p) = (
         env.store.clone(),
@@ -1625,6 +1731,7 @@ fn build_flyout_card(
         env.on_change.cloned(),
     );
     let kind_press = kind_s.clone();
+    let show_toolbox_p = env.show_toolbox;
 
     let (st_d, sc_d, k_d, cb_d) = (
         env.store.clone(),
@@ -1649,7 +1756,7 @@ fn build_flyout_card(
             "{} {label_str}",
             if is_zh { "添加积木" } else { "Add block" }
         ))
-        .w(card_w.max(120.0))
+        .w(card_w)
         .padding(7.0)
         .gap(4.0)
         .radius(env.theme.border_radius_sm)
@@ -1669,10 +1776,14 @@ fn build_flyout_card(
                     u.suppress_flyout_press = false;
                     return;
                 }
-                let center_world = u.viewport.screen_to_world([
-                    u.canvas_size.0 * 0.55 + (u.spawn_seq as f32 % 5.0) * 18.0,
-                    u.canvas_size.1 * 0.42 + (u.spawn_seq as f32 % 5.0) * 18.0,
-                ]);
+                let fw = active_flyout_inset(show_toolbox_p, u.active_category, u.canvas_size.0);
+                let visible_mid_x = fw + (u.canvas_size.0 - fw).max(160.0) * 0.45;
+                let stagger = (u.spawn_seq as f32 % 5.0) * 18.0;
+                let spawn_x = (visible_mid_x + stagger)
+                    .max(fw + 24.0)
+                    .min((u.canvas_size.0 - 60.0).max(fw + 24.0));
+                let spawn_y = u.canvas_size.1 * 0.42 + stagger;
+                let center_world = u.viewport.screen_to_world([spawn_x, spawn_y]);
                 u.spawn_seq = u.spawn_seq.wrapping_add(1);
                 if let Some(w) = &mut u.ws {
                     w.push_undo_snapshot();
@@ -1809,7 +1920,7 @@ fn build_flyout_card(
                 }
             }
         }))
-        .child(preview_canvas)
+        .child(preview_box)
         .child(
             row()
                 .w_full()
@@ -1943,7 +2054,15 @@ fn build_canvas_stage(
                     }
                     u.canvas_measured = true;
                     if u.needs_initial_fit {
-                        u.viewport = compute_fit_viewport(&lay_fit, rect[2], rect[3]);
+                        let left_inset =
+                            active_flyout_inset(show_toolbox, u.active_category, rect[2]);
+                        u.viewport = compute_fit_viewport_with_insets(
+                            &lay_fit,
+                            rect[2],
+                            rect[3],
+                            left_inset,
+                            0.0,
+                        );
                         u.needs_initial_fit = false;
                         changed = true;
                     }
@@ -2083,14 +2202,35 @@ fn build_block_text_overlay(
     ws: &BlockWorkspace,
     layout: &WorkspaceLayout,
 ) -> El {
-    let vp = ui.viewport;
-    let z = vp.zoom;
     let cw = ui.canvas_size.0.max(200.0);
     let ch = ui.canvas_size.1.max(200.0);
-    let dark = env.dark;
+    render_block_text_layer(
+        ws,
+        layout,
+        ui.viewport,
+        env.is_zh,
+        env.dark,
+        Some((cw, ch)),
+        ui.inline_edit.as_ref(),
+        format!("{}-labels", env.key),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_block_text_layer(
+    ws: &BlockWorkspace,
+    layout: &WorkspaceLayout,
+    vp: BlockViewport,
+    is_zh: bool,
+    dark: bool,
+    clip_size: Option<(f32, f32)>,
+    inline_edit: Option<&InlineFieldEdit>,
+    key: String,
+) -> El {
+    let z = vp.zoom;
     let (cap_bg, cap_fg, cap_border) = opaque_capsule_colors(dark);
     let mut layer = el()
-        .key(format!("{}-labels", env.key))
+        .key(key)
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .clip_rounded(0.0)
         .inert()
@@ -2106,7 +2246,9 @@ fn build_block_text_overlay(
         let p0 = vp.world_to_screen([m.x, m.y]);
         let bw = m.width * z;
         let bh = m.height * z;
-        if !is_canvas_rect_visible([p0[0], p0[1], bw, bh], cw, ch, 80.0) {
+        if let Some((cw, ch)) = clip_size
+            && !is_canvas_rect_visible([p0[0], p0[1], bw, bh], cw, ch, 80.0)
+        {
             continue;
         }
         let body_ink = ensure_aa_ink(block_label_ink(m.body_fill), m.body_fill);
@@ -2115,7 +2257,7 @@ fn build_block_text_overlay(
 
         if m.collapsed {
             let def_label = find_definition(&inst.kind)
-                .map(|d| if env.is_zh && !d.label_zh.is_empty() { d.label_zh.as_str() } else { d.label.as_str() })
+                .map(|d| if is_zh && !d.label_zh.is_empty() { d.label_zh.as_str() } else { d.label.as_str() })
                 .unwrap_or(&inst.kind);
             layer = layer.child(
                 el().pin(Some(p0[0] + 10.0 * z), Some(p0[1] + 4.0 * z), None, None)
@@ -2176,7 +2318,7 @@ fn build_block_text_overlay(
                             if fw < 4.0 {
                                 continue;
                             }
-                            let editing_this = ui.inline_edit.as_ref().is_some_and(|ie| {
+                            let editing_this = inline_edit.is_some_and(|ie| {
                                 ie.block_id == *bid
                                     && fb.name.as_deref() == Some(ie.field_name.as_str())
                             });
@@ -3012,6 +3154,7 @@ fn build_inspector(
                 .label(lbl)
                 .a11y_selected(active)
                 .grow(1.0)
+                .min_w(0.0)
                 .h(26.0)
                 .px(6.0)
                 .gap(4.0)
@@ -3043,7 +3186,8 @@ fn build_inspector(
                 .child(
                     text(lbl)
                         .font(TextStyle::new(11.5, if active { 600.0 } else { 500.0 }).lh(14.0))
-                        .color(t_fg),
+                        .color(t_fg)
+                        .truncate(),
                 ),
         );
     }
@@ -3077,7 +3221,7 @@ fn build_code_tab(env: &BuildEnv<'_>, cx: &UiCtx, ui: &BlocklyUiState, ws: &Bloc
     let code_fg = ensure_aa_ink(if dark { hex(0xE2E8F0) } else { hex(0x1E293B) }, code_bg);
     let border_c = if dark { hex(0x2D3542) } else { hex(0xCBD5E1) };
 
-    let mut lang_row = row().w_full().flex_wrap().gap(4.0).center_y();
+    let mut lang_row = row().w_full().min_w(0.0).flex_wrap().gap(4.0).center_y();
     for target in CodeTarget::ALL {
         let active = ui.code_target == target;
         let (st_l, sc_l, k_l) = (env.store.clone(), env.scope.to_owned(), key.to_owned());
@@ -3127,13 +3271,17 @@ fn build_code_tab(env: &BuildEnv<'_>, cx: &UiCtx, ui: &BlocklyUiState, ws: &Bloc
     col()
         .w_full()
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .padding(8.0)
         .gap(8.0)
         .child(lang_row)
         .child(
             row()
+                .key(format!("{key}-code-header"))
                 .w_full()
+                .min_w(0.0)
+                .gap(8.0)
                 .justify_between()
                 .center_y()
                 .child(
@@ -3142,14 +3290,19 @@ fn build_code_tab(env: &BuildEnv<'_>, cx: &UiCtx, ui: &BlocklyUiState, ws: &Bloc
                         .color(ensure_aa_ink(
                             if dark { hex(0x94A3B8) } else { hex(0x475569) },
                             if dark { hex(0x161B22) } else { hex(0xFAFAFA) },
-                        )),
+                        ))
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
                 )
                 .child(copy_btn),
         )
         .child(
             col()
+                .key(format!("{key}-code-scroll"))
                 .w_full()
                 .grow(1.0)
+                .min_w(0.0)
                 .min_h(0.0)
                 .padding(10.0)
                 .radius(env.theme.border_radius_sm)
@@ -3157,11 +3310,18 @@ fn build_code_tab(env: &BuildEnv<'_>, cx: &UiCtx, ui: &BlocklyUiState, ws: &Bloc
                 .border(1.0, border_c)
                 .scroll(ScrollSpec::default())
                 .child(
-                    text(code)
-                        .font(TextStyle::new(11.5, 400.0).mono().lh(17.0))
-                        .color(code_fg)
-                        .selectable(true)
-                        .wrap(),
+                    col()
+                        .key(format!("{key}-code-scroll-x"))
+                        .w_full()
+                        .min_w(0.0)
+                        .scroll_x()
+                        .child(
+                            text(code)
+                                .font(TextStyle::new(11.5, 400.0).mono().lh(17.0))
+                                .color(code_fg)
+                                .selectable(true)
+                                .shrink_by(0.0),
+                        ),
                 ),
         )
 }
@@ -3541,6 +3701,7 @@ fn build_json_tab(env: &BuildEnv<'_>, cx: &UiCtx, ws: &BlockWorkspace) -> El {
     );
 
     let json_re = json_text.clone();
+    let show_toolbox_re = env.show_toolbox;
     let (st_re, sc_re, k_re, cb_re) = (
         env.store.clone(),
         env.scope.to_owned(),
@@ -3562,11 +3723,12 @@ fn build_json_tab(env: &BuildEnv<'_>, cx: &UiCtx, ws: &BlockWorkspace) -> El {
                 match BlockWorkspace::from_json_string(&json_re) {
                     Ok(parsed) => {
                         let lay = layout_workspace(&parsed, u.renderer, is_zh, dark);
-                        u.viewport = compute_fit_viewport(
-                            &lay,
-                            u.canvas_size.0.max(200.0),
-                            u.canvas_size.1.max(200.0),
-                        );
+                        let cw = u.canvas_size.0.max(200.0);
+                        let ch = u.canvas_size.1.max(200.0);
+                        let left_inset =
+                            active_flyout_inset(show_toolbox_re, u.active_category, cw);
+                        u.viewport =
+                            compute_fit_viewport_with_insets(&lay, cw, ch, left_inset, 0.0);
                         u.needs_initial_fit = !u.canvas_measured;
                         u.ws = Some(parsed.clone());
                         u.status_toast = Some(if is_zh {
@@ -3597,6 +3759,7 @@ fn build_json_tab(env: &BuildEnv<'_>, cx: &UiCtx, ws: &BlockWorkspace) -> El {
         .child(
             row()
                 .w_full()
+                .min_w(0.0)
                 .justify_between()
                 .center_y()
                 .flex_wrap()
@@ -3607,9 +3770,12 @@ fn build_json_tab(env: &BuildEnv<'_>, cx: &UiCtx, ws: &BlockWorkspace) -> El {
                         .color(ensure_aa_ink(
                             if dark { hex(0x94A3B8) } else { hex(0x475569) },
                             if dark { hex(0x161B22) } else { hex(0xFAFAFA) },
-                        )),
+                        ))
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
                 )
-                .child(row().gap(4.0).child(copy_btn).child(reimport_btn)),
+                .child(row().gap(4.0).shrink_by(0.0).child(copy_btn).child(reimport_btn)),
         )
         .child(
             col()
@@ -4455,6 +4621,381 @@ mod tests {
             exit_vp.zoom
         );
         assert!(h.next_wake().is_none(), "BlocklyWorkspace must idle at 0 FPS after focus exit");
+    }
+
+    #[test]
+    fn flyout_previews_render_full_labels_and_fields_across_all_categories_and_styles() {
+        use antd_primitives::testing::RuneTestHarness;
+        use antd_tokens::locale::AntLocale;
+        use antd_tokens::theme::AntTheme;
+
+        for style in BlocklyRendererStyle::ALL {
+            for dark in [false, true] {
+                let mut h = RuneTestHarness::new(
+                    (),
+                    move |_, cx| {
+                        let base_theme = if dark {
+                            AntTheme::dark()
+                        } else {
+                            AntTheme::light()
+                        };
+                        let theme = base_theme.with_viewport(1280.0);
+                        let sub = cx.with_theme(theme);
+                        let loc = AntLocale::zh_cn();
+                        let zh_cx = sub.with_locale(loc);
+                        col().w_full().padding(16.0).child(
+                            BlocklyWorkspace::new("blk")
+                                .preset(BlocklyPreset::SmartTempController)
+                                .renderer_style(style)
+                                .height(620.0)
+                                .build(&zh_cx),
+                        )
+                    },
+                    (1280.0, 760.0),
+                );
+                h.pump_rendered_frames(3, 1.0 / 60.0);
+
+                for cat in BlockCategory::ALL {
+                    let cat_key = format!("blk-cat-{}", cat.id());
+                    h.click_key(&cat_key);
+                    h.pump_rendered_frames(2, 1.0 / 60.0);
+
+                    let els = h.elements();
+                    let defs = catalog_by_category(cat);
+                    assert!(!defs.is_empty(), "category {cat:?} should have definitions");
+
+                    for def in defs {
+                        let card_key = format!("blk-flyout-{}", def.kind);
+                        let preview_key = format!("blk-flyout-preview-{}", def.kind);
+                        let labels_key = format!("blk-flyout-labels-{}", def.kind);
+
+                        let card_el = els
+                            .iter()
+                            .find(|e| !e.exiting && e.key.as_deref() == Some(card_key.as_str()))
+                            .unwrap_or_else(|| {
+                                panic!("missing card `{card_key}` ({cat:?}, {style:?}, dark={dark})")
+                            });
+                        let preview_el = els
+                            .iter()
+                            .find(|e| !e.exiting && e.key.as_deref() == Some(preview_key.as_str()))
+                            .unwrap_or_else(|| {
+                                panic!(
+                                    "missing preview `{preview_key}` ({cat:?}, {style:?}, dark={dark})"
+                                )
+                            });
+                        let _labels_el = els
+                            .iter()
+                            .find(|e| !e.exiting && e.key.as_deref() == Some(labels_key.as_str()))
+                            .unwrap_or_else(|| {
+                                panic!(
+                                    "missing labels layer `{labels_key}` ({cat:?}, {style:?}, dark={dark})"
+                                )
+                            });
+
+                        assert!(
+                            preview_el.rect[0] >= card_el.rect[0] - 0.5
+                                && preview_el.rect[0] + preview_el.rect[2]
+                                    <= card_el.rect[0] + card_el.rect[2] + 0.5,
+                            "preview `{preview_key}` rect={:?} escapes card rect={:?}",
+                            preview_el.rect,
+                            card_el.rect
+                        );
+
+                        let label_prefix = format!("/{labels_key}/");
+                        let texts: Vec<String> = els
+                            .iter()
+                            .filter(|e| !e.exiting && e.path.contains(&label_prefix))
+                            .filter_map(|e| e.text.clone())
+                            .filter(|t| !t.trim().is_empty())
+                            .collect();
+                        if def.kind == "text_literal" {
+                            let has_capsule = els.iter().any(|e| {
+                                !e.exiting
+                                    && e.path.contains(&label_prefix)
+                                    && e.rect[2] > 12.0
+                                    && e.rect[3] > 8.0
+                            });
+                            assert!(
+                                has_capsule,
+                                "text_literal preview missing empty-string field capsule ({style:?}, dark={dark})"
+                            );
+                        } else {
+                            assert!(
+                                !texts.is_empty(),
+                                "blank flyout silhouette detected for `{}` ({cat:?}, {style:?}, dark={dark})",
+                                def.kind
+                            );
+                        }
+
+                        match def.kind.as_str() {
+                            "procedures_defnoreturn" => {
+                                assert!(
+                                    texts.iter().any(|t| t.contains("定义"))
+                                        && texts.iter().any(|t| t.contains("do_something"))
+                                        && texts.iter().any(|t| t.contains("执行")),
+                                    "incomplete procedures_defnoreturn texts: {texts:?}"
+                                );
+                            }
+                            "procedures_defreturn" => {
+                                assert!(
+                                    texts.iter().any(|t| t.contains("定义"))
+                                        && texts.iter().any(|t| t.contains("compute"))
+                                        && texts.iter().any(|t| t.contains("返回")),
+                                    "incomplete procedures_defreturn texts: {texts:?}"
+                                );
+                            }
+                            "procedures_callnoreturn" => {
+                                assert!(
+                                    texts.iter().any(|t| t.contains("调用"))
+                                        && texts.iter().any(|t| t.contains("do_something")),
+                                    "incomplete procedures_callnoreturn texts: {texts:?}"
+                                );
+                            }
+                            "procedures_callreturn" => {
+                                assert!(
+                                    texts.iter().any(|t| t.contains("调用"))
+                                        && texts.iter().any(|t| t.contains("compute")),
+                                    "incomplete procedures_callreturn texts: {texts:?}"
+                                );
+                            }
+                            "math_number" => {
+                                assert!(
+                                    texts.iter().any(|t| t.trim() == "0"),
+                                    "math_number preview missing default 0: {texts:?}"
+                                );
+                            }
+                            "math_arithmetic" => {
+                                assert!(
+                                    texts.iter().any(|t| t.trim() == "1")
+                                        && texts.iter().any(|t| t.contains('+')),
+                                    "math_arithmetic preview missing shadow 1 or '+': {texts:?}"
+                                );
+                            }
+                            "math_single" => {
+                                assert!(
+                                    texts.iter().any(|t| t.trim() == "9"),
+                                    "math_single preview missing shadow 9: {texts:?}"
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    assert!(
+                        h.next_wake().is_none(),
+                        "flyout ({cat:?}, {style:?}, dark={dark}) must settle at 0 FPS idle"
+                    );
+                }
+
+                // Verify clicking a flyout preview inserts the real block onto the canvas.
+                let ctrl = BlocklyController::new(h.store(), "", "blk");
+                let before_count = ctrl.workspace_snapshot().expect("ws").block_count();
+                h.click_key("blk-cat-functions");
+                h.pump_rendered_frames(2, 1.0 / 60.0);
+                h.click_key("blk-flyout-procedures_defnoreturn");
+                h.pump_rendered_frames(2, 1.0 / 60.0);
+                let after_ws = ctrl.workspace_snapshot().expect("ws after insert");
+                assert!(
+                    after_ws.block_count() > before_count,
+                    "clicking flyout block should insert it onto workspace"
+                );
+                assert!(
+                    after_ws.blocks.values().any(|b| b.kind == "procedures_defnoreturn"),
+                    "inserted workspace must contain procedures_defnoreturn"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn code_panel_copy_button_unclipped_and_code_scrolls_x() {
+        use antd_primitives::testing::RuneTestHarness;
+        use antd_tokens::locale::AntLocale;
+        use antd_tokens::theme::AntTheme;
+
+        for win_w in [1280.0_f32, 1440.0] {
+            let mut h = RuneTestHarness::new(
+                (),
+                move |_, cx| {
+                    let theme = AntTheme::light().with_viewport(win_w);
+                    let sub = cx.with_theme(theme);
+                    let loc = AntLocale::zh_cn();
+                    let zh_cx = sub.with_locale(loc);
+                    col().w_full().padding(16.0).child(
+                        BlocklyWorkspace::new("blk")
+                            .preset(BlocklyPreset::SmartTempController)
+                            .height(600.0)
+                            .build(&zh_cx),
+                    )
+                },
+                (win_w, 820.0),
+            );
+            h.pump_rendered_frames(3, 1.0 / 60.0);
+
+            for target in CodeTarget::ALL {
+                h.click_key(&format!("blk-lang-{}", code_target_id(target)));
+                h.pump_rendered_frames(2, 1.0 / 60.0);
+
+                let els = h.elements();
+                let insp = els
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some("blk-inspector"))
+                    .expect("blk-inspector");
+                let copy_btn = els
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some("blk-code-copy"))
+                    .expect("blk-code-copy");
+                assert!(
+                    copy_btn.rect[0] >= insp.rect[0] - 0.5
+                        && copy_btn.rect[0] + copy_btn.rect[2]
+                            <= insp.rect[0] + insp.rect[2] + 0.5,
+                    "copy button {:?} overflows inspector {:?} (win_w={win_w}, target={target:?})",
+                    copy_btn.rect,
+                    insp.rect
+                );
+                assert!(
+                    (copy_btn.visible[2] - copy_btn.rect[2]).abs() <= 0.5
+                        && (copy_btn.visible[3] - copy_btn.rect[3]).abs() <= 0.5,
+                    "copy button clipped: rect={:?} visible={:?} (win_w={win_w}, target={target:?})",
+                    copy_btn.rect,
+                    copy_btn.visible
+                );
+                assert!(
+                    els.iter()
+                        .any(|e| !e.exiting && e.key.as_deref() == Some("blk-code-scroll-x")),
+                    "code tab must provide horizontal scrolling container"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn flyout_clearance_on_open_and_fit_to_view_both_demos() {
+        use antd_primitives::testing::RuneTestHarness;
+
+        // 1. Main workbench (`SmartTempController`, inspector shown).
+        {
+            let mut h = RuneTestHarness::new(
+                (),
+                |_, cx| {
+                    col().w_full().padding(16.0).child(
+                        BlocklyWorkspace::new("blk")
+                            .preset(BlocklyPreset::SmartTempController)
+                            .height(600.0)
+                            .build(cx),
+                    )
+                },
+                (1280.0, 820.0),
+            );
+            h.pump_rendered_frames(3, 1.0 / 60.0);
+
+            h.click_key("blk-cat-functions");
+            h.pump_rendered_frames(2, 1.0 / 60.0);
+
+            let ctrl = BlocklyController::new(h.store(), "", "blk");
+            let ws = ctrl.workspace_snapshot().expect("ws");
+            let lay = layout_workspace(&ws, BlocklyRendererStyle::Zelos, false, false);
+            let bounds = lay.world_bounds.expect("bounds");
+            let flyout_el = h
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("blk-flyout"))
+                .expect("blk-flyout");
+            let canvas_el = h
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("blk-canvas"))
+                .expect("blk-canvas");
+            let flyout_right_local = (flyout_el.rect[0] + flyout_el.rect[2]) - canvas_el.rect[0];
+
+            let vp_open = ctrl.viewport().expect("vp open");
+            let screen_left_open = vp_open.world_to_screen([bounds[0], bounds[1]])[0];
+            assert!(
+                screen_left_open >= flyout_right_local - 0.5,
+                "workbench blocks start at {screen_left_open:.1}, buried under flyout right {flyout_right_local:.1}"
+            );
+
+            h.click_key("blk-zoom-fit");
+            h.pump_rendered_frames(2, 1.0 / 60.0);
+            let vp_fit = ctrl.viewport().expect("vp fit");
+            let screen_left_fit = vp_fit.world_to_screen([bounds[0], bounds[1]])[0];
+            assert!(
+                screen_left_fit >= flyout_right_local - 0.5,
+                "workbench fit_to_view blocks start at {screen_left_fit:.1}, buried under flyout right {flyout_right_local:.1}"
+            );
+
+            // Closing the flyout must NOT jump the viewport unexpectedly.
+            h.click_key("blk-flyout-close");
+            h.pump_rendered_frames(2, 1.0 / 60.0);
+            let vp_closed = ctrl.viewport().expect("vp closed");
+            assert!(
+                (vp_closed.pan_x - vp_fit.pan_x).abs() < 0.01
+                    && (vp_closed.zoom - vp_fit.zoom).abs() < 0.001,
+                "closing flyout unexpectedly jumped viewport: fit={vp_fit:?} closed={vp_closed:?}"
+            );
+        }
+
+        // 2. Renderer comparison demo (`InteractivePlayground`, no inspector, Geras/Thrasos).
+        for style in [BlocklyRendererStyle::Geras, BlocklyRendererStyle::Thrasos] {
+            let mut h = RuneTestHarness::new(
+                (),
+                move |_, cx| {
+                    col().w_full().padding(16.0).child(
+                        BlocklyWorkspace::new("blk-style")
+                            .preset(BlocklyPreset::InteractivePlayground)
+                            .renderer_style(style)
+                            .show_inspector(false)
+                            .height(420.0)
+                            .build(cx),
+                    )
+                },
+                (1280.0, 760.0),
+            );
+            h.pump_rendered_frames(3, 1.0 / 60.0);
+
+            h.click_key("blk-style-cat-math");
+            h.pump_rendered_frames(2, 1.0 / 60.0);
+
+            let ctrl = BlocklyController::new(h.store(), "", "blk-style");
+            let ws = ctrl.workspace_snapshot().expect("ws");
+            let lay = layout_workspace(&ws, style, false, false);
+            let bounds = lay.world_bounds.expect("bounds");
+            let flyout_el = h
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("blk-style-flyout"))
+                .expect("blk-style-flyout");
+            let canvas_el = h
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("blk-style-canvas"))
+                .expect("blk-style-canvas");
+            let flyout_right_local = (flyout_el.rect[0] + flyout_el.rect[2]) - canvas_el.rect[0];
+
+            let vp_open = ctrl.viewport().expect("vp open");
+            let screen_left_open = vp_open.world_to_screen([bounds[0], bounds[1]])[0];
+            assert!(
+                screen_left_open >= flyout_right_local - 0.5,
+                "style demo ({style:?}) blocks start at {screen_left_open:.1}, buried under flyout right {flyout_right_local:.1}"
+            );
+
+            h.click_key("blk-style-zoom-fit");
+            h.pump_rendered_frames(2, 1.0 / 60.0);
+            let vp_fit = ctrl.viewport().expect("vp fit");
+            let screen_left_fit = vp_fit.world_to_screen([bounds[0], bounds[1]])[0];
+            assert!(
+                screen_left_fit >= flyout_right_local - 0.5,
+                "style demo ({style:?}) fit_to_view blocks start at {screen_left_fit:.1}, buried under flyout right {flyout_right_local:.1}"
+            );
+
+            // Narrow-canvas inset check: left edge stays strictly >= left_inset + pad_x even when clamped.
+            let narrow_vp = compute_fit_viewport_with_insets(&lay, 520.0, 400.0, 256.0, 0.0);
+            let narrow_left = narrow_vp.world_to_screen([bounds[0], bounds[1]])[0];
+            assert!(
+                narrow_left >= 256.0 + 15.0,
+                "narrow inset fit placed block left at {narrow_left:.1} behind 256px flyout"
+            );
+        }
     }
 }
 

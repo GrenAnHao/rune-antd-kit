@@ -2107,6 +2107,44 @@ pub fn paint_workspace(
     shape
 }
 
+/// Builds a standalone preview workspace and layout (including auto-spawned shadow blocks)
+/// for a single catalog block `kind`.
+pub fn build_single_block_preview_scene(
+    kind: &str,
+    style: BlocklyRendererStyle,
+    is_zh: bool,
+    dark: bool,
+) -> Option<(BlockWorkspace, WorkspaceLayout)> {
+    let mut ws = BlockWorkspace::new();
+    ws.create_block(kind, 0.0, 0.0)?;
+    let layout = layout_workspace(&ws, style, is_zh, dark);
+    layout.world_bounds?;
+    Some((ws, layout))
+}
+
+/// Computes an aspect-preserving centered viewport fitting `layout.world_bounds` inside `box_sz`
+/// with generous margins for borders, bevels, and 3D bottom offset shade.
+pub fn compute_preview_viewport(layout: &WorkspaceLayout, box_sz: [f32; 2]) -> BlockViewport {
+    let Some([bx, by, bw_world, bh_world]) = layout.world_bounds else {
+        return BlockViewport::default();
+    };
+    let bw = safe_f32(box_sz[0], 180.0).max(40.0);
+    let bh = safe_f32(box_sz[1], 48.0).max(28.0);
+    let pad_x = 8.0_f32;
+    let pad_top = 6.0_f32;
+    let pad_bot = 8.0_f32;
+    let scale = ((bw - pad_x * 2.0) / bw_world.max(1.0))
+        .min((bh - pad_top - pad_bot) / bh_world.max(1.0))
+        .clamp(MIN_ZOOM, 0.92);
+    let draw_w = bw_world * scale;
+    let draw_h = bh_world * scale;
+    BlockViewport {
+        pan_x: (bw - draw_w) * 0.5 - bx * scale,
+        pan_y: pad_top + ((bh - pad_top - pad_bot) - draw_h) * 0.5 - by * scale,
+        zoom: scale,
+    }
+}
+
 /// Paints a centered standalone block preview (e.g. inside the Toolbox Flyout drawer).
 pub fn paint_single_block_preview(
     kind: &str,
@@ -2115,26 +2153,14 @@ pub fn paint_single_block_preview(
     dark: bool,
     box_sz: [f32; 2],
 ) -> (Shape, Option<BlockMetrics>) {
-    let mut ws = BlockWorkspace::new();
-    let Some(id) = ws.create_block(kind, 0.0, 0.0) else {
+    let Some((ws, layout)) = build_single_block_preview_scene(kind, style, is_zh, dark) else {
         return (Shape::new(), None);
     };
-    let layout = layout_workspace(&ws, style, is_zh, dark);
-    let Some(m) = layout.blocks.get(&id).cloned() else {
-        return (Shape::new(), None);
-    };
-    let bw = safe_f32(box_sz[0], 180.0).max(40.0);
-    let bh = safe_f32(box_sz[1], 48.0).max(28.0);
-    let scale = ((bw - 12.0) / m.width.max(1.0))
-        .min((bh - 10.0) / (m.height + if m.has_next { NOTCH_DEPTH } else { 0.0 }).max(1.0))
-        .clamp(MIN_ZOOM, 1.0);
-    let vp = BlockViewport {
-        pan_x: (bw - m.width * scale) * 0.5,
-        pan_y: (bh - m.height * scale) * 0.5,
-        zoom: scale,
-    };
+    let root_id = ws.top_blocks.first().cloned();
+    let m = root_id.and_then(|id| layout.blocks.get(&id).cloned());
+    let vp = compute_preview_viewport(&layout, box_sz);
     let shape = paint_workspace(&ws, &layout, vp, style, dark, &PaintOverlayState::default());
-    (shape, Some(m))
+    (shape, m)
 }
 
 #[inline]
@@ -2415,6 +2441,20 @@ pub fn compute_fit_viewport(
     canvas_w: f32,
     canvas_h: f32,
 ) -> BlockViewport {
+    compute_fit_viewport_with_insets(layout, canvas_w, canvas_h, 0.0, 0.0)
+}
+
+/// Centers and scales `layout.world_bounds` inside the unobscured sub-rect
+/// `[left_inset, canvas_w - right_inset] x [0, canvas_h]` so canvas blocks clear an open
+/// toolbox flyout or overlaid side chrome. When clamped below full fit, pins the left edge at
+/// `left_inset + pad_x` so blocks never tuck behind the left overlay.
+pub fn compute_fit_viewport_with_insets(
+    layout: &WorkspaceLayout,
+    canvas_w: f32,
+    canvas_h: f32,
+    left_inset: f32,
+    right_inset: f32,
+) -> BlockViewport {
     let Some([bx, by, bw, bh]) = layout.world_bounds else {
         return BlockViewport::default();
     };
@@ -2423,23 +2463,26 @@ pub fn compute_fit_viewport(
     if cw <= 1.0 || ch <= 1.0 {
         return BlockViewport::default();
     }
+    let left = safe_f32(left_inset, 0.0).clamp(0.0, (cw - 80.0).max(0.0));
+    let right = safe_f32(right_inset, 0.0).clamp(0.0, (cw - left - 80.0).max(0.0));
+    let eff_w = (cw - left - right).max(80.0);
     let bw = safe_f32(bw, 1.0).max(1.0);
     let bh = safe_f32(bh, 1.0).max(1.0);
     let bx = safe_f32(bx, 0.0);
     let by = safe_f32(by, 0.0);
 
-    let pad_x = (cw * 0.05).clamp(16.0, 32.0);
-    let pad_y = (ch * 0.05).clamp(16.0, 32.0);
-    let avail_w = (cw - pad_x * 2.0).max(24.0);
+    let pad_x = (eff_w * 0.05).clamp(16.0, 32.0).min(eff_w * 0.25);
+    let pad_y = (ch * 0.05).clamp(16.0, 32.0).min(ch * 0.25);
+    let avail_w = (eff_w - pad_x * 2.0).max(24.0);
     let avail_h = (ch - pad_y * 2.0).max(24.0);
     let zoom = (avail_w / bw)
         .min(avail_h / bh)
         .clamp(FIT_MIN_ZOOM, FIT_MAX_ZOOM);
 
-    let pan_x = if bw * zoom + pad_x * 2.0 <= cw {
-        (cw - bw * zoom) * 0.5 - bx * zoom
+    let pan_x = if bw * zoom + pad_x * 2.0 <= eff_w {
+        left + (eff_w - bw * zoom) * 0.5 - bx * zoom
     } else {
-        pad_x - bx * zoom
+        left + pad_x - bx * zoom
     };
     let pan_y = if bh * zoom + pad_y * 2.0 <= ch {
         (ch - bh * zoom) * 0.5 - by * zoom
