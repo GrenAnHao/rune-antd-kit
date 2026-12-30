@@ -272,7 +272,7 @@ pub use crate::{
     catalog_by_category, cell_ranges, clear_range_selection, clear_undo_redo_stacks,
     close_grid_chart,
     commit_batch_edit, compute_auto_fit_width,
-    compute_fit_viewport as compute_blockly_fit_viewport, copy_selection_to_host,
+    compute_blockly_fit_viewport, copy_selection_to_host,
     create_range_chart,
     data_grid_has_active_projection, default_confetti_colors, default_parse_value,
     dispatch_row_drop_to_zone, effective_split_ratios, ensure_column_visible, ensure_row_visible,
