@@ -50,11 +50,16 @@ const MAX_TAG_DEPTH: usize = 8;
 struct LastWebGens {
     mermaid: (u64, u64),
     syntax: u64,
+    media: u64,
 }
 
-/// Stored window waker used by `MarkdownMediaCache` so async `wasm32` image decodes wake Rune.
+/// Stored window waker + instance-isolated generation counter used by `MarkdownMediaCache` so
+/// async `wasm32` image decodes wake Rune and trigger a commit to swap in decoded pixels.
 #[derive(Clone)]
-pub(crate) struct SharedMediaWaker(pub(crate) rune::Waker);
+pub(crate) struct SharedMediaWaker {
+    pub(crate) waker: rune::Waker,
+    pub(crate) media_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
 
 /// Wrapper around `!Clone` `rune_kit_core::math::Client` so it can live in `WidgetStore`.
 #[derive(Clone)]
@@ -82,10 +87,12 @@ pub(crate) fn ensure_math_client(store: &WidgetStore) -> Rc<rune_kit_core::math:
     rc
 }
 
-pub(crate) fn media_waker(store: &WidgetStore) -> Option<rune::Waker> {
+pub(crate) fn media_waker_handle(
+    store: &WidgetStore,
+) -> Option<(rune::Waker, std::sync::Arc<std::sync::atomic::AtomicU64>)> {
     store
         .get::<SharedMediaWaker>(MATH_STORE_SCOPE, MEDIA_WAKER_KEY)
-        .map(|w| w.0)
+        .map(|w| (w.waker, std::sync::Arc::clone(&w.media_gen)))
 }
 
 /// Attaches a window [`rune::Waker`] to the shared background LaTeX worker client as well as
@@ -94,7 +101,18 @@ pub(crate) fn media_waker(store: &WidgetStore) -> Option<rune::Waker> {
 pub(crate) fn attach_math_waker(store: &WidgetStore, waker: rune::Waker) {
     let client = ensure_math_client(store);
     client.set_waker(waker.clone());
-    store.set_silent(MATH_STORE_SCOPE, MEDIA_WAKER_KEY, SharedMediaWaker(waker.clone()));
+    let media_gen = store
+        .get::<SharedMediaWaker>(MATH_STORE_SCOPE, MEDIA_WAKER_KEY)
+        .map(|w| std::sync::Arc::clone(&w.media_gen))
+        .unwrap_or_else(|| std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)));
+    store.set_silent(
+        MATH_STORE_SCOPE,
+        MEDIA_WAKER_KEY,
+        SharedMediaWaker {
+            waker: waker.clone(),
+            media_gen,
+        },
+    );
     crate::mermaid::set_web_coordinator_waker(store, waker.clone());
     let mmd_waker = waker.clone();
     rune_mermaid::set_web_waker(move || mmd_waker());
@@ -102,15 +120,20 @@ pub(crate) fn attach_math_waker(store: &WidgetStore, waker: rune::Waker) {
     rune_kit_core::syntax::set_web_waker(move || syn_waker());
 }
 
-/// Polls the background LaTeX worker client and browser `wasm32` Mermaid / Syntax readiness
+/// Polls the background LaTeX worker client and browser `wasm32` Mermaid / Syntax / Media readiness
 /// generations, scheduling a commit when any off-thread result arrives.
 pub(crate) fn tick_math_client(store: &WidgetStore, tx: &mut Tx) -> bool {
     let mut changed = store
         .get::<SharedMathClient>(MATH_STORE_SCOPE, MATH_CLIENT_KEY)
         .is_some_and(|client| client.0.changed());
+    let media_gen = store
+        .get::<SharedMediaWaker>(MATH_STORE_SCOPE, MEDIA_WAKER_KEY)
+        .map(|w| w.media_gen.load(std::sync::atomic::Ordering::Acquire))
+        .unwrap_or(0);
     let cur = LastWebGens {
         mermaid: crate::mermaid::mermaid_web_ready_generation(store),
         syntax: rune_kit_core::syntax::web_ready_generation(),
+        media: media_gen,
     };
     let prev = store
         .get::<LastWebGens>(MATH_STORE_SCOPE, WEB_GENS_KEY)

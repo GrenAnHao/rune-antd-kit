@@ -462,6 +462,14 @@ pub(crate) fn field_pad_x(size: ComponentSize) -> f32 {
     FieldChrome::default_pad_x(size)
 }
 
+pub(crate) fn field_border_y(variant: Variant) -> f32 {
+    match variant {
+        Variant::Borderless => 0.0,
+        Variant::Underlined => 1.0,
+        Variant::Outlined | Variant::Filled => 2.0,
+    }
+}
+
 pub(crate) fn field_text_color(
     theme: &AntTheme,
     variant: Variant,

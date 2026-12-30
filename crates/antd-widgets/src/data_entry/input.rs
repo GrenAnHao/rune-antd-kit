@@ -22,8 +22,8 @@ pub use input_compounds::{PasswordInput, TextArea};
 pub use input_otp::OtpInput;
 pub(crate) use input_parts::{
     AffixContent, FieldChromeOpts, apply_exceed_formatter, apply_focus_field_chrome,
-    apply_uncontrolled_text_key, apply_uncontrolled_text_key_diff, field_affix_color, field_colors,
-    field_pad_x, field_radius, field_text_color,
+    apply_uncontrolled_text_key, apply_uncontrolled_text_key_diff, field_affix_color,
+    field_border_y, field_colors, field_pad_x, field_radius, field_text_color,
     format_count_config, input_clear_button_with_icon, resolve_uncontrolled_edit,
     textarea_height_or, textarea_resize_grip,
 };
@@ -302,8 +302,21 @@ impl<'a> Input<'a> {
             [l, r, r, l]
         });
         let pad_x = self.px_override.unwrap_or_else(|| field_pad_x(size));
+        let show_clear = self.allow_clear && !self.disabled && !self.read_only && !effective_edit.text.is_empty();
+        let has_prefix = self.prefix.is_some();
+        let has_right_slot = show_clear || self.show_count || self.suffix.is_some();
+        if !has_prefix {
+            field = field.pl(pad_x);
+        }
+        if !has_right_slot {
+            field = field.pr(pad_x);
+        }
         let mut box_row = row()
-            .key(format!("{}/box", self.key)).h(h).px(pad_x).gap(theme.padding_xxs)
+            .key(format!("{}/box", self.key))
+            .h(h)
+            .pl(if has_prefix { pad_x } else { 0.0 })
+            .pr(if has_right_slot { pad_x } else { 0.0 })
+            .gap(theme.padding_xxs)
             .center_y().corners(box_corners);
         if self.addon_before.is_none() && self.addon_after.is_none() {
             box_row = if let Some(w) = eff_w { box_row.w(w) } else { box_row.w_full() };
@@ -315,7 +328,7 @@ impl<'a> Input<'a> {
         }
         box_row = box_row.child(row().grow(1.0).min_w(0.0).h_full().clip_x().child(field));
 
-        if self.allow_clear && !self.disabled && !self.read_only && !effective_edit.text.is_empty() {
+        if show_clear {
             let clr = input_clear_button_with_icon(
                 cx,
                 format!("{}/clear", self.key),

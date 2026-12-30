@@ -10,7 +10,8 @@ mod mentions_parts;
 use std::rc::Rc;
 
 use rune::{
-    Align, El, InputPressHandler, Key, KeyEvent, KeyHandler, Side, TextEdit, Tx, auto_grow, row,
+    Align, El, InputPressHandler, Key, KeyEvent, KeyHandler, ScrollSpec, Side, TextEdit, Tx, col,
+    row,
 };
 use rune_headless::EditActs;
 
@@ -581,6 +582,7 @@ impl<'a> Mentions<'a> {
             self.parts.apply_part(MentionsPart::ClearButton, clr, theme)
         });
 
+        let pad_x = field_pad_x(size);
         let box_el = if let Some((min_r, max_r)) = self.auto_size {
             let pad_y = if size == ComponentSize::Large {
                 7.0
@@ -589,30 +591,52 @@ impl<'a> Mentions<'a> {
             } else {
                 4.0
             };
+            let lh = if font.line_height > 0.0 { font.line_height } else { 22.0 };
+            let min_inner_h = min_r as f32 * lh + pad_y * 2.0;
+            let max_inner_h = max_r as f32 * lh + pad_y * 2.0;
+            let has_clear = clear_el.is_some();
+            let padded_field = field
+                .min_h(min_inner_h)
+                .pl(pad_x)
+                .pr(if has_clear { 0.0 } else { pad_x })
+                .py(pad_y);
+            let sbox = col()
+                .key(format!("{}/scroll", self.key))
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+                .min_h(min_inner_h)
+                .max_h(max_inner_h)
+                .clip_x()
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(padded_field.animate_edit_layout());
             let mut r = row()
                 .key(box_key.clone())
-                .px(field_pad_x(size))
-                .py(pad_y)
+                .pr(if has_clear { pad_x } else { 0.0 })
                 .gap(theme.padding_xxs)
                 .items_start()
                 .fill(bg)
                 .radius(radius)
-                .child(auto_grow(field, min_r, max_r).grow(1.0).min_w(0.0));
+                .child(sbox);
             r = if let Some(w) = inline_w { r.w(w) } else { r.w_full() };
             if let Some(clr) = clear_el {
-                r = r.child(clr);
+                r = r.child(clr.mt(pad_y));
             }
             r
         } else {
+            let has_clear = clear_el.is_some();
+            let padded_field = field
+                .pl(pad_x)
+                .pr(if has_clear { 0.0 } else { pad_x });
             let mut r = row()
                 .key(box_key.clone())
                 .h(h)
-                .px(field_pad_x(size))
+                .pr(if has_clear { pad_x } else { 0.0 })
                 .gap(theme.padding_xxs)
                 .center_y()
                 .fill(bg)
                 .radius(radius)
-                .child(field);
+                .child(padded_field);
             r = if let Some(w) = inline_w { r.w(w) } else { r.w_full() };
             if let Some(clr) = clear_el {
                 r = r.child(clr);

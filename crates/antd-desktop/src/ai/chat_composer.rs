@@ -614,7 +614,8 @@ impl<'a> ChatComposer<'a> {
         let st_foc = store;
         let sc_foc = scope;
         let k_foc = self.key.clone();
-        let card = col()
+        let card_focus_key = format!("{}/input", self.key);
+        let mut card = col()
             .key(format!("{}/card", self.key))
             .w_full()
             .min_w(0.0)
@@ -622,6 +623,13 @@ impl<'a> ChatComposer<'a> {
             .py(12.0)
             .radius(14.0)
             .child(inner);
+        if !self.disabled {
+            card = card
+                .on_press(TxHandler::any(move |tx| {
+                    tx.focus(&card_focus_key, false);
+                }))
+                .role("group");
+        }
 
         let shell = FieldChrome::new(&self.key)
             .variant(self.variant)

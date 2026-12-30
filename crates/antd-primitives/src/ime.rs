@@ -139,11 +139,11 @@ impl TextEditPool {
         let map = Rc::make_mut(&mut self.entries);
         let entry = map.entry(lookup_key).or_insert_with(|| match &store_slot {
             Some((wgen, ed)) => PooledTextEdit {
-                edit: ed.clone(),
+                edit: fresh_slot_edit(ed),
                 synced_gen: *wgen,
             },
             None => PooledTextEdit {
-                edit: seed.clone(),
+                edit: fresh_slot_edit(seed),
                 synced_gen: 0,
             },
         });
@@ -245,6 +245,24 @@ pub fn write_slot_edit(store: &WidgetStore, scope: &str, key: &str, edit: TextEd
     });
 }
 
+/// Mints a fresh [`TextEdit`] with a unique `model_id` so uncontrolled fields seeded from the
+/// same template `&TextEdit` never alias focus or history state in Rune's runtime.
+fn fresh_slot_edit(src: &TextEdit) -> TextEdit {
+    let mut ed = TextEdit::new(src.text.clone());
+    let len = ed.text.len();
+    let mut a = src.anchor.min(len);
+    while a > 0 && !ed.text.is_char_boundary(a) {
+        a -= 1;
+    }
+    let mut f = src.focus.min(len);
+    while f > 0 && !ed.text.is_char_boundary(f) {
+        f -= 1;
+    }
+    ed.anchor = a;
+    ed.focus = f;
+    ed
+}
+
 /// Mirrors a live user edit from [`TextEditPool`] back into `store` without bumping `write_gen`.
 pub fn mirror_slot_edit(store: &WidgetStore, scope: &str, key: &str, edit: &TextEdit) {
     store.update_in_place_silent::<TextEditSlotState>(
@@ -252,7 +270,7 @@ pub fn mirror_slot_edit(store: &WidgetStore, scope: &str, key: &str, edit: &Text
         key,
         TextEditSlotState::default,
         |st| {
-            st.edit = edit.clone();
+            st.edit = fresh_slot_edit(edit);
         },
     );
 }

@@ -22,7 +22,7 @@ pub use crate::data_entry::auto_complete_parts::{
     AutoCompleteStyleInfo, AutoCompleteStyles, PopupMatchWidth,
 };
 use crate::data_entry::input::{
-    AffixContent, field_affix_color, textarea_height_or, textarea_resize_grip,
+    AffixContent, field_affix_color, field_border_y, textarea_height_or, textarea_resize_grip,
 };
 use crate::primitives::{FieldChrome, FieldClearButton, IconSource, PartModifiers, PopupFrame};
 use crate::types::{ComponentSize, Placement, ValidateStatus, Variant};
@@ -588,7 +588,7 @@ impl<'a> AutoComplete<'a> {
             }));
         }
 
-        let mut box_row = row().key(&box_key).px(pad_x).gap(6.0);
+        let mut box_row = row().key(&box_key).gap(6.0);
         let search_enter_outlined = matches!(
             &self.input_kind,
             AutoCompleteInputKind::Search {
@@ -596,15 +596,25 @@ impl<'a> AutoComplete<'a> {
             }
         ) && variant == Variant::Outlined;
         let is_search_kind = matches!(&self.input_kind, AutoCompleteInputKind::Search { .. });
+        let has_prefix = self.prefix.is_some();
+        let has_clear = self.allow_clear && !self.disabled && !effective_edit.text.is_empty();
+        let has_right_slot = has_clear || self.suffix.is_some();
         let textarea_eff_h = match self.input_kind {
             AutoCompleteInputKind::TextArea { height } => {
                 let eh = textarea_height_or(cx, &self.key, height.max(32.0));
-                box_row = box_row.h(eh).py(4.0).items_start().radius(radius);
+                box_row = box_row
+                    .h(eh)
+                    .pl(if has_prefix { pad_x } else { 0.0 })
+                    .pr(if has_right_slot { pad_x } else { 0.0 })
+                    .items_start()
+                    .radius(radius);
                 Some(eh)
             }
             AutoCompleteInputKind::Search { .. } => {
                 box_row = box_row
                     .h(h)
+                    .pl(if has_prefix { pad_x } else { 0.0 })
+                    .pr(if has_right_slot { pad_x } else { 0.0 })
                     .center_y()
                     .corners([radius, 0.0, 0.0, radius])
                     .grow(1.0)
@@ -612,7 +622,12 @@ impl<'a> AutoComplete<'a> {
                 None
             }
             AutoCompleteInputKind::SingleLine => {
-                box_row = box_row.h(h).center_y().radius(radius);
+                box_row = box_row
+                    .h(h)
+                    .pl(if has_prefix { pad_x } else { 0.0 })
+                    .pr(if has_right_slot { pad_x } else { 0.0 })
+                    .center_y()
+                    .radius(radius);
                 None
             }
         };
@@ -620,8 +635,16 @@ impl<'a> AutoComplete<'a> {
             let pre_el = self.parts.apply_part(AutoCompletePart::Prefix, pre.render(cx, 14.0, affix_c), theme);
             box_row = box_row.child(pre_el);
         }
-        let field = self.parts.apply_part(AutoCompletePart::Input, field, theme);
-        let field_wrap = if textarea_eff_h.is_some() {
+        let mut field = self.parts.apply_part(AutoCompletePart::Input, field, theme);
+        if !has_prefix {
+            field = field.pl(pad_x);
+        }
+        if !has_right_slot {
+            field = field.pr(pad_x);
+        }
+        let field_wrap = if let Some(eh) = textarea_eff_h {
+            let lh = if font.line_height > 0.0 { font.line_height } else { 22.0 };
+            let min_inner_h = (eh - field_border_y(variant)).max(lh + 8.0);
             col()
                 .key(format!("{}/scroll", self.key))
                 .grow(1.0)
@@ -629,7 +652,7 @@ impl<'a> AutoComplete<'a> {
                 .h_full()
                 .clip_x()
                 .scroll(ScrollSpec { stick_bottom: false })
-                .child(field)
+                .child(field.min_h(min_inner_h).py(4.0))
         } else {
             row().grow(1.0).min_w(0.0).h_full().clip_x().child(field)
         };

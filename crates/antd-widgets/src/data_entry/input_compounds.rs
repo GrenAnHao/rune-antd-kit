@@ -3,15 +3,15 @@
 use std::rc::Rc;
 
 use rune::{
-    Align, BoolHandler, Cursor, EditLens, El, ScrollSpec, TextEdit, Tx, TxHandler, auto_grow,
-    col, el, row, text, text_input,
+    Align, BoolHandler, Cursor, EditLens, El, ScrollSpec, TextEdit, Tx, TxHandler, col, el, row,
+    text, text_input,
 };
 use rune_headless::EditActs;
 
 use super::input_parts::{
     AffixContent, FieldChromeOpts, PasswordVisibleState, apply_exceed_formatter,
-    apply_focus_field_chrome, field_affix_color, field_pad_x, field_radius, field_text_color,
-    format_count_config, input_clear_button_with_icon, resolve_uncontrolled_edit,
+    apply_focus_field_chrome, field_affix_color, field_border_y, field_pad_x, field_radius,
+    field_text_color, format_count_config, input_clear_button_with_icon, resolve_uncontrolled_edit,
     textarea_height_or, textarea_resize_grip, wire_uncontrolled_text_field_with_count,
 };
 use super::input_styles::{
@@ -151,6 +151,8 @@ impl<'a> PasswordInput<'a> {
                 .unwrap_or(self.visible)
         };
 
+        let pad_x = field_pad_x(size);
+        let has_prefix = self.prefix.is_some();
         let mut field = text_input(&effective_edit, font)
             .key(self.key.clone())
             .label(if !self.placeholder.is_empty() { self.placeholder.clone() } else { "Password".into() })
@@ -158,6 +160,9 @@ impl<'a> PasswordInput<'a> {
             .align_y(Align::Center).color(fg).caret(theme.color_text, theme.primary.base.alpha(0.22))
             .placeholder(self.placeholder.clone(), theme.color_text_placeholder)
             .read_only(self.disabled);
+        if !has_prefix {
+            field = field.pl(pad_x);
+        }
         if self.status == Some(ValidateStatus::Error) { field = field.invalid(true); }
         if has_lens {
             field = self.acts.apply(field, self.disabled);
@@ -184,7 +189,10 @@ impl<'a> PasswordInput<'a> {
 
         let mut wrap = row()
             .key(format!("{}/box", self.key))
-            .h(h).px(field_pad_x(size)).gap(theme.padding_xxs).center_y().radius(radius);
+            .h(h)
+            .pl(if has_prefix { pad_x } else { 0.0 })
+            .pr(pad_x)
+            .gap(theme.padding_xxs).center_y().radius(radius);
         wrap = if let Some(w) = eff_w { wrap.w(w) } else { wrap.w_full() };
         if let Some(pre) = self.prefix {
             wrap = wrap.child(pre.render(cx, 14.0, resolved_styles.prefix_color.unwrap_or(affix_c)));
@@ -449,40 +457,62 @@ impl<'a> TextArea<'a> {
             }));
         }
 
+        let pad_x = field_pad_x(size);
         let pad_y = if size == ComponentSize::Large { 7.0 } else if size == ComponentSize::Small { 2.0 } else { 4.0 };
         let allow_resize = resolved_styles.resizable.unwrap_or_else(|| {
             self.resizable.unwrap_or(self.fixed_rows.is_some())
         });
+        let border_y = field_border_y(variant);
         let init_h = self.fixed_height.or_else(|| {
             self.fixed_rows
-                .map(|r| (r as f32 * lh + pad_y * 2.0 + 2.0).round())
-                .or_else(|| allow_resize.then(|| (self.min_rows as f32 * lh + pad_y * 2.0 + 2.0).round()))
+                .map(|r| (r as f32 * lh + pad_y * 2.0 + border_y).round())
+                .or_else(|| allow_resize.then(|| (self.min_rows as f32 * lh + pad_y * 2.0 + border_y).round()))
         });
         let eff_fixed = init_h.map(|init| textarea_height_or(cx, &self.key, init));
         let show_clear = self.allow_clear && !self.disabled && !effective_edit.text.is_empty();
-        let inner = if eff_fixed.is_some() {
-            let mut sbox = col()
+        let pad_r = if show_clear { pad_x + 20.0 } else { pad_x };
+        // Expand the bound `text_input` (including its inner padding) across the entire scroll
+        // viewport so clicking blank space below the last line or inside field padding focuses
+        // the editable textbox directly instead of the non-editable scroll container.
+        let inner = if let Some(fh) = eff_fixed {
+            let min_inner_h = (fh - border_y).max(lh + pad_y * 2.0);
+            let padded_field = field
+                .w_full()
+                .min_h(min_inner_h)
+                .pl(pad_x)
+                .pr(pad_r)
+                .py(pad_y);
+            col()
                 .key(format!("{}/scroll", self.key))
                 .grow(1.0)
                 .min_w(0.0)
                 .h_full()
                 .clip_x()
                 .scroll(ScrollSpec { stick_bottom: false })
-                .child(field.w_full());
-            if show_clear {
-                sbox = sbox.pr(20.0);
-            }
-            sbox
+                .child(padded_field)
         } else {
-            let mut ag = auto_grow(field, self.min_rows, self.max_rows).grow(1.0).min_w(0.0);
-            if show_clear {
-                ag = ag.pr(20.0);
-            }
-            ag
+            let min_inner_h = self.min_rows as f32 * lh + pad_y * 2.0;
+            let max_inner_h = self.max_rows as f32 * lh + pad_y * 2.0;
+            let padded_field = field
+                .w_full()
+                .min_h(min_inner_h)
+                .pl(pad_x)
+                .pr(pad_r)
+                .py(pad_y);
+            col()
+                .key(format!("{}/scroll", self.key))
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+                .min_h(min_inner_h)
+                .max_h(max_inner_h)
+                .clip_x()
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(padded_field.animate_edit_layout())
         };
 
         let mut box_row = row()
-            .key(format!("{}/box", self.key)).px(field_pad_x(size)).py(pad_y).gap(theme.padding_xxs)
+            .key(format!("{}/box", self.key)).gap(theme.padding_xxs)
             .items_start().radius(radius)
             .child(inner);
         box_row = if let Some(w) = eff_w { box_row.w(w) } else { box_row.w_full() };

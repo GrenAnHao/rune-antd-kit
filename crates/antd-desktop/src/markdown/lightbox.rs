@@ -28,6 +28,7 @@ const MAX_CACHE_ENTRIES: usize = 128;
 #[derive(Clone)]
 pub(crate) struct MarkdownMediaCache {
     cache: Rc<ImageCache>,
+    has_waker: bool,
     resolved: HashMap<String, Option<Image>>,
 }
 
@@ -35,8 +36,21 @@ impl Default for MarkdownMediaCache {
     fn default() -> Self {
         Self {
             cache: Rc::new(ImageCache::new(Arc::new(|| {}))),
+            has_waker: false,
             resolved: HashMap::new(),
         }
+    }
+}
+
+fn make_image_cache(waker_info: Option<(rune::Waker, Arc<std::sync::atomic::AtomicU64>)>) -> (Rc<ImageCache>, bool) {
+    if let Some((w, media_gen)) = waker_info {
+        let cb: rune::Waker = Arc::new(move || {
+            media_gen.fetch_add(1, std::sync::atomic::Ordering::Release);
+            w();
+        });
+        (Rc::new(ImageCache::new(cb)), true)
+    } else {
+        (Rc::new(ImageCache::new(Arc::new(|| {}))), false)
     }
 }
 
@@ -143,10 +157,23 @@ pub(crate) fn resolve_image_cached(
 
     let store = cx.store();
     let scope = cx.scope();
+    let waker_info = super::render::media_waker_handle(store);
+    let has_live_waker = waker_info.is_some();
     if let Some(entry) = store.get::<MarkdownMediaCache>(scope, cache_key)
+        && (entry.has_waker || !has_live_waker)
         && let Some(cached) = entry.resolved.get(src)
     {
-        return cached.clone();
+        return match cached {
+            Some(img) if img.error().is_some() => {
+                // Prune failed async handle so we stop retaining its error state.
+                store.update_silent(scope, cache_key, MarkdownMediaCache::default, |mc| {
+                    mc.resolved.insert(src.to_owned(), None);
+                });
+                None
+            }
+            Some(img) => Some(img.clone()),
+            None => None,
+        };
     }
 
     let is_data = src.starts_with("data:");
@@ -159,12 +186,21 @@ pub(crate) fn resolve_image_cached(
     }
 
     let mut decoded: Option<Image> = None;
-    let waker = super::render::media_waker(store)
-        .unwrap_or_else(|| Arc::new(|| {}));
-    store.update_silent(scope, cache_key, || MarkdownMediaCache {
-        cache: Rc::new(ImageCache::new(waker)),
-        resolved: HashMap::new(),
+    let init_waker = waker_info.clone();
+    store.update_silent(scope, cache_key, move || {
+        let (cache, has_waker) = make_image_cache(init_waker);
+        MarkdownMediaCache {
+            cache,
+            has_waker,
+            resolved: HashMap::new(),
+        }
     }, |mc| {
+        if !mc.has_waker && let Some(w) = waker_info {
+            let (cache, has_waker) = make_image_cache(Some(w));
+            mc.cache = cache;
+            mc.has_waker = has_waker;
+            mc.resolved.clear();
+        }
         if mc.resolved.len() >= MAX_CACHE_ENTRIES {
             mc.resolved.clear();
         }
@@ -180,15 +216,15 @@ pub(crate) fn resolve_image_cached(
                 }
                 #[cfg(target_arch = "wasm32")]
                 {
-                    // `Image::wait()` cannot block on wasm32; avoid negatively caching pending
-                    // data URIs so they display cleanly once async decoding completes.
-                    if img.is_ready() && img.error().is_none() {
-                        decoded = Some(img.clone());
-                        mc.resolved.insert(src.to_owned(), decoded.clone());
-                    } else if img.error().is_some() {
+                    // `Image::wait()` cannot block on wasm32, and `ImageCache` holds only a Weak
+                    // handle while `rune-kit-core` immediately drops unready images in `.filter()`.
+                    // Retain the pending `Image` in `mc.resolved` so the browser async decode task
+                    // stays alive until it finishes and wakes Rune via `SharedMediaWaker`.
+                    if img.error().is_some() {
                         mc.resolved.insert(src.to_owned(), None);
                     } else {
-                        decoded = Some(img);
+                        decoded = Some(img.clone());
+                        mc.resolved.insert(src.to_owned(), Some(img));
                     }
                 }
             } else {
@@ -198,13 +234,11 @@ pub(crate) fn resolve_image_cached(
             let path = Path::new(src);
             if path.is_file() {
                 let img = mc.cache.file(path, 512.0, scale.max(1.0));
-                if img.is_ready() && img.error().is_none() {
-                    decoded = Some(img.clone());
-                    mc.resolved.insert(src.to_owned(), decoded.clone());
-                } else if img.error().is_some() {
+                if img.error().is_some() {
                     mc.resolved.insert(src.to_owned(), None);
                 } else {
-                    decoded = Some(img);
+                    decoded = Some(img.clone());
+                    mc.resolved.insert(src.to_owned(), Some(img));
                 }
             } else {
                 mc.resolved.insert(src.to_owned(), None);

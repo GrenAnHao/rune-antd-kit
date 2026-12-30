@@ -899,4 +899,134 @@ flowchart LR
         assert_eq!(pending, 1);
         assert_eq!(primary, Some(o_flow));
     }
+
+    #[test]
+    fn markdown_vector_architecture_badge_resolves_and_opens_lightbox() {
+        use antd_primitives::app_root::AntApp;
+        use antd_primitives::context::UiCtx;
+        use antd_primitives::store::WidgetStore;
+        use antd_tokens::locale::AntLocale;
+        use rune::{Cx, Env, Key, KeyEvent, Runtime};
+
+        const BADGE_MD: &str = r#"![Vector Architecture Badge](data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22420%22%20height%3D%22132%22%20viewBox%3D%220%200%20420%20132%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231677ff%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23722ed1%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%22420%22%20height%3D%22132%22%20rx%3D%2214%22%20fill%3D%22url(%23g)%22%2F%3E%3Crect%20x%3D%2222%22%20y%3D%2222%22%20width%3D%22376%22%20height%3D%2288%22%20rx%3D%2210%22%20fill%3D%22rgba(255%2C255%2C255%2C0.14)%22%20stroke%3D%22rgba(255%2C255%2C255%2C0.32)%22%2F%3E%3Crect%20x%3D%2244%22%20y%3D%2242%22%20width%3D%22140%22%20height%3D%2212%22%20rx%3D%226%22%20fill%3D%22rgba(255%2C255%2C255%2C0.92)%22%2F%3E%3Crect%20x%3D%2244%22%20y%3D%2264%22%20width%3D%22210%22%20height%3D%228%22%20rx%3D%224%22%20fill%3D%22rgba(255%2C255%2C255%2C0.62)%22%2F%3E%3Crect%20x%3D%2244%22%20y%3D%2280%22%20width%3D%22170%22%20height%3D%228%22%20rx%3D%224%22%20fill%3D%22rgba(255%2C255%2C255%2C0.42)%22%2F%3E%3Ccircle%20cx%3D%22340%22%20cy%3D%2266%22%20r%3D%2224%22%20fill%3D%22rgba(255%2C255%2C255%2C0.20)%22%20stroke%3D%22rgba(255%2C255%2C255%2C0.65)%22%20stroke-width%3D%222%22%2F%3E%3Ccircle%20cx%3D%22337%22%20cy%3D%2263%22%20r%3D%228%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.5%22%2F%3E%3Cline%20x1%3D%22343%22%20y1%3D%2269%22%20x2%3D%22350%22%20y2%3D%2276%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.5%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E)"#;
+
+        struct S {
+            store: WidgetStore,
+        }
+        fn view(s: &S, cx: &mut Cx<S>) -> El {
+            let ant = AntTheme::light();
+            antd_primitives::app_root::configure_cx(cx, &ant);
+            let ui = UiCtx::new(
+                ant,
+                AntLocale::zh_cn(),
+                s.store.clone(),
+                std::rc::Rc::new(antd_primitives::host::HeadlessHost::new()),
+            );
+            let body = Markdown::new("md-badge", BADGE_MD)
+                .variant(MarkdownVariant::Chat)
+                .enable_image_preview(true)
+                .build(&ui);
+            AntApp::new(body).build(&ui)
+        }
+
+        let store = WidgetStore::new();
+        let mut rt = Runtime::new(
+            S { store: store.clone() },
+            view,
+            (640.0, 360.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        rt.frame(0.016);
+
+        // Must render the framed preview button (only emitted when `Image` is ready with no error),
+        // never the broken-image fallback row (`text("Vector Architecture Badge")`).
+        let els = rt.elements();
+        let img_btn = els
+            .iter()
+            .find(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("md-badge/img-"))
+            })
+            .expect("Vector Architecture Badge must render ready image frame, not broken fallback");
+        assert!(
+            img_btn.rect[2] >= 400.0 && img_btn.rect[3] >= 120.0,
+            "expected full 420x132 badge rect, got {:?}",
+            img_btn.rect
+        );
+        assert!(
+            !els.iter()
+                .any(|e| e.text.as_deref() == Some("Vector Architecture Badge")),
+            "broken-image alt text must not be shown when SVG data URI decodes cleanly"
+        );
+
+        let (bx, by) = (
+            img_btn.rect[0] + img_btn.rect[2] * 0.5,
+            img_btn.rect[1] + img_btn.rect[3] * 0.5,
+        );
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("md-badge/lightbox")),
+            "clicking badge must open lightbox modal"
+        );
+
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(0.016);
+        rt.frame(0.30);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("md-badge/lightbox")),
+            "Escape must close lightbox cleanly"
+        );
+    }
+
+    #[test]
+    fn markdown_tick_wakes_once_when_media_generation_advances() {
+        use antd_primitives::store::WidgetStore;
+        use rune::{App, AppSpec, Cx, Env, el};
+
+        struct S {
+            store: WidgetStore,
+            tick_results: Vec<bool>,
+        }
+        fn init() -> S {
+            S {
+                store: WidgetStore::new(),
+                tick_results: Vec::new(),
+            }
+        }
+        fn view(_: &S, _cx: &mut Cx<S>) -> El {
+            el().key("root")
+        }
+        let app = App::new(AppSpec {
+            poll: Some(|st: &mut S, _now, tx| {
+                let changed = Markdown::tick(&st.store, tx);
+                st.tick_results.push(changed);
+                changed
+            }),
+            ..AppSpec::new("md-media-tick-test", (200.0, 100.0), init, view)
+        });
+        let mut rt = app.headless_runtime((200.0, 100.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        let store = rt.state.store.clone();
+        Markdown::attach_waker(&store, std::sync::Arc::new(|| {}));
+        let (_, media_gen) = render::media_waker_handle(&store).expect("media waker installed");
+        media_gen.fetch_add(1, std::sync::atomic::Ordering::Release);
+
+        let before = rt.state.tick_results.len();
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let slice = &rt.state.tick_results[before..];
+        assert!(
+            slice.len() >= 2 && slice[0] && !slice[1],
+            "Markdown::tick must wake once when media_gen advances then settle false, got {slice:?}"
+        );
+    }
 }
