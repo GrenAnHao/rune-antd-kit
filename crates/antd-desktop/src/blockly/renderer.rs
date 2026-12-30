@@ -2077,17 +2077,43 @@ fn paint_snap_ghost(
 
 /// Paints all laid-out blocks, shadow states, selection/hover/active halos, and snap ghost marker.
 pub fn paint_workspace(
-    _ws: &BlockWorkspace,
+    ws: &BlockWorkspace,
     layout: &WorkspaceLayout,
     vp: BlockViewport,
     style: BlocklyRendererStyle,
     dark: bool,
     overlay: &PaintOverlayState,
 ) -> Shape {
+    paint_workspace_filtered(ws, layout, vp, style, dark, overlay, None, None)
+}
+
+/// Variant of [`paint_workspace`] allowing selective inclusion or exclusion of block IDs
+/// (used to draw an active flyout drag-out subtree above the flyout without double-painting).
+#[allow(clippy::too_many_arguments)]
+pub fn paint_workspace_filtered(
+    _ws: &BlockWorkspace,
+    layout: &WorkspaceLayout,
+    vp: BlockViewport,
+    style: BlocklyRendererStyle,
+    dark: bool,
+    overlay: &PaintOverlayState,
+    include_ids: Option<&BTreeSet<&str>>,
+    exclude_ids: Option<&BTreeSet<&str>>,
+) -> Shape {
     let mut shape = Shape::with_capacity(layout.paint_order.len().saturating_mul(6) + 16);
     let dragging_set: BTreeSet<&str> = overlay.dragging_ids.iter().map(String::as_str).collect();
 
     for id in &layout.paint_order {
+        if let Some(inc) = include_ids
+            && !inc.contains(id.as_str())
+        {
+            continue;
+        }
+        if let Some(exc) = exclude_ids
+            && exc.contains(id.as_str())
+        {
+            continue;
+        }
         let Some(m) = layout.blocks.get(id) else {
             continue;
         };
@@ -2100,7 +2126,9 @@ pub fn paint_workspace(
         shape = paint_single_block(shape, m, vp, style, dark, flags);
     }
 
-    if let Some(ref cand) = overlay.snap_candidate {
+    if include_ids.is_none()
+        && let Some(ref cand) = overlay.snap_candidate
+    {
         shape = paint_snap_ghost(shape, cand, vp, style, dark);
     }
 

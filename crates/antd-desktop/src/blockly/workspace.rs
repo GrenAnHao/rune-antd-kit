@@ -6,6 +6,7 @@
 //! & context menu, trashcan restore stack, collapsible 3-tab inspector (`Code`/`Run`/`JSON`),
 //! and strict `0 FPS` idle operation backed by instance-isolated `WidgetStore`.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use antd_primitives::context::UiCtx;
@@ -13,16 +14,19 @@ use antd_primitives::core_icons;
 use antd_primitives::host::DesktopHost;
 use antd_primitives::icons::AntIcon;
 use antd_primitives::primitives::{
-    MenuRow, MenuRowPalette, PartModifiers, PopupDismiss, PopupFrame, PopupWidthMode, menu_divider,
+    MenuRow, MenuRowPalette, OVERLAY_SCROLLBAR_SIZE, OverlayScrollBarInsets, OverlayScrollBarStyle,
+    PartModifiers, PopupDismiss, PopupFrame, PopupWidthMode, ScrollBarConfig, ScrollBarVisibility,
+    build_overlay_scrollbar_track, get_or_init_overlay_scrollbar_handles, menu_divider,
 };
 use antd_primitives::store::WidgetStore;
 use antd_tokens::locale::is_zh_cn_tag;
 use antd_tokens::theme::AntTheme;
 use antd_tokens::types::{Placement, contrast_ratio, hex};
 use rune::{
-    Align, Anim, Color, Cursor, Drag, DragHandler, El, Icon, Key, KeyEvent, KeyHandler, Phase,
-    PointerEvent, PointerHandler, ScrollSpec, Shadow, Spring, StateAccess, TextEdit, TextStyle,
-    Tx, TxHandler, WheelEvent, WheelHandler, canvas_with, col, el, row, text, text_input,
+    Align, Anim, Color, Cursor, Drag, DragHandler, El, Icon, Key, KeyEvent, KeyHandler,
+    OverscrollBehavior, Phase, PointerEvent, PointerHandler, ScrollPos, ScrollSpec, Shadow, Spring,
+    StateAccess, TextEdit, TextStyle, Tx, TxHandler, WheelEvent, WheelHandler, canvas_with, col,
+    el, row, text, text_input,
 };
 
 use super::codegen::generate_code;
@@ -35,10 +39,11 @@ use super::renderer::{
     BlockViewport, FieldBox, HitTarget, MeasuredRow, PaintOverlayState, SnapCandidate,
     SnapTargetKind, WorkspaceLayout, block_label_ink, build_single_block_preview_scene,
     compute_fit_viewport_with_insets, compute_preview_viewport, find_nearest_snap, hit_test,
-    layout_workspace, paint_grid_background, paint_workspace, scaled_field_chevron_font_size,
-    scaled_field_font_size, scaled_field_gap, scaled_field_line_height, scaled_field_padding_x,
-    scaled_label_box_width, scaled_label_font_size, scaled_label_line_height,
-    scaled_mutator_font_size, scaled_mutator_line_height,
+    layout_workspace, paint_grid_background, paint_workspace, paint_workspace_filtered,
+    scaled_field_chevron_font_size, scaled_field_font_size, scaled_field_gap,
+    scaled_field_line_height, scaled_field_padding_x, scaled_label_box_width,
+    scaled_label_font_size, scaled_label_line_height, scaled_mutator_font_size,
+    scaled_mutator_line_height,
 };
 use super::runtime::{BlocklyRuntime, RuntimeStatus};
 
@@ -49,6 +54,183 @@ const INSPECTOR_BREAKPOINT: f32 = 820.0;
 const TRASH_SIZE: f32 = 44.0;
 const TRASH_MARGIN: f32 = 14.0;
 const SNAP_THRESHOLD_PX: f32 = 34.0;
+const FLYOUT_DRAG_THRESHOLD_PX: f32 = 4.0;
+const FLYOUT_SCROLLBAR_LANE_W: f32 = OVERLAY_SCROLLBAR_SIZE + 2.0;
+
+fn scrollbar_style_for_theme(theme: &AntTheme) -> OverlayScrollBarStyle {
+    OverlayScrollBarStyle {
+        thumb_fill: theme.color_text_tertiary,
+        thumb_hover: theme.color_text_secondary,
+        thumb_active: theme.color_text,
+        track_hover: theme.color_fill_quaternary,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wrap_with_overlay_scrollbar(
+    env: &BuildEnv<'_>,
+    container_key: String,
+    scroll_key: String,
+    sb_key: &str,
+    allow_v: bool,
+    allow_h: bool,
+    show_v_lane: bool,
+    border_c: Color,
+    build_viewport: impl FnOnce(Rc<antd_primitives::primitives::OverlayScrollBarHandles>) -> El,
+) -> El {
+    let sb = get_or_init_overlay_scrollbar_handles(env.store, env.scope, sb_key);
+    let sb_style = scrollbar_style_for_theme(env.theme);
+    let sb_vis = ScrollBarVisibility::Always;
+    sb.configure(ScrollBarConfig {
+        visibility: sb_vis,
+        allow_v,
+        allow_h,
+        split_axes: false,
+        gutter_h: false,
+        insets: OverlayScrollBarInsets::ZERO,
+        style: sb_style,
+    });
+    let sb_hov = Rc::clone(&sb);
+    let vp = build_viewport(Rc::clone(&sb));
+    let mut wrap = el()
+        .key(container_key)
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .clip_x()
+        .clip_y()
+        .on_hover_change_any(move |hovered, tx| {
+            tx.live_only();
+            sb_hov.set_area_hovered(hovered);
+        });
+    if show_v_lane && allow_v {
+        let lane_bg = if env.dark {
+            Color::WHITE.alpha(0.04)
+        } else {
+            Color::BLACK.alpha(0.025)
+        };
+        wrap = wrap.child(
+            el().pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .w(FLYOUT_SCROLLBAR_LANE_W)
+                .fill(lane_bg)
+                .border_sides([0.0, 0.0, 0.0, 1.0], border_c.alpha(0.35))
+                .inert()
+                .a11y_hidden(),
+        );
+    }
+    wrap = wrap.child(vp);
+    if allow_v {
+        wrap = wrap.child(build_overlay_scrollbar_track(
+            Rc::clone(&sb),
+            1,
+            sb_key,
+            scroll_key.clone(),
+            sb_vis,
+            sb_style,
+        ));
+    }
+    if allow_h {
+        wrap = wrap.child(build_overlay_scrollbar_track(
+            sb,
+            0,
+            sb_key,
+            scroll_key,
+            sb_vis,
+            sb_style,
+        ));
+    }
+    wrap
+}
+
+fn rects_overlap_padded(a: [f32; 4], b: [f32; 4], pad: f32) -> bool {
+    a[0] < b[0] + b[2] + pad
+        && a[0] + a[2] + pad > b[0]
+        && a[1] < b[1] + b[3] + pad
+        && a[1] + a[3] + pad > b[1]
+}
+
+/// Computes an unobscured click-spawn world origin `[x, y]` for `kind` such that its rendered
+/// screen left edge (`(world_x + local_min_x) * zoom + pan_x`) is mathematically guaranteed
+/// `>= fw + 24.0`, preferring open space clear of existing blocks inside the visible canvas.
+#[allow(clippy::too_many_arguments)]
+fn compute_unobscured_spawn_pos(
+    ws: &BlockWorkspace,
+    kind: &str,
+    vp: BlockViewport,
+    renderer: BlocklyRendererStyle,
+    is_zh: bool,
+    dark: bool,
+    canvas_size: (f32, f32),
+    fw: f32,
+    spawn_seq: usize,
+) -> [f32; 2] {
+    let mut probe = BlockWorkspace::new();
+    let (local_min_x, local_min_y, bw_world, bh_world) = probe
+        .create_block(kind, 0.0, 0.0)
+        .and_then(|_| layout_workspace(&probe, renderer, is_zh, dark).world_bounds)
+        .map(|[bx, by, bw, bh]| (bx, by, bw.max(40.0), bh.max(28.0)))
+        .unwrap_or((0.0, 0.0, 140.0, 48.0));
+
+    let z = vp.zoom.max(0.05);
+    let screen_w = bw_world * z;
+    let screen_h = bh_world * z;
+    let cw = canvas_size.0.max(fw + 80.0);
+    let ch = canvas_size.1.max(120.0);
+
+    let visible_left = fw + 24.0;
+    let visible_right = (cw - 24.0).max(visible_left);
+    let visible_top = 24.0;
+    let visible_bottom = (ch - 24.0).max(visible_top);
+    let max_left = (visible_right - screen_w).max(visible_left);
+    let max_top = (visible_bottom - screen_h).max(visible_top);
+
+    let existing_lay = layout_workspace(ws, renderer, is_zh, dark);
+    let existing_screen_rects: Vec<[f32; 4]> = existing_lay
+        .blocks
+        .values()
+        .map(|m| {
+            let tl = vp.world_to_screen([m.x, m.y]);
+            [tl[0], tl[1], m.width * z, m.height * z]
+        })
+        .collect();
+
+    let mut chosen: Option<[f32; 2]> = None;
+    let avail_w = (max_left - visible_left).max(0.0);
+    let avail_h = (max_top - visible_top).max(0.0);
+    let step_x = 36.0_f32;
+    let step_y = 32.0_f32;
+    let cols = ((avail_w / step_x).floor() as usize).saturating_add(1).min(24);
+    let rows = ((avail_h / step_y).floor() as usize).saturating_add(1).min(24);
+
+    // First scan right-hand open space and upper open bands, clearing existing stacks cleanly.
+    'scan: for gy in 0..rows {
+        let cy = (visible_top + gy as f32 * step_y).min(max_top);
+        for gx in 0..cols {
+            let cx = (visible_left + gx as f32 * step_x).min(max_left);
+            let cand = [cx, cy, screen_w, screen_h];
+            if !existing_screen_rects
+                .iter()
+                .any(|&er| rects_overlap_padded(cand, er, 12.0))
+            {
+                chosen = Some([cx, cy]);
+                break 'scan;
+            }
+        }
+    }
+
+    let [sx, sy] = chosen.unwrap_or_else(|| {
+        let stagger = (spawn_seq as f32 % 5.0) * 20.0;
+        let sx = (visible_left + stagger).clamp(visible_left, max_left);
+        let sy = (visible_top + 36.0 + stagger).clamp(visible_top, max_top);
+        [sx, sy]
+    });
+
+    // Guarantee exact screen left edge >= visible_left even under extreme clamping.
+    let final_left = sx.max(visible_left);
+    let final_top = sy.max(visible_top);
+    vp.screen_to_world([final_left - local_min_x * z, final_top - local_min_y * z])
+}
 
 fn flyout_width_for_canvas(canvas_w: f32) -> f32 {
     (canvas_w - 24.0).clamp(168.0, FLYOUT_W_DEFAULT)
@@ -151,8 +333,10 @@ enum BlockDragState {
         kind: String,
         created_block_id: Option<String>,
         pre_drag_ws: Option<BlockWorkspace>,
+        pre_drag_selected_id: Option<String>,
         snap_candidate: Option<SnapCandidate>,
         over_trash: bool,
+        over_flyout: bool,
         moved: bool,
     },
 }
@@ -222,7 +406,7 @@ struct BlocklyUiState {
     needs_initial_fit: bool,
     next_var_seq: usize,
     spawn_seq: usize,
-    suppress_flyout_press: bool,
+    suppress_flyout_press_frame: Option<u64>,
 }
 
 impl Default for BlocklyUiState {
@@ -255,7 +439,7 @@ impl Default for BlocklyUiState {
             needs_initial_fit: true,
             next_var_seq: 1,
             spawn_seq: 0,
-            suppress_flyout_press: false,
+            suppress_flyout_press_frame: None,
         }
     }
 }
@@ -279,10 +463,15 @@ impl BlocklyUiState {
                     self.viewport.pan_x = start_pan.0;
                     self.viewport.pan_y = start_pan.1;
                 }
-                BlockDragState::FlyoutSpawn { pre_drag_ws, .. } => {
+                BlockDragState::FlyoutSpawn {
+                    pre_drag_ws,
+                    pre_drag_selected_id,
+                    ..
+                } => {
                     if let Some(prev) = pre_drag_ws {
                         self.ws = Some(prev);
                     }
+                    self.selected_id = pre_drag_selected_id;
                 }
             }
             return true;
@@ -675,6 +864,7 @@ impl BlocklyWorkspace {
             dark,
             is_zh,
             show_toolbox: self.show_toolbox,
+            show_trashcan: self.show_trashcan,
             on_change: self.on_change.as_ref(),
             on_renderer_change: self.on_renderer_change.as_ref(),
             on_focus_toggle: self.on_focus_toggle.as_ref(),
@@ -795,6 +985,7 @@ struct BuildEnv<'a> {
     dark: bool,
     is_zh: bool,
     show_toolbox: bool,
+    show_trashcan: bool,
     on_change: Option<&'a BlocklyWorkspaceChangeFn>,
     on_renderer_change: Option<&'a BlocklyRendererChangeFn>,
     on_focus_toggle: Option<&'a BlocklyActionFn>,
@@ -1445,17 +1636,9 @@ fn build_toolbox(
     border_col: Color,
 ) -> El {
     let w = if compact { TOOLBOX_W_COMPACT } else { TOOLBOX_W_FULL };
-    let mut list = col()
-        .key(format!("{}-toolbox", env.key))
-        .w(w)
-        .h_full()
-        .min_h(0.0)
-        .py(4.0)
-        .gap(2.0)
-        .fill(bg)
-        .border_sides([0.0, 1.0, 0.0, 0.0], border_col)
-        .scroll(ScrollSpec::default())
-        .shrink_by(0.0);
+    let scroll_key = format!("{}-toolbox-scroll", env.key);
+    let sb_key = format!("{}-toolbox-sb", env.key);
+    let mut items_vec: Vec<El> = Vec::with_capacity(BlockCategory::ALL.len());
 
     for cat in BlockCategory::ALL {
         let is_active = active_category == Some(cat);
@@ -1533,14 +1716,51 @@ fn build_toolbox(
                         .truncate(),
                 );
         }
-        list = list.child(item);
+        items_vec.push(item);
     }
-    list
+
+    let scroll_wrap = wrap_with_overlay_scrollbar(
+        env,
+        format!("{}-toolbox-scroll-wrap", env.key),
+        scroll_key.clone(),
+        &sb_key,
+        true,
+        false,
+        false,
+        border_col,
+        move |sb| {
+            let mut list = col()
+                .key(scroll_key)
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .py(4.0)
+                .gap(2.0)
+                .scroll(ScrollSpec::default())
+                .overscroll_behavior(OverscrollBehavior::Contain)
+                .chain_scroll_offset(move |pos: ScrollPos| sb.sync_v(pos));
+            for item in items_vec {
+                list = list.child(item);
+            }
+            list
+        },
+    );
+
+    col()
+        .key(format!("{}-toolbox", env.key))
+        .w(w)
+        .h_full()
+        .min_h(0.0)
+        .fill(bg)
+        .border_sides([0.0, 1.0, 0.0, 0.0], border_col)
+        .shrink_by(0.0)
+        .child(scroll_wrap)
 }
 
 fn build_flyout_drawer(
     env: &BuildEnv<'_>,
     cx: &UiCtx,
+    ui: &BlocklyUiState,
     cat: BlockCategory,
     style: BlocklyRendererStyle,
     canvas_w: f32,
@@ -1552,6 +1772,27 @@ fn build_flyout_drawer(
     let border_c = if dark { hex(0x334155) } else { hex(0xCBD5E1) };
     let fw = flyout_width_for_canvas(canvas_w);
     let defs = catalog_by_category(cat);
+
+    // Keep the flyout mounted and NOT `.inert()` while a card drag is active so Rune's
+    // drag capture survives all the way to `Phase::Up`. Dim over the flyout cancel zone
+    // and visually hide once the pointer crosses onto the open canvas.
+    let drawer_opacity = match &ui.drag {
+        Some(BlockDragState::FlyoutSpawn {
+            moved: true,
+            over_flyout: true,
+            ..
+        }) => 0.35,
+        Some(BlockDragState::FlyoutSpawn {
+            moved: true,
+            over_flyout: false,
+            ..
+        }) => 0.0,
+        _ => 1.0,
+    };
+    let is_dragging_this = matches!(
+        &ui.drag,
+        Some(BlockDragState::FlyoutSpawn { moved: true, .. })
+    );
 
     let (st_x, sc_x, k_x) = (env.store.clone(), env.scope.to_owned(), env.key.to_owned());
     let close_btn = el()
@@ -1610,31 +1851,68 @@ fn build_flyout_drawer(
         )
         .child(close_btn);
 
-    let mut items_col = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(8.0)
-        .gap(8.0)
-        .scroll(ScrollSpec::default());
-
-    if defs.is_empty() {
-        items_col = items_col.child(
-            text(if is_zh { "当前分类暂无积木定义" } else { "No blocks in this category" })
-                .font(env.theme.font_sm())
-                .color(ensure_aa_ink(if dark { hex(0x94A3B8) } else { hex(0x475569) }, bg))
-                .wrap(),
-        );
-    } else {
-        for def in defs {
-            items_col = items_col.child(build_flyout_card(env, def, style, fw - 18.0, card_bg, border_c));
-        }
+    let scroll_key = format!("{}-flyout-scroll-{}", env.key, cat.id());
+    let sb_key = format!("{}-flyout-sb-{}", env.key, cat.id());
+    let card_w = (fw - 8.0 - (FLYOUT_SCROLLBAR_LANE_W + 4.0) - 2.0).max(120.0);
+    let empty_msg = defs.is_empty().then(|| {
+        text(if is_zh { "当前分类暂无积木定义" } else { "No blocks in this category" })
+            .font(env.theme.font_sm())
+            .color(ensure_aa_ink(if dark { hex(0x94A3B8) } else { hex(0x475569) }, bg))
+            .wrap()
+    });
+    let mut cards: Vec<El> = Vec::with_capacity(defs.len());
+    for def in defs {
+        cards.push(build_flyout_card(
+            env,
+            def,
+            style,
+            card_w,
+            card_bg,
+            border_c,
+            is_dragging_this,
+        ));
     }
+
+    let scroll_wrap = wrap_with_overlay_scrollbar(
+        env,
+        format!("{}-flyout-scroll-wrap", env.key),
+        scroll_key.clone(),
+        &sb_key,
+        true,
+        false,
+        true,
+        border_c,
+        move |sb| {
+            let mut items_col = col()
+                .key(scroll_key)
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .pl(8.0)
+                .pr(FLYOUT_SCROLLBAR_LANE_W + 4.0)
+                .py(8.0)
+                .gap(8.0)
+                .scroll(ScrollSpec::default())
+                .overscroll_behavior(OverscrollBehavior::Contain)
+                .chain_scroll_offset(move |pos: ScrollPos| sb.sync_v(pos));
+            if let Some(msg) = empty_msg {
+                items_col = items_col.child(msg);
+            } else {
+                for card in cards {
+                    items_col = items_col.child(card);
+                }
+            }
+            items_col
+        },
+    );
 
     let drawer = col()
         .key(format!("{}-flyout", env.key))
         .pin(Some(0.0), Some(0.0), None, Some(0.0))
         .w(fw)
+        .min_h(0.0)
+        .opacity(drawer_opacity)
+        .motion(Spring::NONE)
         .fill(bg)
         .border_sides([0.0, 1.0, 0.0, 0.0], border_c)
         .box_shadow(Shadow {
@@ -1645,7 +1923,7 @@ fn build_flyout_drawer(
             ..Shadow::default()
         })
         .child(hdr)
-        .child(items_col);
+        .child(scroll_wrap);
 
     env.parts.apply_part(BlocklyPart::Flyout, drawer, env.theme)
 }
@@ -1657,6 +1935,7 @@ fn build_flyout_card(
     card_w: f32,
     card_bg: Color,
     border_c: Color,
+    is_dragging: bool,
 ) -> El {
     let dark = env.dark;
     let is_zh = env.is_zh;
@@ -1740,6 +2019,8 @@ fn build_flyout_card(
         env.on_change.cloned(),
     );
     let kind_drag = kind_s;
+    let show_toolbox_d = env.show_toolbox;
+    let show_trashcan_d = env.show_trashcan;
 
     let shape_tag = match def.shape {
         BlockShapeKind::Hat => "Hat",
@@ -1763,31 +2044,40 @@ fn build_flyout_card(
         .fill(card_bg)
         .border(1.0, border_c)
         .hover_fill(if dark { hex(0x28303D) } else { hex(0xF1F5F9) })
-        .cursor(Cursor::Grab)
+        .cursor(if is_dragging {
+            Cursor::Grabbing
+        } else {
+            Cursor::Grab
+        })
         .focusable(true)
         .keyboard_focus_only()
         .press_on_return()
         .motion(Spring::NONE)
         .hover_motion(Anim::INSTANT, Anim::INSTANT)
         .on_press(TxHandler::from_erased(move |sa, tx| {
+            let cur_frame = tx.frame_id();
             let mut next_ws = None;
             st_p.update(&sc_p, &k_p, BlocklyUiState::default, |u| {
-                if u.suppress_flyout_press {
-                    u.suppress_flyout_press = false;
+                if u.suppress_flyout_press_frame.take() == Some(cur_frame) {
                     return;
                 }
                 let fw = active_flyout_inset(show_toolbox_p, u.active_category, u.canvas_size.0);
-                let visible_mid_x = fw + (u.canvas_size.0 - fw).max(160.0) * 0.45;
-                let stagger = (u.spawn_seq as f32 % 5.0) * 18.0;
-                let spawn_x = (visible_mid_x + stagger)
-                    .max(fw + 24.0)
-                    .min((u.canvas_size.0 - 60.0).max(fw + 24.0));
-                let spawn_y = u.canvas_size.1 * 0.42 + stagger;
-                let center_world = u.viewport.screen_to_world([spawn_x, spawn_y]);
+                let spawn_seq = u.spawn_seq;
                 u.spawn_seq = u.spawn_seq.wrapping_add(1);
                 if let Some(w) = &mut u.ws {
+                    let world_pos = compute_unobscured_spawn_pos(
+                        w,
+                        &kind_press,
+                        u.viewport,
+                        u.renderer,
+                        is_zh,
+                        dark,
+                        u.canvas_size,
+                        fw,
+                        spawn_seq,
+                    );
                     w.push_undo_snapshot();
-                    if let Some(new_id) = w.create_block(&kind_press, center_world[0], center_world[1]) {
+                    if let Some(new_id) = w.create_block(&kind_press, world_pos[0], world_pos[1]) {
                         w.bring_to_front(&new_id);
                         u.selected_id = Some(new_id);
                         next_ws = Some(w.clone());
@@ -1800,14 +2090,21 @@ fn build_flyout_card(
             tx.instant();
         }))
         .on_drag_handler(DragHandler::from_erased(move |sa, d: &mut Drag, tx| {
+            let drag_frame = d.frame_id();
             if d.cancelled() {
                 st_d.update(&sc_d, &k_d, BlocklyUiState::default, |u| {
-                    if let Some(BlockDragState::FlyoutSpawn { pre_drag_ws: Some(prev), .. }) =
-                        u.drag.take()
+                    if let Some(BlockDragState::FlyoutSpawn {
+                        pre_drag_ws,
+                        pre_drag_selected_id,
+                        ..
+                    }) = u.drag.take()
                     {
-                        u.ws = Some(prev);
+                        if let Some(prev) = pre_drag_ws {
+                            u.ws = Some(prev);
+                        }
+                        u.selected_id = pre_drag_selected_id;
                     }
-                    u.suppress_flyout_press = true;
+                    u.suppress_flyout_press_frame = Some(drag_frame);
                 });
                 tx.instant();
                 return;
@@ -1815,39 +2112,52 @@ fn build_flyout_card(
             match d.phase {
                 Phase::Down => {
                     st_d.update(&sc_d, &k_d, BlocklyUiState::default, |u| {
-                        u.suppress_flyout_press = false;
+                        u.suppress_flyout_press_frame = None;
                         u.drag = Some(BlockDragState::FlyoutSpawn {
                             kind: kind_drag.clone(),
                             created_block_id: None,
                             pre_drag_ws: None,
+                            pre_drag_selected_id: u.selected_id.clone(),
                             snap_candidate: None,
                             over_trash: false,
+                            over_flyout: true,
                             moved: false,
                         });
                     });
                 }
                 Phase::Move => {
-                    if d.dx.abs() < 4.0 && d.dy.abs() < 4.0 {
-                        return;
-                    }
                     let wp = d.window_point();
+                    let moved_past = d.dx.abs() > FLYOUT_DRAG_THRESHOLD_PX
+                        || d.dy.abs() > FLYOUT_DRAG_THRESHOLD_PX;
+                    let mut dirty = false;
                     st_d.update(&sc_d, &k_d, BlocklyUiState::default, |u| {
                         let canvas_pt = [wp[0] - u.canvas_origin.0, wp[1] - u.canvas_origin.1];
                         let world_pt = u.viewport.screen_to_world(canvas_pt);
-                        let over_trash = point_in_rect(canvas_pt, trash_rect_for_canvas(u.canvas_size));
+                        let fw =
+                            active_flyout_inset(show_toolbox_d, u.active_category, u.canvas_size.0);
+                        let over_flyout = canvas_pt[0] < fw;
+                        let over_trash = show_trashcan_d
+                            && point_in_rect(canvas_pt, trash_rect_for_canvas(u.canvas_size));
                         let Some(BlockDragState::FlyoutSpawn {
                             kind,
                             created_block_id,
                             pre_drag_ws,
                             snap_candidate,
                             over_trash: ot,
+                            over_flyout: of,
                             moved,
+                            ..
                         }) = &mut u.drag
                         else {
                             return;
                         };
+                        if !*moved && !moved_past {
+                            return;
+                        }
+                        dirty = true;
                         *moved = true;
                         *ot = over_trash;
+                        *of = over_flyout;
                         if created_block_id.is_none()
                             && let Some(w) = &mut u.ws
                         {
@@ -1858,30 +2168,44 @@ fn build_flyout_card(
                                 u.selected_id = Some(new_id.clone());
                                 *created_block_id = Some(new_id);
                             }
-                        } else if let (Some(cid), Some(w)) = (created_block_id.as_ref(), u.ws.as_mut())
+                        } else if let (Some(cid), Some(w)) =
+                            (created_block_id.as_ref(), u.ws.as_mut())
                             && let Some(b) = w.get_mut(cid)
                         {
                             b.x = world_pt[0];
                             b.y = world_pt[1];
-                            let lay = layout_workspace(w, u.renderer, is_zh, dark);
-                            *snap_candidate = find_nearest_snap(
-                                w,
-                                &lay,
-                                cid,
-                                world_pt,
-                                SNAP_THRESHOLD_PX / u.viewport.zoom.max(0.4),
-                            );
+                        }
+                        if let (Some(cid), Some(w)) = (created_block_id.as_ref(), u.ws.as_ref()) {
+                            *snap_candidate = if over_trash || over_flyout {
+                                None
+                            } else {
+                                let lay = layout_workspace(w, u.renderer, is_zh, dark);
+                                find_nearest_snap(
+                                    w,
+                                    &lay,
+                                    cid,
+                                    world_pt,
+                                    SNAP_THRESHOLD_PX / u.viewport.zoom.max(0.4),
+                                )
+                            };
+                        } else {
+                            *snap_candidate = None;
                         }
                     });
-                    tx.instant();
+                    if dirty {
+                        tx.instant();
+                    }
                 }
                 Phase::Up => {
                     let mut next_ws = None;
                     let wp = d.window_point();
                     st_d.update(&sc_d, &k_d, BlocklyUiState::default, |u| {
+                        let fw =
+                            active_flyout_inset(show_toolbox_d, u.active_category, u.canvas_size.0);
                         let Some(BlockDragState::FlyoutSpawn {
                             created_block_id,
                             pre_drag_ws,
+                            pre_drag_selected_id,
                             snap_candidate,
                             over_trash,
                             moved,
@@ -1893,23 +2217,34 @@ fn build_flyout_card(
                         if !moved {
                             return;
                         }
-                        u.suppress_flyout_press = true;
+                        u.suppress_flyout_press_frame = Some(drag_frame);
                         let canvas_pt = [wp[0] - u.canvas_origin.0, wp[1] - u.canvas_origin.1];
-                        let inside_canvas = canvas_pt[0] >= 0.0
+                        let over_flyout = canvas_pt[0] < fw;
+                        let inside_open_canvas = canvas_pt[0] >= fw
                             && canvas_pt[1] >= 0.0
                             && canvas_pt[0] <= u.canvas_size.0
                             && canvas_pt[1] <= u.canvas_size.1;
-                        if !inside_canvas || over_trash {
+                        if over_flyout || over_trash || !inside_open_canvas {
                             if let Some(prev) = pre_drag_ws {
                                 u.ws = Some(prev);
+                            }
+                            u.selected_id = pre_drag_selected_id;
+                            if !over_flyout {
+                                u.active_category = None;
                             }
                             return;
                         }
                         if let (Some(cid), Some(w)) = (created_block_id, u.ws.as_mut()) {
+                            let world_pt = u.viewport.screen_to_world(canvas_pt);
+                            if let Some(b) = w.get_mut(&cid) {
+                                b.x = world_pt[0];
+                                b.y = world_pt[1];
+                            }
                             if let Some(sc) = snap_candidate {
                                 let _ = apply_snap_connection(w, &sc);
                             }
                             u.selected_id = Some(cid);
+                            u.active_category = None;
                             next_ws = Some(w.clone());
                         }
                     });
@@ -1985,11 +2320,19 @@ fn build_canvas_stage(
     // Layer 2: Authentic Blockly vector shapes (shadows, snap ghost, active exec halo)
     let ws_draw = ws.clone();
     let lay_draw = layout.clone();
+    let flyout_drag_ids: Vec<String> = match &ui.drag {
+        Some(BlockDragState::FlyoutSpawn {
+            created_block_id: Some(cid),
+            ..
+        }) => ws.collect_subtree_ids(cid),
+        _ => Vec::new(),
+    };
     let dragging_ids: Vec<String> = match &ui.drag {
         Some(BlockDragState::Block { block_id, .. }) => ws.collect_subtree_ids(block_id),
-        Some(BlockDragState::FlyoutSpawn { created_block_id: Some(cid), .. }) => {
-            ws.collect_subtree_ids(cid)
-        }
+        Some(BlockDragState::FlyoutSpawn {
+            created_block_id: Some(_),
+            ..
+        }) => flyout_drag_ids.clone(),
         _ => Vec::new(),
     };
     let snap_candidate = match &ui.drag {
@@ -2000,21 +2343,40 @@ fn build_canvas_stage(
     let overlay_state = PaintOverlayState {
         selected_id: ui.selected_id.clone(),
         hovered_id: ui.hovered_id.clone(),
-        dragging_ids,
+        dragging_ids: dragging_ids.clone(),
         snap_candidate,
         active_exec_id: ui.runtime.active_block_id.clone(),
     };
+    let flyout_exc_for_canvas = flyout_drag_ids.clone();
     let blocks_layer = canvas_with(move |_box_sz, _| {
-        paint_workspace(&ws_draw, &lay_draw, vp, style, dark, &overlay_state)
+        let exc: BTreeSet<&str> = flyout_exc_for_canvas.iter().map(String::as_str).collect();
+        let exc_opt = (!exc.is_empty()).then_some(&exc);
+        paint_workspace_filtered(
+            &ws_draw,
+            &lay_draw,
+            vp,
+            style,
+            dark,
+            &overlay_state,
+            None,
+            exc_opt,
+        )
     })
     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
     .clip_rounded(0.0)
     .inert();
 
     // Layer 3: Crisp positioned block labels, opaque editable field capsules, mutator pills
-    let label_layer = build_block_text_overlay(env, ui, ws, layout);
+    let flyout_exc_set: BTreeSet<&str> = flyout_drag_ids.iter().map(String::as_str).collect();
+    let label_layer = build_block_text_overlay(
+        env,
+        ui,
+        ws,
+        layout,
+        (!flyout_exc_set.is_empty()).then_some(&flyout_exc_set),
+    );
 
-    // Event container wrapping Layers 1..3
+    // Event container wrapping Layers 1..3 (sibling of flyout so flyout wheel never zooms canvas!)
     let (st_l, sc_l, k_l) = (env.store.clone(), env.scope.to_owned(), key.to_owned());
     let lay_fit = layout.clone();
     let canvas_wheel = build_canvas_wheel(env);
@@ -2022,6 +2384,127 @@ fn build_canvas_stage(
     let canvas_drag = build_canvas_drag(env, ws, layout);
     let canvas_ctx = build_canvas_context_menu(env, layout);
     let (st_hv, sc_hv, k_hv) = (env.store.clone(), env.scope.to_owned(), key.to_owned());
+
+    let mut canvas_surface = el()
+        .key(format!("{key}-canvas-surface"))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(if dark { hex(0x111827) } else { hex(0xF8FAFC) })
+        .clip_rounded(0.0)
+        .cursor(if matches!(ui.drag, Some(BlockDragState::Pan { .. })) {
+            Cursor::Grabbing
+        } else {
+            Cursor::Grab
+        })
+        .instant_changes()
+        .on_wheel_handler(canvas_wheel)
+        .on_pointer_move_local_handler(canvas_move)
+        .on_hover_change_any(move |hovered, tx| {
+            if !hovered {
+                let had = st_hv
+                    .get::<BlocklyUiState>(&sc_hv, &k_hv)
+                    .is_some_and(|u| u.hovered_id.is_some());
+                if had {
+                    st_hv.update(&sc_hv, &k_hv, BlocklyUiState::default, |u| {
+                        u.hovered_id = None;
+                    });
+                    tx.instant();
+                }
+            }
+        })
+        .on_drag_handler(canvas_drag)
+        .chain_on_secondary_press_local_handler(canvas_ctx)
+        .child(grid_layer)
+        .child(blocks_layer)
+        .child(label_layer);
+
+    // Inline Text/Number editor overlay (interactive, sits directly over the active field)
+    if let Some(ie) = &ui.inline_edit {
+        canvas_surface = canvas_surface.child(build_inline_field_editor(env, ie));
+    }
+
+    // Zero-size anchor probe for ContextMenu / Dropdown / Colour / Variable popups
+    if let Some(pos) = match &ui.popup {
+        Some(BlocklyPopupState::ContextMenu { canvas_pos, .. }) => Some(*canvas_pos),
+        Some(BlocklyPopupState::Dropdown { anchor_pos, .. })
+        | Some(BlocklyPopupState::Colour { anchor_pos, .. })
+        | Some(BlocklyPopupState::Variable { anchor_pos, .. }) => Some(*anchor_pos),
+        None => None,
+    } {
+        let ax = pos[0].clamp(4.0, (ui.canvas_size.0 - 8.0).max(8.0));
+        let ay = pos[1].clamp(4.0, (ui.canvas_size.1 - 8.0).max(8.0));
+        canvas_surface = canvas_surface.child(
+            el().key(format!("{key}-popup-anchor"))
+                .pin(Some(ax), Some(ay), None, None)
+                .size(1.0, 1.0)
+                .inert()
+                .a11y_hidden(),
+        );
+    }
+
+    // Subtle status pill (Copy / JSON import / error) — static, 0 FPS idle
+    if let Some(toast) = &ui.status_toast {
+        let t_bg = popup_surface_bg(dark);
+        let t_fg = ensure_aa_ink(if dark { hex(0xF1F5F9) } else { hex(0x0F172A) }, t_bg);
+        canvas_surface = canvas_surface.child(
+            el().key(format!("{key}-toast"))
+                .pin(Some(14.0), None, None, Some(14.0))
+                .px(10.0)
+                .h(26.0)
+                .radius(13.0)
+                .fill(t_bg)
+                .border(1.0, border_col)
+                .center()
+                .inert()
+                .child(text(toast.clone()).font(TextStyle::new(11.0, 500.0).lh(14.0)).color(t_fg)),
+        );
+    }
+
+    // Empty workspace hint (when no visible blocks)
+    if ws.block_count() == 0 {
+        let h_bg = popup_surface_bg(dark);
+        let h_fg = ensure_aa_ink(if dark { hex(0xCBD5E1) } else { hex(0x334155) }, h_bg);
+        canvas_surface = canvas_surface.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .inert()
+                .child(
+                    col()
+                        .padding(18.0)
+                        .gap(6.0)
+                        .center()
+                        .radius(env.theme.border_radius_lg)
+                        .fill(h_bg)
+                        .border(1.0, border_col)
+                        .child(render_icon(&core_icons::APPSTORE, 22.0, h_fg, cx))
+                        .child(
+                            text(if is_zh {
+                                "空白画布：点击左侧分类添加积木"
+                            } else {
+                                "Empty workspace: pick a category to add blocks"
+                            })
+                            .font(env.theme.font_strong())
+                            .color(h_fg),
+                        ),
+                ),
+        );
+    }
+
+    // Bottom-right Trashcan
+    if show_trashcan {
+        let over_trash = matches!(
+            &ui.drag,
+            Some(BlockDragState::Block { over_trash: true, .. })
+                | Some(BlockDragState::FlyoutSpawn { over_trash: true, .. })
+        );
+        canvas_surface = canvas_surface.child(build_trashcan_button(
+            env,
+            cx,
+            ui.canvas_size,
+            ws.trash.len(),
+            over_trash,
+            ui.trashcan_open,
+        ));
+    }
 
     let mut stage = el()
         .key(format!("{key}-canvas"))
@@ -2031,11 +2514,6 @@ fn build_canvas_stage(
         .h_full()
         .fill(if dark { hex(0x111827) } else { hex(0xF8FAFC) })
         .clip_rounded(0.0)
-        .cursor(if matches!(ui.drag, Some(BlockDragState::Pan { .. })) {
-            Cursor::Grabbing
-        } else {
-            Cursor::Grab
-        })
         .instant_changes()
         .on_layout_any(move |rect, tx| {
             if rect[2].is_finite() && rect[2] > 60.0 && rect[3].is_finite() && rect[3] > 60.0 {
@@ -2076,122 +2554,66 @@ fn build_canvas_stage(
                 tx.live_only();
             }
         })
-        .on_wheel_handler(canvas_wheel)
-        .on_pointer_move_local_handler(canvas_move)
-        .on_hover_change_any(move |hovered, tx| {
-            if !hovered {
-                let had = st_hv
-                    .get::<BlocklyUiState>(&sc_hv, &k_hv)
-                    .is_some_and(|u| u.hovered_id.is_some());
-                if had {
-                    st_hv.update(&sc_hv, &k_hv, BlocklyUiState::default, |u| {
-                        u.hovered_id = None;
-                    });
-                    tx.instant();
-                }
-            }
-        })
-        .on_drag_handler(canvas_drag)
-        .chain_on_secondary_press_local_handler(canvas_ctx)
-        .child(grid_layer)
-        .child(blocks_layer)
-        .child(label_layer);
+        .child(canvas_surface);
 
-    // Inline Text/Number editor overlay (interactive, sits directly over the active field)
-    if let Some(ie) = &ui.inline_edit {
-        stage = stage.child(build_inline_field_editor(env, ie));
-    }
-
-    // Zero-size anchor probe for ContextMenu / Dropdown / Colour / Variable popups
-    if let Some(pos) = match &ui.popup {
-        Some(BlocklyPopupState::ContextMenu { canvas_pos, .. }) => Some(*canvas_pos),
-        Some(BlocklyPopupState::Dropdown { anchor_pos, .. })
-        | Some(BlocklyPopupState::Colour { anchor_pos, .. })
-        | Some(BlocklyPopupState::Variable { anchor_pos, .. }) => Some(*anchor_pos),
-        None => None,
-    } {
-        let ax = pos[0].clamp(4.0, (ui.canvas_size.0 - 8.0).max(8.0));
-        let ay = pos[1].clamp(4.0, (ui.canvas_size.1 - 8.0).max(8.0));
-        stage = stage.child(
-            el().key(format!("{key}-popup-anchor"))
-                .pin(Some(ax), Some(ay), None, None)
-                .size(1.0, 1.0)
-                .inert()
-                .a11y_hidden(),
-        );
-    }
-
-    // Subtle status pill (Copy / JSON import / error) — static, 0 FPS idle
-    if let Some(toast) = &ui.status_toast {
-        let t_bg = popup_surface_bg(dark);
-        let t_fg = ensure_aa_ink(if dark { hex(0xF1F5F9) } else { hex(0x0F172A) }, t_bg);
-        stage = stage.child(
-            el().key(format!("{key}-toast"))
-                .pin(Some(14.0), None, None, Some(14.0))
-                .px(10.0)
-                .h(26.0)
-                .radius(13.0)
-                .fill(t_bg)
-                .border(1.0, border_col)
-                .center()
-                .inert()
-                .child(text(toast.clone()).font(TextStyle::new(11.0, 500.0).lh(14.0)).color(t_fg)),
-        );
-    }
-
-    // Empty workspace hint (when no visible blocks)
-    if ws.block_count() == 0 {
-        let h_bg = popup_surface_bg(dark);
-        let h_fg = ensure_aa_ink(if dark { hex(0xCBD5E1) } else { hex(0x334155) }, h_bg);
-        stage = stage.child(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .center()
-                .inert()
-                .child(
-                    col()
-                        .padding(18.0)
-                        .gap(6.0)
-                        .center()
-                        .radius(env.theme.border_radius_lg)
-                        .fill(h_bg)
-                        .border(1.0, border_col)
-                        .child(render_icon(&core_icons::APPSTORE, 22.0, h_fg, cx))
-                        .child(
-                            text(if is_zh {
-                                "空白画布：点击左侧分类添加积木"
-                            } else {
-                                "Empty workspace: pick a category to add blocks"
-                            })
-                            .font(env.theme.font_strong())
-                            .color(h_fg),
-                        ),
-                ),
-        );
-    }
-
-    // Bottom-right Trashcan
-    if show_trashcan {
-        let over_trash = matches!(
-            &ui.drag,
-            Some(BlockDragState::Block { over_trash: true, .. })
-                | Some(BlockDragState::FlyoutSpawn { over_trash: true, .. })
-        );
-        stage = stage.child(build_trashcan_button(
-            env,
-            cx,
-            ui.canvas_size,
-            ws.trash.len(),
-            over_trash,
-            ui.trashcan_open,
-        ));
-    }
-
-    // Slide-out Flyout Drawer (rendered over left edge of canvas so blocks don't jump!)
+    // Slide-out Flyout Drawer (sibling of canvas_surface so wheel never bubbles to canvas zoom!)
     if show_toolbox
         && let Some(cat) = ui.active_category
     {
-        stage = stage.child(build_flyout_drawer(env, cx, cat, ui.renderer, ui.canvas_size.0));
+        stage = stage.child(build_flyout_drawer(env, cx, ui, cat, ui.renderer, ui.canvas_size.0));
     }
+
+    // Topmost `.inert()` flyout drag-out overlay rendered ABOVE both canvas and flyout.
+    let mut drag_overlay = el()
+        .key(format!("{key}-flyout-drag-overlay"))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .clip_rounded(0.0)
+        .motion(Spring::NONE)
+        .inert()
+        .a11y_hidden();
+    if !flyout_drag_ids.is_empty() {
+        let ws_drag = ws.clone();
+        let lay_drag = layout.clone();
+        let inc_vec = flyout_drag_ids.clone();
+        let drag_state = PaintOverlayState {
+            selected_id: ui.selected_id.clone(),
+            hovered_id: None,
+            dragging_ids: flyout_drag_ids.clone(),
+            snap_candidate: None,
+            active_exec_id: None,
+        };
+        let drag_canvas = canvas_with(move |_box_sz, _| {
+            let inc: BTreeSet<&str> = inc_vec.iter().map(String::as_str).collect();
+            paint_workspace_filtered(
+                &ws_drag,
+                &lay_drag,
+                vp,
+                style,
+                dark,
+                &drag_state,
+                Some(&inc),
+                None,
+            )
+        })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .clip_rounded(0.0)
+        .inert();
+        let inc_set: BTreeSet<&str> = flyout_drag_ids.iter().map(String::as_str).collect();
+        let drag_labels = render_block_text_layer_filtered(
+            ws,
+            layout,
+            vp,
+            is_zh,
+            dark,
+            Some((ui.canvas_size.0.max(200.0), ui.canvas_size.1.max(200.0))),
+            None,
+            format!("{key}-flyout-drag-labels"),
+            Some(&inc_set),
+            None,
+        );
+        drag_overlay = drag_overlay.child(drag_canvas).child(drag_labels);
+    }
+    stage = stage.child(drag_overlay);
 
     env.parts.apply_part(BlocklyPart::Canvas, stage, env.theme)
 }
@@ -2201,10 +2623,11 @@ fn build_block_text_overlay(
     ui: &BlocklyUiState,
     ws: &BlockWorkspace,
     layout: &WorkspaceLayout,
+    exclude_ids: Option<&BTreeSet<&str>>,
 ) -> El {
     let cw = ui.canvas_size.0.max(200.0);
     let ch = ui.canvas_size.1.max(200.0);
-    render_block_text_layer(
+    render_block_text_layer_filtered(
         ws,
         layout,
         ui.viewport,
@@ -2213,6 +2636,8 @@ fn build_block_text_overlay(
         Some((cw, ch)),
         ui.inline_edit.as_ref(),
         format!("{}-labels", env.key),
+        None,
+        exclude_ids,
     )
 }
 
@@ -2227,6 +2652,22 @@ fn render_block_text_layer(
     inline_edit: Option<&InlineFieldEdit>,
     key: String,
 ) -> El {
+    render_block_text_layer_filtered(ws, layout, vp, is_zh, dark, clip_size, inline_edit, key, None, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_block_text_layer_filtered(
+    ws: &BlockWorkspace,
+    layout: &WorkspaceLayout,
+    vp: BlockViewport,
+    is_zh: bool,
+    dark: bool,
+    clip_size: Option<(f32, f32)>,
+    inline_edit: Option<&InlineFieldEdit>,
+    key: String,
+    include_ids: Option<&BTreeSet<&str>>,
+    exclude_ids: Option<&BTreeSet<&str>>,
+) -> El {
     let z = vp.zoom;
     let (cap_bg, cap_fg, cap_border) = opaque_capsule_colors(dark);
     let mut layer = el()
@@ -2237,6 +2678,16 @@ fn render_block_text_layer(
         .a11y_hidden();
 
     for bid in &layout.paint_order {
+        if let Some(inc) = include_ids
+            && !inc.contains(bid.as_str())
+        {
+            continue;
+        }
+        if let Some(exc) = exclude_ids
+            && exc.contains(bid.as_str())
+        {
+            continue;
+        }
         let Some(m) = layout.blocks.get(bid) else {
             continue;
         };
@@ -3297,33 +3748,47 @@ fn build_code_tab(env: &BuildEnv<'_>, cx: &UiCtx, ui: &BlocklyUiState, ws: &Bloc
                 )
                 .child(copy_btn),
         )
-        .child(
-            col()
-                .key(format!("{key}-code-scroll"))
-                .w_full()
-                .grow(1.0)
-                .min_w(0.0)
-                .min_h(0.0)
-                .padding(10.0)
-                .radius(env.theme.border_radius_sm)
-                .fill(code_bg)
-                .border(1.0, border_c)
-                .scroll(ScrollSpec::default())
-                .child(
+        .child({
+            let scroll_key = format!("{key}-code-scroll-x");
+            let sb_key = format!("{key}-code-sb");
+            let code_wrap = wrap_with_overlay_scrollbar(
+                env,
+                format!("{key}-code-scroll"),
+                scroll_key.clone(),
+                &sb_key,
+                true,
+                true,
+                false,
+                border_c,
+                move |sb| {
                     col()
-                        .key(format!("{key}-code-scroll-x"))
+                        .key(scroll_key)
                         .w_full()
+                        .h_full()
                         .min_w(0.0)
-                        .scroll_x()
+                        .min_h(0.0)
+                        .pl(10.0)
+                        .pt(10.0)
+                        .pr(14.0)
+                        .pb(14.0)
+                        .scroll(ScrollSpec::default())
+                        .scroll_xy()
+                        .overscroll_behavior(OverscrollBehavior::Contain)
+                        .chain_scroll_offset(move |pos: ScrollPos| sb.sync(pos))
                         .child(
                             text(code)
                                 .font(TextStyle::new(11.5, 400.0).mono().lh(17.0))
                                 .color(code_fg)
                                 .selectable(true)
                                 .shrink_by(0.0),
-                        ),
-                ),
-        )
+                        )
+                },
+            );
+            code_wrap
+                .radius(env.theme.border_radius_sm)
+                .fill(code_bg)
+                .border(1.0, border_c)
+        })
 }
 
 fn build_run_tab(env: &BuildEnv<'_>, cx: &UiCtx, ui: &BlocklyUiState) -> El {
@@ -3423,15 +3888,7 @@ fn build_run_tab(env: &BuildEnv<'_>, cx: &UiCtx, ui: &BlocklyUiState) -> El {
                 .color(muted),
         );
 
-    let mut body = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(8.0)
-        .gap(8.0)
-        .scroll(ScrollSpec::default())
-        .child(btn_row)
-        .child(status_row);
+    let mut body_items: Vec<El> = vec![btn_row, status_row];
 
     // Sensor TEMP_C quick chips (18°C / 25°C / 32°C)
     let cur_temp = rt.hardware.sensors.get("TEMP_C").copied().unwrap_or(31.5);
@@ -3592,7 +4049,7 @@ fn build_run_tab(env: &BuildEnv<'_>, cx: &UiCtx, ui: &BlocklyUiState) -> El {
         );
     }
 
-    body = body.child(hw_card);
+    body_items.push(hw_card);
 
     // Variable Watch Table
     let mut vars_card = col()
@@ -3630,7 +4087,7 @@ fn build_run_tab(env: &BuildEnv<'_>, cx: &UiCtx, ui: &BlocklyUiState) -> El {
             );
         }
     }
-    body = body.child(vars_card);
+    body_items.push(vars_card);
 
     // Console Log
     let mut con_card = col()
@@ -3663,7 +4120,37 @@ fn build_run_tab(env: &BuildEnv<'_>, cx: &UiCtx, ui: &BlocklyUiState) -> El {
             );
         }
     }
-    body.child(con_card)
+    body_items.push(con_card);
+    let scroll_key = format!("{key}-run-scroll");
+    let sb_key = format!("{key}-run-sb");
+    wrap_with_overlay_scrollbar(
+        env,
+        format!("{key}-run-scroll-wrap"),
+        scroll_key.clone(),
+        &sb_key,
+        true,
+        false,
+        false,
+        border_c,
+        move |sb| {
+            let mut body = col()
+                .key(scroll_key)
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .pl(8.0)
+                .pr(12.0)
+                .py(8.0)
+                .gap(8.0)
+                .scroll(ScrollSpec::default())
+                .overscroll_behavior(OverscrollBehavior::Contain)
+                .chain_scroll_offset(move |pos: ScrollPos| sb.sync_v(pos));
+            for item in body_items {
+                body = body.child(item);
+            }
+            body
+        },
+    )
 }
 
 fn build_json_tab(env: &BuildEnv<'_>, cx: &UiCtx, ws: &BlockWorkspace) -> El {
@@ -3777,24 +4264,44 @@ fn build_json_tab(env: &BuildEnv<'_>, cx: &UiCtx, ws: &BlockWorkspace) -> El {
                 )
                 .child(row().gap(4.0).shrink_by(0.0).child(copy_btn).child(reimport_btn)),
         )
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .padding(10.0)
-                .radius(env.theme.border_radius_sm)
-                .fill(code_bg)
-                .border(1.0, border_c)
-                .scroll(ScrollSpec::default())
-                .child(
-                    text(json_text)
-                        .font(TextStyle::new(10.5, 400.0).mono().lh(15.0))
-                        .color(code_fg)
-                        .selectable(true)
-                        .wrap(),
-                ),
-        )
+        .child({
+            let scroll_key = format!("{key}-json-scroll");
+            let sb_key = format!("{key}-json-sb");
+            wrap_with_overlay_scrollbar(
+                env,
+                format!("{key}-json-scroll-wrap"),
+                scroll_key.clone(),
+                &sb_key,
+                true,
+                false,
+                false,
+                border_c,
+                move |sb| {
+                    col()
+                        .key(scroll_key)
+                        .w_full()
+                        .h_full()
+                        .min_h(0.0)
+                        .pl(10.0)
+                        .pt(10.0)
+                        .pr(14.0)
+                        .pb(10.0)
+                        .scroll(ScrollSpec::default())
+                        .overscroll_behavior(OverscrollBehavior::Contain)
+                        .chain_scroll_offset(move |pos: ScrollPos| sb.sync_v(pos))
+                        .child(
+                            text(json_text)
+                                .font(TextStyle::new(10.5, 400.0).mono().lh(15.0))
+                                .color(code_fg)
+                                .selectable(true)
+                                .wrap(),
+                        )
+                },
+            )
+            .radius(env.theme.border_radius_sm)
+            .fill(code_bg)
+            .border(1.0, border_c)
+        })
 }
 
 fn push_active_popups(env: &BuildEnv<'_>, cx: &UiCtx, ui: &BlocklyUiState, ws: &BlockWorkspace) {
@@ -4996,6 +5503,612 @@ mod tests {
                 "narrow inset fit placed block left at {narrow_left:.1} behind 256px flyout"
             );
         }
+    }
+
+    #[test]
+    fn flyout_real_drag_out_tracks_drops_at_exact_world_coords_and_undoes() {
+        use antd_primitives::testing::RuneTestHarness;
+        use antd_tokens::locale::AntLocale;
+        use antd_tokens::theme::AntTheme;
+
+        let mut h = RuneTestHarness::new(
+            (),
+            |_, cx| {
+                let theme = AntTheme::light().with_viewport(1280.0);
+                let sub = cx.with_theme(theme);
+                let zh_cx = sub.with_locale(AntLocale::zh_cn());
+                col().w_full().padding(16.0).child(
+                    BlocklyWorkspace::new("blk")
+                        .preset(BlocklyPreset::SmartTempController)
+                        .height(600.0)
+                        .build(&zh_cx),
+                )
+            },
+            (1280.0, 820.0),
+        );
+        h.pump_rendered_frames(3, 1.0 / 60.0);
+
+        let ctrl = BlocklyController::new(h.store(), "", "blk");
+        let before_ws = ctrl.workspace_snapshot().expect("initial ws");
+        let before_count = before_ws.block_count();
+        let before_code = generate_code(&before_ws, CodeTarget::Python);
+        assert!(!before_code.contains("def compute():"));
+
+        h.click_key("blk-cat-functions");
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        assert_eq!(ctrl.active_category(), Some(BlockCategory::Functions));
+
+        let els = h.elements();
+        let card = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("blk-flyout-procedures_defreturn"))
+            .expect("defreturn card");
+        let canvas_el = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("blk-canvas"))
+            .expect("canvas");
+
+        let sx = card.rect[0] + card.rect[2] * 0.5;
+        let sy = card.rect[1] + card.rect[3] * 0.5;
+        let drop_wx = canvas_el.rect[0] + canvas_el.rect[2] - 180.0;
+        let drop_wy = canvas_el.rect[1] + 240.0;
+
+        // Multi-step pointer drag from flyout card across to right side of canvas.
+        h.runtime_mut().pointer_move(sx, sy);
+        h.step(1.0 / 60.0);
+        h.runtime_mut().pointer_down(sx, sy);
+        h.pump_frames(2, 1.0 / 60.0);
+        let steps = 10;
+        for i in 1..=steps {
+            let t = i as f32 / steps as f32;
+            let px = sx + (drop_wx - sx) * t;
+            let py = sy + (drop_wy - sy) * t;
+            h.runtime_mut().pointer_move(px, py);
+            h.pump_frames(1, 1.0 / 60.0);
+        }
+
+        // Mid-drag assertions: flyout remains mounted (keeping drag capture alive),
+        // topmost drag overlay renders the dragged block labels above the flyout,
+        // and the block tracks the cursor 1:1 in world space.
+        let mid_els = h.elements();
+        assert!(
+            mid_els
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("blk-flyout")),
+            "flyout must stay mounted during drag so Rune drag capture survives"
+        );
+        let drag_texts: Vec<String> = mid_els
+            .iter()
+            .filter(|e| !e.exiting && e.path.contains("/blk-flyout-drag-labels/"))
+            .filter_map(|e| e.text.clone())
+            .collect();
+        assert!(
+            drag_texts.iter().any(|t| t.contains("定义"))
+                && drag_texts.iter().any(|t| t.contains("compute")),
+            "topmost drag overlay must show dragged block labels mid-drag, got {drag_texts:?}"
+        );
+        let ui_mid = h
+            .store()
+            .get::<BlocklyUiState>("", "blk")
+            .expect("ui mid drag");
+        assert!(
+            matches!(
+                ui_mid.drag,
+                Some(BlockDragState::FlyoutSpawn {
+                    moved: true,
+                    over_flyout: false,
+                    ..
+                })
+            ),
+            "expected active FlyoutSpawn over open canvas, got {:?}",
+            ui_mid.drag
+        );
+        let vp = ui_mid.viewport;
+        let expected_mid_world = vp.screen_to_world([
+            drop_wx - ui_mid.canvas_origin.0,
+            drop_wy - ui_mid.canvas_origin.1,
+        ]);
+        let mid_blk = ui_mid
+            .ws
+            .as_ref()
+            .and_then(|w| w.blocks.values().find(|b| b.kind == "procedures_defreturn"))
+            .expect("spawned block mid drag");
+        assert!(
+            (mid_blk.x - expected_mid_world[0]).abs() < 1.0
+                && (mid_blk.y - expected_mid_world[1]).abs() < 1.0,
+            "mid-drag block ({}, {}) must track cursor world {:?}",
+            mid_blk.x,
+            mid_blk.y,
+            expected_mid_world
+        );
+
+        // Release on open canvas -> drops at exact cursor world coordinates & closes flyout.
+        h.runtime_mut().pointer_up(drop_wx, drop_wy);
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+
+        assert_eq!(
+            ctrl.active_category(),
+            None,
+            "flyout must close cleanly after drop onto open canvas"
+        );
+        let after_ws = ctrl.workspace_snapshot().expect("ws after drop");
+        assert!(after_ws.block_count() > before_count);
+        let dropped = after_ws
+            .blocks
+            .values()
+            .find(|b| b.kind == "procedures_defreturn")
+            .expect("dropped defreturn block");
+        assert!(
+            (dropped.x - expected_mid_world[0]).abs() < 1.0
+                && (dropped.y - expected_mid_world[1]).abs() < 1.0,
+            "dropped block ({}, {}) must land at exact release world {:?}",
+            dropped.x,
+            dropped.y,
+            expected_mid_world
+        );
+        let after_code = generate_code(&after_ws, CodeTarget::Python);
+        assert!(
+            after_code.contains("def compute():"),
+            "main.py must contain def compute(): after drop, got:\n{after_code}"
+        );
+
+        // Exactly ONE Undo step cleanly removes the dropped block.
+        h.click_key("blk-undo");
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        let undone_ws = ctrl.workspace_snapshot().expect("ws after undo");
+        assert_eq!(
+            undone_ws.block_count(),
+            before_count,
+            "single Undo must cleanly remove the dropped block"
+        );
+        assert!(
+            !generate_code(&undone_ws, CodeTarget::Python).contains("def compute():"),
+            "main.py must no longer contain def compute(): after Undo"
+        );
+
+        // Follow-up pure click on a flyout card must NOT be swallowed by drag suppression.
+        h.click_key("blk-cat-functions");
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        h.click_key("blk-flyout-procedures_defnoreturn");
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        let click_ws = ctrl.workspace_snapshot().expect("ws after follow-up click");
+        assert!(
+            click_ws
+                .blocks
+                .values()
+                .any(|b| b.kind == "procedures_defnoreturn"),
+            "pure click after a drag must still spawn block (suppress flag must not stick)"
+        );
+    }
+
+    #[test]
+    fn flyout_drag_cancel_over_flyout_and_trashcan_leaves_zero_stray_state() {
+        use antd_primitives::testing::RuneTestHarness;
+        use antd_tokens::locale::AntLocale;
+        use antd_tokens::theme::AntTheme;
+
+        let mut h = RuneTestHarness::new(
+            (),
+            |_, cx| {
+                let theme = AntTheme::light().with_viewport(1280.0);
+                let sub = cx.with_theme(theme);
+                let zh_cx = sub.with_locale(AntLocale::zh_cn());
+                col().w_full().padding(16.0).child(
+                    BlocklyWorkspace::new("blk")
+                        .preset(BlocklyPreset::SmartTempController)
+                        .height(600.0)
+                        .build(&zh_cx),
+                )
+            },
+            (1280.0, 820.0),
+        );
+        h.pump_rendered_frames(3, 1.0 / 60.0);
+
+        let ctrl = BlocklyController::new(h.store(), "", "blk");
+        let base_ws = ctrl.workspace_snapshot().expect("base ws");
+        let base_count = base_ws.block_count();
+        let base_code = generate_code(&base_ws, CodeTarget::Python);
+        let base_undo = base_ws.can_undo();
+
+        // Case A: drag onto canvas then back over flyout -> cancel, zero undo pollution.
+        h.click_key("blk-cat-functions");
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        let card = h
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("blk-flyout-procedures_defreturn"))
+            .expect("card");
+        let canvas = h
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("blk-canvas"))
+            .expect("canvas");
+        let sx = card.rect[0] + card.rect[2] * 0.5;
+        let sy = card.rect[1] + card.rect[3] * 0.5;
+        h.runtime_mut().pointer_move(sx, sy);
+        h.step(1.0 / 60.0);
+        h.runtime_mut().pointer_down(sx, sy);
+        h.step(1.0 / 60.0);
+        h.runtime_mut().pointer_move(canvas.rect[0] + 450.0, sy);
+        h.pump_frames(2, 1.0 / 60.0);
+        h.runtime_mut().pointer_move(sx, sy);
+        h.pump_frames(2, 1.0 / 60.0);
+        h.runtime_mut().pointer_up(sx, sy);
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        let ws_a = ctrl.workspace_snapshot().expect("ws A");
+        assert_eq!(ws_a.block_count(), base_count, "flyout cancel must not add blocks");
+        assert_eq!(generate_code(&ws_a, CodeTarget::Python), base_code);
+        assert_eq!(ws_a.can_undo(), base_undo, "flyout cancel must not pollute undo stack");
+        assert_eq!(
+            ctrl.active_category(),
+            Some(BlockCategory::Functions),
+            "returning block back into flyout leaves flyout open"
+        );
+
+        // Case B: micro-drag (8px jitter) released inside flyout -> cancel, never buried!
+        h.runtime_mut().pointer_down(sx, sy);
+        h.step(1.0 / 60.0);
+        h.runtime_mut().pointer_move(sx + 8.0, sy);
+        h.pump_frames(2, 1.0 / 60.0);
+        h.runtime_mut().pointer_up(sx + 8.0, sy);
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        let ws_b = ctrl.workspace_snapshot().expect("ws B");
+        assert_eq!(ws_b.block_count(), base_count, "micro-drag inside flyout must cancel cleanly");
+        assert_eq!(ws_b.can_undo(), base_undo);
+
+        // Case C: drag onto Trashcan -> live over_trash highlight, release cancels cleanly.
+        let trash = h
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("blk-trashcan"))
+            .expect("trashcan");
+        let tx_pt = trash.rect[0] + trash.rect[2] * 0.5;
+        let ty_pt = trash.rect[1] + trash.rect[3] * 0.5;
+        h.runtime_mut().pointer_move(sx, sy);
+        h.step(1.0 / 60.0);
+        h.runtime_mut().pointer_down(sx, sy);
+        h.step(1.0 / 60.0);
+        h.runtime_mut().pointer_move(canvas.rect[0] + 450.0, ty_pt);
+        h.pump_frames(1, 1.0 / 60.0);
+        h.runtime_mut().pointer_move(tx_pt, ty_pt);
+        h.pump_frames(2, 1.0 / 60.0);
+        let mid_ui = h
+            .store()
+            .get::<BlocklyUiState>("", "blk")
+            .expect("mid trash ui");
+        assert!(
+            matches!(
+                mid_ui.drag,
+                Some(BlockDragState::FlyoutSpawn {
+                    over_trash: true,
+                    ..
+                })
+            ),
+            "dragging over trashcan must activate live over_trash highlight, got {:?}",
+            mid_ui.drag
+        );
+        h.runtime_mut().pointer_up(tx_pt, ty_pt);
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        let ws_c = ctrl.workspace_snapshot().expect("ws C");
+        assert_eq!(ws_c.block_count(), base_count, "trashcan drop must cancel spawn");
+        assert_eq!(generate_code(&ws_c, CodeTarget::Python), base_code);
+        assert_eq!(ws_c.can_undo(), base_undo, "trashcan cancel must not pollute undo stack");
+        assert_eq!(ctrl.active_category(), None);
+
+        // Case D: drag out and cancel with Escape.
+        h.click_key("blk-cat-functions");
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        let card2 = h
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("blk-flyout-procedures_defnoreturn"))
+            .expect("card2");
+        let sx2 = card2.rect[0] + card2.rect[2] * 0.5;
+        let sy2 = card2.rect[1] + card2.rect[3] * 0.5;
+        h.runtime_mut().pointer_move(sx2, sy2);
+        h.step(1.0 / 60.0);
+        h.runtime_mut().pointer_down(sx2, sy2);
+        h.step(1.0 / 60.0);
+        h.runtime_mut().pointer_move(canvas.rect[0] + 460.0, sy2);
+        h.pump_frames(2, 1.0 / 60.0);
+        h.press_key(Key::Escape);
+        h.pump_frames(1, 1.0 / 60.0);
+        h.runtime_mut().pointer_up(canvas.rect[0] + 460.0, sy2);
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        let ws_d = ctrl.workspace_snapshot().expect("ws D");
+        assert_eq!(ws_d.block_count(), base_count, "Escape cancel must remove temp block");
+        assert_eq!(ws_d.can_undo(), base_undo);
+    }
+
+    #[test]
+    fn flyout_drag_and_snap_onto_compatible_canvas_connection() {
+        use antd_primitives::testing::RuneTestHarness;
+        use antd_tokens::locale::AntLocale;
+        use antd_tokens::theme::AntTheme;
+
+        let mut h = RuneTestHarness::new(
+            (),
+            |_, cx| {
+                let theme = AntTheme::light().with_viewport(1280.0);
+                let sub = cx.with_theme(theme);
+                let zh_cx = sub.with_locale(AntLocale::zh_cn());
+                col().w_full().padding(16.0).child(
+                    BlocklyWorkspace::new("blk")
+                        .preset(BlocklyPreset::SmartTempController)
+                        .height(600.0)
+                        .build(&zh_cx),
+                )
+            },
+            (1280.0, 820.0),
+        );
+        h.pump_rendered_frames(3, 1.0 / 60.0);
+
+        let ctrl = BlocklyController::new(h.store(), "", "blk");
+        h.click_key("blk-cat-functions");
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+
+        // Locate the last statement block in the SmartTemp stack and aim right at its bottom `next` anchor.
+        let ui = h.store().get::<BlocklyUiState>("", "blk").expect("ui");
+        let ws = ui.ws.as_ref().expect("ws");
+        let lay = layout_workspace(ws, ui.renderer, true, false);
+        let target_anchor = lay
+            .blocks
+            .values()
+            .find_map(|m| {
+                let b = ws.get(&m.id)?;
+                if b.shape == BlockShapeKind::Statement && b.next.is_none() && !b.is_shadow {
+                    Some((m.id.clone(), [m.x, m.y + m.height]))
+                } else {
+                    None
+                }
+            })
+            .expect("statement block with open next connection");
+        let target_screen = ui.viewport.world_to_screen(target_anchor.1);
+        let drop_win_x = ui.canvas_origin.0 + target_screen[0];
+        let drop_win_y = ui.canvas_origin.1 + target_screen[1];
+
+        let card = h
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("blk-flyout-procedures_callnoreturn"))
+            .expect("callnoreturn card");
+        let sx = card.rect[0] + card.rect[2] * 0.5;
+        let sy = card.rect[1] + card.rect[3] * 0.5;
+
+        h.runtime_mut().pointer_move(sx, sy);
+        h.step(1.0 / 60.0);
+        h.runtime_mut().pointer_down(sx, sy);
+        h.step(1.0 / 60.0);
+        h.runtime_mut().pointer_move(drop_win_x - 60.0, drop_win_y);
+        h.pump_frames(1, 1.0 / 60.0);
+        h.runtime_mut().pointer_move(drop_win_x + 4.0, drop_win_y + 4.0);
+        h.pump_frames(2, 1.0 / 60.0);
+
+        let mid_ui = h.store().get::<BlocklyUiState>("", "blk").expect("mid ui");
+        assert!(
+            matches!(
+                &mid_ui.drag,
+                Some(BlockDragState::FlyoutSpawn {
+                    snap_candidate: Some(_),
+                    ..
+                })
+            ),
+            "expected live snap_candidate mid-drag over open next connection, got {:?}",
+            mid_ui.drag
+        );
+
+        h.runtime_mut().pointer_up(drop_win_x + 4.0, drop_win_y + 4.0);
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+
+        let after_ws = ctrl.workspace_snapshot().expect("after snap ws");
+        let snapped = after_ws
+            .blocks
+            .values()
+            .find(|b| b.kind == "procedures_callnoreturn")
+            .expect("snapped call block");
+        assert!(
+            snapped.parent.is_some(),
+            "dropped statement block must snap into parent connection, got parent=None"
+        );
+        assert_eq!(ctrl.active_category(), None);
+    }
+
+    #[test]
+    fn flyout_click_to_insert_never_buried_both_demos_and_styles() {
+        use antd_primitives::testing::RuneTestHarness;
+        use antd_tokens::locale::AntLocale;
+        use antd_tokens::theme::AntTheme;
+
+        let configs = [
+            ("blk", BlocklyPreset::SmartTempController, BlocklyRendererStyle::Zelos, true, 600.0_f32),
+            ("blk-style", BlocklyPreset::InteractivePlayground, BlocklyRendererStyle::Geras, false, 420.0),
+            ("blk-style", BlocklyPreset::InteractivePlayground, BlocklyRendererStyle::Thrasos, false, 420.0),
+        ];
+
+        for (key, preset, style, show_insp, height) in configs {
+            for dark in [false, true] {
+                let mut h = RuneTestHarness::new(
+                    (),
+                    move |_, cx| {
+                        let base = if dark {
+                            AntTheme::dark()
+                        } else {
+                            AntTheme::light()
+                        };
+                        let theme = base.with_viewport(1280.0);
+                        let sub = cx.with_theme(theme);
+                        let zh_cx = sub.with_locale(AntLocale::zh_cn());
+                        col().w_full().padding(16.0).child(
+                            BlocklyWorkspace::new(key)
+                                .preset(preset)
+                                .renderer_style(style)
+                                .show_inspector(show_insp)
+                                .height(height)
+                                .build(&zh_cx),
+                        )
+                    },
+                    (1280.0, 820.0),
+                );
+                h.pump_rendered_frames(3, 1.0 / 60.0);
+
+                h.click_key(&format!("{key}-cat-functions"));
+                h.pump_rendered_frames(2, 1.0 / 60.0);
+                h.click_key(&format!("{key}-flyout-procedures_defnoreturn"));
+                h.pump_rendered_frames(2, 1.0 / 60.0);
+                h.click_key(&format!("{key}-flyout-procedures_defreturn"));
+                h.pump_rendered_frames(2, 1.0 / 60.0);
+
+                let els = h.elements();
+                let flyout_el = els
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("{key}-flyout")))
+                    .expect("flyout");
+                let canvas_el = els
+                    .iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("{key}-canvas")))
+                    .expect("canvas");
+                let flyout_right_local =
+                    (flyout_el.rect[0] + flyout_el.rect[2]) - canvas_el.rect[0];
+
+                let ui = h.store().get::<BlocklyUiState>("", key).expect("ui");
+                let ws = ui.ws.as_ref().expect("ws");
+                let lay = layout_workspace(ws, style, true, dark);
+
+                for kind in ["procedures_defnoreturn", "procedures_defreturn"] {
+                    let b = ws
+                        .blocks
+                        .values()
+                        .find(|b| b.kind == kind)
+                        .unwrap_or_else(|| panic!("missing clicked block `{kind}`"));
+                    let m = lay.blocks.get(&b.id).expect("metrics");
+                    let screen_left = ui.viewport.world_to_screen([m.x, m.y])[0];
+                    assert!(
+                        screen_left >= flyout_right_local + 20.0 - 0.5,
+                        "{key} ({style:?}, dark={dark}) clicked `{kind}` left edge {screen_left:.1} buried behind flyout right {flyout_right_local:.1}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flyout_hardware_scrollbar_overflows_scrolls_without_zooming_canvas() {
+        use antd_primitives::testing::RuneTestHarness;
+        use antd_tokens::locale::AntLocale;
+        use antd_tokens::theme::AntTheme;
+
+        let mut h = RuneTestHarness::new(
+            (),
+            |_, cx| {
+                let theme = AntTheme::light().with_viewport(1280.0);
+                let sub = cx.with_theme(theme);
+                let zh_cx = sub.with_locale(AntLocale::zh_cn());
+                col().w_full().padding(16.0).child(
+                    BlocklyWorkspace::new("blk")
+                        .preset(BlocklyPreset::SmartTempController)
+                        .height(600.0)
+                        .build(&zh_cx),
+                )
+            },
+            (1280.0, 820.0),
+        );
+        h.pump_rendered_frames(3, 1.0 / 60.0);
+
+        let ctrl = BlocklyController::new(h.store(), "", "blk");
+        h.click_key("blk-cat-hardware");
+        h.pump_rendered_frames(3, 1.0 / 60.0);
+
+        let zoom_before = ctrl.viewport().expect("vp before").zoom;
+        let els = h.elements();
+        let track = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("blk-flyout-sb-hardware/v-scrollbar"))
+            .expect("hardware flyout v-scrollbar track must exist");
+        let thumb = els
+            .iter()
+            .find(|e| {
+                !e.exiting && e.key.as_deref() == Some("blk-flyout-sb-hardware/v-scrollbar-thumb")
+            })
+            .expect("hardware flyout v-scrollbar thumb must exist");
+        assert!(track.rect[3] > 100.0, "track height invalid: {:?}", track.rect);
+        assert!(
+            thumb.rect[3] >= 20.0 && thumb.rect[3] < track.rect[3],
+            "thumb height {:?} must indicate overflow within track {:?}",
+            thumb.rect,
+            track.rect
+        );
+        let sb = get_or_init_overlay_scrollbar_handles(&h.store(), "", "blk-flyout-sb-hardware");
+        let pos0 = sb.scroll_pos(1);
+        assert!(pos0.max[1] > 50.0, "hardware flyout must overflow vertically: {pos0:?}");
+        let thumb_y0 = thumb.rect[1];
+
+        // Wheel over the flyout card list scrolls flyout and MUST NOT alter canvas zoom.
+        let flyout_vp = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("blk-flyout-scroll-hardware"))
+            .expect("hardware flyout scroll viewport");
+        let wx = flyout_vp.rect[0] + flyout_vp.rect[2] * 0.4;
+        let wy = flyout_vp.rect[1] + flyout_vp.rect[3] * 0.5;
+        for _ in 0..8 {
+            h.runtime_mut().wheel(wx, wy, -120.0);
+            h.pump_frames(2, 1.0 / 60.0);
+        }
+        let pos_after_wheel = sb.scroll_pos(1);
+        assert!(
+            pos_after_wheel.offset[1] > 100.0,
+            "wheel over flyout must scroll content down, got {pos_after_wheel:?}"
+        );
+        assert!(
+            (ctrl.viewport().expect("vp after wheel").zoom - zoom_before).abs() < 1e-4,
+            "wheel over flyout must NOT zoom the canvas"
+        );
+
+        // Wheel over scrollbar track also scrolls flyout down to the bottom cards without zooming.
+        let trx = track.rect[0] + track.rect[2] * 0.5;
+        let try_pt = track.rect[1] + track.rect[3] * 0.5;
+        for _ in 0..10 {
+            h.runtime_mut().wheel(trx, try_pt, -120.0);
+            h.pump_frames(2, 1.0 / 60.0);
+        }
+        h.pump_rendered_frames(2, 1.0 / 60.0);
+        let pos_bot = sb.scroll_pos(1);
+        assert!(
+            (pos_bot.offset[1] - pos_bot.max[1]).abs() < 2.0,
+            "wheel must reach bottom of hardware flyout: {pos_bot:?}"
+        );
+        assert!(
+            (ctrl.viewport().expect("vp bottom").zoom - zoom_before).abs() < 1e-4,
+            "wheel over scrollbar track must NOT zoom the canvas"
+        );
+
+        let els_bot = h.elements();
+        let thumb_bot = els_bot
+            .iter()
+            .find(|e| {
+                !e.exiting && e.key.as_deref() == Some("blk-flyout-sb-hardware/v-scrollbar-thumb")
+            })
+            .expect("thumb at bottom");
+        assert!(
+            thumb_bot.rect[1] > thumb_y0 + 40.0,
+            "thumb must move downward when scrolled: start={thumb_y0:.1} end={:.1}",
+            thumb_bot.rect[1]
+        );
+        for kind in ["hw_set_led", "hw_sleep_ms", "hw_send_telemetry"] {
+            let card = els_bot
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("blk-flyout-{kind}")))
+                .unwrap_or_else(|| panic!("missing bottom hardware card `{kind}`"));
+            assert!(
+                card.visible[3] > 20.0,
+                "bottom card `{kind}` must be visibly exposed at scroll bottom: rect={:?} vis={:?}",
+                card.rect,
+                card.visible
+            );
+        }
+        assert!(
+            h.next_wake().is_none(),
+            "flyout scrollbar must settle at 0 FPS idle"
+        );
     }
 }
 
