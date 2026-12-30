@@ -20,13 +20,36 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use antd_primitives::store::WidgetStore;
-use rune::{Color, El, Waker};
+use rune::{Color, El, Tx, Waker};
 use rune_mermaid::{DiagramStyle, FenceId, Hover, MermaidError};
 
 const WEB_QUEUE_SCOPE: &str = "__mermaid_web_queue";
 const WEB_QUEUE_KEY: &str = "coordinator";
 const MAX_SETTLED_ENTRIES: usize = 32;
 const STALE_IN_FLIGHT_EPOCHS: u64 = 6;
+/// Maximum bounded retries after a transient [`MermaidError::LayoutLimitExceeded`] timeout
+/// (initial attempt + 2 retries = 3 total attempts; never retries indefinitely).
+pub(crate) const MAX_TIMEOUT_RETRIES: u8 = 2;
+/// One-time cold-start settle window before the very first `wasm32` Mermaid Worker dispatch so
+/// Frame 0 -> Frame 1 `measured_width` settling and concurrent `highlights.wasm` / math boot
+/// spikes clear before the Worker's 500 ms request deadline starts.
+pub(crate) const COLD_START_SETTLE_SECS: f64 = 0.25;
+/// Per-retry cooldown windows after transient `LayoutLimitExceeded` timeouts (seconds).
+pub(crate) const RETRY_BACKOFF_SECS: [f64; MAX_TIMEOUT_RETRIES as usize] = [0.45, 1.00];
+
+/// Returns a retry-scoped [`DiagramStyle`] that perturbs `max_width` by `attempt` ULPs
+/// (`~0.00006 px` per ULP around `680 px`, visually identical) so retries bypass upstream
+/// `rune-mermaid`'s `scenes_slot()` error cache without re-fetching `mermaid.wasm`.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn style_for_attempt(mut style: DiagramStyle, attempt: u8) -> DiagramStyle {
+    if attempt > 0 && style.max_width.is_finite() && style.max_width > 0.0 {
+        let next = f32::from_bits(style.max_width.to_bits().saturating_add(u32::from(attempt)));
+        if next.is_finite() && next > 0.0 {
+            style.max_width = next;
+        }
+    }
+    style
+}
 
 /// Stable identity of one mounted Mermaid render site.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -117,9 +140,10 @@ pub(crate) enum SettledDiagram {
 pub(crate) enum AcquireStatus {
     /// Already completed — render immediately without touching the Worker.
     Cached(SettledDiagram),
-    /// Caller owns the single active Worker slot — invoke `rune_mermaid::try_render_*` now.
-    Active,
-    /// Another job (or sibling owner of the same job) is currently in flight — wait for turn.
+    /// Caller owns the single active Worker slot — invoke `rune_mermaid::try_render_*` using
+    /// [`style_for_attempt`] for `attempt`.
+    Active { attempt: u8 },
+    /// Another job, sibling owner, cold-start settle, or retry cooldown holds the slot.
     Queued,
 }
 
@@ -185,21 +209,79 @@ impl PendingEntry {
     }
 }
 
-#[derive(Default)]
 struct CoordinatorInner {
     generation: u64,
     waker: Option<Waker>,
+    tick_wired: bool,
+    cold_settle_enabled: bool,
+    cold_settle_pending: bool,
+    settled_ok_count: u64,
+    last_now: Option<f64>,
+    cooldown_pending: Option<f64>,
+    cooldown_until: Option<f64>,
     in_flight: Option<InFlightSlot>,
     pending: VecDeque<PendingEntry>,
     owner_jobs: HashMap<MermaidOwnerKey, MermaidJobKey>,
+    retry_counts: HashMap<MermaidJobKey, u8>,
     settled: HashMap<MermaidJobKey, SettledDiagram>,
     settled_order: VecDeque<MermaidJobKey>,
 }
 
+impl Default for CoordinatorInner {
+    fn default() -> Self {
+        let cold_settle_enabled = cfg!(target_arch = "wasm32");
+        Self {
+            generation: 0,
+            waker: None,
+            tick_wired: false,
+            cold_settle_enabled,
+            cold_settle_pending: cold_settle_enabled,
+            settled_ok_count: 0,
+            last_now: None,
+            cooldown_pending: None,
+            cooldown_until: None,
+            in_flight: None,
+            pending: VecDeque::new(),
+            owner_jobs: HashMap::new(),
+            retry_counts: HashMap::new(),
+            settled: HashMap::new(),
+            settled_order: VecDeque::new(),
+        }
+    }
+}
+
 impl CoordinatorInner {
+    fn has_active_cooldown(&self) -> bool {
+        self.cooldown_pending.is_some() || self.cooldown_until.is_some()
+    }
+
+    fn clear_cooldown(&mut self) {
+        self.cooldown_pending = None;
+        self.cooldown_until = None;
+    }
+
+    fn schedule_cooldown(&mut self, delay_secs: f64) {
+        if let Some(now) = self.last_now {
+            self.cooldown_pending = None;
+            self.cooldown_until = Some(now + delay_secs);
+        } else {
+            self.cooldown_until = None;
+            self.cooldown_pending = Some(delay_secs);
+        }
+    }
+
+    fn refresh_pending_epochs(&mut self, epoch: u64) {
+        for entry in &mut self.pending {
+            for (_, ep) in &mut entry.owners {
+                *ep = epoch;
+            }
+        }
+    }
+
     fn promote_next_live(&mut self, epoch: u64) -> bool {
         while let Some(mut entry) = self.pending.pop_front() {
             if self.settled.contains_key(&entry.key) {
+                self.retry_counts.remove(&entry.key);
                 for (o, _) in entry.owners {
                     if self.owner_jobs.get(&o) == Some(&entry.key) {
                         self.owner_jobs.remove(&o);
@@ -209,6 +291,7 @@ impl CoordinatorInner {
             }
             entry.prune_stale_owners(epoch, &mut self.owner_jobs);
             if entry.owners.is_empty() {
+                self.retry_counts.remove(&entry.key);
                 continue;
             }
             self.in_flight = Some(InFlightSlot {
@@ -232,6 +315,7 @@ impl CoordinatorInner {
             cur.owners.retain(|(o, _)| o != owner);
             if cur.owners.is_empty() {
                 self.in_flight = None;
+                self.retry_counts.remove(old_key);
                 self.generation = self.generation.wrapping_add(1);
                 vacated_in_flight = true;
             }
@@ -240,7 +324,11 @@ impl CoordinatorInner {
             self.pending[idx].owners.retain(|(o, _)| o != owner);
             if self.pending[idx].owners.is_empty() {
                 self.pending.remove(idx);
+                self.retry_counts.remove(old_key);
             }
+        }
+        if self.in_flight.is_none() && self.pending.is_empty() {
+            self.clear_cooldown();
         }
         vacated_in_flight
     }
@@ -288,7 +376,9 @@ impl CoordinatorInner {
                 self.owner_jobs.remove(&owner);
             }
             let wake = if vacated {
-                self.promote_next_live(epoch);
+                if !self.has_active_cooldown() {
+                    self.promote_next_live(epoch);
+                }
                 self.waker.clone()
             } else {
                 None
@@ -302,6 +392,7 @@ impl CoordinatorInner {
             if cur.owners.is_empty() || epoch.saturating_sub(cur.last_epoch()) > STALE_IN_FLIGHT_EPOCHS {
                 let stale_key = cur.key.clone();
                 self.clear_owner_refs(&stale_key);
+                self.retry_counts.remove(&stale_key);
                 self.in_flight = None;
                 self.generation = self.generation.wrapping_add(1);
             }
@@ -310,14 +401,29 @@ impl CoordinatorInner {
         if let Some(cur) = self.in_flight.as_mut() {
             if cur.key == key {
                 let is_primary = cur.refresh_owner(&owner, epoch);
-                self.owner_jobs.insert(owner, key);
+                self.owner_jobs.insert(owner, key.clone());
+                let attempt = self.retry_counts.get(&key).copied().unwrap_or(0);
                 let status = if is_primary {
-                    AcquireStatus::Active
+                    AcquireStatus::Active { attempt }
                 } else {
                     AcquireStatus::Queued
                 };
                 return (status, None);
             }
+            self.enqueue_owner(owner, key, epoch);
+            return (AcquireStatus::Queued, None);
+        }
+
+        // Defer the very first job on cold start (only when `tick_web_queue` is wired) so initial
+        // layout width settling and concurrent WASM worker boots clear before the 500 ms deadline.
+        if self.cold_settle_pending && self.tick_wired {
+            self.cold_settle_pending = false;
+            self.schedule_cooldown(COLD_START_SETTLE_SECS);
+            self.enqueue_owner(owner, key, epoch);
+            return (AcquireStatus::Queued, self.waker.clone());
+        }
+
+        if self.has_active_cooldown() {
             self.enqueue_owner(owner, key, epoch);
             return (AcquireStatus::Queued, None);
         }
@@ -329,17 +435,20 @@ impl CoordinatorInner {
             merged.insert(0, (owner.clone(), epoch));
         }
         self.owner_jobs.insert(owner, key.clone());
+        let attempt = self.retry_counts.get(&key).copied().unwrap_or(0);
         self.in_flight = Some(InFlightSlot {
             key,
             owners: merged,
         });
-        (AcquireStatus::Active, None)
+        (AcquireStatus::Active { attempt }, None)
     }
 
     fn release_owner(&mut self, owner: &MermaidOwnerKey, epoch: u64) -> Option<Waker> {
         let old_key = self.owner_jobs.remove(owner)?;
         if self.detach_owner_from_job(owner, &old_key) {
-            self.promote_next_live(epoch);
+            if !self.has_active_cooldown() {
+                self.promote_next_live(epoch);
+            }
             return self.waker.clone();
         }
         None
@@ -350,7 +459,47 @@ impl CoordinatorInner {
         key: MermaidJobKey,
         outcome: SettledDiagram,
         epoch: u64,
-    ) -> Option<Waker> {
+    ) -> (bool, Option<Waker>) {
+        let was_active = self.in_flight.as_ref().is_some_and(|s| s.key == key);
+        if matches!(
+            &outcome,
+            SettledDiagram::Error(MermaidError::LayoutLimitExceeded { .. })
+        ) {
+            if !was_active {
+                return (false, None);
+            }
+            let used = self.retry_counts.get(&key).copied().unwrap_or(0);
+            if self.tick_wired && used < MAX_TIMEOUT_RETRIES {
+                self.retry_counts.insert(key.clone(), used + 1);
+                let delay = RETRY_BACKOFF_SECS[usize::from(used)];
+                self.schedule_cooldown(delay);
+                let mut scheduled_retry = false;
+                if let Some(mut slot) = self.in_flight.take() {
+                    slot.prune_stale_owners(epoch, &mut self.owner_jobs);
+                    if !slot.owners.is_empty() {
+                        self.pending.push_back(PendingEntry {
+                            key: slot.key,
+                            owners: slot.owners,
+                        });
+                        scheduled_retry = true;
+                    } else {
+                        self.retry_counts.remove(&slot.key);
+                        if self.pending.is_empty() {
+                            self.clear_cooldown();
+                        }
+                    }
+                }
+                self.generation = self.generation.wrapping_add(1);
+                return (scheduled_retry, self.waker.clone());
+            }
+        }
+
+        if !matches!(&outcome, SettledDiagram::Error(_)) {
+            self.cold_settle_pending = false;
+            self.settled_ok_count = self.settled_ok_count.saturating_add(1);
+        }
+        self.retry_counts.remove(&key);
+
         // Streaming fence intermediates evolve continuously; keep only non-fence entries in the
         // cross-frame settled cache so rapidly growing fences do not churn settled static cards.
         if !matches!(key.kind, MermaidJobKind::Fence(_)) {
@@ -368,41 +517,89 @@ impl CoordinatorInner {
         self.clear_owner_refs(&key);
         self.pending.retain(|e| e.key != key);
 
-        let was_active = self.in_flight.as_ref().is_some_and(|s| s.key == key);
         if !was_active {
-            return None;
+            return (false, None);
         }
 
         self.in_flight = None;
-        self.promote_next_live(epoch);
+        if !self.has_active_cooldown() {
+            self.promote_next_live(epoch);
+        }
         self.generation = self.generation.wrapping_add(1);
-        self.waker.clone()
+        (false, self.waker.clone())
+    }
+
+    fn tick(&mut self, epoch: u64, now: f64) -> (bool, Option<f64>) {
+        self.tick_wired = true;
+        self.last_now = Some(now);
+        if let Some(delay) = self.cooldown_pending.take() {
+            let due = now + delay;
+            if self.pending.is_empty() && self.in_flight.is_none() {
+                self.clear_cooldown();
+                return (false, None);
+            }
+            self.cooldown_until = Some(due);
+            return (false, Some(due));
+        }
+        let Some(due) = self.cooldown_until else {
+            return (false, None);
+        };
+        if self.pending.is_empty() && self.in_flight.is_none() {
+            self.clear_cooldown();
+            return (false, None);
+        }
+        if now < due {
+            return (false, Some(due));
+        }
+        self.cooldown_until = None;
+        // Owners parked inside the coordinator's own settle/retry cooldown stay live for this
+        // release frame; truly unmounted owners expire normally after STALE_IN_FLIGHT_EPOCHS.
+        self.refresh_pending_epochs(epoch);
+        if self.in_flight.is_none() {
+            self.promote_next_live(epoch);
+        }
+        self.generation = self.generation.wrapping_add(1);
+        (true, None)
     }
 
     fn forget_fence(&mut self, fence_id: FenceId, epoch: u64) -> Option<Waker> {
         let target = MermaidJobKind::Fence(fence_id);
         self.owner_jobs.retain(|_, v| v.kind != target);
         self.pending.retain(|e| e.key.kind != target);
+        self.retry_counts.retain(|k, _| k.kind != target);
         if self
             .in_flight
             .as_ref()
             .is_some_and(|s| s.key.kind == target)
         {
             self.in_flight = None;
-            self.promote_next_live(epoch);
+            if !self.has_active_cooldown() {
+                self.promote_next_live(epoch);
+            }
             self.generation = self.generation.wrapping_add(1);
             return self.waker.clone();
+        }
+        if self.in_flight.is_none() && self.pending.is_empty() {
+            self.clear_cooldown();
         }
         None
     }
 
     fn reset_pending(&mut self) {
-        if self.in_flight.is_none() && self.pending.is_empty() && self.owner_jobs.is_empty() {
+        let had_state = self.in_flight.is_some()
+            || !self.pending.is_empty()
+            || !self.owner_jobs.is_empty()
+            || !self.retry_counts.is_empty()
+            || self.has_active_cooldown();
+        if !had_state {
             return;
         }
         self.in_flight = None;
         self.pending.clear();
         self.owner_jobs.clear();
+        self.retry_counts.clear();
+        self.clear_cooldown();
+        self.cold_settle_pending = self.cold_settle_enabled && self.settled_ok_count == 0;
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -490,12 +687,13 @@ pub(crate) fn release_owner(store: &WidgetStore, owner: &MermaidOwnerKey) {
     }
 }
 
-/// Records completion (`Ok` or non-`ModuleUnavailable` `Err`) of `key`, advances the FIFO queue,
-/// bumps [`generation`], and wakes Rune outside any `RefCell` borrow.
+/// Records completion (`Ok` or non-`ModuleUnavailable` `Err`) of `key`, scheduling a bounded
+/// retry (returning `true`) on transient [`MermaidError::LayoutLimitExceeded`] timeouts when
+/// [`tick_web_queue`] is wired, or settling/caching and advancing FIFO (returning `false`).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn complete(store: &WidgetStore, key: MermaidJobKey, outcome: SettledDiagram) {
+pub(crate) fn complete(store: &WidgetStore, key: MermaidJobKey, outcome: SettledDiagram) -> bool {
     let epoch = store.current_epoch();
-    let waker = {
+    let (retrying, waker) = {
         let handle = ensure_handle(store);
         let mut inner = handle.0.borrow_mut();
         inner.complete(key, outcome, epoch)
@@ -503,6 +701,7 @@ pub(crate) fn complete(store: &WidgetStore, key: MermaidJobKey, outcome: Settled
     if let Some(w) = waker {
         w();
     }
+    retrying
 }
 
 /// Removes any queued or active jobs belonging to streaming `fence_id`.
@@ -517,11 +716,50 @@ pub(crate) fn forget_fence(store: &WidgetStore, fence_id: FenceId) {
     }
 }
 
+/// Advances the serialized Web Mermaid coordinator's cold-start settle and bounded timeout-retry
+/// cooldown timers using `tx.wake_at(...)` (strictly `0 FPS` while waiting and at idle).
+pub fn tick_web_queue(store: &WidgetStore, now: f64, tx: &mut Tx) -> bool {
+    let epoch = store.current_epoch();
+    let (changed, wake_at) = {
+        let handle = ensure_handle(store);
+        let mut inner = handle.0.borrow_mut();
+        inner.tick(epoch, now)
+    };
+    if let Some(due) = wake_at {
+        tx.wake_at(due);
+    }
+    if changed {
+        tx.animated();
+    }
+    changed
+}
+
 /// Returns `(rune_mermaid::web_ready_generation(), coordinator_generation)` so memoized Markdown
 /// and ChatBubble views invalidate reliably when either upstream `mermaid.wasm` or the serialized
 /// coordinator finishes a job.
 pub fn mermaid_web_ready_generation(store: &WidgetStore) -> (u64, u64) {
     (rune_mermaid::web_ready_generation(), generation(store))
+}
+
+#[cfg(test)]
+pub(crate) fn enable_cold_start_settle_for_test(store: &WidgetStore) {
+    let handle = ensure_handle(store);
+    let mut inner = handle.0.borrow_mut();
+    inner.cold_settle_enabled = true;
+    inner.cold_settle_pending = true;
+}
+
+#[cfg(test)]
+pub(crate) fn active_and_pending_for_test(
+    store: &WidgetStore,
+) -> (Option<MermaidJobKey>, usize, Option<MermaidOwnerKey>) {
+    let handle = ensure_handle(store);
+    let inner = handle.0.borrow();
+    (
+        inner.active_key().cloned(),
+        inner.pending_len(),
+        inner.primary_owner().cloned(),
+    )
 }
 
 #[cfg(test)]
@@ -569,8 +807,8 @@ mod tests {
         let k3 = job_key("pie\n \"A\": 1");
 
         // First claim takes the active slot; duplicate owners & siblings queue cleanly.
-        assert!(matches!(acquire(&store, o1.clone(), k1.clone()), AcquireStatus::Active));
-        assert!(matches!(acquire(&store, o1.clone(), k1.clone()), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o1.clone(), k1.clone()), AcquireStatus::Active { attempt: 0 }));
+        assert!(matches!(acquire(&store, o1.clone(), k1.clone()), AcquireStatus::Active { attempt: 0 }));
         assert!(matches!(acquire(&store, o2.clone(), k2.clone()), AcquireStatus::Queued));
         assert!(matches!(acquire(&store, o2_dup.clone(), k2.clone()), AcquireStatus::Queued));
         assert!(matches!(acquire(&store, o3.clone(), k3.clone()), AcquireStatus::Queued));
@@ -588,11 +826,11 @@ mod tests {
         assert_eq!(handle.0.borrow().primary_owner(), Some(&o2));
         assert_eq!(handle.0.borrow().pending_len(), 1);
         assert!(matches!(acquire(&store, o1, k1), AcquireStatus::Cached(SettledDiagram::Card(_))));
-        assert!(matches!(acquire(&store, o2.clone(), k2.clone()), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o2.clone(), k2.clone()), AcquireStatus::Active { attempt: 0 }));
         assert!(matches!(acquire(&store, o2_dup.clone(), k2.clone()), AcquireStatus::Queued));
         assert!(matches!(acquire(&store, o3.clone(), k3.clone()), AcquireStatus::Queued));
 
-        // Completing k2 with Err still caches error, advances to k3, bumps generation, and wakes.
+        // Completing k2 with Err (without tick_web_queue wired) caches error, advances to k3, bumps gen & wakes.
         complete(
             &store,
             k2.clone(),
@@ -606,7 +844,7 @@ mod tests {
         assert_eq!(handle.0.borrow().pending_len(), 0);
         assert!(matches!(acquire(&store, o2, k2.clone()), AcquireStatus::Cached(SettledDiagram::Error(_))));
         assert!(matches!(acquire(&store, o2_dup, k2), AcquireStatus::Cached(SettledDiagram::Error(_))));
-        assert!(matches!(acquire(&store, o3.clone(), k3.clone()), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o3.clone(), k3.clone()), AcquireStatus::Active { attempt: 0 }));
 
         // Completing k3 drains the queue cleanly with zero stuck active slot.
         complete(&store, k3.clone(), SettledDiagram::Card(el().key("card-3")));
@@ -625,7 +863,7 @@ mod tests {
         // Frame 0: both widgets acquire with fallback vp_fallback=1248.
         let k1_init = job_key_with_width("flowchart LR\n A-->B", 1248.0);
         let k2_init = job_key_with_width("sequenceDiagram\n A->>B: hi", 1248.0);
-        assert!(matches!(acquire(&store, o1.clone(), k1_init), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o1.clone(), k1_init), AcquireStatus::Active { attempt: 0 }));
         assert!(matches!(acquire(&store, o2.clone(), k2_init), AcquireStatus::Queued));
 
         // Frame 1 (same epoch range, zero 6-epoch wait): layout measures 800px for both!
@@ -633,20 +871,20 @@ mod tests {
         // phantom 1248 pending entry with 800 (no phantom left in queue).
         let k1_real = job_key_with_width("flowchart LR\n A-->B", 800.0);
         let k2_real = job_key_with_width("sequenceDiagram\n A->>B: hi", 800.0);
-        assert!(matches!(acquire(&store, o1.clone(), k1_real.clone()), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o1.clone(), k1_real.clone()), AcquireStatus::Active { attempt: 0 }));
         assert!(matches!(acquire(&store, o2.clone(), k2_real.clone()), AcquireStatus::Queued));
         assert_eq!(ensure_handle(&store).0.borrow().pending_len(), 1);
 
         // User switches o1 Flowchart -> Pie while Flowchart is still in flight; Pie replaces
         // Flowchart immediately without deadlocking behind the abandoned Flowchart request.
         let k1_pie = job_key_with_width("pie\n \"Dogs\": 386", 800.0);
-        assert!(matches!(acquire(&store, o1.clone(), k1_pie.clone()), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o1.clone(), k1_pie.clone()), AcquireStatus::Active { attempt: 0 }));
         assert_eq!(ensure_handle(&store).0.borrow().active_key(), Some(&k1_pie));
 
         // Completing Pie immediately promotes k2_real (800px), never the evicted k2_init (1248px).
         complete(&store, k1_pie, SettledDiagram::Card(el().key("pie")));
         assert_eq!(ensure_handle(&store).0.borrow().active_key(), Some(&k2_real));
-        assert!(matches!(acquire(&store, o2, k2_real), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o2, k2_real), AcquireStatus::Active { attempt: 0 }));
         let _ = o1;
         let _ = k1_real;
     }
@@ -670,26 +908,26 @@ mod tests {
         let k2 = job_key("pie\n \"X\": 10");
         let k3 = job_key("stateDiagram-v2\n [*]-->Idle");
 
-        assert!(matches!(acquire(&store, o1.clone(), k1.clone()), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o1.clone(), k1.clone()), AcquireStatus::Active { attempt: 0 }));
         assert!(matches!(acquire(&store, o2.clone(), k2.clone()), AcquireStatus::Queued));
         // Collapsing o1 immediately promotes o2 and wakes.
         release_owner(&store, &o1);
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
-        assert!(matches!(acquire(&store, o2.clone(), k2.clone()), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o2.clone(), k2.clone()), AcquireStatus::Active { attempt: 0 }));
 
         // Advance store epochs past STALE_IN_FLIGHT_EPOCHS without o2 refreshing.
         for _ in 0..=STALE_IN_FLIGHT_EPOCHS {
             store.finish_frame();
         }
-        assert!(matches!(acquire(&store, o3.clone(), k3.clone()), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o3.clone(), k3.clone()), AcquireStatus::Active { attempt: 0 }));
 
         // Route switch clears active/pending/owners while preserving settled entries.
         complete(&store, k3.clone(), SettledDiagram::Card(el().key("cached-state")));
-        assert!(matches!(acquire(&store, o1.clone(), k1.clone()), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o1.clone(), k1.clone()), AcquireStatus::Active { attempt: 0 }));
         assert!(matches!(acquire(&store, o2.clone(), k2), AcquireStatus::Queued));
         reset_web_queue(&store);
         assert!(matches!(acquire(&store, o3, k3), AcquireStatus::Cached(SettledDiagram::Card(_))));
-        assert!(matches!(acquire(&store, o1, k1), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, o1, k1), AcquireStatus::Active { attempt: 0 }));
     }
 
     #[test]
@@ -716,12 +954,12 @@ mod tests {
         );
         let k_next = job_key("pie\n \"Ok\": 1");
 
-        assert!(matches!(acquire(&store, owner("stream"), kf), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, owner("stream"), kf), AcquireStatus::Active { attempt: 0 }));
         assert!(matches!(acquire(&store, owner("pie"), k_next.clone()), AcquireStatus::Queued));
 
         forget_fence(&store, fid);
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
-        assert!(matches!(acquire(&store, owner("pie"), k_next), AcquireStatus::Active));
+        assert!(matches!(acquire(&store, owner("pie"), k_next), AcquireStatus::Active { attempt: 0 }));
     }
 
     #[test]
@@ -731,13 +969,115 @@ mod tests {
         let k1 = job_key("flowchart LR\n A-->B");
         let k2 = job_key("pie\n \"B\": 2");
 
-        assert!(matches!(acquire(&s1, owner("a"), k1.clone()), AcquireStatus::Active));
-        assert!(matches!(acquire(&s2, owner("a"), k2), AcquireStatus::Active));
+        assert!(matches!(acquire(&s1, owner("a"), k1.clone()), AcquireStatus::Active { attempt: 0 }));
+        assert!(matches!(acquire(&s2, owner("a"), k2), AcquireStatus::Active { attempt: 0 }));
         assert_eq!(generation(&s1), 0);
         assert_eq!(generation(&s2), 0);
 
         complete(&s1, k1, SettledDiagram::Card(el()));
         assert_eq!(generation(&s1), 1);
         assert_eq!(generation(&s2), 0);
+    }
+
+    #[test]
+    fn style_for_attempt_bypasses_upstream_cache_with_subpixel_ulp_bump() {
+        let mut base = DiagramStyle::neutral(false);
+        base.max_width = 680.0;
+        let s0 = style_for_attempt(base, 0);
+        let s1 = style_for_attempt(base, 1);
+        let s2 = style_for_attempt(base, 2);
+        assert_eq!(s0.max_width.to_bits(), base.max_width.to_bits());
+        assert_ne!(s1.max_width.to_bits(), base.max_width.to_bits());
+        assert_ne!(s2.max_width.to_bits(), s1.max_width.to_bits());
+        assert!((s1.max_width - base.max_width).abs() < 1e-3);
+        assert!((s2.max_width - base.max_width).abs() < 1e-3);
+        assert!(s1.max_width.is_finite() && s2.max_width.is_finite());
+    }
+
+    #[test]
+    fn cold_start_settle_defers_first_job_then_skips_delay_after_first_ok() {
+        let store = WidgetStore::new();
+        enable_cold_start_settle_for_test(&store);
+        let handle = ensure_handle(&store);
+        // Simulate wired tick_web_queue at t = 1.0s.
+        assert_eq!(handle.0.borrow_mut().tick(store.current_epoch(), 1.0), (false, None));
+
+        let o1 = owner("mmd-1");
+        let k1 = job_key("flowchart LR\n A-->B");
+        assert!(matches!(acquire(&store, o1.clone(), k1.clone()), AcquireStatus::Queued));
+        let (changed_early, due) = handle.0.borrow_mut().tick(store.current_epoch(), 1.1);
+        assert!(!changed_early);
+        assert!((due.unwrap() - (1.0 + COLD_START_SETTLE_SECS)).abs() < 1e-6);
+
+        // Even if epochs advance past STALE_IN_FLIGHT_EPOCHS during cooldown, parked owners stay live.
+        for _ in 0..=STALE_IN_FLIGHT_EPOCHS {
+            store.finish_frame();
+        }
+        let (changed_ready, due_after) =
+            handle.0.borrow_mut().tick(store.current_epoch(), 1.0 + COLD_START_SETTLE_SECS + 0.01);
+        assert!(changed_ready);
+        assert!(due_after.is_none());
+        assert!(matches!(acquire(&store, o1, k1.clone()), AcquireStatus::Active { attempt: 0 }));
+
+        // First Ok disables future cold-start settle delays.
+        complete(&store, k1, SettledDiagram::Card(el().key("ok")));
+        let o2 = owner("mmd-2");
+        let k2 = job_key("sequenceDiagram\n A->>B: hi");
+        assert!(matches!(acquire(&store, o2, k2), AcquireStatus::Active { attempt: 0 }));
+    }
+
+    #[test]
+    fn layout_limit_exceeded_retries_are_strictly_bounded_and_recover_or_settle_idle() {
+        let store = WidgetStore::new();
+        let handle = ensure_handle(&store);
+        let err = MermaidError::LayoutLimitExceeded {
+            diagram: "sequenceDiagram".into(),
+        };
+
+        // Wire clock at t = 0.0s.
+        assert_eq!(handle.0.borrow_mut().tick(store.current_epoch(), 0.0), (false, None));
+
+        // Case A: Recovery on retry 1 caches Ok under the logical key.
+        let oa = owner("md-seq-ok");
+        let ka = job_key("sequenceDiagram\n User->>Agent: Render");
+        assert!(matches!(acquire(&store, oa.clone(), ka.clone()), AcquireStatus::Active { attempt: 0 }));
+        assert!(complete(&store, ka.clone(), SettledDiagram::Error(err.clone())));
+        assert!(matches!(acquire(&store, oa.clone(), ka.clone()), AcquireStatus::Queued));
+        let (changed, due1) = handle.0.borrow_mut().tick(store.current_epoch(), 0.10);
+        assert!(!changed);
+        assert!((due1.unwrap() - RETRY_BACKOFF_SECS[0]).abs() < 1e-6);
+        assert_eq!(
+            handle.0.borrow_mut().tick(store.current_epoch(), RETRY_BACKOFF_SECS[0] + 0.01),
+            (true, None)
+        );
+        assert!(matches!(acquire(&store, oa.clone(), ka.clone()), AcquireStatus::Active { attempt: 1 }));
+        complete(&store, ka.clone(), SettledDiagram::Card(el().key("recovered")));
+        assert!(matches!(acquire(&store, oa, ka), AcquireStatus::Cached(SettledDiagram::Card(_))));
+        assert_eq!(handle.0.borrow_mut().tick(store.current_epoch(), 10.0), (false, None));
+
+        // Case B: Persistent timeout exhausts strictly after MAX_TIMEOUT_RETRIES (attempts 0, 1, 2)
+        // and settles cleanly as Cached(Error) with zero further retries / wakes (0 FPS idle).
+        let ob = owner("md-seq-bad");
+        let kb = job_key("flowchart LR\n X-->Y");
+        let mut t = 10.0;
+        for expected_attempt in 0..=MAX_TIMEOUT_RETRIES {
+            assert_eq!(handle.0.borrow_mut().tick(store.current_epoch(), t), (false, None));
+            match acquire(&store, ob.clone(), kb.clone()) {
+                AcquireStatus::Active { attempt } => assert_eq!(attempt, expected_attempt),
+                _ => panic!("expected Active attempt={expected_attempt}"),
+            }
+            let retrying = complete(&store, kb.clone(), SettledDiagram::Error(err.clone()));
+            assert_eq!(retrying, expected_attempt < MAX_TIMEOUT_RETRIES);
+            if expected_attempt < MAX_TIMEOUT_RETRIES {
+                let backoff = RETRY_BACKOFF_SECS[usize::from(expected_attempt)];
+                t += backoff + 0.01;
+                assert_eq!(handle.0.borrow_mut().tick(store.current_epoch(), t), (true, None));
+            }
+        }
+        assert!(matches!(acquire(&store, ob, kb), AcquireStatus::Cached(SettledDiagram::Error(_))));
+        assert_eq!(handle.0.borrow_mut().tick(store.current_epoch(), t + 10.0), (false, None));
+        assert!(handle.0.borrow().active_key().is_none());
+        assert_eq!(handle.0.borrow().pending_len(), 0);
+        assert!(handle.0.borrow().retry_counts.is_empty());
     }
 }

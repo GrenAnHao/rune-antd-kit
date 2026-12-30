@@ -20,7 +20,10 @@ use rune::{El, StateAccess, Tx, TxHandler};
 
 pub use rune_mermaid::MermaidError;
 pub use themes::{MermaidTheme, MermaidThemeMeta, mermaid_themes};
-pub use web_queue::{mermaid_web_ready_generation, reset_web_queue as reset_mermaid_web_queue};
+pub use web_queue::{
+    mermaid_web_ready_generation, reset_web_queue as reset_mermaid_web_queue,
+    tick_web_queue as tick_mermaid_web_queue,
+};
 
 pub(crate) fn set_web_coordinator_waker(
     store: &antd_primitives::store::WidgetStore,
@@ -56,6 +59,17 @@ pub(crate) fn web_queue_test_acquire(
     job: web_queue::MermaidJobKey,
 ) {
     let _ = web_queue::acquire(store, owner, job);
+}
+
+#[cfg(test)]
+pub(crate) fn web_queue_test_state(
+    store: &antd_primitives::store::WidgetStore,
+) -> (
+    Option<web_queue::MermaidJobKey>,
+    usize,
+    Option<web_queue::MermaidOwnerKey>,
+) {
+    web_queue::active_and_pending_for_test(store)
 }
 
 /// Visual container style variant for [`Mermaid`] and [`SyntaxMermaid`].

@@ -363,6 +363,7 @@ pub use mermaid::{
     MermaidPart, MermaidPreviewChangeFn, MermaidTheme, MermaidThemeMeta, MermaidVariant,
     SyntaxMermaid, is_mermaid_supported, mermaid_themes, mermaid_web_ready_generation,
     render_mermaid_svg, render_mermaid_svg_bare, reset_mermaid_web_queue,
+    tick_mermaid_web_queue,
 };
 pub use preview_slider::{
     PreviewHoverChangeFn, PreviewSlider, PreviewSliderPart, PreviewSlotFn, PreviewValueChangeFn,

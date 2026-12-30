@@ -467,10 +467,11 @@ fn render_diagram_content(
                     super::web_queue::AcquireStatus::Queued => {
                         return (render_loading_placeholder(cx, &spec.key, resolved), false);
                     }
-                    super::web_queue::AcquireStatus::Active => {
+                    super::web_queue::AcquireStatus::Active { attempt } => {
+                        let dispatch_style = super::web_queue::style_for_attempt(resolved.style, attempt);
                         match rune_mermaid::try_render_streaming_fence(
                             prefix,
-                            &resolved.style,
+                            &dispatch_style,
                             hover,
                             resolved.accent,
                             fence_id,
@@ -487,11 +488,13 @@ fn render_diagram_content(
                                 return (render_loading_placeholder(cx, &spec.key, resolved), false);
                             }
                             Err(err) => {
-                                super::web_queue::complete(
+                                if super::web_queue::complete(
                                     store,
                                     job_key,
                                     super::web_queue::SettledDiagram::Error(err.clone()),
-                                );
+                                ) {
+                                    return (render_loading_placeholder(cx, &spec.key, resolved), false);
+                                }
                                 Some(err)
                             }
                         }
@@ -623,11 +626,12 @@ fn render_diagram_content(
             super::web_queue::AcquireStatus::Queued => {
                 return (render_loading_placeholder(cx, &spec.key, resolved), false);
             }
-            super::web_queue::AcquireStatus::Active => {
+            super::web_queue::AcquireStatus::Active { attempt } => {
+                let dispatch_style = super::web_queue::style_for_attempt(resolved.style, attempt);
                 if spec.variant == MermaidVariant::Borderless {
                     return match rune_mermaid::try_render_drawing(
                         trimmed,
-                        &resolved.style,
+                        &dispatch_style,
                         hover,
                         resolved.accent,
                     ) {
@@ -649,11 +653,13 @@ fn render_diagram_content(
                             (render_loading_placeholder(cx, &spec.key, resolved), false)
                         }
                         Err(err) => {
-                            super::web_queue::complete(
+                            if super::web_queue::complete(
                                 store,
                                 job_key,
                                 super::web_queue::SettledDiagram::Error(err.clone()),
-                            );
+                            ) {
+                                return (render_loading_placeholder(cx, &spec.key, resolved), false);
+                            }
                             (
                                 render_fallback(
                                     cx,
@@ -671,7 +677,7 @@ fn render_diagram_content(
                 }
                 if use_streamed
                     && let Some(card) =
-                        rune_mermaid::render_streamed(trimmed, &resolved.style, hover, resolved.accent)
+                        rune_mermaid::render_streamed(trimmed, &dispatch_style, hover, resolved.accent)
                 {
                     super::web_queue::complete(
                         store,
@@ -682,7 +688,7 @@ fn render_diagram_content(
                 }
                 return match rune_mermaid::try_render_with_hover(
                     trimmed,
-                    &resolved.style,
+                    &dispatch_style,
                     hover,
                     resolved.accent,
                 ) {
@@ -698,11 +704,13 @@ fn render_diagram_content(
                         (render_loading_placeholder(cx, &spec.key, resolved), false)
                     }
                     Err(err) => {
-                        super::web_queue::complete(
+                        if super::web_queue::complete(
                             store,
                             job_key,
                             super::web_queue::SettledDiagram::Error(err.clone()),
-                        );
+                        ) {
+                            return (render_loading_placeholder(cx, &spec.key, resolved), false);
+                        }
                         (
                             render_fallback(
                                 cx,

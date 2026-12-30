@@ -249,8 +249,9 @@ pub(crate) fn build_lightbox_modal(cx: &UiCtx, args: LightboxArgs<'_>) -> El {
                     .border(1.0, lb_theme.border)
                     .child(super::render::render_loading_placeholder(cx, key, &lb_theme))
             }
-            super::web_queue::AcquireStatus::Active => {
-                match rune_mermaid::try_render_drawing(trimmed, &lb_theme.style, hover, lb_theme.accent) {
+            super::web_queue::AcquireStatus::Active { attempt } => {
+                let dispatch_style = super::web_queue::style_for_attempt(lb_theme.style, attempt);
+                match rune_mermaid::try_render_drawing(trimmed, &dispatch_style, hover, lb_theme.accent) {
                     Ok(drawing) => {
                         let size = drawing.size;
                         let el = drawing.el;
@@ -274,12 +275,21 @@ pub(crate) fn build_lightbox_modal(cx: &UiCtx, args: LightboxArgs<'_>) -> El {
                             .child(super::render::render_loading_placeholder(cx, key, &lb_theme))
                     }
                     Err(err) => {
-                        super::web_queue::complete(
+                        if super::web_queue::complete(
                             store,
                             job_key,
                             super::web_queue::SettledDiagram::Error(err.clone()),
-                        );
-                        error_card(err)
+                        ) {
+                            col()
+                                .padding(24.0)
+                                .min_w(220.0)
+                                .radius(ant.border_radius_lg)
+                                .fill(lb_theme.style.surface)
+                                .border(1.0, lb_theme.border)
+                                .child(super::render::render_loading_placeholder(cx, key, &lb_theme))
+                        } else {
+                            error_card(err)
+                        }
                     }
                 }
             }

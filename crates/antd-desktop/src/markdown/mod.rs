@@ -866,4 +866,37 @@ flowchart LR
             "Markdown::tick must wake once on generation bump then settle false, got {slice:?}"
         );
     }
+
+    #[test]
+    fn markdown_embedded_mermaid_blocks_use_distinct_owners_and_serialize_via_web_queue() {
+        use antd_primitives::store::WidgetStore;
+
+        let store = WidgetStore::new();
+        let style = rune_mermaid::DiagramStyle::neutral(false);
+        let o_flow = crate::mermaid::web_queue_test_owner(
+            "doc/desktop-markdown/demo/dmd-streaming/dmd-streaming-view/seg-0/mmd-0",
+            "dmd-streaming-view/seg-0/mmd-0",
+        );
+        let o_seq = crate::mermaid::web_queue_test_owner(
+            "doc/desktop-markdown/demo/dmd-code-mermaid/dmd-code-mermaid-view/seg-0/mmd-0",
+            "dmd-code-mermaid-view/seg-0/mmd-0",
+        );
+        assert_ne!(o_flow, o_seq);
+
+        let k_flow = crate::mermaid::web_queue_test_job(
+            "flowchart LR\n  P[Prompt] --> G[GPU Frame]",
+            &style,
+        );
+        let k_seq = crate::mermaid::web_queue_test_job(
+            "sequenceDiagram\n  User->>Agent: Render Markdown",
+            &style,
+        );
+        crate::mermaid::web_queue_test_acquire(&store, o_flow.clone(), k_flow.clone());
+        crate::mermaid::web_queue_test_acquire(&store, o_seq.clone(), k_seq);
+
+        let (active, pending, primary) = crate::mermaid::web_queue_test_state(&store);
+        assert_eq!(active, Some(k_flow));
+        assert_eq!(pending, 1);
+        assert_eq!(primary, Some(o_flow));
+    }
 }

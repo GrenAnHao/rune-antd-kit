@@ -769,6 +769,8 @@ pub fn build_app() -> rune::App<GalleryState> {
                 ""
             };
             let ind_changed = st.industrial.tick_poll(ind_doc, now, tx);
+            let mmd_queue_changed =
+                antd_rune::desktop::tick_mermaid_web_queue(&st.store, now, tx);
             let math_changed = antd_rune::desktop::Markdown::tick(&st.store, tx);
             #[cfg(target_arch = "wasm32")]
             let web_host_changed = {
@@ -785,6 +787,7 @@ pub fn build_app() -> rune::App<GalleryState> {
                 | markdown_changed
                 | ai_changed
                 | ind_changed
+                | mmd_queue_changed
                 | math_changed
                 | web_host_changed
                 | fps_changed
