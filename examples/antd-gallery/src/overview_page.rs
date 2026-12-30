@@ -40,11 +40,11 @@ pub fn render_overview(s: &GalleryState, cx: &UiCtx) -> El {
     let is_zh = antd_rune::locale::is_zh_cn_tag(cx.locale().lang_tag());
     let intro_text = if is_zh {
         format!(
-            "antd-rune 为应用提供了丰富的基础 UI 组件，我们还将持续探索企业级应用的最佳 UI 实践。除了 {std_count} 个官方组件，我们也提供了 扩展组件、信号绘图、AI 工作台、工控仪表、数据图表、开发者工作台与节点画布（{desk_count} 扩展 / {sig_count} 信号 / {ai_count} AI / {ind_count} 工控 / {chart_count} 图表 / {dev_count} 开发工具 / {ng_count} 节点画布），全部 {total_count} 项均基于 Rune WGPU 原生渲染。"
+            "antd-rune 为应用提供了丰富的基础 UI 组件，我们还将持续探索企业级应用的最佳 UI 实践。除了 {std_count} 个官方组件，我们也提供了 扩展组件、信号绘图、AI 工作台、工控仪表、数据图表、开发者工作台与节点画布（{desk_count} 扩展 / {sig_count} 信号 / {ai_count} AI / {ind_count} 工控 / {chart_count} 图表 / {dev_count} 开发工具 / {ng_count} 节点画布），全部 {total_count} 项均基于 Rune 原生 GPU 渲染。"
         )
     } else {
         format!(
-            "antd-rune provides {std_count} Ant Design base components plus Extensions, Signal Plot, AI Workbench, Industrial SCADA, Data Charts, Dev Workbench & Node Flow Canvas ({desk_count} / {sig_count} / {ai_count} / {ind_count} / {chart_count} / {dev_count} / {ng_count}) — all {total_count} entries rendered natively via Rune WGPU."
+            "antd-rune provides {std_count} Ant Design base components plus Extensions, Signal Plot, AI Workbench, Industrial SCADA, Data Charts, Dev Workbench & Node Flow Canvas ({desk_count} / {sig_count} / {ai_count} / {ind_count} / {chart_count} / {dev_count} / {ng_count}) — all {total_count} entries rendered via Rune native GPU."
         )
     };
     let link_phrase = if is_zh {
