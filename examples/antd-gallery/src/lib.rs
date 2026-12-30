@@ -94,6 +94,86 @@ pub fn collect_all_demos() -> Vec<(String, String, String)> {
     code_box::take_demo_capture()
 }
 
+fn demo_slug_hint(target_id: &str) -> Option<&'static str> {
+    const PREFIX_HINTS: &[(&str, &str)] = &[
+        ("ddg-", "desktop-data-grid"),
+        ("ddw-", "desktop-dock-workspace"),
+        ("dcm-", "desktop-context-menu"),
+        ("dfp-", "desktop-file-picker"),
+        ("dcc-", "desktop-confetti-cannon"),
+        ("dcp-", "desktop-command-palette"),
+        ("dpg-", "desktop-property-grid"),
+        ("dtb-", "desktop-time-bar"),
+        ("dmd-", "desktop-markdown"),
+        ("dmm-", "desktop-mermaid"),
+        ("drb-", "desktop-ribbon"),
+        ("dw-", "desktop-window-chrome"),
+        ("dfb-", "desktop-floating-block"),
+        ("dcps-", "desktop-compare-preview-sliders"),
+        ("dms-", "desktop-magnifier-screenshot"),
+        ("dblk-", "desktop-blockly"),
+        ("blk-", "desktop-blockly"),
+        ("ntf-", "notification"),
+    ];
+    PREFIX_HINTS
+        .iter()
+        .find_map(|(prefix, slug)| target_id.starts_with(prefix).then_some(*slug))
+}
+
+/// Finds the component/suite slug owning `target_id` without eagerly rendering the entire gallery.
+///
+/// Priority prefix hints hit common demo IDs on the first probe; otherwise slugs are probed lazily
+/// one by one and scanning stops immediately on the first match.
+pub fn find_demo_slug(target_id: &str) -> Option<String> {
+    let mut all_slugs: Vec<&'static str> = Vec::with_capacity(160);
+    all_slugs.extend(ALL_COMPONENTS.iter().map(|c| c.slug));
+    all_slugs.extend(DESKTOP_SUITES.iter().map(|s| s.slug));
+    all_slugs.extend(SIGNAL_SUITES.iter().map(|s| s.slug));
+    all_slugs.extend(AI_SUITES.iter().map(|s| s.slug));
+    all_slugs.extend(INDUSTRIAL_SUITES.iter().map(|s| s.slug));
+    all_slugs.extend(CHART_SUITES.iter().map(|s| s.slug));
+    all_slugs.extend(DEVTOOLS_SUITES.iter().map(|s| s.slug));
+    all_slugs.extend(NODE_GRAPH_SUITES.iter().map(|s| s.slug));
+
+    let mut ordered: Vec<&'static str> = Vec::with_capacity(all_slugs.len());
+    if let Some(hint) = demo_slug_hint(target_id)
+        && all_slugs.contains(&hint)
+    {
+        ordered.push(hint);
+    }
+    if let Some((head, _)) = target_id.split_once('-') {
+        for &slug in &all_slugs {
+            if (slug == head || slug.starts_with(head)) && !ordered.contains(&slug) {
+                ordered.push(slug);
+            }
+        }
+    }
+    for &slug in &all_slugs {
+        if !ordered.contains(&slug) {
+            ordered.push(slug);
+        }
+    }
+
+    let mut s = base_state();
+    s.isolate_demo = Some(target_id.to_owned());
+    let theme = s.theme().with_viewport_size(1280.0, 820.0);
+    let cx = UiCtx::new(
+        theme,
+        s.locale.clone(),
+        s.store.clone(),
+        Rc::clone(&s.host),
+    );
+    for slug in ordered {
+        let doc_cx = cx.with_scope(&format!("doc/{slug}"));
+        code_box::begin_demo_probe(target_id);
+        let _ = docs::render_component_doc(slug, &s, &doc_cx);
+        if code_box::take_demo_probe_found() {
+            return Some(slug.to_owned());
+        }
+    }
+    None
+}
+
 pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
     let win_sz = cx.window_size();
     let page_w = (win_sz.0 - s.knobs.side_room()).max(320.0);

@@ -615,7 +615,7 @@ mod server_side_grouping {
         h.pump_frames(3, 1.0 / 60.0);
         let cx = cx_of(&h);
         assert_eq!(server_group_keys(&cx, "g23"), Vec::<String>::new());
-        assert!(has(&h, "g23-row-i0") && has(&h, "g23-row-i1"));
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g23", "i0")) && has(&h, &antd_desktop::data_grid::grid_row_element_key("g23", "i1")));
         assert!(has(&h, "g23-grp-lbl-grp:East") && has(&h, "g23-grp-lbl-grp:West"));
         assert!(!has(&h, "g23-c-i0-id"), "group row renders as a group, not a data row");
         {
@@ -639,7 +639,7 @@ mod server_side_grouping {
             assert_eq!(last.group_by, vec!["region".to_owned()]);
             assert_eq!(last.group_keys, vec!["East".to_owned()]);
         }
-        assert!(has(&h, "g23-row-i0") && has(&h, "g23-row-i1") && has(&h, "g23-row-i2"));
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g23", "i0")) && has(&h, &antd_desktop::data_grid::grid_row_element_key("g23", "i1")) && has(&h, &antd_desktop::data_grid::grid_row_element_key("g23", "i2")));
         assert_eq!(cell_text(&h, "g23-c-i1-name").as_deref(), Some("Alpha"));
         assert_eq!(cell_text(&h, "g23-c-i2-name").as_deref(), Some("Beta"));
         assert!(has(&h, "g23-grp-lbl-grp:East"));

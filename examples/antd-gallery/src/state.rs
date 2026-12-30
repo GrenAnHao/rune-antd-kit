@@ -765,13 +765,10 @@ pub fn init_state() -> GalleryState {
             s.open_doc(slug);
             s.isolate_demo = Some(id.to_owned());
         } else {
-            let demos = crate::collect_all_demos();
-            if let Some((slug, id, _)) = demos.into_iter().find(|(_, id, _)| id == &raw) {
+            if let Some(slug) = crate::find_demo_slug(&raw) {
                 s.open_doc(&slug);
-                s.isolate_demo = Some(id);
-            } else {
-                s.isolate_demo = Some(raw);
             }
+            s.isolate_demo = Some(raw);
         }
     }
     antd_rune::desktop::sync_rune_caption_labels(&s.locale);

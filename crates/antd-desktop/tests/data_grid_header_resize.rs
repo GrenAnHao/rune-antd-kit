@@ -131,14 +131,14 @@ fn sort_cycle_and_localized_column_menu() {
 
     h.click_key("dg-hdr-content-score");
     h.pump_frames(2, 0.016);
-    let top_asc = h.runtime().elements().into_iter().find(|e| e.key.as_deref() == Some("dg-row-r1")).unwrap().rect[1];
-    let bot_asc = h.runtime().elements().into_iter().find(|e| e.key.as_deref() == Some("dg-row-r2")).unwrap().rect[1];
+    let top_asc = h.runtime().elements().into_iter().find(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("dg", "r1").as_str())).unwrap().rect[1];
+    let bot_asc = h.runtime().elements().into_iter().find(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("dg", "r2").as_str())).unwrap().rect[1];
     assert!(top_asc < bot_asc, "ascending sort must place score 5 before 50");
 
     h.click_key("dg-hdr-content-score");
     h.pump_frames(2, 0.016);
-    let top_desc = h.runtime().elements().into_iter().find(|e| e.key.as_deref() == Some("dg-row-r2")).unwrap().rect[1];
-    let bot_desc = h.runtime().elements().into_iter().find(|e| e.key.as_deref() == Some("dg-row-r1")).unwrap().rect[1];
+    let top_desc = h.runtime().elements().into_iter().find(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("dg", "r2").as_str())).unwrap().rect[1];
+    let bot_desc = h.runtime().elements().into_iter().find(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("dg", "r1").as_str())).unwrap().rect[1];
     assert!(top_desc < bot_desc, "descending sort must place score 50 before 5");
 
     h.click_key("dg-hdr-content-score");

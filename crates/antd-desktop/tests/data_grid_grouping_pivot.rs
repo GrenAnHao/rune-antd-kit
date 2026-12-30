@@ -86,7 +86,11 @@ mod grouping_tree_and_context_menu {
         for _ in 0..4 { h.step(1.0 / 60.0); }
         let prow_after_v = rect(&h, "g5p-prow-0").unwrap();
         assert!((prow_after_v[1] - y0).abs() < 1.0, "vertical scroll must not move pinned row");
-        assert!(h.elements().iter().any(|e| e.key.as_deref() == Some("g5p-row-r40") || e.key.as_deref().is_some_and(|k| k.starts_with("g5p-row-r"))));
+        assert!(h.elements().iter().any(|e| {
+            let p = antd_desktop::data_grid::grid_row_element_key("g5p", "r");
+            e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("g5p", "r40").as_str())
+                || e.key.as_deref().is_some_and(|k| k.starts_with(&p))
+        }));
 
         let left_x0 = rect(&h, "g5p-prow-0-id").unwrap()[0];
         let center_x0 = rect(&h, "g5p-prow-0-region").unwrap()[0];
@@ -131,8 +135,8 @@ mod grouping_tree_and_context_menu {
         );
         h.pump_frames(3, 1.0 / 60.0);
         let has = |h: &RuneTestHarness<St>, k: &str| h.elements().iter().any(|e| e.key.as_deref() == Some(k));
-        assert!(has(&h, "g5g-row-grp:East"));
-        assert!(has(&h, "g5g-row-grp:West"));
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g5g", "grp:East")));
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g5g", "grp:West")));
         let texts: Vec<String> = h.elements().into_iter().filter_map(|e| e.text).collect();
         // East rows: i=0,3,6 => qps = 10 + 40 + 70 = 120.
         assert!(texts.iter().any(|t| t.contains("120")), "group sum 120 displayed: {texts:?}");
@@ -140,11 +144,11 @@ mod grouping_tree_and_context_menu {
         // Click group label collapses East children.
         h.click_key("g5g-grp-lbl-grp:East");
         h.pump_frames(3, 1.0 / 60.0);
-        assert!(!has(&h, "g5g-row-r0"), "collapsed group hides child rows");
-        assert!(has(&h, "g5g-row-grp:East"));
+        assert!(!has(&h, &antd_desktop::data_grid::grid_row_element_key("g5g", "r0")), "collapsed group hides child rows");
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g5g", "grp:East")));
         h.click_key("g5g-grp-lbl-grp:East");
         h.pump_frames(3, 1.0 / 60.0);
-        assert!(has(&h, "g5g-row-r0"));
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g5g", "r0")));
 
         // Right-click context menu collapse all / expand all.
         h.right_click_key("g5g-c-r0-region");
@@ -153,10 +157,10 @@ mod grouping_tree_and_context_menu {
         h.click_key("g5g-grid-ctx-menu/d0/ctx-collapse");
         h.pump_frames(3, 1.0 / 60.0);
         assert!(
-            !has(&h, "g5g-row-r0") && !has(&h, "g5g-row-r1"),
+            !has(&h, &antd_desktop::data_grid::grid_row_element_key("g5g", "r0")) && !has(&h, &antd_desktop::data_grid::grid_row_element_key("g5g", "r1")),
             "collapse-all hides data rows"
         );
-        assert!(has(&h, "g5g-row-grp:East") && has(&h, "g5g-row-grp:West"));
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g5g", "grp:East")) && has(&h, &antd_desktop::data_grid::grid_row_element_key("g5g", "grp:West")));
 
         // Expand East by clicking its label, then reopen menu on a visible cell and expand all.
         h.click_key("g5g-grp-lbl-grp:East");
@@ -165,7 +169,7 @@ mod grouping_tree_and_context_menu {
         h.pump_frames(2, 1.0 / 60.0);
         h.click_key("g5g-grid-ctx-menu/d0/ctx-expand");
         h.pump_frames(3, 1.0 / 60.0);
-        assert!(has(&h, "g5g-row-r0") && has(&h, "g5g-row-r1"));
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g5g", "r0")) && has(&h, &antd_desktop::data_grid::grid_row_element_key("g5g", "r1")));
 
         // Nested grouping creates child group headers under a parent group key.
         #[derive(Default)]
@@ -189,8 +193,8 @@ mod grouping_tree_and_context_menu {
         );
         hn.pump_frames(3, 1.0 / 60.0);
         let nkeys: Vec<String> = hn.elements().into_iter().filter_map(|e| e.key).collect();
-        assert!(nkeys.iter().any(|k| k == "g5gn-row-grp:East"), "parent group");
-        assert!(nkeys.iter().any(|k| k.starts_with("g5gn-row-grp:East/")), "nested child group: {nkeys:?}");
+        assert!(nkeys.iter().any(|k| k == &antd_desktop::data_grid::grid_row_element_key("g5gn", "grp:East")), "parent group");
+        assert!(nkeys.iter().any(|k| k.starts_with(&antd_desktop::data_grid::grid_row_element_key("g5gn", "grp:East/"))), "nested child group: {nkeys:?}");
     }
 
     #[test]
@@ -228,13 +232,13 @@ mod grouping_tree_and_context_menu {
         );
         h.pump_frames(3, 1.0 / 60.0);
         let has = |h: &RuneTestHarness<()>, k: &str| h.elements().iter().any(|e| e.key.as_deref() == Some(k));
-        assert!(has(&h, "g5t-row-t0") && has(&h, "g5t-row-t3"));
-        assert!(!has(&h, "g5t-row-t1"), "children collapsed by default depth 0");
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g5t", "t0")) && has(&h, &antd_desktop::data_grid::grid_row_element_key("g5t", "t3")));
+        assert!(!has(&h, &antd_desktop::data_grid::grid_row_element_key("g5t", "t1")), "children collapsed by default depth 0");
 
         // Click tree toggle button expands root.
         h.click_key("g5t-tree-tog-t0");
         h.pump_frames(3, 1.0 / 60.0);
-        assert!(has(&h, "g5t-row-t1") && has(&h, "g5t-c-t1-name"));
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g5t", "t1")) && has(&h, "g5t-c-t1-name"));
 
         // Right key on expanded root moves to first child; Right again on branch expands grandchild.
         h.click_key("g5t-c-t0-name");
@@ -246,7 +250,7 @@ mod grouping_tree_and_context_menu {
         // Row t1 is now current cursor; pressing Right expands t1 and mounts t2.
         h.press_key(Key::Right);
         h.pump_frames(3, 1.0 / 60.0);
-        assert!(has(&h, "g5t-row-t2"), "Right key expands child branch");
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g5t", "t2")), "Right key expands child branch");
 
         // Left key on t2 (leaf) moves back to parent t1, then Left on expanded t1 collapses it.
         h.click_key("g5t-c-t2-name");
@@ -256,7 +260,7 @@ mod grouping_tree_and_context_menu {
         h.click_key("g5t-c-t1-name");
         h.press_key(Key::Left);
         h.pump_frames(3, 1.0 / 60.0);
-        assert!(!has(&h, "g5t-row-t2"), "Left collapses expanded branch");
+        assert!(!has(&h, &antd_desktop::data_grid::grid_row_element_key("g5t", "t2")), "Left collapses expanded branch");
     }
 
     #[test]
@@ -300,12 +304,15 @@ mod grouping_tree_and_context_menu {
         let els = h.elements();
         let detail = els
             .iter()
-            .find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("g5d-row-detail-")))
+            .find(|e| {
+                let dp = format!("{}detail-", antd_desktop::data_grid::grid_row_key_prefix("g5d"));
+                e.key.as_deref().is_some_and(|k| k.starts_with(&dp))
+            })
             .expect("detail row mounted");
         assert!((detail.rect[3] - 160.0).abs() < 2.0, "detail row height={}", detail.rect[3]);
         assert!(els.iter().any(|e| e.key.as_deref() == Some("detail-panel-0")), "custom detail content rendered");
-        let r1 = els.iter().find(|e| e.key.as_deref() == Some("g5d-row-r1")).unwrap().rect;
-        let r0 = els.iter().find(|e| e.key.as_deref() == Some("g5d-row-r0")).unwrap().rect;
+        let r1 = els.iter().find(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("g5d", "r1").as_str())).unwrap().rect;
+        let r0 = els.iter().find(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("g5d", "r0").as_str())).unwrap().rect;
         assert!((r1[1] - (r0[1] + 30.0 + 160.0)).abs() < 3.0, "rows below detail shifted by 160px: r0={r0:?} r1={r1:?}");
         // Scroll to bottom and back without panic or duplicate keys.
         h.update_state(|_, tx| tx.scroll_to_instant_f64("g5d-viewport", 0.0, 300.0));
@@ -534,7 +541,7 @@ mod pivot_and_search_cache {
     }
 
     fn row_order<S: 'static>(h: &RuneTestHarness<S>, grid: &str) -> Vec<String> {
-        let prefix = format!("{grid}-row-");
+        let prefix = antd_desktop::data_grid::grid_row_key_prefix(grid);
         let mut rows: Vec<(f32, String)> = h
             .elements()
             .into_iter()
@@ -931,7 +938,7 @@ mod pivot_and_export_adversarial {
     }
 
     fn visible_row_count<S: 'static>(h: &RuneTestHarness<S>, grid: &str) -> usize {
-        let prefix = format!("{grid}-row-");
+        let prefix = antd_desktop::data_grid::grid_row_key_prefix(grid);
         h.elements()
             .iter()
             .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(&prefix)))
@@ -990,12 +997,12 @@ mod pivot_and_export_adversarial {
         h.update_state(|s, _| s.query = "äö".into());
         h.pump_frames(3, 1.0 / 60.0);
         assert_eq!(visible_row_count(&h, "g26s"), 1);
-        assert!(h.elements().iter().any(|e| e.key.as_deref() == Some("g26s-row-r2")));
+        assert!(h.elements().iter().any(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("g26s", "r2").as_str())));
 
         h.update_state(|s, _| s.query = "DEF".into());
         h.pump_frames(3, 1.0 / 60.0);
         assert_eq!(visible_row_count(&h, "g26s"), 1);
-        assert!(h.elements().iter().any(|e| e.key.as_deref() == Some("g26s-row-r1")));
+        assert!(h.elements().iter().any(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("g26s", "r1").as_str())));
 
         // Clear quick filter then exercise Find with the same shared cache boundaries/unicode.
         h.update_state(|s, _| s.query.clear());
@@ -1065,7 +1072,7 @@ mod pivot_and_export_adversarial {
         h.update_state(|s, _| s.query = "alpha".into());
         h.pump_frames(3, 1.0 / 60.0);
         assert_eq!(visible_row_count(&h, "g26x"), 1);
-        assert!(h.elements().iter().any(|e| e.key.as_deref() == Some("g26x-row-r0")));
+        assert!(h.elements().iter().any(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("g26x", "r0").as_str())));
 
         // New rows Rc + rows_version invalidates cached export text.
         h.update_state(|s, _| {

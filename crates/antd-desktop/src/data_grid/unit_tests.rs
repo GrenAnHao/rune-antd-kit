@@ -840,10 +840,11 @@ fn bench_100k_grid_mount_scroll_sort_filter_find() {
     h.settle_all();
     let mount_ms = ms(mount_start.elapsed());
 
+    let row_prefix = crate::data_grid::grid_row_key_prefix("gbench");
     let mounted = h
         .elements()
         .iter()
-        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("gbench-row-")))
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(&row_prefix)))
         .count();
     assert!(mounted > 0 && mounted < 60, "mounted rows bounded: {mounted}");
 
@@ -2447,6 +2448,33 @@ mod selection_group_summary {
         h.assert_no_duplicate_keys();
         h.pump_until_idle(1.0 / 60.0, 120);
         assert!(h.next_wake().is_none());
+    }
+
+    #[test]
+    fn grid_row_key_prefix_is_compact_deterministic_and_distinct() {
+        let keys = [
+            "gbench",
+            "ddg-main-grid",
+            "ddg-finance-grid",
+            "ddg-hr-org-grid",
+            "ddg-inv-grid",
+            "ddg-edit-grid",
+            "ddg-group-grid",
+            "ddg-page-grid",
+            "ddg-tree-grid",
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for k in keys {
+            let p = crate::data_grid::grid_row_key_prefix(k);
+            assert_eq!(p.len(), 8, "prefix for `{k}` must be 8 ASCII bytes, got `{p}`");
+            assert_eq!(p, crate::data_grid::grid_row_key_prefix(k), "prefix must be deterministic");
+            assert!(p.starts_with('r') && p.ends_with('-'), "unexpected prefix shape `{p}`");
+            assert!(seen.insert(p), "prefix collision detected for `{k}`");
+        }
+        // Rune RowKey inline capacity is 22 bytes; 100k row ID + 2-byte pane suffix must fit inline.
+        let main_row = crate::data_grid::grid_row_element_key("ddg-main-grid", "svc-100000");
+        assert!(main_row.len() + "-L".len() <= 22, "key `{main_row}-L` exceeds 22-byte inline cap");
+        assert!(main_row.len() + "-R".len() <= 22, "key `{main_row}-R` exceeds 22-byte inline cap");
     }
 }
 

@@ -683,7 +683,7 @@ mod filter_tool_panel {
     }
 
     fn row_order<S: 'static>(h: &RuneTestHarness<S>, grid: &str) -> Vec<String> {
-        let prefix = format!("{grid}-row-");
+        let prefix = antd_desktop::data_grid::grid_row_key_prefix(grid);
         let mut out: Vec<(f32, String)> = h
             .elements()
             .into_iter()
@@ -898,7 +898,7 @@ mod advanced_filter_expressions {
     }
 
     fn row_order<S: 'static>(h: &RuneTestHarness<S>, grid: &str) -> Vec<String> {
-        let prefix = format!("{grid}-row-");
+        let prefix = antd_desktop::data_grid::grid_row_key_prefix(grid);
         let mut rows: Vec<(f32, String)> = h
             .elements()
             .into_iter()
@@ -1168,13 +1168,13 @@ mod filter_panel_clear_all {
         );
         h.pump_frames(3, 1.0 / 60.0);
         let row_ids = |h: &RuneTestHarness<()>| -> Vec<String> {
-            let prefix = "g30-row-";
+            let prefix = antd_desktop::data_grid::grid_row_key_prefix("g30");
             let mut out: Vec<(f32, String)> = h
                 .elements()
                 .into_iter()
                 .filter_map(|e| {
                     let k = e.key?;
-                    if let Some(rest) = k.strip_prefix(prefix) {
+                    if let Some(rest) = k.strip_prefix(&prefix) {
                         Some((e.rect[1], rest.to_owned()))
                     } else {
                         None
