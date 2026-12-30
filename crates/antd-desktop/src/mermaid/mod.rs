@@ -9,6 +9,7 @@
 mod lightbox;
 mod render;
 mod themes;
+mod web_queue;
 
 use std::rc::Rc;
 
@@ -19,6 +20,43 @@ use rune::{El, StateAccess, Tx, TxHandler};
 
 pub use rune_mermaid::MermaidError;
 pub use themes::{MermaidTheme, MermaidThemeMeta, mermaid_themes};
+pub use web_queue::{mermaid_web_ready_generation, reset_web_queue as reset_mermaid_web_queue};
+
+pub(crate) fn set_web_coordinator_waker(
+    store: &antd_primitives::store::WidgetStore,
+    waker: rune::Waker,
+) {
+    web_queue::set_waker(store, waker);
+}
+
+#[cfg(test)]
+pub(crate) fn web_queue_test_owner(scope: &str, key: &str) -> web_queue::MermaidOwnerKey {
+    web_queue::MermaidOwnerKey::new(scope, key, false)
+}
+
+#[cfg(test)]
+pub(crate) fn web_queue_test_job(
+    src: &str,
+    style: &rune_mermaid::DiagramStyle,
+) -> web_queue::MermaidJobKey {
+    web_queue::MermaidJobKey::new(
+        src,
+        style,
+        rune_mermaid::Hover::Edges,
+        rune::Color::WHITE,
+        web_queue::MermaidJobKind::Card,
+        1,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn web_queue_test_acquire(
+    store: &antd_primitives::store::WidgetStore,
+    owner: web_queue::MermaidOwnerKey,
+    job: web_queue::MermaidJobKey,
+) {
+    let _ = web_queue::acquire(store, owner, job);
+}
 
 /// Visual container style variant for [`Mermaid`] and [`SyntaxMermaid`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

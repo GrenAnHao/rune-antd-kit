@@ -161,13 +161,21 @@ pub(crate) fn copy_text_handler(
 
 pub(crate) fn copy_svg_handler(
     cx: &UiCtx,
+    key: &str,
+    settled_sig: u64,
     content: String,
     style: DiagramStyle,
     _hover: Hover,
 ) -> TxHandler {
     let host = cx.host().clone();
+    let store = cx.store().clone();
+    let scope = cx.scope().to_owned();
+    let k = key.to_owned();
     TxHandler::from_erased(move |_, tx| {
         if let Ok(svg) = rune_mermaid::try_render_svg(&content, &style) {
+            store.update_silent(&scope, &k, MermaidUiState::default, |s| {
+                s.cached_svg = Some((settled_sig, svg.clone()));
+            });
             let _ = host.request_write_clipboard(&svg, tx);
         } else {
             tx.live_only();
@@ -177,12 +185,17 @@ pub(crate) fn copy_svg_handler(
 
 pub(crate) fn export_svg_handler(
     cx: &UiCtx,
+    key: &str,
+    settled_sig: u64,
     content: String,
     file_name: Option<String>,
     style: DiagramStyle,
     on_export_svg: Option<MermaidExportSvgFn>,
 ) -> TxHandler {
     let host = cx.host().clone();
+    let store = cx.store().clone();
+    let scope = cx.scope().to_owned();
+    let k = key.to_owned();
     let suggested = file_name
         .map(|n| {
             if let Some(stem) = n.strip_suffix(".mmd").or_else(|| n.strip_suffix(".mermaid")) {
@@ -199,6 +212,9 @@ pub(crate) fn export_svg_handler(
             tx.live_only();
             return;
         };
+        store.update_silent(&scope, &k, MermaidUiState::default, |s| {
+            s.cached_svg = Some((settled_sig, svg.clone()));
+        });
         if let Some(cb) = &on_export_svg {
             cb(sa.reborrow(), &svg, tx);
         }
@@ -414,7 +430,7 @@ fn render_diagram_content(
 
     if spec.animated {
         if !state.was_streaming || state.settled_sig.is_some() {
-            store.update(scope, &spec.key, MermaidUiState::default, |s| {
+            store.update_silent(scope, &spec.key, MermaidUiState::default, |s| {
                 s.was_streaming = true;
                 s.settled_sig = None;
             });
@@ -427,6 +443,62 @@ fn render_diagram_content(
         // intact even under reduced motion.
         let prefix = complete_streaming_prefix(spec.source.trim_start());
         let fence_err = if !prefix.is_empty() {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let job_key = super::web_queue::MermaidJobKey::new(
+                    prefix,
+                    &resolved.style,
+                    hover,
+                    resolved.accent,
+                    super::web_queue::MermaidJobKind::Fence(fence_id),
+                    rune::text::font_epoch(),
+                );
+                let owner_key = super::web_queue::MermaidOwnerKey::new(scope, &spec.key, false);
+                match super::web_queue::acquire(store, owner_key, job_key.clone()) {
+                    super::web_queue::AcquireStatus::Cached(super::web_queue::SettledDiagram::Card(card)) => {
+                        return (wrap_diagram_card(&spec.key, card, ant.motion), true);
+                    }
+                    super::web_queue::AcquireStatus::Cached(super::web_queue::SettledDiagram::Error(err)) => {
+                        Some(err)
+                    }
+                    super::web_queue::AcquireStatus::Cached(super::web_queue::SettledDiagram::Drawing { el, .. }) => {
+                        return (wrap_diagram_card(&spec.key, el, ant.motion), true);
+                    }
+                    super::web_queue::AcquireStatus::Queued => {
+                        return (render_loading_placeholder(cx, &spec.key, resolved), false);
+                    }
+                    super::web_queue::AcquireStatus::Active => {
+                        match rune_mermaid::try_render_streaming_fence(
+                            prefix,
+                            &resolved.style,
+                            hover,
+                            resolved.accent,
+                            fence_id,
+                        ) {
+                            Ok(fd) => {
+                                super::web_queue::complete(
+                                    store,
+                                    job_key,
+                                    super::web_queue::SettledDiagram::Card(fd.el.clone()),
+                                );
+                                return (wrap_diagram_card(&spec.key, fd.el, ant.motion), true);
+                            }
+                            Err(MermaidError::ModuleUnavailable) => {
+                                return (render_loading_placeholder(cx, &spec.key, resolved), false);
+                            }
+                            Err(err) => {
+                                super::web_queue::complete(
+                                    store,
+                                    job_key,
+                                    super::web_queue::SettledDiagram::Error(err.clone()),
+                                );
+                                Some(err)
+                            }
+                        }
+                    }
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             match rune_mermaid::try_render_streaming_fence(
                 prefix,
                 &resolved.style,
@@ -467,12 +539,19 @@ fn render_diagram_content(
         if state.was_streaming || state.settled_sig.is_some() {
             if state.was_streaming {
                 rune_mermaid::forget_fence(fence_id);
+                #[cfg(target_arch = "wasm32")]
+                super::web_queue::forget_fence(store, fence_id);
             }
-            store.update(scope, &spec.key, MermaidUiState::default, |s| {
+            store.update_silent(scope, &spec.key, MermaidUiState::default, |s| {
                 s.was_streaming = false;
                 s.settled_sig = None;
             });
         }
+        #[cfg(target_arch = "wasm32")]
+        super::web_queue::release_owner(
+            store,
+            &super::web_queue::MermaidOwnerKey::new(scope, &spec.key, false),
+        );
         return (render_status_box(cx, &spec.key, &loc.empty_text, resolved), false);
     }
 
@@ -483,16 +562,19 @@ fn render_diagram_content(
     let use_streamed = state.was_streaming || state.settled_sig == Some(settled_sig);
     if state.was_streaming {
         rune_mermaid::forget_fence(fence_id);
-        store.update(scope, &spec.key, MermaidUiState::default, |s| {
+        #[cfg(target_arch = "wasm32")]
+        super::web_queue::forget_fence(store, fence_id);
+        store.update_silent(scope, &spec.key, MermaidUiState::default, |s| {
             s.was_streaming = false;
             s.settled_sig = Some(settled_sig);
         });
     } else if state.settled_sig.is_some_and(|h| h != settled_sig) {
-        store.update(scope, &spec.key, MermaidUiState::default, |s| {
+        store.update_silent(scope, &spec.key, MermaidUiState::default, |s| {
             s.settled_sig = None;
         });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     if use_streamed
         && let Some(card) =
             rune_mermaid::render_streamed(trimmed, &resolved.style, hover, resolved.accent)
@@ -500,6 +582,146 @@ fn render_diagram_content(
         return (wrap_diagram_card(&spec.key, card, ant.motion), true);
     }
 
+    #[cfg(target_arch = "wasm32")]
+    {
+        let job_kind = if spec.variant == MermaidVariant::Borderless {
+            super::web_queue::MermaidJobKind::Drawing
+        } else {
+            super::web_queue::MermaidJobKind::Card
+        };
+        let job_key = super::web_queue::MermaidJobKey::new(
+            trimmed,
+            &resolved.style,
+            hover,
+            resolved.accent,
+            job_kind,
+            rune::text::font_epoch(),
+        );
+        let owner_key = super::web_queue::MermaidOwnerKey::new(scope, &spec.key, false);
+        match super::web_queue::acquire(store, owner_key, job_key.clone()) {
+            super::web_queue::AcquireStatus::Cached(super::web_queue::SettledDiagram::Card(card)) => {
+                return (wrap_diagram_card(&spec.key, card, use_streamed && ant.motion), true);
+            }
+            super::web_queue::AcquireStatus::Cached(super::web_queue::SettledDiagram::Drawing { el, .. }) => {
+                let card = col().w_full().items_center().padding(16.0).child(el);
+                return (wrap_diagram_card(&spec.key, card, use_streamed && ant.motion), true);
+            }
+            super::web_queue::AcquireStatus::Cached(super::web_queue::SettledDiagram::Error(err)) => {
+                return (
+                    render_fallback(
+                        cx,
+                        &spec.key,
+                        err.to_string(),
+                        trimmed,
+                        resolved,
+                        &spec.parts,
+                        spec.wrap_chrome && !spec.full_featured && spec.show_language,
+                    ),
+                    false,
+                );
+            }
+            super::web_queue::AcquireStatus::Queued => {
+                return (render_loading_placeholder(cx, &spec.key, resolved), false);
+            }
+            super::web_queue::AcquireStatus::Active => {
+                if spec.variant == MermaidVariant::Borderless {
+                    return match rune_mermaid::try_render_drawing(
+                        trimmed,
+                        &resolved.style,
+                        hover,
+                        resolved.accent,
+                    ) {
+                        Ok(drawing) => {
+                            let size = drawing.size;
+                            let el = drawing.el;
+                            super::web_queue::complete(
+                                store,
+                                job_key,
+                                super::web_queue::SettledDiagram::Drawing {
+                                    el: el.clone(),
+                                    size,
+                                },
+                            );
+                            let card = col().w_full().items_center().padding(16.0).child(el);
+                            (wrap_diagram_card(&spec.key, card, false), true)
+                        }
+                        Err(MermaidError::ModuleUnavailable) => {
+                            (render_loading_placeholder(cx, &spec.key, resolved), false)
+                        }
+                        Err(err) => {
+                            super::web_queue::complete(
+                                store,
+                                job_key,
+                                super::web_queue::SettledDiagram::Error(err.clone()),
+                            );
+                            (
+                                render_fallback(
+                                    cx,
+                                    &spec.key,
+                                    err.to_string(),
+                                    trimmed,
+                                    resolved,
+                                    &spec.parts,
+                                    spec.wrap_chrome && !spec.full_featured && spec.show_language,
+                                ),
+                                false,
+                            )
+                        }
+                    };
+                }
+                if use_streamed
+                    && let Some(card) =
+                        rune_mermaid::render_streamed(trimmed, &resolved.style, hover, resolved.accent)
+                {
+                    super::web_queue::complete(
+                        store,
+                        job_key,
+                        super::web_queue::SettledDiagram::Card(card.clone()),
+                    );
+                    return (wrap_diagram_card(&spec.key, card, ant.motion), true);
+                }
+                return match rune_mermaid::try_render_with_hover(
+                    trimmed,
+                    &resolved.style,
+                    hover,
+                    resolved.accent,
+                ) {
+                    Ok(card) => {
+                        super::web_queue::complete(
+                            store,
+                            job_key,
+                            super::web_queue::SettledDiagram::Card(card.clone()),
+                        );
+                        (wrap_diagram_card(&spec.key, card, false), true)
+                    }
+                    Err(MermaidError::ModuleUnavailable) => {
+                        (render_loading_placeholder(cx, &spec.key, resolved), false)
+                    }
+                    Err(err) => {
+                        super::web_queue::complete(
+                            store,
+                            job_key,
+                            super::web_queue::SettledDiagram::Error(err.clone()),
+                        );
+                        (
+                            render_fallback(
+                                cx,
+                                &spec.key,
+                                err.to_string(),
+                                trimmed,
+                                resolved,
+                                &spec.parts,
+                                spec.wrap_chrome && !spec.full_featured && spec.show_language,
+                            ),
+                            false,
+                        )
+                    }
+                };
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     if spec.variant == MermaidVariant::Borderless {
         return match rune_mermaid::try_render_drawing(
             trimmed,
@@ -533,6 +755,7 @@ fn render_diagram_content(
         };
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     match rune_mermaid::try_render_with_hover(trimmed, &resolved.style, hover, resolved.accent) {
         Ok(card) => (wrap_diagram_card(&spec.key, card, false), true),
         Err(MermaidError::ModuleUnavailable) => {
@@ -566,13 +789,13 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
         .unwrap_or_default();
     if ui_state.copied_hash.is_some_and(|h| h != src_hash) {
         ui_state.copied_hash = None;
-        store.update(scope, &spec.key, MermaidUiState::default, |s| {
+        store.update_silent(scope, &spec.key, MermaidUiState::default, |s| {
             s.copied_hash = None;
         });
     }
     if spec.animated && ui_state.preview_open {
         ui_state.preview_open = false;
-        store.update(scope, &spec.key, MermaidUiState::default, |s| {
+        store.update_silent(scope, &spec.key, MermaidUiState::default, |s| {
             s.preview_open = false;
         });
     }
@@ -630,10 +853,12 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
     {
         if ui_state.was_streaming {
             rune_mermaid::forget_fence(make_fence_id(scope, &spec.key));
+            #[cfg(target_arch = "wasm32")]
+            super::web_queue::forget_fence(store, make_fence_id(scope, &spec.key));
         }
         ui_state.was_streaming = false;
         ui_state.settled_sig = None;
-        store.update(scope, &spec.key, MermaidUiState::default, |s| {
+        store.update_silent(scope, &spec.key, MermaidUiState::default, |s| {
             s.was_streaming = false;
             s.settled_sig = None;
         });
@@ -658,11 +883,21 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
 
     let (diagram_el, has_diagram) = if !spec.full_featured || expanded {
         if spec.full_featured && ui_state.show_code {
+            #[cfg(target_arch = "wasm32")]
+            super::web_queue::release_owner(
+                store,
+                &super::web_queue::MermaidOwnerKey::new(scope, &spec.key, false),
+            );
             (render_source_code(cx, &spec.key, trimmed, &resolved), false)
         } else {
             render_diagram_content(cx, &spec, trimmed, settled_sig, &resolved, &ui_state)
         }
     } else {
+        #[cfg(target_arch = "wasm32")]
+        super::web_queue::release_owner(
+            store,
+            &super::web_queue::MermaidOwnerKey::new(scope, &spec.key, false),
+        );
         (el().key(format!("{}/diagram-empty", spec.key)), false)
     };
 
@@ -720,6 +955,12 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
             },
         );
         cx.push_modal(lb);
+    } else {
+        #[cfg(target_arch = "wasm32")]
+        super::web_queue::release_owner(
+            store,
+            &super::web_queue::MermaidOwnerKey::new(scope, &spec.key, true),
+        );
     }
 
     if !spec.wrap_chrome {
@@ -743,6 +984,8 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
     let copy_h = copy_text_handler(cx, &spec.key, trimmed.to_owned(), src_hash, spec.on_copy.clone());
     let export_h = export_svg_handler(
         cx,
+        &spec.key,
+        settled_sig,
         trimmed.to_owned(),
         spec.file_name.clone(),
         svg_style,
@@ -830,13 +1073,25 @@ pub(crate) fn render_mermaid(cx: &UiCtx, spec: MermaidRenderSpec) -> El {
                 && sig == settled_sig
             {
                 Some(svg.clone())
-            } else if let Ok(svg) = rune_mermaid::try_render_svg(trimmed, &resolved.style) {
-                store.update(scope, &spec.key, MermaidUiState::default, |s| {
-                    s.cached_svg = Some((settled_sig, svg.clone()));
-                });
-                Some(svg)
             } else {
-                None
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    if let Ok(svg) = rune_mermaid::try_render_svg(trimmed, &resolved.style) {
+                        store.update_silent(scope, &spec.key, MermaidUiState::default, |s| {
+                            s.cached_svg = Some((settled_sig, svg.clone()));
+                        });
+                        Some(svg)
+                    } else {
+                        None
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    // Never invoke synchronous `try_render_svg` during view build on wasm32:
+                    // it blocks the main thread while the Mermaid Web Worker awaits measures,
+                    // triggering a 500ms timeout cascade. SVG is generated on demand on click.
+                    None
+                }
             }
         } else {
             None
@@ -1098,7 +1353,7 @@ fn attach_width_observer(
                 .get::<MermaidUiState>(&sc, &k)
                 .and_then(|s| s.measured_width);
             if prev.is_none_or(|p| (p - w).abs() > 4.0) {
-                st.update(&sc, &k, MermaidUiState::default, |s| {
+                st.update_silent(&sc, &k, MermaidUiState::default, |s| {
                     s.measured_width = Some(w);
                 });
                 return;

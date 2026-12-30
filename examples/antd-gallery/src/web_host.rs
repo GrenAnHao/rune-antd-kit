@@ -34,6 +34,11 @@ export function installAntdWindowDropGuard() {
         if (dt.types && Array.from(dt.types).includes('Files')) return true;
         return !!(dt.files && dt.files.length > 0);
     };
+    window.addEventListener('dragenter', ev => {
+        if (hasFiles(ev)) {
+            ev.preventDefault();
+        }
+    }, false);
     window.addEventListener('dragover', ev => {
         if (hasFiles(ev)) {
             ev.preventDefault();
@@ -155,6 +160,7 @@ type PendingFolderDone = (Box<dyn FnOnce(HostState<'_>, Option<PathBuf>, &mut Tx
 struct WebHostInner {
     waker: Option<Waker>,
     image_cache: Option<rune::ImageCache>,
+    route_epoch: u64,
     file_meta: HashMap<String, (u64, Option<String>)>,
     folder_entries: HashMap<String, Vec<PathBuf>>,
     pending_folders: VecDeque<PendingFolderDone>,
@@ -213,6 +219,17 @@ impl WebGalleryHost {
             let _ = js_install_window_paste(cb.as_ref());
             self.inner.borrow_mut().paste_cb = Some(cb);
         }
+    }
+
+    /// Clears pending async drops/pastes/folder picks and invalidates in-flight callbacks when
+    /// navigating between gallery routes so stale file events never fire into an unmounted page.
+    pub fn reset_for_route_change(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.route_epoch = inner.route_epoch.wrapping_add(1);
+        inner.paste_observers.clear();
+        inner.pending_paste_files.clear();
+        inner.pending_folders.clear();
+        inner.active_folder_cb = None;
     }
 
     /// Drains asynchronous folder-picker and window-paste results inside `AppSpec::poll`.
@@ -371,8 +388,13 @@ impl FileDialogProvider for WebGalleryHost {
     ) {
         let title = options.title.as_deref().unwrap_or("Choose folder");
         let inner_rc = Rc::clone(&self.inner);
+        let start_epoch = inner_rc.borrow().route_epoch;
         let slot_cb = Rc::new(RefCell::new(Some(on_result)));
         let cb = Closure::<dyn FnMut(String)>::new(move |json: String| {
+            if inner_rc.borrow().route_epoch != start_epoch {
+                let _ = slot_cb.borrow_mut().take();
+                return;
+            }
             let paths = record_json_files(&inner_rc, &json);
             let chosen_dir = if let Some(first) = paths.first() {
                 let first_str = first.to_string_lossy().replace('\\', "/");
@@ -392,6 +414,9 @@ impl FileDialogProvider for WebGalleryHost {
             };
             let wake = if let Some(user_cb) = slot_cb.borrow_mut().take() {
                 let mut inner = inner_rc.borrow_mut();
+                if inner.route_epoch != start_epoch {
+                    return;
+                }
                 inner.active_folder_cb = None;
                 inner.pending_folders.push_back((user_cb, chosen_dir));
                 inner.waker.clone()
@@ -486,6 +511,10 @@ impl ClipboardProvider for WebGalleryHost {
             let data = clipboard_data_from_content(content);
             on_paste(HostState::Any(s), data, tx);
         })
+    }
+
+    fn clear_root_paste(&self) {
+        self.inner.borrow_mut().paste_observers.clear();
     }
 }
 

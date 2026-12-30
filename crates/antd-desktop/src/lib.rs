@@ -361,8 +361,8 @@ pub use mermaid::{
     Mermaid, MermaidActionCtx, MermaidActionsRenderFn, MermaidBodyCtx, MermaidBodyRenderFn,
     MermaidCopyFn, MermaidError, MermaidExpandChangeFn, MermaidExportSvgFn, MermaidHover,
     MermaidPart, MermaidPreviewChangeFn, MermaidTheme, MermaidThemeMeta, MermaidVariant,
-    SyntaxMermaid, is_mermaid_supported, mermaid_themes, render_mermaid_svg,
-    render_mermaid_svg_bare,
+    SyntaxMermaid, is_mermaid_supported, mermaid_themes, mermaid_web_ready_generation,
+    render_mermaid_svg, render_mermaid_svg_bare, reset_mermaid_web_queue,
 };
 pub use preview_slider::{
     PreviewHoverChangeFn, PreviewSlider, PreviewSliderPart, PreviewSlotFn, PreviewValueChangeFn,

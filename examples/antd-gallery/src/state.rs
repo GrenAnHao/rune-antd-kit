@@ -377,6 +377,11 @@ impl GalleryState {
                 self.desktop.blockly_focus_mode = false;
             }
             antd_rune::desktop::ConfettiCannon::stop_emitters(&self.store);
+            antd_rune::desktop::reset_mermaid_web_queue(&self.store);
+            antd_rune::desktop::FileDropZone::clear_all_hover(&self.store);
+            antd_rune::Upload::clear_all_drag_hover(&self.store);
+            #[cfg(target_arch = "wasm32")]
+            self.host_handle.reset_for_route_change();
             self.desktop.finance.pause();
             self.desktop.pause_mermaid_stream();
             self.desktop.pause_markdown_stream();
@@ -412,6 +417,11 @@ impl GalleryState {
         self.node_graph.focus_mode = false;
         self.desktop.blockly_focus_mode = false;
         antd_rune::desktop::ConfettiCannon::stop_emitters(&self.store);
+        antd_rune::desktop::reset_mermaid_web_queue(&self.store);
+        antd_rune::desktop::FileDropZone::clear_all_hover(&self.store);
+        antd_rune::Upload::clear_all_drag_hover(&self.store);
+        #[cfg(target_arch = "wasm32")]
+        self.host_handle.reset_for_route_change();
         self.desktop.finance.pause();
         self.desktop.pause_mermaid_stream();
         self.desktop.pause_markdown_stream();

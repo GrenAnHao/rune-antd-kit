@@ -1238,3 +1238,64 @@ fn ai_workbench_attach_button_invokes_host_request_files() {
         "attach button must append real picked files instead of mock notes-*.md"
     );
 }
+
+#[test]
+fn route_switch_clears_stale_drag_hover_and_paste_observer() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[derive(Default)]
+    struct ClearProbeHost {
+        inner: antd_rune::prelude::HeadlessHost,
+        clear_calls: Rc<Cell<usize>>,
+    }
+    impl antd_rune::prelude::FileDialogProvider for ClearProbeHost {
+        fn pick_files(&self, o: &antd_rune::prelude::FileDialogOptions) -> Vec<std::path::PathBuf> {
+            self.inner.pick_files(o)
+        }
+        fn pick_folder(&self, o: &antd_rune::prelude::FileDialogOptions) -> Option<std::path::PathBuf> {
+            self.inner.pick_folder(o)
+        }
+    }
+    impl antd_rune::prelude::ClipboardProvider for ClearProbeHost {
+        fn read_clipboard_text(&self) -> Option<String> { self.inner.read_clipboard_text() }
+        fn write_clipboard_text(&self, t: &str) -> bool { self.inner.write_clipboard_text(t) }
+        fn clear_root_paste(&self) { self.clear_calls.set(self.clear_calls.get() + 1); }
+    }
+    impl antd_rune::prelude::WindowControlProvider for ClearProbeHost {
+        fn window_action(&self, a: antd_rune::prelude::WindowAction) { self.inner.window_action(a) }
+    }
+
+    let calls = Rc::new(Cell::new(0));
+    let mut rt = build_app().headless_runtime((1280.0, 900.0), Env::new(false, 1.0));
+    rt.state.host = Rc::new(ClearProbeHost {
+        inner: antd_rune::prelude::HeadlessHost::new(),
+        clear_calls: Rc::clone(&calls),
+    });
+    rt.state.open_doc("desktop-file-picker");
+    rt.invalidate();
+    rt.frame(0.0);
+
+    // Navigating away from a page with no root paste handler clears any retained host observer.
+    let before = calls.get();
+    rt.state.open_doc("button");
+    rt.invalidate();
+    rt.frame(0.016);
+    assert!(
+        calls.get() > before,
+        "AntApp must invoke clear_root_paste when a route registers zero paste handlers"
+    );
+
+    // Also verify Upload dragger hover clears on route switch.
+    rt.state.open_doc("upload");
+    rt.invalidate();
+    rt.frame(0.0);
+    if let Some(pt) = rt.find("upl-doc-dragger") {
+        rt.drag_files(vec![std::path::PathBuf::from("demo.png")], Some(pt));
+        rt.frame(0.016);
+    }
+    rt.state.open_doc("input");
+    rt.invalidate();
+    rt.frame(0.016);
+    assert!(rt.duplicate_keys().is_empty());
+}

@@ -270,6 +270,9 @@ pub trait ClipboardProvider {
     ) -> El {
         el
     }
+
+    /// Clears any retained host-level root paste observer when a frame registers none.
+    fn clear_root_paste(&self) {}
 }
 
 /// Structured window management requests emitted by custom titlebars or chrome controls.

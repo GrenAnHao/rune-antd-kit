@@ -159,18 +159,41 @@ pub(crate) fn resolve_image_cached(
     }
 
     let mut decoded: Option<Image> = None;
-    store.update(scope, cache_key, MarkdownMediaCache::default, |mc| {
+    let waker = super::render::media_waker(store)
+        .unwrap_or_else(|| Arc::new(|| {}));
+    store.update_silent(scope, cache_key, || MarkdownMediaCache {
+        cache: Rc::new(ImageCache::new(waker)),
+        resolved: HashMap::new(),
+    }, |mc| {
         if mc.resolved.len() >= MAX_CACHE_ENTRIES {
             mc.resolved.clear();
         }
         if is_data {
             if let Some((mime, bytes)) = decode_data_image_uri(src) {
                 let img = mc.cache.load_mime(bytes, &mime, 512.0, scale.max(1.0));
-                let _ = img.wait();
-                let ok = img.is_ready() && img.error().is_none();
-                decoded = ok.then_some(img);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let _ = img.wait();
+                    let ok = img.is_ready() && img.error().is_none();
+                    decoded = ok.then_some(img);
+                    mc.resolved.insert(src.to_owned(), decoded.clone());
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    // `Image::wait()` cannot block on wasm32; avoid negatively caching pending
+                    // data URIs so they display cleanly once async decoding completes.
+                    if img.is_ready() && img.error().is_none() {
+                        decoded = Some(img.clone());
+                        mc.resolved.insert(src.to_owned(), decoded.clone());
+                    } else if img.error().is_some() {
+                        mc.resolved.insert(src.to_owned(), None);
+                    } else {
+                        decoded = Some(img);
+                    }
+                }
+            } else {
+                mc.resolved.insert(src.to_owned(), None);
             }
-            mc.resolved.insert(src.to_owned(), decoded.clone());
         } else {
             let path = Path::new(src);
             if path.is_file() {

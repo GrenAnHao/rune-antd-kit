@@ -755,4 +755,115 @@ mod tests {
 
         assert!(lightbox::decode_data_image_uri("data:text/plain;base64,SGVsbG8=").is_none());
     }
+
+    #[test]
+    fn markdown_with_mermaid_and_data_uri_renders_without_scope_revision_loop() {
+        use antd_primitives::app_root::AntApp;
+        use antd_primitives::context::UiCtx;
+        use antd_primitives::store::WidgetStore;
+        use antd_tokens::locale::AntLocale;
+        use rune::{Cx, Env, Runtime};
+
+        struct S {
+            store: WidgetStore,
+        }
+        fn view(s: &S, cx: &mut Cx<S>) -> El {
+            let ant = AntTheme::light();
+            antd_primitives::app_root::configure_cx(cx, &ant);
+            let ui = UiCtx::new(
+                ant,
+                AntLocale::zh_cn(),
+                s.store.clone(),
+                std::rc::Rc::new(antd_primitives::host::HeadlessHost::new()),
+            );
+            let src = r#"### Pipeline
+
+```rust
+fn run() -> bool { true }
+```
+
+```mermaid
+flowchart LR
+  A[Input] --> B[Output]
+```
+
+> [!NOTE]
+> Stable render path.
+
+![Badge](data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%2F%3E)
+"#;
+            let body = Markdown::new("md-stab", src)
+                .variant(MarkdownVariant::Chat)
+                .full_featured_code_block(true)
+                .build(&ui);
+            AntApp::new(body).build(&ui)
+        }
+
+        let store = WidgetStore::new();
+        let mut rt = Runtime::new(S { store: store.clone() }, view, (960.0, 720.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        // Allow initial `on_layout_any` width measurement to settle once.
+        rt.frame(0.016);
+        let rev_settled = store.scope_revision("");
+        for _ in 0..5 {
+            rt.frame(0.016);
+        }
+        let rev_after_idle = store.scope_revision("");
+        assert_eq!(
+            rev_settled, rev_after_idle,
+            "static Markdown with Mermaid/code/data-URI must not churn scope_revision after initial layout"
+        );
+        assert!(rt.duplicate_keys().is_empty());
+    }
+
+    #[test]
+    fn markdown_tick_wakes_once_when_mermaid_coordinator_generation_advances() {
+        use antd_primitives::store::WidgetStore;
+        use rune::{App, AppSpec, Cx, Env, el};
+
+        struct S {
+            store: WidgetStore,
+            tick_results: Vec<bool>,
+        }
+        fn init() -> S {
+            S {
+                store: WidgetStore::new(),
+                tick_results: Vec::new(),
+            }
+        }
+        fn view(_: &S, _cx: &mut Cx<S>) -> El {
+            el().key("root")
+        }
+        let app = App::new(AppSpec {
+            poll: Some(|st: &mut S, _now, tx| {
+                let changed = Markdown::tick(&st.store, tx);
+                st.tick_results.push(changed);
+                changed
+            }),
+            ..AppSpec::new("md-tick-test", (200.0, 100.0), init, view)
+        });
+        let mut rt = app.headless_runtime((200.0, 100.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        // Initialize coordinator handle, enqueue a job, then clear it via reset_web_queue
+        // so generation bumps 0 -> 1 only when active/pending work actually existed.
+        let store = rt.state.store.clone();
+        crate::mermaid::set_web_coordinator_waker(&store, std::sync::Arc::new(|| {}));
+        crate::mermaid::reset_mermaid_web_queue(&store);
+        assert_eq!(crate::mermaid::mermaid_web_ready_generation(&store).1, 0);
+        let style = rune_mermaid::DiagramStyle::neutral(false);
+        let owner = crate::mermaid::web_queue_test_owner("doc", "diag");
+        let job = crate::mermaid::web_queue_test_job("flowchart LR\n A-->B", &style);
+        crate::mermaid::web_queue_test_acquire(&store, owner, job);
+        crate::mermaid::reset_mermaid_web_queue(&store);
+        assert_eq!(crate::mermaid::mermaid_web_ready_generation(&store).1, 1);
+
+        let before = rt.state.tick_results.len();
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let slice = &rt.state.tick_results[before..];
+        assert!(
+            slice.len() >= 2 && slice[0] && !slice[1],
+            "Markdown::tick must wake once on generation bump then settle false, got {slice:?}"
+        );
+    }
 }

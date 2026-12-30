@@ -471,11 +471,54 @@ fn input_small_preserves_four_borders_across_dpi() {
         // Rune snaps 1pt borders to crisp device pixels (`1px / scale` logical pt at fractional/high DPI).
         let min_border = (1.0 / scale) - 0.01;
         assert!(
-            border_c.a > 0.5 && box_el.inset[1] >= min_border && box_el.inset[3] >= min_border,
-            "scale={scale} expected crisp top/bottom borders (>= {min_border:.3}), border_color={border_c:?}, inset={:?}",
+            border_c.a > 0.5
+                && box_el.inset[0] >= min_border
+                && box_el.inset[1] >= min_border
+                && box_el.inset[2] >= min_border
+                && box_el.inset[3] >= min_border,
+            "scale={scale} expected crisp 4 borders (>= {min_border:.3}), border_color={border_c:?}, inset={:?}",
             box_el.inset
         );
+
+        // Verify focused state keeps all 4 borders unclipped and flips border to primary accent.
+        rt.click("inp-sm");
+        rt.frame(0.016);
+        let foc_el = find_el(&rt, "inp-sm/box").expect("focused small input box");
+        let foc_border = foc_el.border_color.expect("focused small input border");
+        assert!(
+            foc_border.a > 0.5
+                && foc_el.inset[0] >= min_border
+                && foc_el.inset[1] >= min_border
+                && foc_el.inset[2] >= min_border
+                && foc_el.inset[3] >= min_border,
+            "scale={scale} focused expected crisp 4 borders, border_color={foc_border:?}, inset={:?}",
+            foc_el.inset
+        );
+        assert_ne!(
+            (foc_border.r, foc_border.g, foc_border.b),
+            (border_c.r, border_c.g, border_c.b),
+            "scale={scale} focused small input border should transition from unfocused gray"
+        );
     }
+}
+
+#[test]
+fn upload_clear_all_drag_hover_resets_transient_state() {
+    use crate::data_entry::transfer_upload::upload::upload_parts::{DragHoverKind, UploadUiState};
+
+    let store = WidgetStore::new();
+    store.update("doc/upload", "upl-demo", UploadUiState::default, |st| {
+        st.drag_hover = DragHoverKind::Accepted;
+    });
+    assert_eq!(
+        store.get::<UploadUiState>("doc/upload", "upl-demo").map(|s| s.drag_hover),
+        Some(DragHoverKind::Accepted)
+    );
+    Upload::clear_all_drag_hover(&store);
+    assert_eq!(
+        store.get::<UploadUiState>("doc/upload", "upl-demo").map(|s| s.drag_hover),
+        Some(DragHoverKind::None)
+    );
 }
 
 #[test]

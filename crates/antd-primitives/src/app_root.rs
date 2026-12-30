@@ -139,6 +139,7 @@ impl AntApp {
             .children(overlays.into_elements());
         let paste_handlers = cx.drain_paste_handlers();
         let built = if paste_handlers.is_empty() {
+            cx.host().clear_root_paste();
             built
         } else {
             cx.host().attach_root_paste(

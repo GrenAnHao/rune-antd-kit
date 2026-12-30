@@ -175,33 +175,33 @@ pub(crate) fn build_lightbox_modal(cx: &UiCtx, args: LightboxArgs<'_>) -> El {
         })
     };
 
-    let diagram_card = match rune_mermaid::try_render_drawing(trimmed, &lb_theme.style, hover, lb_theme.accent) {
-        Ok(drawing) => {
-            let max_stage_h = (win_h * 0.72).max(200.0);
-            let inner = el()
-                .key(format!("{key}/lightbox-diagram"))
-                .child(drawing.el);
-            let mut framed = col()
-                .padding(24.0)
-                .radius(ant.border_radius_lg)
-                .fill(lb_theme.style.surface)
-                .border(1.0, lb_theme.border)
-                .box_shadow(rune::Shadow {
-                    y: 12.0,
-                    blur: 32.0,
-                    color: Color::BLACK.alpha(0.32),
-                    ..rune::Shadow::default()
-                })
-                .items_center()
-                .justify_center();
-            if drawing.size[1] > max_stage_h {
-                framed = framed
-                    .h(max_stage_h)
-                    .scroll(ScrollSpec { stick_bottom: false });
-            }
-            framed.child(inner)
+    let framed_ok = |el_node: El, height: f32| {
+        let max_stage_h = (win_h * 0.72).max(200.0);
+        let inner = el()
+            .key(format!("{key}/lightbox-diagram"))
+            .child(el_node);
+        let mut framed = col()
+            .padding(24.0)
+            .radius(ant.border_radius_lg)
+            .fill(lb_theme.style.surface)
+            .border(1.0, lb_theme.border)
+            .box_shadow(rune::Shadow {
+                y: 12.0,
+                blur: 32.0,
+                color: Color::BLACK.alpha(0.32),
+                ..rune::Shadow::default()
+            })
+            .items_center()
+            .justify_center();
+        if height > max_stage_h {
+            framed = framed
+                .h(max_stage_h)
+                .scroll(ScrollSpec { stick_bottom: false });
         }
-        Err(err) => col()
+        framed.child(inner)
+    };
+    let error_card = |err: rune_mermaid::MermaidError| {
+        col()
             .padding(24.0)
             .gap(8.0)
             .radius(ant.border_radius_lg)
@@ -217,7 +217,78 @@ pub(crate) fn build_lightbox_modal(cx: &UiCtx, args: LightboxArgs<'_>) -> El {
                     .font(ant.font_sm())
                     .color(ant.color_text_secondary)
                     .wrap(),
-            ),
+            )
+    };
+    #[cfg(target_arch = "wasm32")]
+    let diagram_card = {
+        let job_key = super::web_queue::MermaidJobKey::new(
+            trimmed,
+            &lb_theme.style,
+            hover,
+            lb_theme.accent,
+            super::web_queue::MermaidJobKind::Drawing,
+            rune::text::font_epoch(),
+        );
+        let lb_owner = super::web_queue::MermaidOwnerKey::new(&scope, key, true);
+        match super::web_queue::acquire(store, lb_owner, job_key.clone()) {
+            super::web_queue::AcquireStatus::Cached(super::web_queue::SettledDiagram::Drawing { el, size }) => {
+                framed_ok(el, size[1])
+            }
+            super::web_queue::AcquireStatus::Cached(super::web_queue::SettledDiagram::Card(card)) => {
+                framed_ok(card, 0.0)
+            }
+            super::web_queue::AcquireStatus::Cached(super::web_queue::SettledDiagram::Error(err)) => {
+                error_card(err)
+            }
+            super::web_queue::AcquireStatus::Queued => {
+                col()
+                    .padding(24.0)
+                    .min_w(220.0)
+                    .radius(ant.border_radius_lg)
+                    .fill(lb_theme.style.surface)
+                    .border(1.0, lb_theme.border)
+                    .child(super::render::render_loading_placeholder(cx, key, &lb_theme))
+            }
+            super::web_queue::AcquireStatus::Active => {
+                match rune_mermaid::try_render_drawing(trimmed, &lb_theme.style, hover, lb_theme.accent) {
+                    Ok(drawing) => {
+                        let size = drawing.size;
+                        let el = drawing.el;
+                        super::web_queue::complete(
+                            store,
+                            job_key,
+                            super::web_queue::SettledDiagram::Drawing {
+                                el: el.clone(),
+                                size,
+                            },
+                        );
+                        framed_ok(el, size[1])
+                    }
+                    Err(rune_mermaid::MermaidError::ModuleUnavailable) => {
+                        col()
+                            .padding(24.0)
+                            .min_w(220.0)
+                            .radius(ant.border_radius_lg)
+                            .fill(lb_theme.style.surface)
+                            .border(1.0, lb_theme.border)
+                            .child(super::render::render_loading_placeholder(cx, key, &lb_theme))
+                    }
+                    Err(err) => {
+                        super::web_queue::complete(
+                            store,
+                            job_key,
+                            super::web_queue::SettledDiagram::Error(err.clone()),
+                        );
+                        error_card(err)
+                    }
+                }
+            }
+        }
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let diagram_card = match rune_mermaid::try_render_drawing(trimmed, &lb_theme.style, hover, lb_theme.accent) {
+        Ok(drawing) => framed_ok(drawing.el, drawing.size[1]),
+        Err(err) => error_card(err),
     };
 
     let tf_anim = if ant.motion {
@@ -281,9 +352,11 @@ pub(crate) fn build_lightbox_modal(cx: &UiCtx, args: LightboxArgs<'_>) -> El {
         src_hash,
         args.on_copy.clone(),
     );
-    let copy_svg_h = copy_svg_handler(cx, trimmed.to_owned(), lb_theme.style, Hover::Off);
+    let copy_svg_h = copy_svg_handler(cx, key, 0, trimmed.to_owned(), lb_theme.style, Hover::Off);
     let export_svg_h = export_svg_handler(
         cx,
+        key,
+        0,
         trimmed.to_owned(),
         args.file_name.map(str::to_owned),
         lb_theme.style,

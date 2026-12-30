@@ -42,7 +42,19 @@ use crate::mermaid::{Mermaid, MermaidTheme, MermaidVariant};
 
 const MATH_STORE_SCOPE: &str = "__markdown_math";
 const MATH_CLIENT_KEY: &str = "client";
+const MEDIA_WAKER_KEY: &str = "media_waker";
+const WEB_GENS_KEY: &str = "web_gens";
 const MAX_TAG_DEPTH: usize = 8;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LastWebGens {
+    mermaid: (u64, u64),
+    syntax: u64,
+}
+
+/// Stored window waker used by `MarkdownMediaCache` so async `wasm32` image decodes wake Rune.
+#[derive(Clone)]
+pub(crate) struct SharedMediaWaker(pub(crate) rune::Waker);
 
 /// Wrapper around `!Clone` `rune_kit_core::math::Client` so it can live in `WidgetStore`.
 #[derive(Clone)]
@@ -70,29 +82,47 @@ pub(crate) fn ensure_math_client(store: &WidgetStore) -> Rc<rune_kit_core::math:
     rc
 }
 
+pub(crate) fn media_waker(store: &WidgetStore) -> Option<rune::Waker> {
+    store
+        .get::<SharedMediaWaker>(MATH_STORE_SCOPE, MEDIA_WAKER_KEY)
+        .map(|w| w.0)
+}
+
 /// Attaches a window [`rune::Waker`] to the shared background LaTeX worker client as well as
-/// browser `wasm32` Mermaid & Syntax Highlighting module loaders so cold-start readiness wakes
-/// Rune automatically and upgrades loading placeholders in place.
+/// browser `wasm32` Mermaid (upstream + serialized coordinator), Syntax Highlighting, and media
+/// image decoders so cold-start readiness wakes Rune automatically and upgrades placeholders.
 pub(crate) fn attach_math_waker(store: &WidgetStore, waker: rune::Waker) {
     let client = ensure_math_client(store);
     client.set_waker(waker.clone());
+    store.set_silent(MATH_STORE_SCOPE, MEDIA_WAKER_KEY, SharedMediaWaker(waker.clone()));
+    crate::mermaid::set_web_coordinator_waker(store, waker.clone());
     let mmd_waker = waker.clone();
     rune_mermaid::set_web_waker(move || mmd_waker());
     let syn_waker = waker;
     rune_kit_core::syntax::set_web_waker(move || syn_waker());
 }
 
-/// Polls the background LaTeX worker client and schedules a commit when new glyphs finish.
+/// Polls the background LaTeX worker client and browser `wasm32` Mermaid / Syntax readiness
+/// generations, scheduling a commit when any off-thread result arrives.
 pub(crate) fn tick_math_client(store: &WidgetStore, tx: &mut Tx) -> bool {
-    let Some(client) = store.get::<SharedMathClient>(MATH_STORE_SCOPE, MATH_CLIENT_KEY) else {
-        return false;
+    let mut changed = store
+        .get::<SharedMathClient>(MATH_STORE_SCOPE, MATH_CLIENT_KEY)
+        .is_some_and(|client| client.0.changed());
+    let cur = LastWebGens {
+        mermaid: crate::mermaid::mermaid_web_ready_generation(store),
+        syntax: rune_kit_core::syntax::web_ready_generation(),
     };
-    if client.0.changed() {
-        tx.animated();
-        true
-    } else {
-        false
+    let prev = store
+        .get::<LastWebGens>(MATH_STORE_SCOPE, WEB_GENS_KEY)
+        .unwrap_or_default();
+    if cur != prev {
+        store.set_silent(MATH_STORE_SCOPE, WEB_GENS_KEY, cur);
+        changed = true;
     }
+    if changed {
+        tx.animated();
+    }
+    changed
 }
 
 /// Instance-isolated interactive state for one [`super::Markdown`] view stored in `WidgetStore`.
@@ -555,7 +585,7 @@ fn build_sub_markdown(
                             mmd_variant,
                             mmd_full,
                             avail.to_bits(),
-                            rune_mermaid::web_ready_generation(),
+                            crate::mermaid::mermaid_web_ready_generation(block_cx.store()),
                         ),
                         (
                             title_opt.clone(),

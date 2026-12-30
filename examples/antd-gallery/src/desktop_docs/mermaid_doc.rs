@@ -408,8 +408,16 @@ pub fn doc_mermaid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
                 .keyboard_focus_only()
                 .press_on_return()
                 .on_press({
-                    let bytes = act.svg.as_ref().map_or(0, String::len);
+                    let cached_bytes = act.svg.as_ref().map(String::len);
                     move |st: &mut GalleryState| {
+                        let bytes = cached_bytes.unwrap_or_else(|| {
+                            antd_rune::desktop::render_mermaid_svg(
+                                SAMPLE_SEQUENCE,
+                                MermaidTheme::Default,
+                                &st.theme(),
+                            )
+                            .map_or(0, |svg| svg.len())
+                        });
                         st.desktop.mermaid_svg_bytes = bytes;
                         st.desktop.mermaid_last_action = format!("Custom action: SVG {bytes} B");
                     }

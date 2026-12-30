@@ -686,6 +686,10 @@ impl FileDropZone {
     }
 
     pub fn hover_state(cx: &UiCtx, key: &str) -> DropHoverState { cx.store().get::<PickerExtraState>(cx.scope(), key).map_or_else(DropHoverState::default, |st| st.hover) }
+    /// Resets transient drag-over highlight states across all mounted `FileDropZone` instances.
+    pub fn clear_all_hover(store: &WidgetStore) {
+        store.update_all_silent::<PickerExtraState>(|ex| ex.hover = DropHoverState::None);
+    }
     pub fn selected_files(cx: &UiCtx, key: &str) -> Vec<PathBuf> { cx.store().get::<Vec<PathBuf>>(cx.scope(), &files_store_key(key)).unwrap_or_default() }
     pub fn error_message(cx: &UiCtx, key: &str) -> Option<String> {
         let dl = cx.locale_ext::<DesktopLocale>();
@@ -883,5 +887,25 @@ mod tests {
         h.set_locale(AntLocale::zh_cn());
         let status = h.elements().into_iter().find(|e| e.key.as_deref() == Some("dz-status")).and_then(|e| e.text).unwrap_or_default();
         assert!(status.contains("不支持") || status.contains("exe"));
+    }
+
+    #[test]
+    fn drop_zone_clear_all_hover_resets_transient_drag_highlight() {
+        let view = |_s: &PickerState, cx: &UiCtx| {
+            let zone = FileDropZone::new("dz-route")
+                .allowed_extensions(["png"])
+                .on_drop_files::<PickerState>(|_, _, _| {})
+                .build(cx);
+            AntApp::new(zone).build(cx)
+        };
+        let mut h = RuneTestHarness::new(PickerState::default(), view, (640.0, 400.0));
+        let center = Some(h.find("dz-route").expect("drop zone rendered"));
+        h.runtime_mut().drag_files(vec![PathBuf::from("photo.png")], center);
+        h.runtime_mut().frame(1.0 / 60.0);
+        let ui = UiCtx::new(antd_tokens::theme::AntTheme::light(), AntLocale::en_us(), h.store(), h.host());
+        assert_eq!(FileDropZone::hover_state(&ui, "dz-route"), DropHoverState::Accepted);
+
+        FileDropZone::clear_all_hover(&h.store());
+        assert_eq!(FileDropZone::hover_state(&ui, "dz-route"), DropHoverState::None);
     }
 }

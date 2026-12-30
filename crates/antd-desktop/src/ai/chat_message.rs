@@ -567,22 +567,28 @@ impl ChatBubble {
                     let src_hash = hash_text(&source);
                     let src_len = source.len();
                     let deps = (
-                        src_hash,
-                        src_len,
-                        code_variant,
-                        full_featured_code,
-                        self.streaming,
-                        theme.dark,
-                        theme.density,
-                        theme.font_size.to_bits(),
-                        theme.border_radius.to_bits(),
                         (
-                            theme.primary.base.r.to_bits(),
-                            theme.primary.base.g.to_bits(),
-                            theme.primary.base.b.to_bits(),
+                            src_hash,
+                            src_len,
+                            code_variant,
+                            full_featured_code,
+                            self.streaming,
+                            crate::mermaid::mermaid_web_ready_generation(&store),
+                            rune_kit_core::syntax::web_ready_generation(),
                         ),
-                        cx.locale().lang_tag(),
-                        md_rev,
+                        (
+                            theme.dark,
+                            theme.density,
+                            theme.font_size.to_bits(),
+                            theme.border_radius.to_bits(),
+                            (
+                                theme.primary.base.r.to_bits(),
+                                theme.primary.base.g.to_bits(),
+                                theme.primary.base.b.to_bits(),
+                            ),
+                            cx.locale().lang_tag(),
+                            md_rev,
+                        ),
                     );
                     let md_key = format!("{}/md-body", self.key);
                     let streaming = self.streaming;

@@ -242,6 +242,11 @@ impl Upload {
         self
     }
 
+    /// Resets transient drag-over highlight states across all mounted `Upload` instances.
+    pub fn clear_all_drag_hover(store: &antd_primitives::store::WidgetStore) {
+        store.update_all_silent::<UploadUiState>(|st| st.drag_hover = DragHoverKind::None);
+    }
+
     pub fn build(mut self, cx: &UiCtx) -> El {
         self.disabled = self.disabled || cx.field_disabled();
         let theme = cx.theme();

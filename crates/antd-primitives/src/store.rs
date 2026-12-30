@@ -478,6 +478,23 @@ impl WidgetStore {
         }
     }
 
+    /// Updates all existing entries of type `T` across all scopes in-place without bumping
+    /// `last_seen_epoch` or `scope_revision`. Useful for resetting transient drag-hover state on
+    /// route transitions without hardcoding widget keys.
+    pub fn update_all_silent<T: 'static>(&self, mut f: impl FnMut(&mut T)) {
+        let mut inner = self.inner.borrow_mut();
+        let tid = TypeId::of::<T>();
+        for scope_map in inner.entries.values_mut() {
+            for type_map in scope_map.values_mut() {
+                if let Some(entry) = type_map.get_mut(&tid)
+                    && let Some(val) = entry.value.downcast_mut::<T>()
+                {
+                    f(val);
+                }
+            }
+        }
+    }
+
     /// Touches `last_seen_epoch` for every entry matching `prefix` so memoized subtrees keep
     /// their internal state alive across `finish_frame()` GC sweeps while mounted.
     pub fn touch_scope(&self, prefix: &str) {
