@@ -88,105 +88,37 @@ pub fn doc_data_grid(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> El {
     let base = doc_memo_base(s, cx, is_zh);
     let ds = &s.desktop;
     let store = cx.store();
+    let iso = if crate::code_box::is_capturing_demos() {
+        None
+    } else {
+        s.isolate_demo.as_deref()
+    };
+    let want = |id: &str| iso.is_none() || iso == Some(id);
+    let edits_hash = if want("ddg-virtual-100k") || want("ddg-range-edit") {
+        hash_map_pairs(&ds.grid_edit_cells)
+    } else {
+        0
+    };
+    let mut demos = Vec::with_capacity(if iso.is_some() { 1 } else { 9 });
 
-    let v_cx = cx.with_scope("demo/ddg-virtual-100k");
-    let v_rev = store.scope_revision(v_cx.scope());
-    let edits_hash = hash_map_pairs(&ds.grid_edit_cells);
-    let v_deps = (
-        base,
-        ds.grid_row_count,
-        &ds.grid_selected,
-        hash_width_map(&ds.grid_widths),
-        hash_map_pairs(&ds.grid_pins),
-        hash_map_pairs(&ds.grid_filters),
-        (&ds.grid_quick.text, ds.grid_quick.anchor, ds.grid_quick.focus, ds.grid_quick.focused),
-        ds.grid_loading,
-        edits_hash,
-        v_rev,
-    );
-    let d_virtual = v_cx.memo("card", v_deps, |mcx| build_virtual_100k_demo(s, mcx, is_zh));
-    store.touch_scope(v_cx.scope());
-
-    let f_cx = cx.with_scope("demo/ddg-finance-live");
-    let f_rev = store.scope_revision(f_cx.scope());
-    let fin = &ds.finance;
-    let f_deps = (
-        base,
-        fin.structure_version,
-        fin.running,
-        fin.interval_ms,
-        fin.batch_size,
-        f_rev,
-    );
-    let d_finance = f_cx.memo("card", f_deps, |mcx| {
-        super::data_grid_finance::build_finance_live_demo(s, mcx, is_zh)
-    });
-    store.touch_scope(f_cx.scope());
-
-    let hr_cx = cx.with_scope("demo/ddg-hr-org");
-    let hr_rev = store.scope_revision(hr_cx.scope());
-    let hr = &ds.hr;
-    let hr_deps = (
-        base,
-        hr.version,
-        hr.dept_filter.as_str(),
-        (&hr.search.text, hr.search.anchor, hr.search.focus, hr.search.focused),
-        hr.last_contact.as_str(),
-        hr_rev,
-    );
-    let d_hr = hr_cx.memo("card", hr_deps, |mcx| {
-        super::data_grid_hr::build_hr_org_demo(s, mcx, is_zh)
-    });
-    store.touch_scope(hr_cx.scope());
-
-    let inv_cx = cx.with_scope("demo/ddg-inventory");
-    let inv_rev = store.scope_revision(inv_cx.scope());
-    let inv = &ds.inventory;
-    let inv_deps = (
-        base,
-        inv.version,
-        inv.status_tab.as_str(),
-        (&inv.search.text, inv.search.anchor, inv.search.focus, inv.search.focused),
-        inv.last_event.as_str(),
-        inv_rev,
-    );
-    let d_inv = inv_cx.memo("card", inv_deps, |mcx| {
-        super::data_grid_inventory::build_inventory_demo(s, mcx, is_zh)
-    });
-    store.touch_scope(inv_cx.scope());
-
-    let e_cx = cx.with_scope("demo/ddg-range-edit");
-    let e_rev = store.scope_revision(e_cx.scope());
-    let d_edit = e_cx.memo("card", (base, ds.grid_full_row_edit, edits_hash, e_rev), |mcx| {
-        build_edit_demo(s, mcx, is_zh, edits_hash)
-    });
-    store.touch_scope(e_cx.scope());
-
-    let g_cx = cx.with_scope("demo/ddg-group-summary");
-    let g_rev = store.scope_revision(g_cx.scope());
-    let d_group = g_cx.memo("card", (base, g_rev), |mcx| build_group_demo(mcx, is_zh));
-    store.touch_scope(g_cx.scope());
-
-    let p_cx = cx.with_scope("demo/ddg-pagination");
-    let p_rev = store.scope_revision(p_cx.scope());
-    let d_page = p_cx.memo("card", (base, p_rev), |mcx| build_pagination_demo(mcx, is_zh));
-    store.touch_scope(p_cx.scope());
-
-    let t_cx = cx.with_scope("demo/ddg-tree-detail");
-    let t_rev = store.scope_revision(t_cx.scope());
-    let d_tree = t_cx.memo("card", (base, t_rev), |mcx| build_tree_demo(mcx, is_zh));
-    store.touch_scope(t_cx.scope());
-
-    let c_cx = cx.with_scope("demo/ddg-interactive-cells");
-    let c_rev = store.scope_revision(c_cx.scope());
-    let tiers_hash = hash_map_pairs(&ds.grid_tier_overrides);
-    let d_cells = c_cx.memo("card", (base, tiers_hash, c_rev), |mcx| {
-        build_nested_cells_demo(s, mcx, is_zh)
-    });
-    store.touch_scope(c_cx.scope());
-
-    let demos = vec![
-        CodeBoxSpec::new(
+    if want("ddg-virtual-100k") {
+        let v_cx = cx.with_scope("demo/ddg-virtual-100k");
+        let v_rev = store.scope_revision(v_cx.scope());
+        let v_deps = (
+            base,
+            ds.grid_row_count,
+            &ds.grid_selected,
+            hash_width_map(&ds.grid_widths),
+            hash_map_pairs(&ds.grid_pins),
+            hash_map_pairs(&ds.grid_filters),
+            (&ds.grid_quick.text, ds.grid_quick.anchor, ds.grid_quick.focus, ds.grid_quick.focused),
+            ds.grid_loading,
+            edits_hash,
+            v_rev,
+        );
+        let d_virtual = v_cx.memo("card", v_deps, |mcx| build_virtual_100k_demo(s, mcx, is_zh));
+        store.touch_scope(v_cx.scope());
+        demos.push(CodeBoxSpec::new(
             "ddg-virtual-100k",
             if is_zh { "十万行 × 超宽列：可折叠列分组 / 竖向 Side Bar / 集成图表 / Find 查找" }
             else { "100k × Wide: Collapsible Column Groups, Side Bar Strip, Charts & Find" },
@@ -206,8 +138,26 @@ VirtualDataGrid::new("ddg-main-grid", cols, rows, |r| r.id.clone())
     .toolbar([GridToolbarItem::columns(), GridToolbarItem::filters(), GridToolbarItem::chart()])
     .build(cx)"#,
             d_virtual,
-        ),
-        CodeBoxSpec::new(
+        ));
+    }
+
+    if want("ddg-finance-live") {
+        let f_cx = cx.with_scope("demo/ddg-finance-live");
+        let f_rev = store.scope_revision(f_cx.scope());
+        let fin = &ds.finance;
+        let f_deps = (
+            base,
+            fin.structure_version,
+            fin.running,
+            fin.interval_ms,
+            fin.batch_size,
+            f_rev,
+        );
+        let d_finance = f_cx.memo("card", f_deps, |mcx| {
+            super::data_grid_finance::build_finance_live_demo(s, mcx, is_zh)
+        });
+        store.touch_scope(f_cx.scope());
+        demos.push(CodeBoxSpec::new(
             "ddg-finance-live",
             if is_zh { "高频实时行情看板：24 柱走势图 / 涨跌闪烁胶囊 / 实时聚合" }
             else { "Live Finance Dashboard: 24-Bar Sparklines, Delta Flash Pills & Live Grouping" },
@@ -227,8 +177,26 @@ VirtualDataGrid::new("ddg-main-grid", cols, rows, |r| r.id.clone())
     })
     .build(cx)"#,
             d_finance,
-        ),
-        CodeBoxSpec::new(
+        ));
+    }
+
+    if want("ddg-hr-org") {
+        let hr_cx = cx.with_scope("demo/ddg-hr-org");
+        let hr_rev = store.scope_revision(hr_cx.scope());
+        let hr = &ds.hr;
+        let hr_deps = (
+            base,
+            hr.version,
+            hr.dept_filter.as_str(),
+            (&hr.search.text, hr.search.anchor, hr.search.focus, hr.search.focused),
+            hr.last_contact.as_str(),
+            hr_rev,
+        );
+        let d_hr = hr_cx.memo("card", hr_deps, |mcx| {
+            super::data_grid_hr::build_hr_org_demo(s, mcx, is_zh)
+        });
+        store.touch_scope(hr_cx.scope());
+        demos.push(CodeBoxSpec::new(
             "ddg-hr-org",
             if is_zh { "人力资源与组织架构：4 层 Tree Data / 头像与部门标签 / 行内 RichSelect" }
             else { "HR Management & Org Chart: 4-Level Tree Data, Avatars & Inline RichSelect" },
@@ -247,8 +215,26 @@ VirtualDataGrid::new("ddg-main-grid", cols, rows, |r| r.id.clone())
     })
     .build(cx)"#,
             d_hr,
-        ),
-        CodeBoxSpec::new(
+        ));
+    }
+
+    if want("ddg-inventory") {
+        let inv_cx = cx.with_scope("demo/ddg-inventory");
+        let inv_rev = store.scope_revision(inv_cx.scope());
+        let inv = &ds.inventory;
+        let inv_deps = (
+            base,
+            inv.version,
+            inv.status_tab.as_str(),
+            (&inv.search.text, inv.search.anchor, inv.search.focus, inv.search.focused),
+            inv.last_event.as_str(),
+            inv_rev,
+        );
+        let d_inv = inv_cx.memo("card", inv_deps, |mcx| {
+            super::data_grid_inventory::build_inventory_demo(s, mcx, is_zh)
+        });
+        store.touch_scope(inv_cx.scope());
+        demos.push(CodeBoxSpec::new(
             "ddg-inventory",
             if is_zh { "商品库存与规格管理：状态分栏 / 低库存预警 / 嵌套 SKU 子表" }
             else { "Inventory Management: Status Tabs, Low-Stock Alerts & Nested Master-Detail" },
@@ -268,8 +254,17 @@ VirtualDataGrid::new("ddg-main-grid", cols, rows, |r| r.id.clone())
     })
     .build(cx)"#,
             d_inv,
-        ),
-        CodeBoxSpec::new(
+        ));
+    }
+
+    if want("ddg-range-edit") {
+        let e_cx = cx.with_scope("demo/ddg-range-edit");
+        let e_rev = store.scope_revision(e_cx.scope());
+        let d_edit = e_cx.memo("card", (base, ds.grid_full_row_edit, edits_hash, e_rev), |mcx| {
+            build_edit_demo(s, mcx, is_zh, edits_hash)
+        });
+        store.touch_scope(e_cx.scope());
+        demos.push(CodeBoxSpec::new(
             "ddg-range-edit",
             if is_zh { "Undo/Redo + 整行编辑 + RichSelect/Date/LargeText + 2D 智能填充 + SparklineLine" }
             else { "Undo/Redo, Full-Row Edit, Rich/Date/LargeText, 2D Smart Fill & SparklineLine" },
@@ -288,8 +283,15 @@ VirtualDataGrid::new("ddg-main-grid", cols, rows, |r| r.id.clone())
     .toolbar([GridToolbarItem::undo(), GridToolbarItem::redo(), GridToolbarItem::chart()])
     .build(cx)"#,
             d_edit,
-        ),
-        CodeBoxSpec::new(
+        ));
+    }
+
+    if want("ddg-group-summary") {
+        let g_cx = cx.with_scope("demo/ddg-group-summary");
+        let g_rev = store.scope_revision(g_cx.scope());
+        let d_group = g_cx.memo("card", (base, g_rev), |mcx| build_group_demo(mcx, is_zh));
+        store.touch_scope(g_cx.scope());
+        demos.push(CodeBoxSpec::new(
             "ddg-group-summary",
             if is_zh { "动态行分组面板 + AlignedColumns 对齐组行 + 组小计与自动总计" }
             else { "Dynamic Row Group Panel, AlignedColumns, Subtotals & Live Grand Total" },
@@ -308,8 +310,15 @@ VirtualDataGrid::new("ddg-group-grid", cols, rows, |r| r.id.clone())
     .grand_total_row(GridGrandTotalPosition::PinnedBottom)
     .build(cx)"#,
             d_group,
-        ),
-        CodeBoxSpec::new(
+        ));
+    }
+
+    if want("ddg-pagination") {
+        let p_cx = cx.with_scope("demo/ddg-pagination");
+        let p_rev = store.scope_revision(p_cx.scope());
+        let d_page = p_cx.memo("card", (base, p_rev), |mcx| build_pagination_demo(mcx, is_zh));
+        store.touch_scope(p_cx.scope());
+        demos.push(CodeBoxSpec::new(
             "ddg-pagination",
             if is_zh { "客户端分页 + 页大小选择器 + 默认数值/文本排序" }
             else { "Client Pagination, Page-Size Selector & Default Sorting" },
@@ -325,8 +334,15 @@ VirtualDataGrid::new("ddg-group-grid", cols, rows, |r| r.id.clone())
     .show_row_numbers(true)
     .build(cx)"#,
             d_page,
-        ),
-        CodeBoxSpec::new(
+        ));
+    }
+
+    if want("ddg-tree-detail") {
+        let t_cx = cx.with_scope("demo/ddg-tree-detail");
+        let t_rev = store.scope_revision(t_cx.scope());
+        let d_tree = t_cx.memo("card", (base, t_rev), |mcx| build_tree_demo(mcx, is_zh));
+        store.touch_scope(t_cx.scope());
+        demos.push(CodeBoxSpec::new(
             "ddg-tree-detail",
             if is_zh { "树形层级行 + Master/Detail 异高展开面板" }
             else { "Tree Rows & Variable-Height Master/Detail Panels" },
@@ -342,8 +358,18 @@ VirtualDataGrid::new("ddg-group-grid", cols, rows, |r| r.id.clone())
     .detail_render(|r, orig, cx| detail_panel(r, orig, cx))
     .build(cx)"#,
             d_tree,
-        ),
-        CodeBoxSpec::new(
+        ));
+    }
+
+    if want("ddg-interactive-cells") {
+        let c_cx = cx.with_scope("demo/ddg-interactive-cells");
+        let c_rev = store.scope_revision(c_cx.scope());
+        let tiers_hash = hash_map_pairs(&ds.grid_tier_overrides);
+        let d_cells = c_cx.memo("card", (base, tiers_hash, c_rev), |mcx| {
+            build_nested_cells_demo(s, mcx, is_zh)
+        });
+        store.touch_scope(c_cx.scope());
+        demos.push(CodeBoxSpec::new(
             "ddg-interactive-cells",
             if is_zh { "单元格嵌套 Select 与单元格焦点选择" } else { "Nested Select Cells & Cell Selection" },
             if is_zh {
@@ -354,34 +380,39 @@ VirtualDataGrid::new("ddg-group-grid", cols, rows, |r| r.id.clone())
             r#"GridColumn::new("tier", "Tier")
     .render(|row, _, cell_cx| Select::new(row.id, opts).value(Some(tier)).build(cell_cx))"#,
             d_cells,
-        ),
-    ];
+        ));
+    }
 
-    let api_rows = vec![
-        ApiRow::new("GridRows::lazy", if is_zh { "O(1) 惰性十万行数据源" } else { "O(1) lazy row generator" }, "GridRows<T>", "-"),
-        ApiRow::new("rows_version / enable_cell_change_flash", if is_zh { "高频增量版本号驱动投影与聚合重算；支持按列关闭内置黄色闪烁以接入自定义红绿涨跌胶囊" } else { "Explicit version counter for live projection/aggregation refresh; per-column opt-out for custom directional flash pills" }, "u64 / bool", "None / true"),
-        ApiRow::new("Spreadsheet Shortcuts", if is_zh { "Ctrl+D/R 填充、Ctrl+Enter 批量提交、Ctrl+Space/Shift+Space 整列/整行、Ctrl+; 今日日期、Ctrl+方向键 数据边界跳转、选区内 Tab 循环、Esc 收缩选区" } else { "Ctrl+D/R fill, Ctrl+Enter range commit, Ctrl+Space/Shift+Space col/row select, Ctrl+; today ISO date, Ctrl+Arrow data-boundary jump, in-range Tab cycle, Esc collapse range" }, "built-in", "on in cell_selection"),
-        ApiRow::new("undo_redo_cell_editing / undo_redo_limit", if is_zh { "撤销/重做编辑栈（Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z、批处理/粘贴/填充单事务、栈深度上限）" } else { "Undo/Redo cell edit stack (Ctrl+Z/Y/Shift+Z, compound paste/fill/batch, limit eviction)" }, "bool / usize", "false / 20"),
-        ApiRow::new("pagination / pagination_page_size / pagination_page_size_selector", if is_zh { "客户端分页切片、分页栏、页大小选择与 suppress_pagination_panel" } else { "Client pagination slicing, paging panel, size selector & suppress_pagination_panel" }, "bool / usize / Vec<usize>", "false / 100"),
-        ApiRow::new("edit_type (Cell / FullRow)", if is_zh { "整行编辑模式：同行 Tab 切列、原子校验提交、Esc 回滚、单一撤销记录" } else { "Full-row editing: Tab across columns, atomic validated commit, Esc rollback, single undo" }, "GridEditType", "Cell"),
-        ApiRow::new("large_text_editor / date_editor / number_editor", if is_zh { "多行弹窗编辑、严格 ISO 日期校验与带边界/步进数值编辑器" } else { "Multiline popup editor, strict ISO date validator & bounded/stepped number editor" }, "GridColumn setters", "-"),
-        ApiRow::new("row_group_panel / display_type / group_total_row / grand_total_row", if is_zh { "动态行分组面板、AlignedColumns 对齐组行、组小计与自动总计（含 First/Last）" } else { "Dynamic row-group panel, AlignedColumns rows, group footers & grand totals (incl. First/Last)" }, "GridRowGroupPanelShow / ...", "Never / FullWidth"),
-        ApiRow::new("fill_handle_direction / fill_handle_smart_series", if is_zh { "2D 双向填充柄与可选最小二乘智能数值序列外推（默认关闭保持重复）" } else { "2D fill handle & opt-in least-squares smart numeric series (default repeat)" }, "GridFillHandleDirection / bool", "Both / false"),
-        ApiRow::new("open_by_default / column_group_show", if is_zh { "多级列分组折叠展开与 Always/Open/Closed 子列显示策略" } else { "Collapsible column groups with Always/Open/Closed child visibility" }, "bool / GridColumnGroupShow", "true / Always"),
-        ApiRow::new("enable_charts / create_range_chart / show_side_bar", if is_zh { "集成 Range Chart（Bar/Stacked/Line/Pie）与右侧竖向 Side Bar 标签条" } else { "Integrated Range Chart (Bar/Stacked/Line/Pie) & vertical right-edge Side Bar strip" }, "bool", "false"),
-        ApiRow::new("GridVisualCell::Sparkline / SparklineLine", if is_zh { "迷你柱状图（展示最新值）与折线趋势单元格" } else { "Sparkline bars (latest value) & polyline trend cells" }, "GridVisualCell", "-"),
-        ApiRow::new("infinite_row_model / server_side_grouped_row_model", if is_zh { "服务端/无限行模型与分组块缓存" } else { "Server-side/infinite row model & grouped block cache" }, "Fn(&GridInfiniteRequest)", "-"),
-        ApiRow::new("floating_filters / multi_filters / advanced_filter", if is_zh { "浮动筛选、AND/OR 多条件与高级筛选表达式" } else { "Floating filters, AND/OR multi-filters & advanced filter expressions" }, "bool / HashMap / String", "-"),
-        ApiRow::new("formula_column / start_batch_edit / build_pivot", if is_zh { "公式计算列、批处理编辑暂存与 Pivot 透视结果" } else { "Formula columns, batch edit staging & Pivot aggregation" }, "-", "-"),
-        ApiRow::new("notes_enabled / on_export_xlsx / on_export_pdf", if is_zh { "单元格备注、XLSX (.xlsx) 与多页 PDF 字节导出" } else { "Cell notes, XLSX (.xlsx) & paginated PDF export callbacks" }, "bool / Fn", "-"),
-        ApiRow::new("snapshot_column_state", if is_zh { "列宽/显隐/顺序/Pin/多列排序 JSON 快照" } else { "Column width/order/pin/sort JSON snapshot" }, "GridColumnState", "-"),
-    ];
-
-    let token_rows = vec![
-        TokenRow::new("font_tabular", if is_zh { "数值列、页码与聚合状态栏等宽数字字体 (tnum)" } else { "Tabular numeric font for numbers, pagination & aggregations" }, "TextStyle", "tnum 1"),
-        TokenRow::new("primary.bg", if is_zh { "选区、分组筹码与活动页大小高亮底色" } else { "Selected range, group chip & active page-size tint" }, "Color", "primary.bg"),
-        TokenRow::new("error.base", if is_zh { "校验错误边框与告警色" } else { "Validation error outline & alerts" }, "Color", "error.base"),
-    ];
+    let (api_rows, token_rows) = if iso.is_some() {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            vec![
+                ApiRow::new("GridRows::lazy", if is_zh { "O(1) 惰性十万行数据源" } else { "O(1) lazy row generator" }, "GridRows<T>", "-"),
+                ApiRow::new("rows_version / enable_cell_change_flash", if is_zh { "高频增量版本号驱动投影与聚合重算；支持按列关闭内置黄色闪烁以接入自定义红绿涨跌胶囊" } else { "Explicit version counter for live projection/aggregation refresh; per-column opt-out for custom directional flash pills" }, "u64 / bool", "None / true"),
+                ApiRow::new("Spreadsheet Shortcuts", if is_zh { "Ctrl+D/R 填充、Ctrl+Enter 批量提交、Ctrl+Space/Shift+Space 整列/整行、Ctrl+; 今日日期、Ctrl+方向键 数据边界跳转、选区内 Tab 循环、Esc 收缩选区" } else { "Ctrl+D/R fill, Ctrl+Enter range commit, Ctrl+Space/Shift+Space col/row select, Ctrl+; today ISO date, Ctrl+Arrow data-boundary jump, in-range Tab cycle, Esc collapse range" }, "built-in", "on in cell_selection"),
+                ApiRow::new("undo_redo_cell_editing / undo_redo_limit", if is_zh { "撤销/重做编辑栈（Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z、批处理/粘贴/填充单事务、栈深度上限）" } else { "Undo/Redo cell edit stack (Ctrl+Z/Y/Shift+Z, compound paste/fill/batch, limit eviction)" }, "bool / usize", "false / 20"),
+                ApiRow::new("pagination / pagination_page_size / pagination_page_size_selector", if is_zh { "客户端分页切片、分页栏、页大小选择与 suppress_pagination_panel" } else { "Client pagination slicing, paging panel, size selector & suppress_pagination_panel" }, "bool / usize / Vec<usize>", "false / 100"),
+                ApiRow::new("edit_type (Cell / FullRow)", if is_zh { "整行编辑模式：同行 Tab 切列、原子校验提交、Esc 回滚、单一撤销记录" } else { "Full-row editing: Tab across columns, atomic validated commit, Esc rollback, single undo" }, "GridEditType", "Cell"),
+                ApiRow::new("large_text_editor / date_editor / number_editor", if is_zh { "多行弹窗编辑、严格 ISO 日期校验与带边界/步进数值编辑器" } else { "Multiline popup editor, strict ISO date validator & bounded/stepped number editor" }, "GridColumn setters", "-"),
+                ApiRow::new("row_group_panel / display_type / group_total_row / grand_total_row", if is_zh { "动态行分组面板、AlignedColumns 对齐组行、组小计与自动总计（含 First/Last）" } else { "Dynamic row-group panel, AlignedColumns rows, group footers & grand totals (incl. First/Last)" }, "GridRowGroupPanelShow / ...", "Never / FullWidth"),
+                ApiRow::new("fill_handle_direction / fill_handle_smart_series", if is_zh { "2D 双向填充柄与可选最小二乘智能数值序列外推（默认关闭保持重复）" } else { "2D fill handle & opt-in least-squares smart numeric series (default repeat)" }, "GridFillHandleDirection / bool", "Both / false"),
+                ApiRow::new("open_by_default / column_group_show", if is_zh { "多级列分组折叠展开与 Always/Open/Closed 子列显示策略" } else { "Collapsible column groups with Always/Open/Closed child visibility" }, "bool / GridColumnGroupShow", "true / Always"),
+                ApiRow::new("enable_charts / create_range_chart / show_side_bar", if is_zh { "集成 Range Chart（Bar/Stacked/Line/Pie）与右侧竖向 Side Bar 标签条" } else { "Integrated Range Chart (Bar/Stacked/Line/Pie) & vertical right-edge Side Bar strip" }, "bool", "false"),
+                ApiRow::new("GridVisualCell::Sparkline / SparklineLine", if is_zh { "迷你柱状图（展示最新值）与折线趋势单元格" } else { "Sparkline bars (latest value) & polyline trend cells" }, "GridVisualCell", "-"),
+                ApiRow::new("infinite_row_model / server_side_grouped_row_model", if is_zh { "服务端/无限行模型与分组块缓存" } else { "Server-side/infinite row model & grouped block cache" }, "Fn(&GridInfiniteRequest)", "-"),
+                ApiRow::new("floating_filters / multi_filters / advanced_filter", if is_zh { "浮动筛选、AND/OR 多条件与高级筛选表达式" } else { "Floating filters, AND/OR multi-filters & advanced filter expressions" }, "bool / HashMap / String", "-"),
+                ApiRow::new("formula_column / start_batch_edit / build_pivot", if is_zh { "公式计算列、批处理编辑暂存与 Pivot 透视结果" } else { "Formula columns, batch edit staging & Pivot aggregation" }, "-", "-"),
+                ApiRow::new("notes_enabled / on_export_xlsx / on_export_pdf", if is_zh { "单元格备注、XLSX (.xlsx) 与多页 PDF 字节导出" } else { "Cell notes, XLSX (.xlsx) & paginated PDF export callbacks" }, "bool / Fn", "-"),
+                ApiRow::new("snapshot_column_state", if is_zh { "列宽/显隐/顺序/Pin/多列排序 JSON 快照" } else { "Column width/order/pin/sort JSON snapshot" }, "GridColumnState", "-"),
+            ],
+            vec![
+                TokenRow::new("font_tabular", if is_zh { "数值列、页码与聚合状态栏等宽数字字体 (tnum)" } else { "Tabular numeric font for numbers, pagination & aggregations" }, "TextStyle", "tnum 1"),
+                TokenRow::new("primary.bg", if is_zh { "选区、分组筹码与活动页大小高亮底色" } else { "Selected range, group chip & active page-size tint" }, "Color", "primary.bg"),
+                TokenRow::new("error.base", if is_zh { "校验错误边框与告警色" } else { "Validation error outline & alerts" }, "Color", "error.base"),
+            ],
+        )
+    };
 
     render_doc_page(meta, s, cx, false, demos, api_rows, token_rows)
 }

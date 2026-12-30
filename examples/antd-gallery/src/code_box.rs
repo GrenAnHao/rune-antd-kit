@@ -9,20 +9,51 @@ use rune::{Color, Cursor, El, TextStyle, col, el, row, text};
 use crate::catalog::ComponentMeta;
 use crate::state::{GalleryShellLocale, GalleryState};
 
+enum DemoCaptureMode {
+    All(Vec<(String, String, String)>),
+    Probe { target_id: String, found: bool },
+}
+
 thread_local! {
-    static DEMO_LIST_CAPTURE: RefCell<Option<Vec<(String, String, String)>>> = const { RefCell::new(None) };
+    static DEMO_LIST_CAPTURE: RefCell<Option<DemoCaptureMode>> = const { RefCell::new(None) };
 }
 
 /// Starts capturing `(slug, id, title)` from `render_doc_page` calls for `--list-demos`.
 pub fn begin_demo_capture() {
     DEMO_LIST_CAPTURE.with(|cell| {
-        *cell.borrow_mut() = Some(Vec::new());
+        *cell.borrow_mut() = Some(DemoCaptureMode::All(Vec::new()));
     });
+}
+
+/// Returns `true` while `--list-demos` is actively capturing every demo on every page.
+pub fn is_capturing_demos() -> bool {
+    DEMO_LIST_CAPTURE.with(|cell| matches!(*cell.borrow(), Some(DemoCaptureMode::All(_))))
 }
 
 /// Finishes demo capture and returns the collected `(slug, id, title)` entries.
 pub fn take_demo_capture() -> Vec<(String, String, String)> {
-    DEMO_LIST_CAPTURE.with(|cell| cell.borrow_mut().take().unwrap_or_default())
+    DEMO_LIST_CAPTURE.with(|cell| match cell.borrow_mut().take() {
+        Some(DemoCaptureMode::All(buf)) => buf,
+        _ => Vec::new(),
+    })
+}
+
+/// Starts a single-page probe checking whether `target_id` exists in the next rendered doc page.
+pub fn begin_demo_probe(target_id: &str) {
+    DEMO_LIST_CAPTURE.with(|cell| {
+        *cell.borrow_mut() = Some(DemoCaptureMode::Probe {
+            target_id: target_id.to_owned(),
+            found: false,
+        });
+    });
+}
+
+/// Finishes a demo probe and returns whether the target demo ID was found.
+pub fn take_demo_probe_found() -> bool {
+    DEMO_LIST_CAPTURE.with(|cell| match cell.borrow_mut().take() {
+        Some(DemoCaptureMode::Probe { found, .. }) => found,
+        _ => false,
+    })
 }
 
 /// Specification for one interactive `CodeBox` demonstration card on a component doc page.
@@ -343,13 +374,20 @@ pub fn render_doc_page_with_toc(
     let theme = cx.theme();
     let shell_loc = cx.locale_ext::<GalleryShellLocale>();
     let captured = DEMO_LIST_CAPTURE.with(|cell| {
-        if let Some(buf) = cell.borrow_mut().as_mut() {
-            for d in &demos {
-                buf.push((meta.slug.to_owned(), d.id.to_owned(), d.title.to_owned()));
+        match cell.borrow_mut().as_mut() {
+            Some(DemoCaptureMode::All(buf)) => {
+                for d in &demos {
+                    buf.push((meta.slug.to_owned(), d.id.to_owned(), d.title.to_owned()));
+                }
+                true
             }
-            true
-        } else {
-            false
+            Some(DemoCaptureMode::Probe { target_id, found }) => {
+                if demos.iter().any(|d| d.id == target_id.as_str()) {
+                    *found = true;
+                }
+                true
+            }
+            None => false,
         }
     });
     if captured {

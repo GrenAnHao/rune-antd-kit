@@ -1483,3 +1483,43 @@ fn notification_desktop_titles_have_no_duplication_and_preview_never_clips() {
     }
     assert_no_duplicate_keys(&rt);
 }
+
+#[test]
+fn find_demo_slug_and_isolated_data_grid_short_circuit() {
+    let _lang_guard = lock_global_lang_read();
+    assert_eq!(antd_gallery::find_demo_slug("ddg-virtual-100k").as_deref(), Some("desktop-data-grid"));
+    assert_eq!(antd_gallery::find_demo_slug("ddg-hr-org").as_deref(), Some("desktop-data-grid"));
+    assert_eq!(antd_gallery::find_demo_slug("ntf-desktop-modes").as_deref(), Some("notification"));
+    assert_eq!(antd_gallery::find_demo_slug("no-such-demo-id"), None);
+
+    // Full `--list-demos` capture must still collect all 9 desktop-data-grid demos.
+    let all_demos = antd_gallery::collect_all_demos();
+    let dg_count = all_demos.iter().filter(|(slug, _, _)| slug == "desktop-data-grid").count();
+    assert_eq!(dg_count, 9, "expected all 9 desktop-data-grid demos under capture mode");
+
+    // Rendering `desktop-data-grid` isolated to `ddg-virtual-100k` must only touch its own scope.
+    let mut rt = build_app().headless_runtime((1440.0, 900.0), Env::new(false, 1.0));
+    rt.state.isolate_demo = Some("ddg-virtual-100k".into());
+    rt.state.open_desktop("desktop-data-grid");
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("ddg-main-grid-frame").is_some(), "isolated 100k grid must mount");
+    for other_grid in [
+        "ddg-finance-grid-frame",
+        "ddg-hr-org-grid-frame",
+        "ddg-inv-grid-frame",
+        "ddg-edit-grid-frame",
+        "ddg-group-grid-frame",
+        "ddg-page-grid-frame",
+        "ddg-tree-grid-frame",
+    ] {
+        assert!(rt.find(other_grid).is_none(), "isolated demo must not mount `{other_grid}`");
+    }
+    assert_eq!(
+        rt.state.store.scope_revision("doc/desktop-data-grid/demo/ddg-finance-live"),
+        0,
+        "isolated ddg-virtual-100k must not touch sibling demo scope"
+    );
+    assert_no_duplicate_keys(&rt);
+}
