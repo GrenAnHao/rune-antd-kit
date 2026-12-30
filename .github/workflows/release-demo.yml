@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.3). Defaults to v<Cargo.toml version> when omitted.'
+        description: 'Release tag (e.g. v1.0.4). Defaults to v<Cargo.toml version> when omitted.'
         required: false
         type: string
 
@@ -339,7 +339,7 @@ jobs:
           cat <<EOF > release-notes.md
           ## Ant Design Rune ${RELEASE_TAG} — 4-Platform Native GPU & WebGPU Demo Binaries
 
-          Prebuilt \`--release\` binaries for **Windows (\`x86_64\`)**, **macOS (\`aarch64\` Apple Silicon)**, **Linux (\`x86_64\`)**, and **Web (\`wasm32-unknown-unknown\` / WebGPU)**, compiled directly from pure Safe Rust (\`#![forbid(unsafe_code)]\`, zero production \`thread_local!\`, strict \`0 FPS\` idle) powered by Rune WGPU.
+          Prebuilt \`--release\` binaries for **Windows (\`x86_64\`)**, **macOS (\`aarch64\` Apple Silicon)**, **Linux (\`x86_64\`)**, and **Web (\`wasm32-unknown-unknown\` / WebGPU)**, compiled directly from pure Safe Rust (\`#![forbid(unsafe_code)]\`, zero production \`thread_local!\`, strict \`0 FPS\` idle) powered by Rune native GPU.
 
           **Live Web Demo**: https://grenanhao.github.io/rune-antd-kit/
 
@@ -348,10 +348,10 @@ jobs:
           - **\`antd-pro\`** — Enterprise admin console (\`antd-pro-kit\`) featuring Dashboard, CRUD Work Orders, 100k-row \`VirtualDataGrid\`, and Release Wizard
           - **Web WASM Bundle** — Self-contained \`target/web\` static bundle (\`index.html\`, \`app.js\`, \`app_bg.wasm\`, \`Inter-*.ttf\`, \`highlights.wasm\`, \`mermaid.wasm\`, \`math/ratex-math.wasm.deflate\`, \`.nojekyll\`) ready to host on any static HTTP server
 
-          ### Highlights (Since v1.0.2)
-          - **Blockly Workspace Flyout & Code Panel Polish (\`508fa2e\`, \`1a28259\`)**: Rendered full flyout block labels and fields with clear flyout framing and code-panel clipping fixes, plus flyout drag-out spawning, unobscured click-to-spawn placement, and a visible flyout scrollbar.
-          - **Web Gallery Deep-Linking & Bilingual UX (\`d0ec04e\`)**: Added \`?scene=\` preset deep-linking (including \`signal-dsp-lab\` / \`signal-dsp-lab-dark\`), explicit \`?dark=\` toggle support, automatic browser language detection (\`en-US\` / \`zh-CN\`), bilingual WASM loading screen, and Open Graph / \`social-preview.png\` metadata.
-          - **Repository Docs, License & Live Interaction Previews (\`d0ec04e\`, \`41075ea\`)**: Added MIT \`LICENSE\`, \`CONTRIBUTING.md\`, social preview banner, and 4 real DX12 60fps looping interaction GIFs (\`dsp-lab\`, \`flow-canvas\`, \`switches\`, \`finance-grid\`) across \`README.md\` and \`README.zh-CN.md\`.
+          ### Highlights (Since v1.0.3)
+          - **100k \`VirtualDataGrid\` Memory Optimization (\`cbfdfe8\`, \`cdb7030\`, PR #1)**: Replaced verbose row element keys with a deterministic 8-byte inline-safe prefix (\`grid_row_key_prefix\` / \`grid_row_element_key\`, also re-exported via \`antd_desktop::prelude\`), eliminating ~300k \`RowKey\` heap allocations on 100k-row grids and reducing full-page Working Set by ~17.7 MiB on Windows.
+          - **Isolated Demo Startup & Docs Polish (\`dd68ca2\`, \`f21f59c\`, \`cdb7030\`, PR #1)**: Short-circuited isolated \`desktop-data-grid\` demo launches and replaced eager full-site demo scans for bare \`--demo <id>\` lookups with lazy prefix-prioritized single-page probing (\`find_demo_slug\`, cutting bare isolated launch Working Set by ~46.3 MiB), plus updated \`antd-gallery\` overview intro wording to native GPU.
+          - **Desktop Prelude Feature-Gating & Store Isolation Test Fixes (\`1090672\`, \`54bcff9\`, PR #2, PR #3)**: Fixed \`antd_desktop::prelude::compute_blockly_fit_viewport\` re-export so \`desktop\` builds without \`node-graph\` compile cleanly, and updated the \`Segmented\` \`WidgetStore\` isolation test to account for mount-time \`rune::Live\` thumb state.
 
           ### Downloads & Verification
           | Platform | Target / Architecture | Archive |

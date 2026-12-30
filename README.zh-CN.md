@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>142 个 100% Safe Rust 原生 GPU 组件全家桶 — Ant Design v6 · 示波器/FFT/逻辑分析仪 · 工控 SCADA · FlowCanvas 节点流 · Blockly IDE · 5 区原生 IDE · 19 页 GPU 图表</strong><br />
-  <sub><code>v1.0.3</code> 稳定版 · ~45 万行 <code>#![forbid(unsafe_code)]</code> · 零 Electron / 零 DOM / 零 WebView · 严格 <code>0 FPS</code> 静止 · 一套代码编译 DX12 / Metal / Vulkan / WebGPU (WASM)</sub>
+  <sub><code>v1.0.4</code> 稳定版 · ~45 万行 <code>#![forbid(unsafe_code)]</code> · 零 Electron / 零 DOM / 零 WebView · 严格 <code>0 FPS</code> 静止 · 一套代码编译 DX12 / Metal / Vulkan / WebGPU (WASM)</sub>
 </p>
 
 <p align="center">
@@ -17,18 +17,18 @@
 <p align="center">
   <a href="https://github.com/GrenAnHao/rune-antd-kit/stargazers"><img src="https://img.shields.io/github/stars/GrenAnHao/rune-antd-kit?style=flat-square&color=1677FF&logo=github" alt="GitHub Stars" /></a>
   <a href="https://grenanhao.github.io/rune-antd-kit/?locale=zh-CN"><img src="https://img.shields.io/badge/在线体验-WebGPU%20%2F%20WASM-13C2C2?style=flat-square&logo=webassembly&logoColor=white" alt="在线 Web Demo" /></a>
-  <a href="https://github.com/GrenAnHao/rune-antd-kit/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.3%20Stable-52C41A?style=flat-square" alt="v1.0.3 Stable" /></a>
+  <a href="https://github.com/GrenAnHao/rune-antd-kit/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.4%20Stable-52C41A?style=flat-square" alt="v1.0.4 Stable" /></a>
   <a href="#-一套代码跨平台交叉编译与原生-gpu-渲染"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-1677FF?style=flat-square" alt="原生 GPU 后端" /></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a>
-  <a href="#-分类组件矩阵v103"><img src="https://img.shields.io/badge/路由总数-142%20组件%20%2B%203%20框架%20%3D%20145-722ED1?style=flat-square" alt="145 Gallery Routes" /></a>
+  <a href="#-分类组件矩阵v104"><img src="https://img.shields.io/badge/路由总数-142%20组件%20%2B%203%20框架%20%3D%20145-722ED1?style=flat-square" alt="145 Gallery Routes" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a>
 </p>
 
 <p align="center">
   <a href="#-零安装在线试玩浏览器直连-webgpu--wasm">在线试玩</a> ·
   <a href="#-一套代码跨平台交叉编译与原生-gpu-渲染">跨平台编译</a> ·
-  <a href="#-分类组件矩阵v103">组件矩阵</a> ·
+  <a href="#-分类组件矩阵v104">组件矩阵</a> ·
   <a href="#-性能与内存亮点">性能摘要</a> ·
   <a href="#-原生桌面七大支柱实机展示">七大支柱</a> ·
   <a href="#-应用与主题实机预览">应用预览</a> ·
@@ -111,9 +111,9 @@
 
 ---
 
-## 📦 分类组件矩阵（`v1.0.3`）
+## 📦 分类组件矩阵（`v1.0.4`）
 
-`antd-rune` `v1.0.3` 完整提供 **8 大分组共 142 个组件页 + 3 个框架页（`overview`、`changelog`、`desktop`）= 145 个交互式 `antd-gallery` 路由**，并附带 `antd-pro-kit` 企业级复合模式（`antd-pro`），全面覆盖 **7 大原生桌面核心支柱**（`BlocklyWorkspace`、`FlowCanvas`、升级至 **19 页** 的 Ant Design Charts v2、5 区 IDE `Dev Workbench`、工控仪表与物理行程开关、Signal/DSP 分析套件及 AI 对话工作台）：
+`antd-rune` `v1.0.4` 完整提供 **8 大分组共 142 个组件页 + 3 个框架页（`overview`、`changelog`、`desktop`）= 145 个交互式 `antd-gallery` 路由**，并附带 `antd-pro-kit` 企业级复合模式（`antd-pro`），全面覆盖 **7 大原生桌面核心支柱**（`BlocklyWorkspace`、`FlowCanvas`、升级至 **19 页** 的 Ant Design Charts v2、5 区 IDE `Dev Workbench`、工控仪表与物理行程开关、Signal/DSP 分析套件及 AI 对话工作台）：
 
 | 分组 / 层次 | Feature Flag | 页面数 | 包含模块与组件 |
 | --- | --- | :---: | --- |
@@ -1598,11 +1598,11 @@ antd-widgets       antd-desktop         (71 个标准组件 + full-icons；16 �
 | `testing` | `antd-primitives/testing`（并透传至已启用的上层测试支持） | 公开 `RuneTestHarness`、`HeadlessHost`、`run_matrix` 与 `ScriptBuilder` |
 
 ```toml
-# Cargo.toml — 默认全量（v1.0.3，当前通过 Git 依赖引入）
-antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.3" }
+# Cargo.toml — 默认全量（v1.0.4，当前通过 Git 依赖引入）
+antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.4" }
 
 # 或按需裁剪轻量级子集（如仅 Charts + DevTools + NodeGraph）
-antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.3", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
+antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.4", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
 ```
 
 > **关于 crates.io 发布说明**：由于底层图形运行时 `rune` 目前以固定 Git revision 方式引入，外部项目请通过上方 Git 依赖接入 `antd-rune`；待上游 `rune` 发布稳定 crate 后将同步上架 crates.io。

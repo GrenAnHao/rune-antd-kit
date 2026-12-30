@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>142 GPU-rendered UI components in 100% Safe Rust — Ant Design v6, DSP/Oscilloscope, Industrial SCADA, FlowCanvas, Blockly IDE, 5-Zone Dev Workbench &amp; 19-Page GPU Charts</strong><br />
-  <sub><code>v1.0.3</code> Stable · ~450K LOC <code>#![forbid(unsafe_code)]</code> · Zero Electron / Zero DOM / Zero WebView · Strict <code>0 FPS</code> Idle · DX12 / Metal / Vulkan / WebGPU (WASM)</sub>
+  <sub><code>v1.0.4</code> Stable · ~450K LOC <code>#![forbid(unsafe_code)]</code> · Zero Electron / Zero DOM / Zero WebView · Strict <code>0 FPS</code> Idle · DX12 / Metal / Vulkan / WebGPU (WASM)</sub>
 </p>
 
 <p align="center">
@@ -17,18 +17,18 @@
 <p align="center">
   <a href="https://github.com/GrenAnHao/rune-antd-kit/stargazers"><img src="https://img.shields.io/github/stars/GrenAnHao/rune-antd-kit?style=flat-square&color=1677FF&logo=github" alt="GitHub Stars" /></a>
   <a href="https://grenanhao.github.io/rune-antd-kit/?locale=en-US"><img src="https://img.shields.io/badge/Live%20Demo-WebGPU%20%2F%20WASM-13C2C2?style=flat-square&logo=webassembly&logoColor=white" alt="Live Web Demo" /></a>
-  <a href="https://github.com/GrenAnHao/rune-antd-kit/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.3%20Stable-52C41A?style=flat-square" alt="v1.0.3 Stable" /></a>
+  <a href="https://github.com/GrenAnHao/rune-antd-kit/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.4%20Stable-52C41A?style=flat-square" alt="v1.0.4 Stable" /></a>
   <a href="#-cross-platform-compilation--native-gpu-backends"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-1677FF?style=flat-square" alt="Native GPU Backends" /></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a>
-  <a href="#-component-matrix-v103"><img src="https://img.shields.io/badge/Routes-142%20Comp%20%2B%203%20Shell%20%3D%20145-722ED1?style=flat-square" alt="145 Gallery Routes" /></a>
+  <a href="#-component-matrix-v104"><img src="https://img.shields.io/badge/Routes-142%20Comp%20%2B%203%20Shell%20%3D%20145-722ED1?style=flat-square" alt="145 Gallery Routes" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a>
 </p>
 
 <p align="center">
   <a href="#-try-it-live-in-your-browser-zero-install">Try Live</a> ·
   <a href="#-cross-platform-compilation--native-gpu-backends">Cross-Platform</a> ·
-  <a href="#-component-matrix-v103">Component Matrix</a> ·
+  <a href="#-component-matrix-v104">Component Matrix</a> ·
   <a href="#-performance--memory-highlights">Performance</a> ·
   <a href="#-native-desktop-pillars-showcase">7 Pillars</a> ·
   <a href="#-live-app-previews">Previews</a> ·
@@ -111,9 +111,9 @@ Write your UI once in **100% Safe Rust** (`#![forbid(unsafe_code)]` — zero DOM
 
 ---
 
-## 📦 Component Matrix (`v1.0.3`)
+## 📦 Component Matrix (`v1.0.4`)
 
-`antd-rune` `v1.0.3` ships **142 component pages** across **8 groups** plus **3 framework pages** (`overview`, `changelog`, `desktop`) = **145 interactive `antd-gallery` routes**, alongside the `antd-pro-kit` enterprise composite layer (`antd-pro`), highlighting **7 native desktop pillars** (`BlocklyWorkspace`, `FlowCanvas`, expanded Ant Design Charts v2 across **19 pages**, 5-Zone IDE `Dev Workbench`, Industrial SCADA &amp; continuous physical-travel switches, Signal &amp; GPU DSP suite, and AI &amp; Chat Workbench):
+`antd-rune` `v1.0.4` ships **142 component pages** across **8 groups** plus **3 framework pages** (`overview`, `changelog`, `desktop`) = **145 interactive `antd-gallery` routes**, alongside the `antd-pro-kit` enterprise composite layer (`antd-pro`), highlighting **7 native desktop pillars** (`BlocklyWorkspace`, `FlowCanvas`, expanded Ant Design Charts v2 across **19 pages**, 5-Zone IDE `Dev Workbench`, Industrial SCADA &amp; continuous physical-travel switches, Signal &amp; GPU DSP suite, and AI &amp; Chat Workbench):
 
 | Group / Layer | Feature Flag | Pages | Modules &amp; Components |
 | --- | --- | :---: | --- |
@@ -1597,11 +1597,11 @@ By default `antd-rune` enables `default = ["widgets-full", "desktop", "ai", "ind
 | `testing` | `antd-primitives/testing` (and enabled upper-crate test hooks) | Exposes `RuneTestHarness`, `HeadlessHost`, `run_matrix`, and `ScriptBuilder` |
 
 ```toml
-# Cargo.toml — pick everything (v1.0.3 default, installed via Git while upstream `rune` is git-pinned)
-antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.3" }
+# Cargo.toml — pick everything (v1.0.4 default, installed via Git while upstream `rune` is git-pinned)
+antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.4" }
 
 # Or opt into a lightweight subset (e.g. Charts + DevTools + NodeGraph)
-antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.3", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
+antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.4", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
 ```
 
 > **Note on crates.io**: Because the underlying GPU runtime (`rune`) is currently consumed via a pinned Git revision in `Cargo.toml`, add `antd-rune` as a Git dependency (above). crates.io publication will follow once upstream `rune` publishes stable crates.
