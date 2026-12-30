@@ -11,5 +11,6 @@ tools/parity/web/node_modules/
 tools/parity/web/dist/
 tools/parity/.venv/
 reports/parity/
+/scratch/
 
 

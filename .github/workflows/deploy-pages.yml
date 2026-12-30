@@ -10,6 +10,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'tools/build_web.py'
+      - 'docs/assets/social-preview.png'
       - '.github/workflows/deploy-pages.yml'
   workflow_dispatch:
 

@@ -1,29 +1,63 @@
-<p align="center"><a href="docs/assets/poster.png"><img src="docs/assets/poster.png" alt="Ant Design Rune Hero Poster" width="100%" /></a></p>
+<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/?locale=en-US"><img src="docs/assets/social-preview.png" alt="Ant Design Rune — 142 GPU-Rendered UI Components in 100% Safe Rust" width="100%" /></a></p>
 
 <h1 align="center">Ant Design Rune (<code>antd-rune</code>)</h1>
 
 <p align="center">
-  <strong>Native GPU-rendered Ant Design v6 component suite in 100% Safe Rust — single codebase cross-compiled to Windows (DX12), macOS (Metal), Linux (Vulkan) &amp; Web (WASM / WebGPU)</strong><br />
-  <sub><code>v1.0.2</code> Stable · 142 Component Pages + 3 Shell Pages = 145 Gallery Routes across 8 Groups · Zero DOM / Zero Electron / Zero WebView · Full 3-Tier Design Tokens &amp; 618 Vector Icons</sub>
+  <strong>142 GPU-rendered UI components in 100% Safe Rust — Ant Design v6, DSP/Oscilloscope, Industrial SCADA, FlowCanvas, Blockly IDE, 5-Zone Dev Workbench &amp; 19-Page GPU Charts</strong><br />
+  <sub><code>v1.0.2</code> Stable · ~450K LOC <code>#![forbid(unsafe_code)]</code> · Zero Electron / Zero DOM / Zero WebView · Strict <code>0 FPS</code> Idle · DX12 / Metal / Vulkan / WebGPU (WASM)</sub>
 </p>
 
-<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://grenanhao.github.io/rune-antd-kit/"><strong>Live Web Demo (WASM / WebGPU)</strong></a></p>
-
-<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1677FF?style=flat-square&logo=github" alt="Live Web Demo" /></a> <a href="#-cross-platform-compilation--native-gpu-backends"><img src="https://img.shields.io/badge/Cross--Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Web%20WASM-1677FF?style=flat-square" alt="Cross-Platform" /></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.2%20Stable-52C41A?style=flat-square" alt="v1.0.2 Stable" /></a> <a href="#-key-features"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-live-app-previews"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-13C2C2?style=flat-square" alt="Native GPU Backends" /></a> <a href="#-all-71-components-showcase"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-component-matrix-v100"><img src="https://img.shields.io/badge/Routes-142%20Comp%20%2B%203%20Shell%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
+<p align="center">
+  <strong>English</strong> ·
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="https://grenanhao.github.io/rune-antd-kit/?locale=en-US"><strong>▶ Launch Live WebGPU / WASM Demo</strong></a> ·
+  <a href="https://github.com/GrenAnHao/rune-antd-kit/releases/latest"><strong>⬇ Download Native Binaries (Win / Mac / Linux)</strong></a>
+</p>
 
 <p align="center">
+  <a href="https://github.com/GrenAnHao/rune-antd-kit/stargazers"><img src="https://img.shields.io/github/stars/GrenAnHao/rune-antd-kit?style=flat-square&color=1677FF&logo=github" alt="GitHub Stars" /></a>
+  <a href="https://grenanhao.github.io/rune-antd-kit/?locale=en-US"><img src="https://img.shields.io/badge/Live%20Demo-WebGPU%20%2F%20WASM-13C2C2?style=flat-square&logo=webassembly&logoColor=white" alt="Live Web Demo" /></a>
+  <a href="https://github.com/GrenAnHao/rune-antd-kit/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.2%20Stable-52C41A?style=flat-square" alt="v1.0.2 Stable" /></a>
+  <a href="#-cross-platform-compilation--native-gpu-backends"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-1677FF?style=flat-square" alt="Native GPU Backends" /></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a>
+  <a href="#-component-matrix-v102"><img src="https://img.shields.io/badge/Routes-142%20Comp%20%2B%203%20Shell%20%3D%20145-722ED1?style=flat-square" alt="145 Gallery Routes" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a>
+</p>
+
+<p align="center">
+  <a href="#-try-it-live-in-your-browser-zero-install">Try Live</a> ·
   <a href="#-cross-platform-compilation--native-gpu-backends">Cross-Platform</a> ·
-  <a href="#-key-features">Key Features</a> ·
-  <a href="#-component-matrix-v100">Component Matrix</a> ·
-  <a href="#-performance--memory-highlights-v100">Performance</a> ·
-  <a href="#-live-app-previews">Live Previews</a> ·
-  <a href="#-native-desktop-pillars-showcase">Desktop Pillars</a> ·
-  <a href="#-all-71-components-showcase">71 Components</a> ·
-  <a href="#-desktop-native-suites-16">Desktop Suites (16)</a> ·
+  <a href="#-component-matrix-v102">Component Matrix</a> ·
+  <a href="#-performance--memory-highlights">Performance</a> ·
+  <a href="#-native-desktop-pillars-showcase">7 Pillars</a> ·
+  <a href="#-live-app-previews">Previews</a> ·
+  <a href="#-all-71-components-showcase">71 AntD v6</a> ·
+  <a href="#-desktop-native-suites-16">Desktop (16)</a> ·
   <a href="#-workspace-architecture">Architecture</a> ·
   <a href="#-quick-start-and-snapshots">Quick Start</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
+
+---
+
+## ▶ Try It Live in Your Browser (Zero Install)
+
+Experience the exact same Rust GPU codebase running live in your browser via **WebGPU / WASM** (with automatic CPU fallback when WebGPU is unavailable) — jump straight into any flagship suite in one click:
+
+| Flagship Suite | Highlights | 1-Click Live Web Demo |
+| --- | --- | --- |
+| **Full 145-Route Gallery** | All 71 Ant Design v6 components, live Token Playground, Light/Dark &amp; bilingual switcher | [**Open Gallery →**](https://grenanhao.github.io/rune-antd-kit/?locale=en-US) |
+| **Signal &amp; GPU DSP Lab** | Dual-ch `Oscilloscope`, **67.9 µs** 2048-pt Radix-2 FFT, 5-colormap STFT `Spectrogram`, `SPI`/`I2C`/`UART` `LogicAnalyzer` | [**Launch DSP Lab →**](https://grenanhao.github.io/rune-antd-kit/?scene=signal-dsp-lab-dark&locale=en-US) |
+| **FlowCanvas / NodeGraph** | 8 presets (AI Video, 3D PBR, Game Blueprint, Whiteboard, 120+ virtualized), 11 auto-layouts, DAG pulse | [**Launch FlowCanvas →**](https://grenanhao.github.io/rune-antd-kit/?scene=node-graph-video-dark&locale=en-US) |
+| **Industrial SCADA &amp; Switches** | ISA-101 `PIDFaceplate`, P&amp;ID mimics, continuous physical-travel `SafetySwitch` (&ge;65% guard) &amp; twist-reset `EStopButton` | [**Launch SCADA →**](https://grenanhao.github.io/rune-antd-kit/?scene=ind-scada-dashboard-dark&locale=en-US) |
+| **BlocklyWorkspace IDE** | 9 categories / 45 blocks, `Zelos`/`Geras`/`Thrasos` renderers, live Python/JS/Rust/Lua codegen &amp; IoT runtime | [**Launch Blockly IDE →**](https://grenanhao.github.io/rune-antd-kit/?scene=blockly-workspace-dark&locale=en-US) |
+| **5-Zone Native Dev Workbench** | Split IDE, syntax `DiffViewer`, **100k-row `LogViewer` (3ms P95)**, `JsonTree`, `.env` `KeyValueEditor`, `KanbanBoard`, ANSI Terminal | [**Launch Dev IDE →**](https://grenanhao.github.io/rune-antd-kit/?scene=dev-workbench-dark&locale=en-US) |
+| **19-Page GPU Charts &amp; Maps** | Stock Candlestick, `RelationGraph`, `Sankey`, `Sunburst`, `Violin`, `NetworkGraph` &amp; offline vector World/China maps | [**Launch Charts BI →**](https://grenanhao.github.io/rune-antd-kit/?scene=chart-dashboard-dark&locale=en-US) |
+| **100k Live Finance Grid** | High-density `VirtualDataGrid` (**6ms P95** @ 100k rows), sparklines, delta flash pills, grouping &amp; `0 FPS` paused idle | [**Launch Finance Grid →**](https://grenanhao.github.io/rune-antd-kit/?scene=desktop-data-grid-finance&locale=en-US) |
+| **AI &amp; Chat Workbench** | `ChatList`, `ThoughtChain`, `CodeBlock`, embedded `Mermaid`, `ChatComposer` &amp; 382 vendored AI/brand vector icons | [**Launch AI Workbench →**](https://grenanhao.github.io/rune-antd-kit/?scene=ai-workbench-dark&locale=en-US) |
+
+> Prefer native desktop performance? Download prebuilt **Windows (DX12)**, **macOS Apple Silicon (Metal)**, and **Linux (Vulkan)** executables directly from [**GitHub Releases**](https://github.com/GrenAnHao/rune-antd-kit/releases/latest).
 
 ---
 
@@ -36,13 +70,13 @@ Write your UI once in **100% Safe Rust** (`#![forbid(unsafe_code)]` — zero DOM
 | **Windows** | `x86_64-pc-windows-msvc` | DirectX 12 | Native `.exe` via [GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases) |
 | **macOS** | `aarch64-apple-darwin` | Metal | Native Apple Silicon binary via [GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases) |
 | **Linux** | `x86_64-unknown-linux-gnu` | Vulkan | Native Wayland/X11 binary via [GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases) |
-| **Web (Browser)** | `wasm32-unknown-unknown` | WebGPU + auto CPU fallback | Static WASM bundle live at [GitHub Pages](https://grenanhao.github.io/rune-antd-kit/) |
+| **Web (Browser)** | `wasm32-unknown-unknown` | WebGPU + auto CPU fallback | Static WASM bundle live at [GitHub Pages](https://grenanhao.github.io/rune-antd-kit/?locale=en-US) |
 
 ---
 
-## 📦 Component Matrix (`v1.0.0`)
+## 📦 Component Matrix (`v1.0.2`)
 
-`antd-rune` `v1.0.0` ships **142 component pages** across **8 groups** plus **3 framework pages** (`overview`, `changelog`, `desktop`) = **145 interactive `antd-gallery` routes**, alongside the `antd-pro-kit` enterprise composite layer (`antd-pro`), highlighting **7 native desktop pillars** (`BlocklyWorkspace`, `FlowCanvas`, expanded Ant Design Charts v2 across **19 pages**, 5-Zone IDE `Dev Workbench`, Industrial SCADA &amp; continuous physical-travel switches, Signal &amp; GPU DSP suite, and AI &amp; Chat Workbench):
+`antd-rune` `v1.0.2` ships **142 component pages** across **8 groups** plus **3 framework pages** (`overview`, `changelog`, `desktop`) = **145 interactive `antd-gallery` routes**, alongside the `antd-pro-kit` enterprise composite layer (`antd-pro`), highlighting **7 native desktop pillars** (`BlocklyWorkspace`, `FlowCanvas`, expanded Ant Design Charts v2 across **19 pages**, 5-Zone IDE `Dev Workbench`, Industrial SCADA &amp; continuous physical-travel switches, Signal &amp; GPU DSP suite, and AI &amp; Chat Workbench):
 
 | Group / Layer | Feature Flag | Pages | Modules &amp; Components |
 | --- | --- | :---: | --- |
@@ -59,7 +93,7 @@ Write your UI once in **100% Safe Rust** (`#![forbid(unsafe_code)]` — zero DOM
 
 ---
 
-## ⚡ Performance & Memory Highlights (`v1.0.0`)
+## ⚡ Performance & Memory Highlights
 
 Measured headlessly during the **Sprint 14** sign-off in `--profile test-quick` (`[optimized]`) on Windows 11 (i9-12900H, `examples/antd-gallery/tests/perf_bench.rs`). Full methodology, Sprint 8/Sprint 5 baseline deltas, and memory checkpoints are in **[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)** (which also tracks the `LargeBlueprint120` 124-node / 185-edge virtualization comparison benchmark `bench_08_node_graph_large_blueprint_120_virtualization`):
 
@@ -664,6 +698,9 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
 | [**Feedback**](#feedback-11) | 11 | `Alert`, `Drawer`, `Message`, `Modal`, `Notification`, `Popconfirm`, `Progress`, `Result`, `Skeleton`, `Spin`, `Watermark` |
 | [**Other**](#other-4) | 4 | `Affix`, `App`, `BorderBeam`, `ConfigProvider` |
 | [**Desktop Native**](#-desktop-native-suites-16) *(Tier-2)* | 16 | `TitleBar` / `WindowFrame`, `ContextMenu`, `CommandPalette` / `Shortcuts`, `FilePicker` / `DropZone`, `VirtualDataGrid`, `SplitWorkspace` / `DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider` / `PreviewSlider`, `TimeBar`, `Magnifier` / `ScreenshotOverlay`, `Ribbon`, `Mermaid`, `Markdown`, `BlocklyWorkspace` |
+
+<details>
+<summary><strong>Click to expand all 71 Tier-1 Component DX12 Snapshots (General · Layout · Navigation · Data Entry · Data Display · Feedback · Other)</strong></summary>
 
 ### General (4)
 
@@ -1274,6 +1311,8 @@ Full coverage across all **7** Ant Design v6 categories and **71** components (c
   </tr>
 </table>
 
+</details>
+
 ---
 
 ## 💻 Desktop Native Suites (16)
@@ -1521,12 +1560,14 @@ By default `antd-rune` enables `default = ["widgets-full", "desktop", "ai", "ind
 | `testing` | `antd-primitives/testing` (and enabled upper-crate test hooks) | Exposes `RuneTestHarness`, `HeadlessHost`, `run_matrix`, and `ScriptBuilder` |
 
 ```toml
-# Cargo.toml — pick everything (v1.0.2 default)
-antd-rune = "1.0.2"
+# Cargo.toml — pick everything (v1.0.2 default, installed via Git while upstream `rune` is git-pinned)
+antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.2" }
 
 # Or opt into a lightweight subset (e.g. Charts + DevTools + NodeGraph)
-antd-rune = { version = "1.0.2", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
+antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.2", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
 ```
+
+> **Note on crates.io**: Because the underlying GPU runtime (`rune`) is currently consumed via a pinned Git revision in `Cargo.toml`, add `antd-rune` as a Git dependency (above). crates.io publication will follow once upstream `rune` publishes stable crates.
 
 ```rust
 use antd_rune::prelude::*;          // Unified access to all enabled suites
@@ -1588,7 +1629,9 @@ uv run --project tools/parity parity check
 
 ---
 
-## 📄 License and Acknowledgments
+## 📄 License, Contributing & Acknowledgments
 
-- Released under the [MIT License](Cargo.toml).
+- Released under the [MIT License](LICENSE).
+- Contributions, bug reports, and ideas are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 - Design language, token system, and component patterns are inspired by [`ant-design`](https://ant.design); native WGPU rendering and interaction runtime are powered by Rune.
+- If you find `antd-rune` useful or inspiring, consider giving the repository a **Star** — it helps more Rust, DSP, SCADA, and desktop developers discover the project!

@@ -1,29 +1,63 @@
-<p align="center"><a href="docs/assets/poster.png"><img src="docs/assets/poster.png" alt="Ant Design Rune Hero Poster" width="100%" /></a></p>
+<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/?locale=zh-CN"><img src="docs/assets/social-preview.png" alt="Ant Design Rune — 142 个纯 Safe Rust 原生 GPU 组件" width="100%" /></a></p>
 
 <h1 align="center">Ant Design Rune (<code>antd-rune</code>)</h1>
 
 <p align="center">
-  <strong>原生 GPU 渲染的 Ant Design v6 组件库 — 一套 100% Safe Rust 代码跨平台交叉编译至 Windows (DX12) · macOS (Metal) · Linux (Vulkan) · Web (WASM / WebGPU)</strong><br />
-  <sub><code>v1.0.2</code> 稳定版 · 8 大分组 142 个组件页 + 3 个框架页 = 145 路由 · 零 DOM / 零 Electron / 零 WebView · 完整三层 Design Token 与 618 枚矢量图标</sub>
+  <strong>142 个 100% Safe Rust 原生 GPU 组件全家桶 — Ant Design v6 · 示波器/FFT/逻辑分析仪 · 工控 SCADA · FlowCanvas 节点流 · Blockly IDE · 5 区原生 IDE · 19 页 GPU 图表</strong><br />
+  <sub><code>v1.0.2</code> 稳定版 · ~45 万行 <code>#![forbid(unsafe_code)]</code> · 零 Electron / 零 DOM / 零 WebView · 严格 <code>0 FPS</code> 静止 · 一套代码编译 DX12 / Metal / Vulkan / WebGPU (WASM)</sub>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <strong>简体中文</strong> · <a href="https://grenanhao.github.io/rune-antd-kit/"><strong>在线 Web Demo (WASM / WebGPU)</strong></a></p>
-
-<p align="center"><a href="https://grenanhao.github.io/rune-antd-kit/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1677FF?style=flat-square&logo=github" alt="Live Web Demo" /></a> <a href="#-一套代码跨平台交叉编译与原生-gpu-渲染"><img src="https://img.shields.io/badge/跨平台-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Web%20WASM-1677FF?style=flat-square" alt="跨平台支持" /></a> <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v1.0.2%20Stable-52C41A?style=flat-square" alt="v1.0.2 Stable" /></a> <a href="#-核心特性"><img src="https://img.shields.io/badge/Ant%20Design-v6.7.3%20Parity-1677FF?style=flat-square" alt="Ant Design v6.7.3 Parity" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a> <a href="#-应用与主题实机预览"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-13C2C2?style=flat-square" alt="原生 GPU 后端" /></a> <a href="#-71-个组件全览快照"><img src="https://img.shields.io/badge/Tier--1-71%20%2F%2071-722ED1?style=flat-square" alt="71 Components" /></a> <a href="#-分类组件矩阵v100"><img src="https://img.shields.io/badge/路由总数-142%20组件%20%2B%203%20框架%20%3D%20145-08979C?style=flat-square" alt="145 Gallery Routes" /></a> <a href="Cargo.toml"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a></p>
+<p align="center">
+  <a href="README.md">English</a> ·
+  <strong>简体中文</strong> ·
+  <a href="https://grenanhao.github.io/rune-antd-kit/?locale=zh-CN"><strong>▶ 打开在线 WebGPU / WASM 演示</strong></a> ·
+  <a href="https://github.com/GrenAnHao/rune-antd-kit/releases/latest"><strong>⬇ 下载三端原生桌面二进制 (Win / Mac / Linux)</strong></a>
+</p>
 
 <p align="center">
+  <a href="https://github.com/GrenAnHao/rune-antd-kit/stargazers"><img src="https://img.shields.io/github/stars/GrenAnHao/rune-antd-kit?style=flat-square&color=1677FF&logo=github" alt="GitHub Stars" /></a>
+  <a href="https://grenanhao.github.io/rune-antd-kit/?locale=zh-CN"><img src="https://img.shields.io/badge/在线体验-WebGPU%20%2F%20WASM-13C2C2?style=flat-square&logo=webassembly&logoColor=white" alt="在线 Web Demo" /></a>
+  <a href="https://github.com/GrenAnHao/rune-antd-kit/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.2%20Stable-52C41A?style=flat-square" alt="v1.0.2 Stable" /></a>
+  <a href="#-一套代码跨平台交叉编译与原生-gpu-渲染"><img src="https://img.shields.io/badge/GPU-DX12%20%7C%20Metal%20%7C%20Vulkan%20%7C%20WebGPU-1677FF?style=flat-square" alt="原生 GPU 后端" /></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024" /></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Safety-100%25%20Safe%20Rust-52C41A?style=flat-square" alt="100% Safe Rust" /></a>
+  <a href="#-分类组件矩阵v102"><img src="https://img.shields.io/badge/路由总数-142%20组件%20%2B%203%20框架%20%3D%20145-722ED1?style=flat-square" alt="145 Gallery Routes" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-F5222D?style=flat-square" alt="MIT License" /></a>
+</p>
+
+<p align="center">
+  <a href="#-零安装在线试玩浏览器直连-webgpu--wasm">在线试玩</a> ·
   <a href="#-一套代码跨平台交叉编译与原生-gpu-渲染">跨平台编译</a> ·
-  <a href="#-核心特性">核心特性</a> ·
-  <a href="#-分类组件矩阵v100">分类组件矩阵</a> ·
-  <a href="#-性能与内存亮点v100">性能摘要</a> ·
+  <a href="#-分类组件矩阵v102">组件矩阵</a> ·
+  <a href="#-性能与内存亮点">性能摘要</a> ·
+  <a href="#-原生桌面七大支柱实机展示">七大支柱</a> ·
   <a href="#-应用与主题实机预览">应用预览</a> ·
-  <a href="#-原生桌面七大支柱实机展示">七大支柱实机展示</a> ·
-  <a href="#-71-个组件全览快照">71 个组件快照</a> ·
-  <a href="#-桌面原生组件套件-16">桌面原生套件 (16)</a> ·
+  <a href="#-71-个组件全览快照">71 个组件</a> ·
+  <a href="#-桌面原生组件套件-16">桌面套件 (16)</a> ·
   <a href="#-工作区架构">工作区架构</a> ·
   <a href="#-快速开始热开发与快照生成">快速开始</a> ·
   <a href="CHANGELOG.md">更新日志</a>
 </p>
+
+---
+
+## ▶ 零安装在线试玩（浏览器直连 WebGPU / WASM）
+
+同一套纯 Safe Rust GPU 代码直接编译到浏览器 **WebGPU / WASM**（不支持 WebGPU 时自动无感回退 CPU），点击下方任意场景即可秒进实机交互：
+
+| 旗舰套件 | 核心看点 | 一键在线试玩 |
+| --- | --- | --- |
+| **145 路由完整组件画廊** | 71 个 Ant Design v6 规范组件、实时 Token Playground、亮暗切换与双语切换 | [**打开完整画廊 →**](https://grenanhao.github.io/rune-antd-kit/?locale=zh-CN) |
+| **Signal 与 GPU DSP 实验室** | 双通道示波器、**67.9 µs** 2048 点 Radix-2 FFT、5 配色 STFT 语谱图、`SPI`/`I2C`/`UART` 逻辑分析仪 | [**直达 DSP 实验室 →**](https://grenanhao.github.io/rune-antd-kit/?scene=signal-dsp-lab-dark&locale=zh-CN) |
+| **FlowCanvas 节点流画布** | 8 套创意预设（AI 视频流 / 3D PBR / 游戏蓝图 / 无限白板 / 120+ 虚拟化）、11 种自动布局与 DAG 脉冲 | [**直达节点画布 →**](https://grenanhao.github.io/rune-antd-kit/?scene=node-graph-video-dark&locale=zh-CN) |
+| **工控 SCADA 与物理开关** | ISA-101 PID 面板、P&amp;ID 工艺图、可连续掀开的防护盖安全开关（&ge;65% 锁定）与旋转复位蘑菇头急停 | [**直达 SCADA 看板 →**](https://grenanhao.github.io/rune-antd-kit/?scene=ind-scada-dashboard-dark&locale=zh-CN) |
+| **BlocklyWorkspace 积木 IDE** | 9 分类 / 45 积木、`Zelos`/`Geras`/`Thrasos` 三套渲染器、Python/JS/Rust/Lua 实时代码生成与虚拟硬件运行 | [**直达积木 IDE →**](https://grenanhao.github.io/rune-antd-kit/?scene=blockly-workspace-dark&locale=zh-CN) |
+| **5 区原生开发者工作台 (IDE)** | 多区停靠 IDE、语法级 `DiffViewer`、**十万行 `LogViewer`（3ms P95）**、`JsonTree`、`.env` 编辑与 ANSI 终端 | [**直达原生 IDE →**](https://grenanhao.github.io/rune-antd-kit/?scene=dev-workbench-dark&locale=zh-CN) |
+| **19 页 GPU 图表与离线地图** | K 线图、组织架构/脑图、桑基图、旭日图、小提琴图、力导向网络图及离线矢量世界/中国 34 省地图 | [**直达图表看板 →**](https://grenanhao.github.io/rune-antd-kit/?scene=chart-dashboard-dark&locale=zh-CN) |
+| **十万行实时金融数据表** | `VirtualDataGrid`（**10 万行 6ms P95**）、柱状迷你图、涨跌闪烁胶囊、实时分组汇总与暂停 `0 FPS` 休眠 | [**直达金融行情表 →**](https://grenanhao.github.io/rune-antd-kit/?scene=desktop-data-grid-finance&locale=zh-CN) |
+| **AI 与对话工作台** | `ChatList`、`ThoughtChain` 思维链、语法 `CodeBlock`、内嵌 `Mermaid` 与 382 枚 AI/品牌矢量图标 | [**直达 AI 工作台 →**](https://grenanhao.github.io/rune-antd-kit/?scene=ai-workbench-dark&locale=zh-CN) |
+
+> 想体验原生桌面满血帧率？直接前往 [**GitHub Releases**](https://github.com/GrenAnHao/rune-antd-kit/releases/latest) 下载 **Windows (DX12)**、**macOS Apple Silicon (Metal)**、**Linux (Vulkan)** 预编译可执行文件。
 
 ---
 
@@ -36,13 +70,13 @@
 | **Windows** | `x86_64-pc-windows-msvc` | DirectX 12 | 原生 `.exe`（[GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases)） |
 | **macOS** | `aarch64-apple-darwin` | Metal | 原生 Apple Silicon 二进制（[GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases)） |
 | **Linux** | `x86_64-unknown-linux-gnu` | Vulkan | 原生 Wayland/X11 二进制（[GitHub Releases](https://github.com/GrenAnHao/rune-antd-kit/releases)） |
-| **Web（浏览器）** | `wasm32-unknown-unknown` | WebGPU + 自动 CPU 回退 | 静态 WASM 产物（[在线 Web Demo](https://grenanhao.github.io/rune-antd-kit/)） |
+| **Web（浏览器）** | `wasm32-unknown-unknown` | WebGPU + 自动 CPU 回退 | 静态 WASM 产物（[在线 Web Demo](https://grenanhao.github.io/rune-antd-kit/?locale=zh-CN)） |
 
 ---
 
-## 📦 分类组件矩阵（`v1.0.0`）
+## 📦 分类组件矩阵（`v1.0.2`）
 
-`antd-rune` `v1.0.0` 完整提供 **8 大分组共 142 个组件页 + 3 个框架页（`overview`、`changelog`、`desktop`）= 145 个交互式 `antd-gallery` 路由**，并附带 `antd-pro-kit` 企业级复合模式（`antd-pro`），全面覆盖 **7 大原生桌面核心支柱**（`BlocklyWorkspace`、`FlowCanvas`、升级至 **19 页** 的 Ant Design Charts v2、5 区 IDE `Dev Workbench`、工控仪表与物理行程开关、Signal/DSP 分析套件及 AI 对话工作台）：
+`antd-rune` `v1.0.2` 完整提供 **8 大分组共 142 个组件页 + 3 个框架页（`overview`、`changelog`、`desktop`）= 145 个交互式 `antd-gallery` 路由**，并附带 `antd-pro-kit` 企业级复合模式（`antd-pro`），全面覆盖 **7 大原生桌面核心支柱**（`BlocklyWorkspace`、`FlowCanvas`、升级至 **19 页** 的 Ant Design Charts v2、5 区 IDE `Dev Workbench`、工控仪表与物理行程开关、Signal/DSP 分析套件及 AI 对话工作台）：
 
 | 分组 / 层次 | Feature Flag | 页面数 | 包含模块与组件 |
 | --- | --- | :---: | --- |
@@ -59,7 +93,7 @@
 
 ---
 
-## ⚡ 性能与内存亮点（`v1.0.0`）
+## ⚡ 性能与内存亮点
 
 **Sprint 14** 收官阶段在 Windows 11（i9-12900H）下使用 `--profile test-quick`（`[optimized]`）无头实测（`examples/antd-gallery/tests/perf_bench.rs`），完整对比（含 Sprint 8/Sprint 5 基线）与内存曲线详见 **[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)**（测试套件同时包含 `LargeBlueprint120` 124 节点 / 185 边虚拟化对比基准 `bench_08_node_graph_large_blueprint_120_virtualization`）：
 
@@ -664,6 +698,9 @@
 | [**反馈 Feedback**](#反馈-feedback-11) | 11 | `Alert`, `Drawer`, `Message`, `Modal`, `Notification`, `Popconfirm`, `Progress`, `Result`, `Skeleton`, `Spin`, `Watermark` |
 | [**其他 Other**](#其他-other-4) | 4 | `Affix`, `App`, `BorderBeam`, `ConfigProvider` |
 | [**桌面原生 Desktop Native**](#-桌面原生组件套件-16) *(Tier-2)* | 16 | `TitleBar` / `WindowFrame`, `ContextMenu`, `CommandPalette` / `Shortcuts`, `FilePicker` / `DropZone`, `VirtualDataGrid`, `SplitWorkspace` / `DockPanel`, `FloatingBlock`, `ConfettiCannon`, `PropertyGrid`, `CompareSlider` / `PreviewSlider`, `TimeBar`, `Magnifier` / `ScreenshotOverlay`, `Ribbon`, `Mermaid`, `Markdown`, `BlocklyWorkspace` |
+
+<details>
+<summary><strong>点击展开全部 71 个 Ant Design v6 标准组件 DX12 实机快照（通用 · 布局 · 导航 · 数据录入 · 数据展示 · 反馈 · 其他）</strong></summary>
 
 ### 通用 General (4)
 
@@ -1274,6 +1311,8 @@
   </tr>
 </table>
 
+</details>
+
 ---
 
 ## 💻 桌面原生组件套件 (16)
@@ -1522,12 +1561,14 @@ antd-widgets       antd-desktop         (71 个标准组件 + full-icons；16 �
 | `testing` | `antd-primitives/testing`（并透传至已启用的上层测试支持） | 公开 `RuneTestHarness`、`HeadlessHost`、`run_matrix` 与 `ScriptBuilder` |
 
 ```toml
-# Cargo.toml — 默认全量（v1.0.2）
-antd-rune = "1.0.2"
+# Cargo.toml — 默认全量（v1.0.2，当前通过 Git 依赖引入）
+antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.2" }
 
 # 或按需裁剪轻量级子集（如仅 Charts + DevTools + NodeGraph）
-antd-rune = { version = "1.0.2", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
+antd-rune = { git = "https://github.com/GrenAnHao/rune-antd-kit", tag = "v1.0.2", default-features = false, features = ["desktop", "charts", "devtools", "node-graph"] }
 ```
+
+> **关于 crates.io 发布说明**：由于底层图形运行时 `rune` 目前以固定 Git revision 方式引入，外部项目请通过上方 Git 依赖接入 `antd-rune`；待上游 `rune` 发布稳定 crate 后将同步上架 crates.io。
 
 ```rust
 use antd_rune::prelude::*;          // 统一访问所有已启用套件
@@ -1589,7 +1630,9 @@ uv run --project tools/parity parity check
 
 ---
 
-## 📄 开源协议与致谢
+## 📄 开源协议、参与贡献与致谢
 
-- 基于 [MIT License](Cargo.toml) 开源。
+- 基于 [MIT License](LICENSE) 开源。
+- 欢迎提交 Issue、PR 与想法建议，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 - 设计语言、Token 体系与组件范式致敬 [`ant-design`](https://ant.design)；原生 WGPU 渲染与交互运行时由 Rune 强力驱动。
+- 如果 `antd-rune` 对你有帮助或启发，欢迎点一颗 **Star** 支持一下，让更多 Rust / 工控 / 信号处理 / 桌面开发同学看到它！

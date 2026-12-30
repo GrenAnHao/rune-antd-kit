@@ -326,29 +326,45 @@ def write_index_html(out_dir: pathlib.Path) -> None:
         "%3C/svg%3E"
     )
     html = f"""<!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
+<meta name="description" content="142 native GPU-rendered Ant Design v6, DSP/Oscilloscope, SCADA, FlowCanvas, Blockly, IDE &amp; Charts components in 100% Safe Rust — live in your browser via WebGPU / WASM.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Ant Design Rune">
+<meta property="og:title" content="Ant Design Rune — 142 GPU-Rendered UI Components in 100% Safe Rust">
+<meta property="og:description" content="Zero Electron, zero DOM, zero WebView, strict 0-FPS idle. Try all 145 routes live in your browser via WebGPU / WASM.">
+<meta property="og:url" content="https://grenanhao.github.io/rune-antd-kit/">
+<meta property="og:image" content="https://grenanhao.github.io/rune-antd-kit/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Ant Design Rune — Native GPU UI Suite in 100% Safe Rust">
+<meta name="twitter:description" content="142 GPU-rendered components (AntD v6, DSP/FFT, SCADA, FlowCanvas, Blockly, IDE, Charts) running live in WebGPU / WASM.">
+<meta name="twitter:image" content="https://grenanhao.github.io/rune-antd-kit/social-preview.png">
 <link rel="icon" type="image/svg+xml" href="{favicon}">
-<title>Ant Design Rune — Web Preview</title>
+<title>Ant Design Rune — Live WebGPU / WASM Demo</title>
 <style>
 html,body{{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:pinch-zoom;background:#ffffff;color:#141414}}
 #status{{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;font:14px/1.5 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:#f5f5f5;color:#1f1f1f;z-index:10}}
-.card{{width:min(360px,100%);padding:24px 28px;border-radius:12px;background:#ffffff;box-shadow:0 6px 24px rgba(0,0,0,0.08);border:1px solid #f0f0f0}}
-.title{{font-size:16px;font-weight:600;margin-bottom:4px}}
+.card{{width:min(400px,100%);padding:24px 28px;border-radius:12px;background:#ffffff;box-shadow:0 6px 24px rgba(0,0,0,0.08);border:1px solid #f0f0f0}}
+.title{{font-size:17px;font-weight:600;margin-bottom:4px}}
 .sub{{font-size:12px;color:#8c8c8c;margin-bottom:16px}}
 .track{{width:100%;height:6px;border-radius:999px;background:#f0f0f0;overflow:hidden}}
 #bar{{height:100%;width:0%;border-radius:999px;background:#1677FF;transition:width .12s ease-out}}
 #label{{margin-top:10px;font-size:12px;color:#595959;font-variant-numeric:tabular-nums;word-break:break-word}}
+.meta{{margin-top:14px;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#8c8c8c}}
+.meta a{{color:#1677FF;text-decoration:none}}
+.meta a:hover{{text-decoration:underline}}
 .err #bar{{background:#ff4d4f;width:100%}}
 .err #label{{color:#cf1322}}
 @media (prefers-color-scheme: dark){{
   html,body{{background:#141414;color:#f5f5f5}}
   #status{{background:#0a0a0a;color:#f5f5f5}}
   .card{{background:#1f1f1f;border-color:#303030;box-shadow:0 6px 24px rgba(0,0,0,0.45)}}
-  .sub{{color:#8c8c8c}}
+  .sub,.meta{{color:#8c8c8c}}
   .track{{background:#303030}}
   #label{{color:#bfbfbf}}
   .err #label{{color:#ff7875}}
@@ -360,17 +376,32 @@ html,body{{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:n
 <main id="status" aria-live="polite">
   <div class="card">
     <div class="title">Ant Design Rune</div>
-    <div class="sub">WASM / WebGPU Native UI Component Suite</div>
+    <div class="sub" id="sub">145-route Safe Rust GPU UI Suite · WebGPU / WASM</div>
     <div class="track"><div id="bar"></div></div>
-    <div id="label">Loading module…</div>
+    <div id="label">Loading WASM module…</div>
+    <div class="meta">
+      <span id="hint">Zero DOM · WebGPU + auto CPU fallback</span>
+      <a href="https://github.com/GrenAnHao/rune-antd-kit" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
   </div>
 </main>
 <script type="module">
 import init from './app.js?v={js_hash}';
 const WASM_BYTES = {wasm_size};
 const statusEl = document.querySelector('#status');
+const subEl = document.querySelector('#sub');
+const hintEl = document.querySelector('#hint');
 const barEl = document.querySelector('#bar');
 const labelEl = document.querySelector('#label');
+const qLocale = new URLSearchParams(window.location.search).get('locale') || '';
+const navLang = (qLocale || navigator.language || '').toLowerCase();
+const isZh = navLang.startsWith('zh');
+document.documentElement.lang = isZh ? 'zh-CN' : 'en';
+if (isZh) {{
+    if (subEl) subEl.textContent = '145 路由纯 Safe Rust 原生 GPU 组件库 · WebGPU / WASM';
+    if (hintEl) hintEl.textContent = '零 DOM · WebGPU 渲染 + 自动 CPU 回退';
+    if (labelEl) labelEl.textContent = '正在加载 WASM 模块…';
+}}
 const fmtMb = (n) => (n / (1024 * 1024)).toFixed(1);
 try {{
     const resp = await fetch('./app_bg.wasm?v={wasm_hash}');
@@ -386,14 +417,18 @@ try {{
                 const {{ done, value }} = await reader.read();
                 if (done) {{
                     if (barEl) barEl.style.width = '100%';
-                    if (labelEl) labelEl.textContent = 'Initializing WebGPU runtime…';
+                    if (labelEl) labelEl.textContent = isZh ? '正在初始化 WebGPU 运行时…' : 'Initializing WebGPU runtime…';
                     controller.close();
                     return;
                 }}
                 loaded += value.byteLength;
                 const pct = WASM_BYTES > 0 ? Math.min(100, (loaded / WASM_BYTES) * 100) : 0;
                 if (barEl) barEl.style.width = `${{pct.toFixed(1)}}%`;
-                if (labelEl) labelEl.textContent = `Loading WASM: ${{fmtMb(loaded)}} / ${{fmtMb(WASM_BYTES)}} MB (${{Math.round(pct)}}%)`;
+                if (labelEl) {{
+                    labelEl.textContent = isZh
+                        ? `正在下载 WASM: ${{fmtMb(loaded)}} / ${{fmtMb(WASM_BYTES)}} MB (${{Math.round(pct)}}%)`
+                        : `Loading WASM: ${{fmtMb(loaded)}} / ${{fmtMb(WASM_BYTES)}} MB (${{Math.round(pct)}}%)`;
+                }}
                 controller.enqueue(value);
             }},
             cancel(reason) {{
@@ -512,6 +547,11 @@ def build_web(out_dir: pathlib.Path, *, release: bool, skip_mermaid: bool, opt: 
         mermaid_wasm = out_dir / "mermaid.wasm"
         if mermaid_wasm.is_file():
             optimize_wasm_file(mermaid_wasm)
+
+    social_preview = REPO_ROOT / "docs" / "assets" / "social-preview.png"
+    if social_preview.is_file():
+        shutil.copy2(social_preview, out_dir / "social-preview.png")
+        print(f"[web] copied social-preview.png -> {out_dir / 'social-preview.png'}", flush=True)
 
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
     write_index_html(out_dir)

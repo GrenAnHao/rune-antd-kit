@@ -141,10 +141,16 @@ export function galleryQuery(name) {
     const v = new URLSearchParams(window.location.search).get(name);
     return v === null ? undefined : v;
 }
+export function browserLanguage() {
+    if (typeof navigator === 'undefined') return '';
+    return navigator.language || (Array.isArray(navigator.languages) && navigator.languages[0]) || '';
+}
 ")]
 extern "C" {
     #[wasm_bindgen(js_name = galleryQuery)]
     fn js_gallery_query(name: &str) -> Option<String>;
+    #[wasm_bindgen(js_name = browserLanguage)]
+    fn js_browser_language() -> String;
 }
 
 /// Full reactive state owned by the Ant Design v6 Documentation & Component Overview site.
@@ -702,6 +708,11 @@ pub fn init_state() -> GalleryState {
                 "0" | "false" | "no" | "off"
             )
         };
+        if let Some(scene_name) = js_gallery_query("scene").filter(|v| !v.is_empty())
+            && let Some((_, setup)) = SCENES.iter().find(|(name, _)| *name == scene_name)
+        {
+            setup(&mut s);
+        }
         if let Some(val) = js_gallery_query("demo").filter(|v| !v.is_empty()) {
             demo_arg = Some(val);
         }
@@ -713,11 +724,14 @@ pub fn init_state() -> GalleryState {
         }
         if let Some(val) = js_gallery_query("locale").filter(|v| !v.is_empty()) {
             locale_arg = Some(val);
+        } else {
+            let nav_lang = js_browser_language();
+            if !nav_lang.is_empty() && !nav_lang.to_ascii_lowercase().starts_with("zh") {
+                locale_arg = Some("en-US".to_owned());
+            }
         }
-        if let Some(val) = js_gallery_query("dark")
-            && truthy(&val)
-        {
-            s.dark = true;
+        if let Some(val) = js_gallery_query("dark") {
+            s.dark = truthy(&val);
         }
         if let Some(val) = js_gallery_query("compact")
             && truthy(&val)
@@ -864,6 +878,11 @@ pub static SCENES: &[GalleryScene] = &[
     ("icon-brands-dark", |s| {
         s.dark = true;
         s.open_doc("icon");
+    }),
+    ("signal-dsp-lab", |s| s.open_doc("signal-dsp-lab")),
+    ("signal-dsp-lab-dark", |s| {
+        s.dark = true;
+        s.open_doc("signal-dsp-lab");
     }),
     ("signal-plot-canvas", |s| s.open_doc("signal-plot-canvas")),
     ("signal-audio-waveform", |s| s.open_doc("signal-audio-waveform")),
