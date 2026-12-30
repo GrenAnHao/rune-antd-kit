@@ -59,6 +59,43 @@ Experience the exact same Rust GPU codebase running live in your browser via **W
 
 > Prefer native desktop performance? Download prebuilt **Windows (DX12)**, **macOS Apple Silicon (Metal)**, and **Linux (Vulkan)** executables directly from [**GitHub Releases**](https://github.com/GrenAnHao/rune-antd-kit/releases/latest).
 
+### 🎬 Real-Time GPU Interaction Previews (Recorded Headlessly on DX12 @ 60 FPS)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="https://grenanhao.github.io/rune-antd-kit/?scene=ind-mechanical-switches-dark&locale=en-US">
+        <img src="docs/assets/demos/switches.gif" alt="Continuous Physical-Travel SafetySwitch and Twist-Reset E-Stop" width="100%" />
+      </a><br />
+      <strong>Continuous Physical-Travel Switches</strong><br />
+      <sub>Drag safety cover &ge;65% to latch, engage rocker, slam E-Stop, and twist 60&deg; to reset — <a href="https://grenanhao.github.io/rune-antd-kit/?scene=ind-mechanical-switches-dark&locale=en-US">Try live →</a></sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="https://grenanhao.github.io/rune-antd-kit/?scene=signal-dsp-lab-dark&locale=en-US">
+        <img src="docs/assets/demos/dsp-lab.gif" alt="Signal and GPU DSP Lab live Oscilloscope FFT Spectrogram and Logic Analyzer" width="100%" />
+      </a><br />
+      <strong>Signal &amp; GPU DSP Lab (67.9 µs FFT)</strong><br />
+      <sub>Live 60 FPS Oscilloscope, 2048-pt Radix-2 FFT, 5-colormap STFT &amp; SPI/I2C/UART decode — <a href="https://grenanhao.github.io/rune-antd-kit/?scene=signal-dsp-lab-dark&locale=en-US">Try live →</a></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="https://grenanhao.github.io/rune-antd-kit/?scene=node-graph-video-dark&locale=en-US">
+        <img src="docs/assets/demos/flow-canvas.gif" alt="FlowCanvas live DAG pulse node drag and 120+ virtualized graph" width="100%" />
+      </a><br />
+      <strong>FlowCanvas · DAG Pulse &amp; 120+ Virtualized Nodes</strong><br />
+      <sub>Real-time Bezier wire flexing, animated execution waves, 3D PBR &amp; 124-node culling — <a href="https://grenanhao.github.io/rune-antd-kit/?scene=node-graph-video-dark&locale=en-US">Try live →</a></sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="https://grenanhao.github.io/rune-antd-kit/?scene=desktop-data-grid-finance&locale=en-US">
+        <img src="docs/assets/demos/finance-grid.gif" alt="VirtualDataGrid 100k Finance Live Feed" width="100%" />
+      </a><br />
+      <strong>100K-Row Live Finance VirtualDataGrid</strong><br />
+      <sub>60ms streaming sparklines, directional delta flashes &amp; live row grouping (0 FPS paused) — <a href="https://grenanhao.github.io/rune-antd-kit/?scene=desktop-data-grid-finance&locale=en-US">Try live →</a></sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## 🌐 Cross-Platform Compilation & Native GPU Backends

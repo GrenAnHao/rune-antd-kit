@@ -59,6 +59,43 @@
 
 > 想体验原生桌面满血帧率？直接前往 [**GitHub Releases**](https://github.com/GrenAnHao/rune-antd-kit/releases/latest) 下载 **Windows (DX12)**、**macOS Apple Silicon (Metal)**、**Linux (Vulkan)** 预编译可执行文件。
 
+### 🎬 原生 GPU 实机交互动图预览（Windows DX12 60 FPS 无头直出）
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="https://grenanhao.github.io/rune-antd-kit/?scene=ind-mechanical-switches-dark&locale=zh-CN">
+        <img src="docs/assets/demos/switches.gif" alt="连续物理行程防护盖开关与旋转复位急停" width="100%" />
+      </a><br />
+      <strong>真实物理行程工控安全开关</strong><br />
+      <sub>防护盖连续掀开 &ge;65% 机械锁定、投入拨杆、拍下急停并旋转 60&deg; 复位 — <a href="https://grenanhao.github.io/rune-antd-kit/?scene=ind-mechanical-switches-dark&locale=zh-CN">在线拖拉体验 →</a></sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="https://grenanhao.github.io/rune-antd-kit/?scene=signal-dsp-lab-dark&locale=zh-CN">
+        <img src="docs/assets/demos/dsp-lab.gif" alt="信号与 GPU DSP 实验室实机演示" width="100%" />
+      </a><br />
+      <strong>信号与 GPU DSP 实验室（67.9 µs FFT）</strong><br />
+      <sub>60 FPS 双通道示波器、2048 点 Radix-2 FFT、5 配色语谱图与 SPI/I2C/UART 解码 — <a href="https://grenanhao.github.io/rune-antd-kit/?scene=signal-dsp-lab-dark&locale=zh-CN">在线体验 →</a></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="https://grenanhao.github.io/rune-antd-kit/?scene=node-graph-video-dark&locale=zh-CN">
+        <img src="docs/assets/demos/flow-canvas.gif" alt="FlowCanvas 节点流画布实机演示" width="100%" />
+      </a><br />
+      <strong>FlowCanvas · DAG 脉冲与 120+ 虚拟化大图</strong><br />
+      <sub>贝塞尔连线实时柔性随动、DAG 执行脉冲、3D PBR 与 124 节点视口裁剪 — <a href="https://grenanhao.github.io/rune-antd-kit/?scene=node-graph-video-dark&locale=zh-CN">在线体验 →</a></sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="https://grenanhao.github.io/rune-antd-kit/?scene=desktop-data-grid-finance&locale=zh-CN">
+        <img src="docs/assets/demos/finance-grid.gif" alt="十万行实时金融数据网格实机演示" width="100%" />
+      </a><br />
+      <strong>十万行实时金融 VirtualDataGrid</strong><br />
+      <sub>60ms 高频推流、24 柱迷你图、红绿涨跌闪烁与实时分组聚合（暂停严格 0 FPS） — <a href="https://grenanhao.github.io/rune-antd-kit/?scene=desktop-data-grid-finance&locale=zh-CN">在线体验 →</a></sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## 🌐 一套代码跨平台交叉编译与原生 GPU 渲染
