@@ -17,7 +17,7 @@ use crate::data_grid::types::RowBandMode;
 use crate::data_grid::view::cell_render::{BandLayout, BandPointerCfg, attach_band_pointer_handlers, band_key_suffix, build_row_bands, cached_row_render_snap, push_range_outlines};
 use crate::data_grid::view::row_group_panel::GridGroupDisplayType;
 use crate::data_grid::view::virtual_body::GridScrollSyncHandles;
-use crate::data_grid::{GridAlign, GridInfiniteGroup, GridPalette, GridShared, GridStoreState, ResolvedColumn};
+use crate::data_grid::{GridAlign, GridInfiniteGroup, GridPalette, GridShared, GridStoreState, ResolvedColumn, grid_row_element_key, grid_row_key_prefix};
 use crate::inline_controls::{InlineChromeSpec, build_inline_chrome, build_inline_text_input};
 
 #[allow(clippy::too_many_arguments)]
@@ -127,7 +127,7 @@ fn build_aligned_summary_row<T: 'static>(
         }
         grp
     };
-    let r = row().key(format!("{}-row-{row_key_id}{}", shared.key, band_key_suffix(shared, band))).w_full().h(row_h).shrink_by(0.0).fill(bg)
+    let r = row().key(format!("{}{}", grid_row_element_key(&shared.key, &row_key_id), band_key_suffix(shared, band))).w_full().h(row_h).shrink_by(0.0).fill(bg)
         .transition(Transition::none()).frame_motion(Anim::INSTANT).role("row").row_index(display_idx)
         .border_sides(if is_total { [1.0, 0.0, 1.0, 0.0] } else { [0.0, 0.0, 1.0, 0.0] }, palette.border_color);
     build_row_bands(r, shared, palette, row_h, Some(bg), BandLayout::Body { band, total_cols_w, sync },
@@ -179,7 +179,7 @@ fn build_group_row_inner<T: 'static>(
             label_cell = label_cell.child(text(format!("{label}: {val}")).font(theme_rc.font_tabular(shared.font_size_sm)).color(theme_rc.color_text_secondary));
         }
     }
-    row().key(format!("{}-row-{row_key_id}", shared.key)).min_w(total_cols_w).w_full().h(row_h).shrink_by(0.0)
+    row().key(grid_row_element_key(&shared.key, row_key_id)).min_w(total_cols_w).w_full().h(row_h).shrink_by(0.0)
         .fill(palette.row_selected_bg).hover_fill(palette.row_selected_hover_bg).hover_group_pointer()
         .transition(Transition::none()).frame_motion(Anim::INSTANT).role("row").row_index(display_idx)
         .border_sides([0.0, 0.0, 1.0, 0.0], palette.border_color).on_press(toggle_group).child(label_cell)
@@ -193,7 +193,7 @@ pub(in crate::data_grid) fn build_detail_row<T: 'static>(cx: &UiCtx, shared: &Rc
     );
     let content = shared.rows.with_row(orig_idx, |item| render(item, orig_idx, cx)).unwrap_or_else(el);
     crate::data_grid::handle::restore_active_detail_parent(&shared.store, prev_parent);
-    let mut out = row().key(format!("{}-row-detail-{display_idx}", shared.key)).min_w(total_cols_w).w_full().h(height).shrink_by(0.0)
+    let mut out = row().key(format!("{}detail-{display_idx}", grid_row_key_prefix(&shared.key))).min_w(total_cols_w).w_full().h(height).shrink_by(0.0)
         .fill(palette.row_striped_bg).border_sides([0.0, 0.0, 1.0, 0.0], palette.border_color).child(content);
     for ov in cx.drain_overlay_elements() { out = out.portal(shared.overlay_target.clone(), ov); }
     out

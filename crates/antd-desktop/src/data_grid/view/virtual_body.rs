@@ -24,7 +24,7 @@ use crate::data_grid::view::cell_render::{BandLayout, band_key_suffix, build_row
 use crate::data_grid::view::cell_rows::build_group_row;
 use crate::data_grid::view::empty_view::build_empty_view;
 use crate::data_grid::view::row_group_panel::GridGroupDisplayType;
-use crate::data_grid::{DataGridPart, GridAlign, GridPalette, GridPinnedRow, GridShared, GridStoreState, ResolvedColumn, grid_viewport_key};
+use crate::data_grid::{DataGridPart, GridAlign, GridPalette, GridPinnedRow, GridShared, GridStoreState, ResolvedColumn, grid_row_key_prefix, grid_viewport_key};
 use crate::inline_controls::{InlineChromeSpec, build_inline_chrome, build_inline_text_input};
 use crate::locale::DataGridLocale;
 
@@ -485,7 +485,8 @@ fn build_virtual_rows_list<T: 'static>(
     let (theme_rc, locale_rc) = (Rc::clone(cx.theme_rc()), Rc::clone(cx.locale_rc()));
     let base_cx = UiCtx::from_parts(Rc::clone(&theme_rc), Rc::clone(&locale_rc), Rc::new(RefCell::new(OverlayCollector::new())), shared.store.clone(), Rc::clone(cx.host()), Rc::from(shared.scope.as_str()));
     let fonts = RowFonts::from_theme(&theme_rc, shared.font_size, shared.font_size_sm);
-    let (key_buf, band_suffix) = (RefCell::new(String::with_capacity(shared.key.len() + 32)), band_key_suffix(shared, band));
+    let row_prefix = grid_row_key_prefix(&shared.key);
+    let (key_buf, band_suffix) = (RefCell::new(String::with_capacity(row_prefix.len() + 24)), band_key_suffix(shared, band));
     let (overscan, edge) = if shared.allow_h && band == RowBandMode::Full {
         let sticky_per_row = usize::from(shared.sys_w > 0.0 || !shared.left_columns().is_empty()) + usize::from(!shared.right_columns().is_empty());
         if let Some(cap) = 232usize.checked_div(sticky_per_row) {
@@ -498,7 +499,7 @@ fn build_virtual_rows_list<T: 'static>(
     let mut list = col().key(format!("{}-rows{band_suffix}", shared.key)).min_w(total_cols_w).w_full().growth(GrowthSpec::default())
         .virtual_rows_erased_key_with(shared.display.len(), shared.row_height, move |_sr, di, emit| {
             use std::fmt::Write;
-            let mut buf = key_buf.borrow_mut(); buf.clear(); buf.push_str(&key_sh.key); buf.push_str("-row-");
+            let mut buf = key_buf.borrow_mut(); buf.clear(); buf.push_str(&row_prefix);
             match key_sh.display.node_at(di) {
                 Some(DisplayRowRef::Data { orig_idx, .. }) if !key_sh.rows.write_lazy_key(orig_idx, &mut buf) => {
                     if let Some(id) = key_sh.row_key_at(orig_idx, None) { buf.push_str(&id); } else { let _ = write!(buf, "missing-{di}"); }

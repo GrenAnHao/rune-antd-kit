@@ -349,7 +349,7 @@ mod toolbar {
     }
 
     fn mounted_row_ids<S: 'static>(h: &RuneTestHarness<S>, grid: &str) -> Vec<String> {
-        let prefix = format!("{grid}-row-");
+        let prefix = antd_desktop::data_grid::grid_row_key_prefix(grid);
         let mut ids: Vec<String> = h
             .elements()
             .into_iter()
@@ -625,7 +625,7 @@ mod formulas {
     }
 
     fn row_order<S: 'static>(h: &RuneTestHarness<S>, grid: &str) -> Vec<String> {
-        let prefix = format!("{grid}-row-");
+        let prefix = antd_desktop::data_grid::grid_row_key_prefix(grid);
         let mut rows: Vec<(f32, String)> = h
             .elements()
             .into_iter()

@@ -284,10 +284,11 @@ fn pro_command_palette_context_menu_and_live_data_grid_work() {
 
     // 3. Verify 20k LiveGrid mounts O(viewport) rows, ProToolbar switches 20k/1k,
     // ContextMenu opens & copies TSV to HeadlessHost.
+    let live_row_prefix = antd_rune::desktop::grid_row_key_prefix("pro-live-grid");
     let mounted = rt
         .elements()
         .into_iter()
-        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("pro-live-grid-row-")))
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(&live_row_prefix)))
         .count();
     assert!(mounted > 0 && mounted < 80, "LiveGrid must mount bounded O(viewport) rows, got {mounted}");
 

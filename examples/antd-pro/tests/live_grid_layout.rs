@@ -82,8 +82,8 @@ fn live_grid_viewport_aligns_to_exact_7_rows_and_latency_header_fits() {
             // above the pinned TOTAL summary row.
             let pinned_rect = rect_of(&h, "pro-live-grid-pinned-bottom-rows");
             for idx in 1..=7 {
-                let row_key = format!("pro-live-grid-row-EVT-{idx:06}-center");
-                let alt_key = format!("pro-live-grid-row-EVT-{idx:06}");
+                let alt_key = antd_rune::desktop::grid_row_element_key("pro-live-grid", &format!("EVT-{idx:06}"));
+                let row_key = format!("{alt_key}-center");
                 let r = h
                     .elements()
                     .into_iter()

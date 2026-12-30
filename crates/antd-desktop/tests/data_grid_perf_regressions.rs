@@ -476,10 +476,10 @@ fn tree_grid_cell_selection_arrows_do_not_hijack_columns() {
     // At col 0 on expanded branch: Left collapses branch; Right on collapsed branch expands it.
     h.press_key(Key::Left);
     h.pump_frames(2, 1.0 / 60.0);
-    assert!(!h.elements().iter().any(|e| e.key.as_deref() == Some("gtcs-row-t1")), "Left at col 0 collapses");
+    assert!(!h.elements().iter().any(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("gtcs", "t1").as_str())), "Left at col 0 collapses");
     h.press_key(Key::Right);
     h.pump_frames(2, 1.0 / 60.0);
-    assert!(h.elements().iter().any(|e| e.key.as_deref() == Some("gtcs-row-t1")), "Right at collapsed col 0 expands");
+    assert!(h.elements().iter().any(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("gtcs", "t1").as_str())), "Right at collapsed col 0 expands");
 }
 
 #[test]

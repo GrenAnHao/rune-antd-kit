@@ -141,11 +141,11 @@ pub use types::{
     GridRowClickFn, GridRowDropZone, GridRowEditEventFn, GridRowReorderFn, GridSelectionChangeFn,
     GridServerFindFn, GridSideBarPanel, GridSortChangeFn, GridSortOrder, GridSortState,
     GridStateUpdatedFn, GridStatusBarItem, GridStoreRefreshedFn, GridSuppressKeyboardFn,
-    GridTreeMoveFn,
+    GridTreeMoveFn, grid_row_element_key, grid_row_key_prefix,
 };
 pub(crate) use types::{
     GridConfig, GridPalette, GridShared, ResolvedColumn, grid_cell_key,
-    grid_cell_pair_key, grid_focus_key, grid_row_element_key, grid_viewport_key,
+    grid_cell_pair_key, grid_focus_key, grid_viewport_key,
     is_select_all_shortcut, normalized_cell_range, selected_cell_count,
 };
 pub(in crate::data_grid) use state::update_grid_state;

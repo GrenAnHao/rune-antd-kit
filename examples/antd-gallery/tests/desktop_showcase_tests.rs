@@ -231,10 +231,11 @@ fn desktop_interactive_controls_work_inside_gallery() {
     rt.state.open_desktop("desktop-data-grid");
     rt.invalidate();
     rt.frame(0.016);
+    let main_row_prefix = antd_rune::desktop::grid_row_key_prefix("ddg-main-grid");
     let row_count = rt
         .elements()
         .into_iter()
-        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("ddg-main-grid-row-")))
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(&main_row_prefix)))
         .count();
     assert!(row_count > 0 && row_count < 80, "100k grid must mount O(viewport) rows, got {row_count}");
 
@@ -611,7 +612,7 @@ fn data_grid_finance_quantity_edit_and_instrument_grouping() {
         rt.find("ddg-finance-grid-rg-chip-instrument").is_some(),
         "Instrument chip should appear in row-group panel after clicking + Instrument"
     );
-    let grp_rect = rect_of(&rt, "ddg-finance-grid-row-grp:Bond");
+    let grp_rect = rect_of(&rt, &antd_rune::desktop::grid_row_element_key("ddg-finance-grid", "grp:Bond"));
     let header_rect = rect_of(&rt, "ddg-finance-grid-header-stack");
     let vp_rect = rect_of(&rt, "ddg-finance-grid-viewport");
     assert!(
@@ -936,35 +937,35 @@ fn data_grid_hr_org_tree_filter_edit_contact_and_idle() {
     }
     assert!(rt.find("ddg-hr-org-grid-frame").is_some());
     assert!(rt.next_wake().is_none(), "HR org demo must rest at 0 FPS idle");
-    assert!(rt.find("ddg-hr-org-grid-row-EMP-001").is_some(), "CEO row must be visible");
-    assert!(rt.find("ddg-hr-org-grid-row-EMP-006").is_some(), "Level-2 manager EMP-006 must be visible");
-    assert!(rt.find("ddg-hr-org-grid-row-EMP-014").is_none(), "Level-3 IC EMP-014 must start collapsed");
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-hr-org-grid", "EMP-001")).is_some(), "CEO row must be visible");
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-hr-org-grid", "EMP-006")).is_some(), "Level-2 manager EMP-006 must be visible");
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-hr-org-grid", "EMP-014")).is_none(), "Level-3 IC EMP-014 must start collapsed");
 
     // Expand Level-2 manager EMP-006 and verify Level-3 IC appears, then collapse back.
     click_key(&mut rt, "ddg-hr-org-grid-tree-tog-EMP-006");
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(rt.find("ddg-hr-org-grid-row-EMP-014").is_some(), "EMP-014 must appear after expanding EMP-006");
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-hr-org-grid", "EMP-014")).is_some(), "EMP-014 must appear after expanding EMP-006");
     click_key(&mut rt, "ddg-hr-org-grid-tree-tog-EMP-006");
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(rt.find("ddg-hr-org-grid-row-EMP-014").is_none(), "EMP-014 must collapse after toggling EMP-006 again");
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-hr-org-grid", "EMP-014")).is_none(), "EMP-014 must collapse after toggling EMP-006 again");
 
     // Department filter preserves reporting ancestor chain (CEO EMP-001) and filters out Legal VP EMP-005.
     click_key(&mut rt, "ddg-hr-dept-seg/Engineering");
     for _ in 0..5 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(rt.find("ddg-hr-org-grid-row-EMP-001").is_some(), "CEO ancestor must stay visible with IncludeAncestors");
-    assert!(rt.find("ddg-hr-org-grid-row-EMP-002").is_some(), "Engineering VP must remain visible");
-    assert!(rt.find("ddg-hr-org-grid-row-EMP-005").is_none(), "Legal VP must be filtered out under Engineering");
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-hr-org-grid", "EMP-001")).is_some(), "CEO ancestor must stay visible with IncludeAncestors");
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-hr-org-grid", "EMP-002")).is_some(), "Engineering VP must remain visible");
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-hr-org-grid", "EMP-005")).is_none(), "Legal VP must be filtered out under Engineering");
     click_key(&mut rt, "ddg-hr-dept-seg/all");
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(rt.find("ddg-hr-org-grid-row-EMP-005").is_some(), "Legal VP must return when filter resets to All");
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-hr-org-grid", "EMP-005")).is_some(), "Legal VP must return when filter resets to All");
 
     // Contact action updates last_contact feedback cleanly.
     click_key(&mut rt, "ddg-hr-mail-EMP-001");
@@ -1038,13 +1039,13 @@ fn data_grid_inventory_tabs_actions_master_detail_and_idle() {
     for _ in 0..5 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(rt.find(&format!("ddg-inv-grid-row-{oos_sku}")).is_some());
-    assert!(rt.find(&format!("ddg-inv-grid-row-{first_sku}")).is_none());
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-inv-grid", &oos_sku)).is_some());
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-inv-grid", &first_sku)).is_none());
     click_key(&mut rt, "ddg-inv-status-seg/all");
     for _ in 0..4 {
         rt.frame(1.0 / 60.0);
     }
-    assert!(rt.find(&format!("ddg-inv-grid-row-{first_sku}")).is_some());
+    assert!(rt.find(&antd_rune::desktop::grid_row_element_key("ddg-inv-grid", &first_sku)).is_some());
 
     // Expand Master-Detail on first product row and verify nested variant VirtualDataGrid mounts.
     click_key(&mut rt, &format!("ddg-inv-grid-det-tog-{first_sku}"));

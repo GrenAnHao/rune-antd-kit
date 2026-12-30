@@ -60,7 +60,10 @@ mod virtual_body {
             h.runtime()
                 .elements()
                 .into_iter()
-                .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("g100k-row-")))
+                .filter(|e| {
+                    let prefix = antd_desktop::data_grid::grid_row_key_prefix("g100k");
+                    e.key.as_deref().is_some_and(|k| k.starts_with(&prefix))
+                })
                 .count()
         };
         let initial_rows = count_mounted(&h);
@@ -70,7 +73,7 @@ mod virtual_body {
         h.pump_frames(3, 0.016);
         let mid_rows = count_mounted(&h);
         assert!(mid_rows > 0 && mid_rows < 100, "mid mounted={mid_rows}");
-        assert!(h.runtime().elements().iter().any(|e| e.key.as_deref() == Some("g100k-row-r50000")));
+        assert!(h.runtime().elements().iter().any(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("g100k", "r50000").as_str())));
 
         h.update_state(|_, tx| tx.scroll_to_x("g100k-h-viewport", 180.0));
         h.pump_frames(3, 0.016);
@@ -416,7 +419,7 @@ mod virtual_body {
         let hdr = elems.iter().find(|e| e.key.as_deref() == Some("gwide-header")).unwrap().rect;
         let hdr_right = elems.iter().find(|e| e.key.as_deref() == Some("gwide-hdr-right")).unwrap().rect;
         let flt_right = elems.iter().find(|e| e.key.as_deref() == Some("gwide-float-right")).unwrap().rect;
-        let row0 = elems.iter().find(|e| e.key.as_deref() == Some("gwide-row-r0")).unwrap().rect;
+        let row0 = elems.iter().find(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("gwide", "r0").as_str())).unwrap().rect;
         let row0_right = elems.iter().find(|e| e.key.as_deref() == Some("gwide-r-r0-right")).unwrap().rect;
 
         assert!(
@@ -660,7 +663,10 @@ mod ag_features {
         h.pump_frames(2, 1.0 / 60.0);
         assert!(h.elements().iter().any(|e| e.key.as_deref() == Some("gload-loading-overlay")));
         assert!(
-            h.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("gload-row-r0"))),
+            h.elements().iter().any(|e| {
+                let p = antd_desktop::data_grid::grid_row_element_key("gload", "r0");
+                e.key.as_deref().is_some_and(|k| k.starts_with(&p))
+            }),
             "loading overlay must keep underlying rows mounted"
         );
         h.assert_no_duplicate_keys();
@@ -718,7 +724,7 @@ mod ag_features {
         let pos = h
             .elements()
             .iter()
-            .find(|e| e.key.as_deref() == Some("gsb-row-r0"))
+            .find(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("gsb", "r0").as_str()))
             .map(|e| e.rect[1]);
         assert!(pos.is_none() || pos.is_some_and(|y| y < 100.0), "scrolling thumb down must move row 0 off the top");
 
@@ -732,7 +738,7 @@ mod ag_features {
         let after_esc = h
             .elements()
             .iter()
-            .find(|e| e.key.as_deref() == Some("gsb-row-r0"))
+            .find(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("gsb", "r0").as_str()))
             .map(|e| e.rect[1]);
         assert!(after_esc.is_some(), "Escape rollback must restore row 0 into view");
         assert_eq!(
@@ -793,7 +799,7 @@ mod column_groups_and_sort {
     }
 
     fn row_order(h: &RuneTestHarness<impl Sized>, grid: &str) -> Vec<String> {
-        let prefix = format!("{grid}-row-");
+        let prefix = antd_desktop::data_grid::grid_row_key_prefix(grid);
         let mut rows: Vec<(f32, String)> = h
             .elements()
             .into_iter()
@@ -921,7 +927,7 @@ mod column_groups_and_sort {
         h.pump_frames(3, 1.0 / 60.0);
         let els = h.elements();
         let handle = els.iter().find(|e| e.key.as_deref() == Some("g2dnd-drag-0")).unwrap().rect;
-        let target = els.iter().find(|e| e.key.as_deref() == Some("g2dnd-row-c")).unwrap().rect;
+        let target = els.iter().find(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("g2dnd", "c").as_str())).unwrap().rect;
         let start = (handle[0] + handle[2] * 0.5, handle[1] + handle[3] * 0.5);
         let end = (target[0] + target[2] * 0.5, target[1] + target[3] * 0.5);
 
@@ -1257,7 +1263,10 @@ mod pinned_groups_and_budget {
         let mounted = h
             .elements()
             .into_iter()
-            .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("agperf-row-")))
+            .filter(|e| {
+                let prefix = antd_desktop::data_grid::grid_row_key_prefix("agperf");
+                !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(&prefix))
+            })
             .count();
         assert!(mounted > 0 && mounted < 60, "100k grid mounted rows={mounted}");
         let vp = h
@@ -1847,7 +1856,7 @@ mod geometry_and_cache_audit {
     }
 
     fn row_order<S: 'static>(h: &RuneTestHarness<S>, grid: &str) -> Vec<String> {
-        let prefix = format!("{grid}-row-");
+        let prefix = antd_desktop::data_grid::grid_row_key_prefix(grid);
         let mut rows: Vec<(f32, String)> = h
             .elements()
             .into_iter()
@@ -2392,14 +2401,14 @@ mod empty_and_boundary_audit {
         h.pump_frames(1, 1.0 / 60.0);
         h.type_text("ab");
         h.pump_frames(3, 1.0 / 60.0);
-        assert!(!has(&h, "g24s-row-r0"), "cross-cell quick filter must not match");
+        assert!(!has(&h, &antd_desktop::data_grid::grid_row_element_key("g24s", "r0")), "cross-cell quick filter must not match");
         h.click_key("g24s-toolbar-quick-clear");
         h.pump_frames(2, 1.0 / 60.0);
         h.click_key("g24s-toolbar-quick-input");
         h.pump_frames(1, 1.0 / 60.0);
         h.type_text("A");
         h.pump_frames(3, 1.0 / 60.0);
-        assert!(has(&h, "g24s-row-r0"), "single-cell case-insensitive quick filter matches");
+        assert!(has(&h, &antd_desktop::data_grid::grid_row_element_key("g24s", "r0")), "single-cell case-insensitive quick filter matches");
         h.click_key("g24s-toolbar-quick-clear");
         h.pump_frames(2, 1.0 / 60.0);
         let cx = cx_of(&h);
@@ -2570,7 +2579,7 @@ mod range_unicode_tree_audit {
         let has_row = h
             .elements()
             .iter()
-            .any(|e| e.key.as_deref() == Some("g28t-row-self"));
+            .any(|e| e.key.as_deref() == Some(antd_desktop::data_grid::grid_row_element_key("g28t", "self").as_str()));
         assert!(has_row, "self-parent row still renders as a root");
         let has_toggle = h
             .elements()

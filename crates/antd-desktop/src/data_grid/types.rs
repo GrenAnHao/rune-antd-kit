@@ -733,7 +733,44 @@ pub(super) fn range_outline_sides_for(rect: ((usize, usize), (usize, usize)), r:
 pub(crate) fn grid_focus_key(grid_key: &str) -> String { format!("{grid_key}-frame") }
 pub(crate) fn grid_viewport_key(grid_key: &str) -> String { format!("{grid_key}-viewport") }
 pub(crate) fn grid_h_viewport_key(grid_key: &str) -> String { format!("{grid_key}-h-viewport") }
-pub(crate) fn grid_row_element_key(grid_key: &str, row_id: &str) -> String { format!("{grid_key}-row-{row_id}") }
+const ROW_KEY_BASE36: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+const ROW_KEY_BASE36_MOD: u64 = 2_176_782_336; // 36^6 (> 31 bits of entropy in 6 ASCII chars)
+
+fn push_grid_row_key_prefix(grid_key: &str, out: &mut String) {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in grid_key.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    let mut n = (h ^ (h >> 31)) % ROW_KEY_BASE36_MOD;
+    let mut buf = [b'r', b'0', b'0', b'0', b'0', b'0', b'0', b'-'];
+    for slot in (1..=6).rev() {
+        buf[slot] = ROW_KEY_BASE36[(n % 36) as usize];
+        n /= 36;
+    }
+    // SAFETY-free ASCII push: every byte in `buf` is strictly ASCII (`'r'`, `'0'..='9'`, `'a'..='z'`, `'-'`).
+    for b in buf {
+        out.push(b as char);
+    }
+}
+
+/// Returns the compact deterministic 8-byte Rune element-key prefix used for rows of `grid_key`.
+///
+/// Keeping the prefix to 8 ASCII bytes (`r<6 base36>-`) lets typical row IDs plus pane suffixes
+/// (`-L` / `-R`) fit inside Rune's 22-byte inline `RowKey` storage without heap allocation.
+pub fn grid_row_key_prefix(grid_key: &str) -> String {
+    let mut out = String::with_capacity(8);
+    push_grid_row_key_prefix(grid_key, &mut out);
+    out
+}
+
+/// Returns the Rune element key for row `row_id` within `VirtualDataGrid` `grid_key`.
+pub fn grid_row_element_key(grid_key: &str, row_id: &str) -> String {
+    let mut out = String::with_capacity(8 + row_id.len());
+    push_grid_row_key_prefix(grid_key, &mut out);
+    out.push_str(row_id);
+    out
+}
 
 pub(crate) fn icon_button(el: El, theme: &AntTheme, size: f32) -> El {
     el.size(size, size).center().radius(theme.border_radius_xs).hover_fill(theme.color_bg_text_hover)
