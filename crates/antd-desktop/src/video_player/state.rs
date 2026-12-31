@@ -348,7 +348,8 @@ pub(crate) fn tick_video_players(store: &WidgetStore, tx: &mut Tx) -> bool {
                 let playing = p.is_playing();
                 let seeking = p.is_seeking();
                 let buffering = p.is_buffering();
-                if playing || seeking || buffering {
+                let decoding_thumbs = entry.filmstrip.as_ref().is_some_and(|s| !s.is_done());
+                if playing || seeking || buffering || decoding_thumbs {
                     any_active = true;
                 }
 
@@ -604,7 +605,7 @@ pub(crate) fn sync_player_state(
                         let times = (0..count).map(|i| (i as f64 + 0.5) * dur / count as f64);
                         let mut req = Thumbnails::request(p.source().clone())
                             .times(times)
-                            .max_size(160)
+                            .max_size(120)
                             .precision(ThumbnailPrecision::NearestKeyframe);
                         if let Some(w) = waker.clone() {
                             req = req.waker(w);

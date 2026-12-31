@@ -191,7 +191,7 @@ pub fn doc_video_player(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> E
                         if is_zh { "倍速" } else { "Rate" },
                         ds.vp_active_rate
                     ))
-                    .color(TagColor::Preset(PresetColor::Blue))
+                    .color(TagColor::Default)
                     .build(cx),
                 )
                 .child(
@@ -207,14 +207,14 @@ pub fn doc_video_player(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> E
 
     let mut studio_builder = VideoPlayer::new("dvp-studio-player")
         .title(if is_zh {
-            "Ant Design Rune 原生 GPU 视频引擎演示"
+            "Ant Design Rune GPU 视频引擎"
         } else {
-            "Ant Design Rune Native GPU Video Engine Demo"
+            "Ant Design Rune GPU Video Engine"
         })
         .subtitle(if is_zh {
-            "H.264 480×270 · 章节 & 双语 WebVTT"
+            "H.264 · 章节 & WebVTT"
         } else {
-            "H.264 480×270 · Chapters & Bilingual WebVTT"
+            "H.264 · Chapters & WebVTT"
         })
         .poster(poster.clone())
         .aspect_ratio(16.0 / 9.0)
@@ -259,63 +259,71 @@ pub fn doc_video_player(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> E
         studio_builder = studio_builder.file(path.clone());
     }
 
-    let chapter_jump_row = row()
+    let chapter_jump_row = col()
         .w_full()
-        .flex_wrap()
+        .min_w(0.0)
         .gap(6.0)
-        .center_y()
         .child(
-            text(if is_zh { "快捷键：Space 播放 / ←→ 跳转 / ,. 逐帧 / M 静音 / C 字幕 / F 展开" } else { "Shortcuts: Space Play / ←→ Seek / ,. Step / M Mute / C Captions / F Expand" })
-                .font(TextStyle::new(12.0, 400.0).lh(18.0))
-                .color(theme.color_text_secondary)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    Button::new(if is_zh { "跳转第 1 章" } else { "Ch 1 (00:00)" })
+                        .size(ComponentSize::Small)
+                        .on_press_tx(|st: &mut GalleryState, tx| {
+                            let ctrl = VideoPlayer::controller(
+                                st.store.clone(),
+                                "doc/desktop-video-player",
+                                "dvp-studio-player",
+                            );
+                            ctrl.seek(0.0);
+                            st.desktop.vp_last_event = "seek 00:00".into();
+                            tx.instant();
+                        })
+                        .build(cx),
+                )
+                .child(
+                    Button::new(if is_zh { "跳转第 2 章" } else { "Ch 2 (00:02)" })
+                        .size(ComponentSize::Small)
+                        .on_press_tx(|st: &mut GalleryState, tx| {
+                            let ctrl = VideoPlayer::controller(
+                                st.store.clone(),
+                                "doc/desktop-video-player",
+                                "dvp-studio-player",
+                            );
+                            ctrl.seek(2.0);
+                            st.desktop.vp_last_event = "seek 00:02".into();
+                            tx.instant();
+                        })
+                        .build(cx),
+                )
+                .child(
+                    Button::new(if is_zh { "跳转第 3 章" } else { "Ch 3 (00:04)" })
+                        .size(ComponentSize::Small)
+                        .on_press_tx(|st: &mut GalleryState, tx| {
+                            let ctrl = VideoPlayer::controller(
+                                st.store.clone(),
+                                "doc/desktop-video-player",
+                                "dvp-studio-player",
+                            );
+                            ctrl.seek(4.0);
+                            st.desktop.vp_last_event = "seek 00:04".into();
+                            tx.instant();
+                        })
+                        .build(cx),
+                ),
         )
         .child(
-            Button::new(if is_zh { "跳转第 1 章" } else { "Ch 1 (00:00)" })
-                .size(ComponentSize::Small)
-                .on_press_tx(|st: &mut GalleryState, tx| {
-                    let ctrl = VideoPlayer::controller(
-                        st.store.clone(),
-                        "doc/desktop-video-player",
-                        "dvp-studio-player",
-                    );
-                    ctrl.seek(0.0);
-                    st.desktop.vp_last_event = "seek 00:00".into();
-                    tx.instant();
-                })
-                .build(cx),
-        )
-        .child(
-            Button::new(if is_zh { "跳转第 2 章" } else { "Ch 2 (00:02)" })
-                .size(ComponentSize::Small)
-                .on_press_tx(|st: &mut GalleryState, tx| {
-                    let ctrl = VideoPlayer::controller(
-                        st.store.clone(),
-                        "doc/desktop-video-player",
-                        "dvp-studio-player",
-                    );
-                    ctrl.seek(2.0);
-                    st.desktop.vp_last_event = "seek 00:02".into();
-                    tx.instant();
-                })
-                .build(cx),
-        )
-        .child(
-            Button::new(if is_zh { "跳转第 3 章" } else { "Ch 3 (00:04)" })
-                .size(ComponentSize::Small)
-                .on_press_tx(|st: &mut GalleryState, tx| {
-                    let ctrl = VideoPlayer::controller(
-                        st.store.clone(),
-                        "doc/desktop-video-player",
-                        "dvp-studio-player",
-                    );
-                    ctrl.seek(4.0);
-                    st.desktop.vp_last_event = "seek 00:04".into();
-                    tx.instant();
-                })
-                .build(cx),
+            text(if is_zh {
+                "快捷键：Space 播放 / ←→ 跳转 / ,. 逐帧 / M 静音 / C 字幕 / F 展开"
+            } else {
+                "Shortcuts: Space Play / ←→ Seek / ,. Step / M Mute / C Captions / F Expand"
+            })
+            .font(TextStyle::new(12.0, 400.0).lh(18.0))
+            .color(theme.color_text_secondary)
+            .wrap(),
         );
 
     let d_studio = col()

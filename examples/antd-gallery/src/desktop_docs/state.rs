@@ -66,7 +66,7 @@ const DEMO_VIDEO_MP4: &[u8] = include_bytes!("../../assets/demo_video.mp4");
 fn materialize_demo_video_path() -> Option<PathBuf> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let path = std::env::temp_dir().join("antd-rune-gallery-demo-video-v1.mp4");
+        let path = std::env::temp_dir().join("antd-rune-gallery-demo-video-v2.mp4");
         let needs_write = std::fs::metadata(&path)
             .map(|m| m.len() != DEMO_VIDEO_MP4.len() as u64)
             .unwrap_or(true);

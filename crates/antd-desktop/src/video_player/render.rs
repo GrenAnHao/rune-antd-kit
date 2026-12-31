@@ -280,27 +280,29 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
         && let Some(cue_text) = p.active_text_cue()
         && !cue_text.trim().is_empty()
     {
+        let narrow = effective_width < 560.0;
         let bottom_offset = match (vp.controls_layout, vp.show_controls) {
-            (VideoControlsLayout::Overlay, true) => 76.0,
-            _ => 14.0,
+            (VideoControlsLayout::Overlay, true) => if narrow { 62.0 } else { 68.0 },
+            _ => 12.0,
         };
         let sub_pill = el()
             .key(format!("{}/subtitle-pill", vp.key))
-            .px(12.0)
-            .py(5.0)
+            .px(if narrow { 9.0 } else { 12.0 })
+            .py(if narrow { 3.0 } else { 4.0 })
             .radius(6.0)
-            .fill(stage_bg().alpha(0.86))
-            .border(1.0, Color::WHITE.alpha(0.14))
-            .max_w((effective_width - 40.0).max(160.0))
+            .fill(stage_bg().alpha(0.88))
+            .border(1.0, Color::WHITE.alpha(0.16))
+            .max_w((effective_width - 32.0).max(160.0))
             .child(
                 text(cue_text)
-                    .font(TextStyle::new(14.0, 500.0).lh(20.0))
+                    .font(TextStyle::new(if narrow { 12.0 } else { 13.0 }, 500.0).lh(if narrow { 16.0 } else { 18.0 }))
                     .color(Color::WHITE)
-                    .align(Align::Center),
+                    .align(Align::Center)
+                    .wrap(),
             );
         let sub_box = row()
             .key(format!("{}/subtitle-overlay", vp.key))
-            .pin(Some(16.0), None, Some(16.0), Some(bottom_offset))
+            .pin(Some(12.0), None, Some(12.0), Some(bottom_offset))
             .justify_center()
             .live_region(LiveRegion::Polite)
             .inert()
@@ -319,21 +321,25 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
         let center_icon = if is_ended {
             &core_icons::RELOAD
         } else {
-            &core_icons::PLAY_CIRCLE
+            &core_icons::CARET_RIGHT
         };
         let center_label = if is_ended {
             loc.replay.clone()
         } else {
             loc.play.clone()
         };
+        let icon_el = AntIcon::new(center_icon)
+            .size(if is_ended { 24.0 } else { 26.0 })
+            .color(Color::WHITE)
+            .build(cx);
+        let icon_wrap = if is_ended {
+            icon_el
+        } else {
+            el().pl(3.0).child(icon_el)
+        };
         let ring = ConcentricRing::new(56.0, 2.0, Color::WHITE.alpha(0.42), Color::srgb(0x111827))
             .key(format!("{}/center-play-ring", vp.key))
-            .child(
-                AntIcon::new(center_icon)
-                    .size(28.0)
-                    .color(Color::WHITE)
-                    .build(cx),
-            )
+            .child(icon_wrap)
             .build();
         let mut center_btn = el()
             .key(format!("{}/center-play", vp.key))

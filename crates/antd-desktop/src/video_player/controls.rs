@@ -91,7 +91,7 @@ impl ControlsPalette {
                     press_bg: theme.color_fill_secondary,
                     active_bg,
                     active_fg,
-                    track_bg: theme.color_fill_secondary,
+                    track_bg: theme.color_border,
                     track_fill: theme.primary.base,
                     knob_inner: surface_bg,
                     knob_ring: theme.primary.base,
@@ -173,7 +173,7 @@ pub(crate) fn ctrl_icon_btn(
     on_press: Option<TxHandler>,
 ) -> El {
     let fg = if disabled {
-        pal.fg_muted.alpha(0.45)
+        pal.fg_muted.alpha(0.58)
     } else if active {
         pal.active_fg
     } else {
@@ -228,7 +228,7 @@ pub(crate) fn ctrl_pill_btn(
     on_press: Option<TxHandler>,
 ) -> El {
     let fg = if disabled {
-        pal.fg_muted.alpha(0.45)
+        pal.fg_muted.alpha(0.58)
     } else if active {
         pal.active_fg
     } else {
@@ -414,7 +414,12 @@ pub(crate) fn build_scrub_bar(c: &ControlsContext<'_>) -> El {
     }
 
     // Anti-aliased ConcentricRing scrub thumb positioned proportionally along the rail.
-    let thumb = ConcentricRing::new(thumb_d, thumb_ring_t, c.pal.knob_ring, c.pal.knob_inner)
+    let thumb_ring_color = if interactive {
+        c.pal.knob_ring
+    } else {
+        c.pal.fg_muted.alpha(0.45)
+    };
+    let thumb = ConcentricRing::new(thumb_d, thumb_ring_t, thumb_ring_color, c.pal.knob_inner)
         .key(format!("{}/scrub-thumb", c.key))
         .build()
         .a11y_hidden()
@@ -690,7 +695,7 @@ pub(crate) fn build_hover_preview_card(c: &ControlsContext<'_>) -> Option<El> {
 /// Builds the mute button + horizontal volume slider cluster.
 fn build_volume_control(c: &ControlsContext<'_>) -> El {
     let player = c.player;
-    let has_audio = player.and_then(Player::has_sound).unwrap_or(true);
+    let has_audio = player.and_then(Player::has_sound).unwrap_or(false);
     let muted = player.map_or(true, |p| p.muted() || p.volume() <= 0.001);
     let vol = if muted {
         0.0
@@ -791,7 +796,16 @@ fn build_volume_control(c: &ControlsContext<'_>) -> El {
                     .inert(),
             )
             .child(
-                ConcentricRing::new(thumb_d, 2.0, c.pal.knob_ring, c.pal.knob_inner)
+                ConcentricRing::new(
+                    thumb_d,
+                    2.0,
+                    if disabled {
+                        c.pal.fg_muted.alpha(0.45)
+                    } else {
+                        c.pal.knob_ring
+                    },
+                    c.pal.knob_inner,
+                )
                     .key(format!("{}/volume-thumb", c.key))
                     .build()
                     .absolute(
@@ -947,7 +961,7 @@ pub(crate) fn build_control_bar(c: &ControlsContext<'_>) -> El {
     } else if is_ended {
         &core_icons::RELOAD
     } else {
-        &core_icons::PLAY_CIRCLE
+        &core_icons::CARET_RIGHT
     };
     let play_label = if is_playing {
         c.loc.pause.clone()
@@ -1811,9 +1825,10 @@ fn push_active_popup(
         .protect_trigger(anchor_key.to_owned())
         .push(c.cx);
 
+    let popup_gap = if c.is_live { 8.0 } else { 28.0 };
     let popup = PopupFrame::new(popup_key, anchor_key)
         .placement(Placement::TopRight)
-        .gap(6.0)
+        .gap(popup_gap)
         .width_mode(PopupWidthMode::FitContent)
         .min_width(132.0)
         .max_height(240.0)
@@ -1840,15 +1855,16 @@ pub(crate) fn build_filmstrip(c: &ControlsContext<'_>) -> Option<El> {
     let cur_t = c.store_state.scrub_target.unwrap_or_else(|| player.time());
     let active_idx = ((cur_t / duration).clamp(0.0, 0.9999) * strip.len() as f64) as usize;
 
+    let strip_h = if c.compact { 52.0 } else { 76.0 };
     let mut tiles = row()
         .key(format!("{}/filmstrip", c.key))
         .role("group")
         .label(c.loc.filmstrip_aria.clone())
         .w_full()
-        .h(44.0)
+        .h(strip_h)
         .px(8.0)
-        .py(4.0)
-        .gap(4.0)
+        .py(6.0)
+        .gap(6.0)
         .fill(c.theme.color_bg_layout)
         .border_sides([1.0, 0.0, 0.0, 0.0], c.theme.color_border_secondary);
 
@@ -1859,7 +1875,8 @@ pub(crate) fn build_filmstrip(c: &ControlsContext<'_>) -> Option<El> {
     for (idx, frame) in strip.frames().iter().enumerate() {
         let t = frame.requested_time();
         let active = idx == active_idx;
-        let label = c.loc.format_seek_to(&format_video_time(t));
+        let ts_text = format_video_time(t);
+        let label = c.loc.format_seek_to(&ts_text);
         let mut tile = el()
             .key(format!("{}/filmstrip-tile-{idx}", c.key))
             .role("button")
@@ -1867,10 +1884,10 @@ pub(crate) fn build_filmstrip(c: &ControlsContext<'_>) -> Option<El> {
             .grow(1.0)
             .min_w(0.0)
             .h_full()
-            .radius(4.0)
-            .fill(Color::srgb(0x111827))
+            .radius(5.0)
+            .fill(Color::srgb(0x0B0F17))
             .border(
-                if active { 1.5 } else { 1.0 },
+                if active { 2.0 } else { 1.0 },
                 if active {
                     c.theme.primary.base
                 } else {
@@ -1885,13 +1902,50 @@ pub(crate) fn build_filmstrip(c: &ControlsContext<'_>) -> Option<El> {
             .motion(Spring::NONE)
             .hover_motion(Anim::INSTANT, Anim::INSTANT);
 
+        // Always attach `pixels_fit(frame.pixels())` so Rune's native Pixels observer wakes the
+        // window the moment each background thumbnail lands without changing tree topology.
+        tile = tile.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pixels_fit(frame.pixels(), SurfaceFit::Fit)
+                .a11y_hidden()
+                .inert(),
+        );
         if frame.is_ready() {
-            tile = tile.pixels_fit(frame.pixels(), SurfaceFit::Fill);
+            tile = tile.child(
+                el().pin(None, None, Some(4.0), Some(3.0))
+                    .px(4.0)
+                    .py(1.0)
+                    .radius(3.0)
+                    .fill(Color::srgb(0x0B0F17).alpha(0.84))
+                    .a11y_hidden()
+                    .inert()
+                    .child(
+                        text(ts_text)
+                            .font(c.theme.font_tabular(9.5))
+                            .color(Color::WHITE),
+                    ),
+            );
         } else {
-            tile = tile.center().child(
-                text(format_video_time(t))
-                    .font(c.theme.font_tabular(10.0))
-                    .color(Color::srgb(0x94A3B8)),
+            tile = tile.child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .center()
+                    .a11y_hidden()
+                    .inert()
+                    .child(
+                        text(ts_text)
+                            .font(c.theme.font_tabular(10.5))
+                            .color(Color::srgb(0xCBD5E1)),
+                    ),
+            );
+        }
+
+        if active {
+            tile = tile.child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), None)
+                    .h(2.5)
+                    .fill(Color::WHITE)
+                    .a11y_hidden()
+                    .inert(),
             );
         }
 

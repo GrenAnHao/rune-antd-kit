@@ -566,11 +566,11 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
                 .child(
                     text(if is_zh {
                         format!(
-                            "独立于 Ant Design 标准 {} 组件（Tier-1）的扩展组件套件：涵盖窗体标题栏、右键菜单、命令面板、文件拾取、十万行数据网格、分栏工作区、悬浮反馈块、礼炮粒子、属性检查器、对比与预览滑块、时间轴条、放大镜与截图、功能区命令栏、Mermaid 图表与 Markdown 富文本渲染。",
+                            "独立于 Ant Design 标准 {} 组件（Tier-1）的扩展组件套件：涵盖窗体标题栏、右键菜单、命令面板、文件拾取、十万行数据网格、分栏工作区、悬浮反馈块、礼炮粒子、属性检查器、对比与预览滑块、时间轴条、放大镜与截图、功能区命令栏、Mermaid 图表、Markdown 富文本、Blockly 积木编程与原生 GPU 视频播放器。",
                             crate::catalog::ALL_COMPONENTS.len()
                         )
                     } else {
-                        "Tier-2 extension component suite (WindowFrame, ContextMenu, CommandPalette, FilePicker, 100k VirtualDataGrid, SplitWorkspace, FloatingBlock, ConfettiCannon, PropertyGrid, Compare/PreviewSliders, TimeBar, Magnifier/ScreenshotOverlay, Ribbon, Mermaid, and Markdown).".to_owned()
+                        "Tier-2 extension component suite (WindowFrame, ContextMenu, CommandPalette, FilePicker, 100k VirtualDataGrid, SplitWorkspace, FloatingBlock, ConfettiCannon, PropertyGrid, Compare/PreviewSliders, TimeBar, Magnifier/ScreenshotOverlay, Ribbon, Mermaid, Markdown, BlocklyWorkspace, and VideoPlayer).".to_owned()
                     })
                     .font(theme.font_base())
                     .color(theme.color_text_secondary)
