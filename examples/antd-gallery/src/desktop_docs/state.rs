@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use antd_rune::desktop::{
     BlockVariant, CaptionStyle, CropRect, DockTabState, GridPin, GridSortState, MagnifierSample,
     MagnifierShape, MarkdownVariant, MermaidHover, MermaidTheme, MermaidVariant, PlatformTarget,
-    PropertyAlign, PropertyValue, SplitAxis, WorkspaceNode,
+    PropertyAlign, PropertyValue, SplitAxis, VideoControlsLayout, WorkspaceNode,
 };
 use antd_rune::{NotificationPlacement, NotificationShowMode, NotificationTransition};
-use rune::{Pixels, TextEdit};
+use rune::{Pixels, SurfaceFit, TextEdit};
 
 /// `Clone` + `Debug` wrapper around `rune::Pixels` for gallery state structs.
 #[derive(Clone)]
@@ -55,6 +55,98 @@ fn build_demo_chart_pixels() -> DebugPixels {
                 (r, g, b) = (255, 255, 255);
             }
             rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    DebugPixels(Pixels::from_rgba(w, h, rgba))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const DEMO_VIDEO_MP4: &[u8] = include_bytes!("../../assets/demo_video.mp4");
+
+fn materialize_demo_video_path() -> Option<PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let path = std::env::temp_dir().join("antd-rune-gallery-demo-video-v1.mp4");
+        let needs_write = std::fs::metadata(&path)
+            .map(|m| m.len() != DEMO_VIDEO_MP4.len() as u64)
+            .unwrap_or(true);
+        if needs_write && std::fs::write(&path, DEMO_VIDEO_MP4).is_err() {
+            return None;
+        }
+        Some(path)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
+fn build_demo_video_poster() -> DebugPixels {
+    let (w, h) = (480u32, 270u32);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        let v = y as f32 / h as f32;
+        for x in 0..w {
+            let u = x as f32 / w as f32;
+            let dx1 = u - 0.68;
+            let dy1 = (v - 0.44) * (h as f32 / w as f32);
+            let glow1 = (-(dx1 * dx1 + dy1 * dy1) * 6.5).exp();
+            let dx2 = u - 0.30;
+            let dy2 = (v - 0.60) * (h as f32 / w as f32);
+            let glow2 = (-(dx2 * dx2 + dy2 * dy2) * 8.5).exp();
+
+            let mut r = (10.0 + glow1 * 22.0 * 0.55 + glow2 * 56.0 * 0.35).clamp(0.0, 255.0);
+            let mut g = (18.0 + glow1 * 119.0 * 0.55 + glow2 * 189.0 * 0.35).clamp(0.0, 255.0);
+            let mut b = (38.0 + glow1 * 255.0 * 0.55 + glow2 * 248.0 * 0.35).clamp(0.0, 255.0);
+
+            // Subtle architectural grid lines
+            if (x >= 30 && x < w - 24 && (x - 30) % 48 == 0 && y >= 36 && y < h - 54)
+                || (y >= 44 && y < h - 54 && (y - 44) % 36 == 0 && x >= 24 && x < w - 24)
+            {
+                r = (r + 14.0).min(255.0);
+                g = (g + 16.0).min(255.0);
+                b = (b + 20.0).min(255.0);
+            }
+
+            // Dual glowing sine telemetry curves
+            if (36..w - 36).contains(&x) {
+                let nx = (x - 36) as f32 / (w - 72) as f32;
+                let env = (nx * std::f32::consts::PI).sin();
+                let y1 = h as f32 * 0.55 + (nx * 10.0).sin() * 32.0 * env + (nx * 18.0).cos() * 10.0 * env;
+                let y2 = h as f32 * 0.55 + (nx * 8.0).cos() * 24.0 * env;
+                let d1 = (y as f32 - y1).abs();
+                let d2 = (y as f32 - y2).abs();
+                if d1 < 2.2 {
+                    let a = (1.0 - d1 / 2.2).clamp(0.0, 1.0);
+                    r = r * (1.0 - a) + 22.0 * a;
+                    g = g * (1.0 - a) + 119.0 * a;
+                    b = b * (1.0 - a) + 255.0 * a;
+                } else if d2 < 1.8 {
+                    let a = (1.0 - d2 / 1.8).clamp(0.0, 1.0) * 0.8;
+                    r = r * (1.0 - a) + 56.0 * a;
+                    g = g * (1.0 - a) + 189.0 * a;
+                    b = b * (1.0 - a) + 248.0 * a;
+                }
+            }
+
+            // Subtle chapter progress bars near bottom-left
+            if (h - 74..h - 68).contains(&y) {
+                for c_idx in 0..3u32 {
+                    let bx0 = 32 + c_idx * 86;
+                    let bx1 = bx0 + 76;
+                    if x >= bx0 && x < bx1 {
+                        if c_idx == 0 {
+                            (r, g, b) = (22.0, 119.0, 255.0);
+                        } else {
+                            r = (r + 42.0).min(255.0);
+                            g = (g + 46.0).min(255.0);
+                            b = (b + 54.0).min(255.0);
+                        }
+                    }
+                }
+            }
+
+            rgba.extend_from_slice(&[r as u8, g as u8, b as u8, 255]);
         }
     }
     DebugPixels(Pixels::from_rgba(w, h, rgba))
@@ -324,6 +416,21 @@ pub struct DesktopShowcaseState {
     pub blockly_code_target: antd_rune::desktop::CodeTarget,
     pub blockly_focus_mode: bool,
     pub blockly_demo2_renderer: antd_rune::desktop::BlocklyRendererStyle,
+
+    // 18. VideoPlayer
+    pub vp_demo_path: Option<PathBuf>,
+    pub vp_poster: DebugPixels,
+    pub vp_layout: VideoControlsLayout,
+    pub vp_show_frame_controls: bool,
+    pub vp_show_filmstrip: bool,
+    pub vp_compact_fit: SurfaceFit,
+    pub vp_compact_muted: bool,
+    pub vp_compact_loop: bool,
+    pub vp_empty_loaded: bool,
+    pub vp_playing: bool,
+    pub vp_active_rate: f32,
+    pub vp_active_subtitle: Option<String>,
+    pub vp_last_event: String,
 }
 
 impl Default for DesktopShowcaseState {
@@ -482,6 +589,20 @@ impl Default for DesktopShowcaseState {
             blockly_code_target: antd_rune::desktop::CodeTarget::Python,
             blockly_focus_mode: false,
             blockly_demo2_renderer: antd_rune::desktop::BlocklyRendererStyle::Geras,
+
+            vp_demo_path: materialize_demo_video_path(),
+            vp_poster: build_demo_video_poster(),
+            vp_layout: VideoControlsLayout::Overlay,
+            vp_show_frame_controls: true,
+            vp_show_filmstrip: false,
+            vp_compact_fit: SurfaceFit::Fit,
+            vp_compact_muted: false,
+            vp_compact_loop: true,
+            vp_empty_loaded: false,
+            vp_playing: false,
+            vp_active_rate: 1.0,
+            vp_active_subtitle: Some("zh".into()),
+            vp_last_event: "ready".into(),
         }
     }
 }

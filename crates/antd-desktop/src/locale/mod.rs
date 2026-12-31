@@ -30,7 +30,7 @@ pub use industrial::IndustrialLocale;
 pub use node_graph::NodeGraphLocale;
 pub use productivity::{
     AudioWaveformLocale, CompareSliderLocale, MagnifierLocale, MarkdownLocale, MermaidLocale,
-    PropertyGridLocale, RibbonLocale, ScreenshotLocale, TimeBarLocale,
+    PropertyGridLocale, RibbonLocale, ScreenshotLocale, TimeBarLocale, VideoPlayerLocale,
 };
 pub use signal::SignalLocale;
 
@@ -96,6 +96,7 @@ pub struct DesktopLocale {
     pub screenshot: ScreenshotLocale,
     pub ribbon: RibbonLocale,
     pub audio_waveform: AudioWaveformLocale,
+    pub video_player: VideoPlayerLocale,
     pub mermaid: MermaidLocale,
     pub markdown: MarkdownLocale,
     pub ai: AiLocale,
@@ -130,6 +131,7 @@ impl DesktopLocale {
             screenshot: ScreenshotLocale::en_us(),
             ribbon: RibbonLocale::en_us(),
             audio_waveform: AudioWaveformLocale::en_us(),
+            video_player: VideoPlayerLocale::en_us(),
             mermaid: MermaidLocale::en_us(),
             markdown: MarkdownLocale::en_us(),
             ai: AiLocale::en_us(),
@@ -158,6 +160,7 @@ impl DesktopLocale {
             screenshot: ScreenshotLocale::zh_cn(),
             ribbon: RibbonLocale::zh_cn(),
             audio_waveform: AudioWaveformLocale::zh_cn(),
+            video_player: VideoPlayerLocale::zh_cn(),
             mermaid: MermaidLocale::zh_cn(),
             markdown: MarkdownLocale::zh_cn(),
             ai: AiLocale::zh_cn(),

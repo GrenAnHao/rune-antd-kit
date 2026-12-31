@@ -1318,3 +1318,9 @@
 [tier2-desktop.ind-safety-io]
 "ind-safety-demo" = { rune = "ind-safety-demo", gallery_slug = "ind-safety-io", verify = "headless+dx12", reason = "Physical-travel SafetySwitch and EStopButton safety interlock showcase" }
 "ind-reg-demo" = { rune = "ind-reg-demo", gallery_slug = "ind-safety-io", verify = "headless+dx12", reason = "8/16/32-bit PLC BitRegister matrix with HEX/DEC/BIN readouts" }
+
+[tier2-desktop.desktop-video-player]
+"dvp-studio" = { rune = "dvp-studio", gallery_slug = "desktop-video-player", verify = "headless+dx12", reason = "Native GPU El::video cinema player with Overlay/Docked HUD toggle, chapters, WebVTT bilingual captions, and keyboard transport shortcuts" }
+"dvp-docked-editor" = { rune = "dvp-docked-editor", gallery_slug = "desktop-video-player", verify = "headless+dx12", reason = "Theme-adaptive Docked review bar with frame-exact stepping (-1f/+1f) and async keyframe filmstrip via rune::Thumbnails" }
+"dvp-compact-fit" = { rune = "dvp-compact-fit", gallery_slug = "desktop-video-player", verify = "headless+dx12", reason = "Controlled SurfaceFit (Fit/Fill/Stretch) switching with compact responsive layout" }
+"dvp-empty-file" = { rune = "dvp-empty-file", gallery_slug = "desktop-video-player", verify = "headless+dx12", reason = "Localized empty state and pure-Rust DesktopHost local video file picker" }

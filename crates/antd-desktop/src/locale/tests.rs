@@ -26,6 +26,13 @@ fn default_and_builtin_packs_cover_all_desktop_subtables() {
     assert_eq!(ScreenshotLocale::default(), en.screenshot);
     assert_eq!(RibbonLocale::default(), en.ribbon);
     assert_eq!(AudioWaveformLocale::default(), en.audio_waveform);
+    assert_eq!(VideoPlayerLocale::default(), en.video_player);
+    assert_eq!(en.video_player.play, "Play");
+    assert_eq!(zh.video_player.play, "播放");
+    assert_eq!(en.video_player.subtitles, "Subtitles");
+    assert_eq!(zh.video_player.subtitles, "字幕");
+    assert_eq!(en.video_player.format_seek_to("01:23"), "Seek to 01:23");
+    assert_eq!(zh.video_player.format_seek_to("01:23"), "跳转到 01:23");
     assert_eq!(MermaidLocale::default(), en.mermaid);
     assert_eq!(MarkdownLocale::default(), en.markdown);
     assert_eq!(AiLocale::default(), en.ai);

@@ -50,6 +50,7 @@ pub mod shortcuts;
 #[cfg(feature = "signal")]
 pub mod signal;
 pub mod time_bar;
+pub mod video_player;
 pub mod window_chrome;
 
 #[cfg(feature = "ai")]
@@ -324,7 +325,7 @@ pub use locale::{
     ContextMenuLocale, DataGridLocale, DesktopLocale, DevtoolsLocale, DockWorkspaceLocale,
     FilePickerLocale, IndustrialLocale, MagnifierLocale, MarkdownLocale, MermaidLocale,
     NodeGraphLocale, PropertyGridLocale, RibbonLocale, ScreenshotLocale, ShortcutLocale,
-    SignalLocale, TimeBarLocale, WindowChromeLocale,
+    SignalLocale, TimeBarLocale, VideoPlayerLocale, WindowChromeLocale,
 };
 #[cfg(feature = "signal")]
 pub use signal::{
@@ -387,6 +388,14 @@ pub use shortcuts::{
 pub use time_bar::{
     TimeBar, TimeBarPart, TimeChangeFn, TimeHotspot, TimeHotspotClickFn, TimeTrack,
     TimeTrackClickFn, TimeTrackHit, TimeTrackSelectFn, TimeWindowChangeFn,
+};
+pub use video_player::{
+    DEFAULT_PLAYBACK_RATES, VideoAudioTrackChangeFn, VideoChapter, VideoChapterSelectFn,
+    VideoControlsLayout, VideoFitChangeFn, VideoFullscreenChangeFn, VideoLoopChangeFn,
+    VideoMuteChangeFn, VideoPlayToggleFn, VideoPlaybackSnapshot, VideoPlayer,
+    VideoPlayerController, VideoPlayerPart, VideoRateChangeFn, VideoSeekFn, VideoSourceOpenFn,
+    VideoSubtitleChangeFn, VideoSubtitleFormat, VideoSubtitleTrack, VideoVolumeChangeFn,
+    format_video_time,
 };
 pub use window_chrome::{
     CaptionStyle, TitleBar, TitleBarDragMode, WindowActionFn, WindowChromePart, WindowFrame,

@@ -1,0 +1,890 @@
+//! Stage layout, native `El::video` surface, top HUD bar, subtitle overlay, loading/error/empty
+//! states, and root assembly for [`VideoPlayer`].
+
+use std::f32::consts::PI;
+use std::rc::Rc;
+
+use rune::{
+    Align, Anim, Color, Cursor, DecodePath, El, LiveRegion, Player, PlayerState, Spring, TextStyle,
+    TxHandler, col, el, row, text,
+};
+
+use antd_primitives::context::UiCtx;
+use antd_primitives::core_icons;
+use antd_primitives::host::{FileDialogOptions, FileFilter, HostState};
+use antd_primitives::icons::AntIcon;
+use antd_primitives::primitives::{CircularArc, ConcentricRing};
+use antd_tokens::theme::AntTheme;
+use antd_tokens::types::hex;
+
+use crate::locale::{DesktopLocale, VideoPlayerLocale};
+
+use super::controls::{
+    ControlCallbacks, ControlsContext, ControlsPalette, VIDEO_EXTENSIONS, build_control_bar,
+    build_filmstrip, build_player_key_handler,
+};
+use super::state::{
+    VideoChapter, VideoPlayerStoreState, VideoPopupKind, find_active_chapter, merge_chapters,
+    resolve_stage_height, state_store_key, sync_player_state,
+};
+use super::{VideoControlsLayout, VideoPlayer, VideoPlayerPart, is_loading_state};
+
+#[inline]
+fn stage_bg() -> Color {
+    Color::srgb(0x0B0F17)
+}
+
+/// Builds the complete [`VideoPlayer`] element tree under `cx`.
+pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
+    let theme = cx.theme();
+    let desktop_loc = cx.locale_ext::<DesktopLocale>();
+    let loc = &desktop_loc.video_player;
+    let store = cx.store();
+    let scope = cx.scope();
+
+    let store_state = sync_player_state(
+        store,
+        scope,
+        &vp.key,
+        &vp.backing,
+        vp.autoplay,
+        vp.muted,
+        vp.default_muted,
+        vp.volume,
+        vp.default_volume,
+        vp.looping,
+        vp.default_looping,
+        vp.playback_rate,
+        vp.default_playback_rate,
+        vp.fit,
+        vp.default_fit,
+        vp.fullscreen,
+        vp.default_fullscreen,
+        &vp.subtitle_tracks,
+        vp.show_filmstrip,
+        vp.filmstrip_count,
+    );
+
+    let player = store_state.player.as_ref();
+    let player_state = player.map(Player::state);
+    let is_playing = player.is_some_and(Player::is_playing);
+    let is_ended = matches!(player_state, Some(PlayerState::Ended));
+    let is_loading = player_state.as_ref().is_some_and(is_loading_state);
+    let is_buffering = player.is_some_and(Player::is_buffering);
+    let failed_msg = match &player_state {
+        Some(PlayerState::Failed(msg)) => Some(msg.clone()),
+        _ => None,
+    };
+    let is_live = player.is_some_and(|p| {
+        p.duration().is_none() && matches!(p.state(), PlayerState::Playing | PlayerState::Ready)
+    });
+    let embedded_chapters = player.map_or_else(Vec::new, Player::chapters);
+    let chapters = merge_chapters(&embedded_chapters, &vp.chapters);
+    let cur_time = store_state
+        .scrub_target
+        .unwrap_or_else(|| player.map_or(0.0, Player::time));
+    let active_chapter = find_active_chapter(&chapters, cur_time);
+
+    let effective_width = vp.width.unwrap_or(store_state.stage_width).max(240.0);
+    let compact = effective_width < 460.0;
+    let stage_h = resolve_stage_height(
+        vp.height,
+        vp.aspect_ratio,
+        player.and_then(Player::natural_size),
+        effective_width,
+        store_state.fullscreen,
+    );
+    let radius = vp.radius.unwrap_or(theme.border_radius_lg);
+    let pal = ControlsPalette::resolve(vp.controls_layout, theme);
+
+    let callbacks = ControlCallbacks {
+        on_play_toggle: vp.on_play_toggle.clone(),
+        on_seek: vp.on_seek.clone(),
+        on_volume_change: vp.on_volume_change.clone(),
+        on_mute_change: vp.on_mute_change.clone(),
+        on_rate_change: vp.on_rate_change.clone(),
+        on_loop_change: vp.on_loop_change.clone(),
+        on_fit_change: vp.on_fit_change.clone(),
+        on_fullscreen_change: vp.on_fullscreen_change.clone(),
+        on_subtitle_change: vp.on_subtitle_change.clone(),
+        on_audio_track_change: vp.on_audio_track_change.clone(),
+        on_chapter_select: vp.on_chapter_select.clone(),
+        on_source_open: vp.on_source_open.clone(),
+    };
+
+    let ctrl_ctx = ControlsContext {
+        key: &vp.key,
+        scope,
+        cx,
+        theme,
+        loc,
+        pal,
+        player,
+        store_state: &store_state,
+        chapters: &chapters,
+        rates: &vp.rates,
+        compact,
+        disabled: vp.disabled,
+        is_live,
+        show_frame_controls: vp.show_frame_controls,
+        show_file_open: vp.show_file_open,
+        show_pip: vp.show_pip,
+        show_fit_toggle: vp.show_fit_toggle,
+        show_fullscreen: vp.show_fullscreen,
+        callbacks: &callbacks,
+        parts: &vp.parts,
+    };
+
+    let effective_title = store_state
+        .local_override_title
+        .clone()
+        .or_else(|| vp.title.clone());
+
+    let mut top_bar = if vp.show_top_bar {
+        build_top_bar(
+            &vp,
+            effective_title.as_deref(),
+            active_chapter,
+            player,
+            is_live,
+            is_playing,
+            compact,
+            pal,
+            loc,
+            theme,
+        )
+    } else {
+        None
+    };
+
+    let mut control_bar = vp.show_controls.then(|| build_control_bar(&ctrl_ctx));
+    let filmstrip = vp.show_filmstrip.then(|| build_filmstrip(&ctrl_ctx)).flatten();
+
+    // ── Build Stage Layers (fixed topology) ──────────────────────────────────
+    let mut stage = el()
+        .key(format!("{}/stage", vp.key))
+        .w_full()
+        .h(stage_h)
+        .fill(stage_bg())
+        .clip_soft(0.0)
+        .motion(Spring::NONE);
+
+    // Track stage width silently for responsive aspect-ratio sizing.
+    {
+        let st_l = store.clone();
+        let sc_l = scope.to_owned();
+        let sk_l = state_store_key(&vp.key);
+        stage = stage.on_layout_any(move |rect, tx| {
+            let w = rect[2];
+            if w.is_finite() && w >= 200.0 {
+                let mut changed = false;
+                st_l.update_in_place_silent::<VideoPlayerStoreState>(
+                    &sc_l,
+                    &sk_l,
+                    VideoPlayerStoreState::default,
+                    |s| {
+                        if (s.stage_width - w).abs() > 2.0 {
+                            s.stage_width = w;
+                            changed = true;
+                        }
+                    },
+                );
+                if !changed {
+                    tx.live_only();
+                }
+            } else {
+                tx.live_only();
+            }
+        });
+    }
+
+    // Layer 1: Native GPU Video surface (zero-copy `El::video`) + optional poster fallback
+    if let Some(p) = player {
+        let video_el = el()
+            .key(format!("{}/video", vp.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .video(p, store_state.fit)
+            .a11y_hidden()
+            .inert();
+        let video_el = vp.parts.apply_part(VideoPlayerPart::Video, video_el, theme);
+        stage = stage.child(video_el);
+
+        // Show poster until first frame is presented (or while ended if poster is supplied and paused)
+        if let Some(ref poster_px) = vp.poster
+            && p.presented_time().is_none()
+            && !is_playing
+        {
+            stage = stage.child(
+                el().key(format!("{}/poster", vp.key))
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .pixels_fit(poster_px, store_state.fit)
+                    .a11y_hidden()
+                    .inert(),
+            );
+        }
+    } else if let Some(ref poster_px) = vp.poster {
+        stage = stage.child(
+            el().key(format!("{}/poster", vp.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pixels_fit(poster_px, store_state.fit)
+                .a11y_hidden()
+                .inert(),
+        );
+    }
+
+    // Layer 2: Stage click-to-toggle play/pause surface
+    if let Some(p) = player
+        && failed_msg.is_none()
+    {
+        let stage_toggle_label = if is_playing {
+            loc.pause.clone()
+        } else if is_ended {
+            loc.replay.clone()
+        } else {
+            loc.play.clone()
+        };
+        let mut hit = el()
+            .key(format!("{}/stage-hit", vp.key))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .role("button")
+            .label(stage_toggle_label)
+            .focusable(false)
+            .keyboard_focus_only()
+            .motion(Spring::NONE);
+        if !vp.disabled {
+            let p_c = p.clone();
+            let cb_play = vp.on_play_toggle.clone();
+            hit = hit
+                .cursor(Cursor::Pointer)
+                .on_press(TxHandler::from_erased(move |sa, tx| {
+                    let next_playing = if p_c.is_playing() {
+                        p_c.pause();
+                        false
+                    } else {
+                        if matches!(p_c.state(), PlayerState::Ended) {
+                            p_c.seek(0.0);
+                        }
+                        p_c.play();
+                        true
+                    };
+                    if let Some(f) = &cb_play {
+                        f(sa, next_playing, tx);
+                    }
+                }));
+        }
+        stage = stage.child(hit);
+    }
+
+    // Layer 3: Active subtitle/caption cue pill
+    if let Some(p) = player
+        && let Some(cue_text) = p.active_text_cue()
+        && !cue_text.trim().is_empty()
+    {
+        let bottom_offset = match (vp.controls_layout, vp.show_controls) {
+            (VideoControlsLayout::Overlay, true) => 76.0,
+            _ => 14.0,
+        };
+        let sub_pill = el()
+            .key(format!("{}/subtitle-pill", vp.key))
+            .px(12.0)
+            .py(5.0)
+            .radius(6.0)
+            .fill(stage_bg().alpha(0.86))
+            .border(1.0, Color::WHITE.alpha(0.14))
+            .max_w((effective_width - 40.0).max(160.0))
+            .child(
+                text(cue_text)
+                    .font(TextStyle::new(14.0, 500.0).lh(20.0))
+                    .color(Color::WHITE)
+                    .align(Align::Center),
+            );
+        let sub_box = row()
+            .key(format!("{}/subtitle-overlay", vp.key))
+            .pin(Some(16.0), None, Some(16.0), Some(bottom_offset))
+            .justify_center()
+            .live_region(LiveRegion::Polite)
+            .inert()
+            .child(sub_pill);
+        stage = stage.child(vp.parts.apply_part(VideoPlayerPart::SubtitleOverlay, sub_box, theme));
+    }
+
+    // Layer 4: Centered Play/Replay button (shown when paused/ended and not loading/failed)
+    if vp.show_center_play
+        && let Some(p) = player
+        && !is_playing
+        && !is_loading
+        && !is_buffering
+        && failed_msg.is_none()
+    {
+        let center_icon = if is_ended {
+            &core_icons::RELOAD
+        } else {
+            &core_icons::PLAY_CIRCLE
+        };
+        let center_label = if is_ended {
+            loc.replay.clone()
+        } else {
+            loc.play.clone()
+        };
+        let ring = ConcentricRing::new(56.0, 2.0, Color::WHITE.alpha(0.42), Color::srgb(0x111827))
+            .key(format!("{}/center-play-ring", vp.key))
+            .child(
+                AntIcon::new(center_icon)
+                    .size(28.0)
+                    .color(Color::WHITE)
+                    .build(cx),
+            )
+            .build();
+        let mut center_btn = el()
+            .key(format!("{}/center-play", vp.key))
+            .role("button")
+            .label(center_label)
+            .w(56.0)
+            .h(56.0)
+            .radius(28.0)
+            .center()
+            .focusable(!vp.disabled)
+            .keyboard_focus_only()
+            .press_on_return()
+            .motion(Spring::NONE)
+            .hover_motion(Anim::INSTANT, Anim::INSTANT)
+            .child(ring);
+        if !vp.disabled {
+            let p_c = p.clone();
+            let cb_play = vp.on_play_toggle.clone();
+            center_btn = center_btn
+                .cursor(Cursor::Pointer)
+                .hover_scale(1.06)
+                .press_scale(0.96)
+                .on_press(TxHandler::from_erased(move |sa, tx| {
+                    if matches!(p_c.state(), PlayerState::Ended) {
+                        p_c.seek(0.0);
+                    }
+                    p_c.play();
+                    if let Some(f) = &cb_play {
+                        f(sa, true, tx);
+                    }
+                }));
+        } else {
+            center_btn = center_btn.disabled(true);
+        }
+        let center_btn = vp.parts.apply_part(VideoPlayerPart::CenterPlayButton, center_btn, theme);
+        stage = stage.child(
+            el().key(format!("{}/center-play-wrap", vp.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .child(center_btn),
+        );
+    }
+
+    // Layer 5: Status Overlays (Empty / Loading / Buffering / Failed)
+    if let Some(status_el) = build_status_overlay(
+        &vp,
+        player.is_some(),
+        is_loading,
+        is_buffering,
+        failed_msg.as_deref(),
+        loc,
+        cx,
+        theme,
+    ) {
+        stage = stage.child(vp.parts.apply_part(VideoPlayerPart::StatusOverlay, status_el, theme));
+    }
+
+    // Layer 6: Overlay-mode Top HUD Bar & Overlay-mode Bottom Control Bar
+    if vp.controls_layout == VideoControlsLayout::Overlay {
+        if let Some(tb) = top_bar.take() {
+            let pinned_top = el()
+                .key(format!("{}/top-bar-pin", vp.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), None)
+                .child(tb);
+            stage = stage.child(pinned_top);
+        }
+        if let Some(cb) = control_bar.take() {
+            let pinned_bot = el()
+                .key(format!("{}/control-bar-pin", vp.key))
+                .pin(Some(0.0), None, Some(0.0), Some(0.0))
+                .child(cb);
+            stage = stage.child(pinned_bot);
+        }
+    }
+
+    let stage = vp.parts.apply_part(VideoPlayerPart::Stage, stage, theme);
+
+    // ── Assemble Outer Root Container ────────────────────────────────────────
+    let mut root = col()
+        .key(vp.key.clone())
+        .role("region")
+        .label(
+            effective_title
+                .unwrap_or_else(|| loc.player_aria.clone()),
+        )
+        .min_w(0.0)
+        .radius(radius)
+        .fill(if vp.controls_layout == VideoControlsLayout::Docked {
+            theme.color_bg_container
+        } else {
+            stage_bg()
+        })
+        .clip_soft(0.0)
+        .focusable(!vp.disabled)
+        .keyboard_focus_only()
+        .motion(Spring::NONE);
+
+    if let Some(w) = vp.width {
+        root = root.w(w);
+    } else {
+        root = root.w_full();
+    }
+    if vp.bordered {
+        root = root.border(1.0, theme.color_border_secondary).border_layout();
+    }
+    if !vp.disabled {
+        root = root.on_key_handler(build_player_key_handler(
+            store.clone(),
+            scope.to_owned(),
+            vp.key.clone(),
+            callbacks,
+        ));
+    }
+
+    if vp.controls_layout == VideoControlsLayout::Docked
+        && let Some(tb) = top_bar
+    {
+        root = root.child(tb);
+    }
+
+    root = root.child(stage);
+
+    if vp.controls_layout == VideoControlsLayout::Docked
+        && let Some(cb) = control_bar
+    {
+        root = root.child(cb);
+    }
+
+    if let Some(strip) = filmstrip {
+        root = root.child(strip);
+    }
+
+    let root = vp.parts.apply_part(VideoPlayerPart::Root, root, theme);
+    vp.parts.apply_root(root, theme)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_top_bar(
+    vp: &VideoPlayer,
+    title: Option<&str>,
+    active_chapter: Option<&VideoChapter>,
+    player: Option<&Player>,
+    is_live: bool,
+    is_playing: bool,
+    compact: bool,
+    pal: ControlsPalette,
+    loc: &VideoPlayerLocale,
+    theme: &AntTheme,
+) -> Option<El> {
+    let has_title = title.is_some() || vp.subtitle.is_some();
+    let has_chapter = active_chapter.is_some();
+    let has_stats = vp.show_stats_badge && player.is_some();
+    if !has_title && !has_chapter && !has_stats {
+        return None;
+    }
+
+    let mut left = row()
+        .key(format!("{}/top-left", vp.key))
+        .center_y()
+        .gap(8.0)
+        .min_w(0.0)
+        .grow(1.0);
+
+    if let Some(t) = title {
+        left = left.child(
+            text(t.to_owned())
+                .font(TextStyle::new(13.0, 600.0).lh(18.0))
+                .color(pal.fg)
+                .truncate()
+                .min_w(0.0),
+        );
+    }
+    if let Some(ref sub) = vp.subtitle
+        && !compact
+    {
+        left = left.child(
+            text(sub.clone())
+                .font(TextStyle::new(12.0, 400.0).lh(16.0))
+                .color(pal.fg_muted)
+                .truncate()
+                .min_w(0.0),
+        );
+    }
+    if let Some(ch) = active_chapter
+        && !compact
+    {
+        let pill_bg = if pal.is_overlay {
+            Color::srgb(0x1E293B)
+        } else {
+            theme.color_fill_tertiary
+        };
+        let pill_fg = if pal.is_overlay {
+            Color::srgb(0xE2E8F0)
+        } else {
+            theme.color_text_secondary
+        };
+        left = left.child(
+            el().key(format!("{}/top-chapter-pill", vp.key))
+                .px(7.0)
+                .py(2.0)
+                .radius(4.0)
+                .fill(pill_bg)
+                .shrink_by(0.0)
+                .child(
+                    text(ch.title.clone())
+                        .font(TextStyle::new(11.0, 500.0).lh(15.0))
+                        .color(pill_fg)
+                        .truncate()
+                        .max_w(160.0),
+                ),
+        );
+    }
+
+    let mut right = row()
+        .key(format!("{}/top-right", vp.key))
+        .center_y()
+        .gap(6.0)
+        .shrink_by(0.0);
+
+    if has_stats && let Some(p) = player {
+        if let Some((w, h)) = p.natural_size()
+            && !compact
+        {
+            right = right.child(top_badge(
+                format!("{}/res-badge", vp.key),
+                format!("{w}×{h}"),
+                pal,
+                theme,
+            ));
+        }
+        if let Some(dp) = p.decode_path()
+            && !compact
+        {
+            let dp_label = match dp {
+                DecodePath::Direct | DecodePath::GpuCopy => "HW GPU",
+                DecodePath::CpuUpload => "GPU UP",
+                DecodePath::Software => "SW",
+                _ => "MEDIA",
+            };
+            right = right.child(top_badge(
+                format!("{}/dp-badge", vp.key),
+                dp_label.to_owned(),
+                pal,
+                theme,
+            ));
+        }
+        let status_label = if is_live {
+            loc.status_live.clone()
+        } else if is_playing {
+            loc.status_playing.clone()
+        } else {
+            loc.status_idle.clone()
+        };
+        right = right.child(top_badge(
+            format!("{}/state-badge", vp.key),
+            status_label,
+            pal,
+            theme,
+        ));
+    }
+
+    let mut bar = row()
+        .key(format!("{}/top-bar", vp.key))
+        .w_full()
+        .min_w(0.0)
+        .px(12.0)
+        .py(8.0)
+        .gap(8.0)
+        .center_y()
+        .justify_between()
+        .child(left)
+        .child(right);
+
+    if pal.is_overlay {
+        bar = bar
+            .fill(stage_bg().alpha(0.70))
+            .linear_gradient(
+                PI,
+                [
+                    (0.0, stage_bg().alpha(0.84)),
+                    (1.0, stage_bg().alpha(0.08)),
+                ],
+            );
+    } else {
+        bar = bar
+            .fill(pal.surface_bg)
+            .border_sides([0.0, 0.0, 1.0, 0.0], pal.border);
+    }
+
+    Some(vp.parts.apply_part(VideoPlayerPart::TopBar, bar, theme))
+}
+
+fn top_badge(key: String, label: String, pal: ControlsPalette, theme: &AntTheme) -> El {
+    let (bg, fg) = if pal.is_overlay {
+        (Color::srgb(0x1E293B), Color::srgb(0xE2E8F0))
+    } else {
+        (theme.color_fill_tertiary, theme.color_text_secondary)
+    };
+    el().key(key)
+        .px(6.0)
+        .py(2.0)
+        .radius(4.0)
+        .fill(bg)
+        .shrink_by(0.0)
+        .child(
+            text(label)
+                .font(theme.font_tabular(11.0))
+                .color(fg),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_status_overlay(
+    vp: &VideoPlayer,
+    has_player: bool,
+    is_loading: bool,
+    is_buffering: bool,
+    failed_msg: Option<&str>,
+    loc: &VideoPlayerLocale,
+    cx: &UiCtx,
+    theme: &AntTheme,
+) -> Option<El> {
+    if !has_player {
+        let mut empty_card = col()
+            .key(format!("{}/empty-state", vp.key))
+            .padding(18.0)
+            .gap(8.0)
+            .radius(10.0)
+            .fill(stage_bg().alpha(0.88))
+            .border(1.0, Color::WHITE.alpha(0.14))
+            .center()
+            .max_w(320.0)
+            .child(
+                AntIcon::new(&core_icons::VIDEO_CAMERA)
+                    .size(28.0)
+                    .color(Color::srgb(0x94A3B8))
+                    .build(cx),
+            )
+            .child(
+                text(loc.empty_title.clone())
+                    .font(TextStyle::new(14.0, 600.0).lh(20.0))
+                    .color(Color::WHITE)
+                    .align(Align::Center),
+            )
+            .child(
+                text(loc.empty_hint.clone())
+                    .font(TextStyle::new(12.0, 400.0).lh(18.0))
+                    .color(Color::srgb(0xCBD5E1))
+                    .align(Align::Center),
+            );
+
+        if vp.show_file_open && !vp.disabled {
+            let host = Rc::clone(cx.host());
+            let store = cx.store().clone();
+            let scope = cx.scope().to_owned();
+            let skey = state_store_key(&vp.key);
+            let cb_open = vp.on_source_open.clone();
+            let dialog_title = loc.open_file_title.clone();
+            let open_btn = row()
+                .key(format!("{}/empty-open-btn", vp.key))
+                .role("button")
+                .label(loc.open_file.clone())
+                .h(30.0)
+                .px(12.0)
+                .gap(6.0)
+                .radius(6.0)
+                .fill(hex(0x1677FF))
+                .hover_fill(hex(0x4096FF))
+                .center()
+                .cursor(Cursor::Pointer)
+                .focusable(true)
+                .keyboard_focus_only()
+                .press_on_return()
+                .motion(Spring::NONE)
+                .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                .child(
+                    AntIcon::new(&core_icons::FOLDER_OPEN)
+                        .size(14.0)
+                        .color(Color::WHITE)
+                        .build(cx),
+                )
+                .child(
+                    text(loc.open_file.clone())
+                        .font(TextStyle::new(12.5, 500.0).lh(18.0))
+                        .color(Color::WHITE),
+                )
+                .on_press(TxHandler::from_erased(move |sa, tx| {
+                    let opts = FileDialogOptions::new()
+                        .title(dialog_title.clone())
+                        .multiple(false)
+                        .filter(FileFilter::new("Video", VIDEO_EXTENSIONS.iter().copied()));
+                    let st_cb = store.clone();
+                    let sc_cb = scope.clone();
+                    let sk_cb = skey.clone();
+                    let cb_cb = cb_open.clone();
+                    host.request_files(
+                        HostState::Access(sa),
+                        &opts,
+                        tx,
+                        Box::new(move |hs, picked, tx| {
+                            if let Some(path) = picked.into_iter().next() {
+                                let title = path
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .map(str::to_owned);
+                                st_cb.update_in_place::<VideoPlayerStoreState>(
+                                    &sc_cb,
+                                    &sk_cb,
+                                    VideoPlayerStoreState::default,
+                                    |s| {
+                                        s.local_override_source =
+                                            Some(rune::MediaSource::File(path.clone()));
+                                        s.local_override_title = title;
+                                        s.active_popup = VideoPopupKind::None;
+                                    },
+                                );
+                                if let Some(f) = &cb_cb
+                                    && let HostState::Access(sa) = hs
+                                {
+                                    f(sa, path, tx);
+                                }
+                            }
+                        }),
+                    );
+                }));
+            empty_card = empty_card.child(open_btn);
+        }
+
+        return Some(
+            el().key(format!("{}/status-overlay", vp.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .child(empty_card),
+        );
+    }
+
+    if let Some(err) = failed_msg {
+        let store = cx.store().clone();
+        let scope = cx.scope().to_owned();
+        let skey = state_store_key(&vp.key);
+        let retry_btn = row()
+            .key(format!("{}/retry-btn", vp.key))
+            .role("button")
+            .label(loc.retry.clone())
+            .h(28.0)
+            .px(12.0)
+            .gap(6.0)
+            .radius(6.0)
+            .fill(hex(0x1677FF))
+            .hover_fill(hex(0x4096FF))
+            .center()
+            .cursor(Cursor::Pointer)
+            .focusable(!vp.disabled)
+            .keyboard_focus_only()
+            .press_on_return()
+            .motion(Spring::NONE)
+            .hover_motion(Anim::INSTANT, Anim::INSTANT)
+            .child(
+                AntIcon::new(&core_icons::RELOAD)
+                    .size(13.0)
+                    .color(Color::WHITE)
+                    .build(cx),
+            )
+            .child(
+                text(loc.retry.clone())
+                    .font(TextStyle::new(12.0, 500.0).lh(16.0))
+                    .color(Color::WHITE),
+            )
+            .on_press(TxHandler::any(move |_| {
+                store.update_in_place::<VideoPlayerStoreState>(
+                    &scope,
+                    &skey,
+                    VideoPlayerStoreState::default,
+                    |s| {
+                        s.retry_nonce = s.retry_nonce.wrapping_add(1);
+                        s.fingerprint = super::state::SourceFingerprint::None;
+                    },
+                );
+            }));
+
+        let err_card = col()
+            .key(format!("{}/error-card", vp.key))
+            .padding(16.0)
+            .gap(8.0)
+            .radius(10.0)
+            .fill(stage_bg().alpha(0.90))
+            .border(1.0, theme.error.base.alpha(0.6))
+            .center()
+            .max_w(360.0)
+            .child(
+                AntIcon::new(&core_icons::CLOSE_CIRCLE)
+                    .size(24.0)
+                    .color(hex(0xFF7875))
+                    .build(cx),
+            )
+            .child(
+                text(loc.status_error.clone())
+                    .font(TextStyle::new(14.0, 600.0).lh(20.0))
+                    .color(Color::WHITE),
+            )
+            .child(
+                text(err.to_owned())
+                    .font(TextStyle::new(12.0, 400.0).lh(17.0))
+                    .color(Color::srgb(0xCBD5E1))
+                    .align(Align::Center),
+            )
+            .child(retry_btn);
+
+        return Some(
+            el().key(format!("{}/status-overlay", vp.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .child(err_card),
+        );
+    }
+
+    if is_loading || is_buffering {
+        let msg = if is_buffering {
+            loc.status_buffering.clone()
+        } else {
+            loc.status_loading.clone()
+        };
+        let spinner = CircularArc::new(26.0, 0.28)
+            .key(format!("{}/loading-arc", vp.key))
+            .stroke_width(3.0)
+            .trail_color(Color::WHITE.alpha(0.22))
+            .active_color(Color::WHITE)
+            .build(theme);
+        let pill = row()
+            .key(format!("{}/loading-pill", vp.key))
+            .px(14.0)
+            .py(8.0)
+            .gap(10.0)
+            .radius(8.0)
+            .fill(stage_bg().alpha(0.84))
+            .border(1.0, Color::WHITE.alpha(0.14))
+            .center_y()
+            .child(spinner)
+            .child(
+                text(msg)
+                    .font(TextStyle::new(12.5, 500.0).lh(18.0))
+                    .color(Color::WHITE),
+            );
+        return Some(
+            el().key(format!("{}/status-overlay", vp.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .inert()
+                .child(pill),
+        );
+    }
+
+    None
+}

@@ -49,7 +49,7 @@ fn rect_of(rt: &rune::Runtime<GalleryState>, key: &str) -> [f32; 4] {
 #[test]
 fn tier1_catalog_stays_at_71_and_desktop_demos_collect_cleanly() {
     assert_eq!(ALL_COMPONENTS.len(), 71, "Tier-1 catalog count must remain strictly 71");
-    assert_eq!(DESKTOP_SUITES.len(), 16, "Expected 16 extension component documentation routes");
+    assert_eq!(DESKTOP_SUITES.len(), 17, "Expected 17 extension component documentation routes");
     assert_eq!(SIGNAL_SUITES.len(), 8, "Expected 8 signal & DSP documentation routes");
     assert!(
         DESKTOP_SUITES.iter().all(|s| s.slug != "desktop-notification"),
@@ -1525,4 +1525,75 @@ fn find_demo_slug_and_isolated_data_grid_short_circuit() {
         "isolated ddg-virtual-100k must not touch sibling demo scope"
     );
     assert_no_duplicate_keys(&rt);
+}
+
+#[test]
+fn desktop_video_player_demos_interact_and_settle_to_zero_fps_idle() {
+    let _lang_guard = lock_global_lang_read();
+    assert_eq!(
+        antd_gallery::find_demo_slug("dvp-studio").as_deref(),
+        Some("desktop-video-player")
+    );
+
+    let mut rt = build_app().headless_runtime((1280.0, 2200.0), Env::new(false, 1.0));
+    rt.state.open_desktop("desktop-video-player");
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    assert_no_duplicate_keys(&rt);
+    assert_no_sticky_mouse_focus(&rt);
+    assert!(rt.find("dvp-studio-player").is_some());
+    assert!(rt.find("dvp-studio-player/control-bar").is_some());
+    assert!(rt.find("dvp-docked-player").is_some());
+    assert!(rt.find("dvp-compact-player").is_some());
+    assert!(rt.find("dvp-empty-player/empty-state").is_some());
+
+    // Open speed menu on studio player, select 1.5x (index 5), verify popup closes & callback fires
+    click_key(&mut rt, "dvp-studio-player/speed-btn");
+    rt.frame(0.016);
+    assert!(rt.find("dvp-studio-player/popup").is_some());
+    click_key(&mut rt, "dvp-studio-player/speed-opt-5");
+    for _ in 0..2 {
+        rt.frame(0.016);
+    }
+    assert!(rt.find("dvp-studio-player/popup").is_none());
+    assert!((rt.state.desktop.vp_active_rate - 1.5).abs() < 0.01);
+    assert_no_sticky_mouse_focus(&rt);
+
+    // Switch layout from Overlay -> Docked via Segmented control
+    click_key(&mut rt, "dvp-layout-seg/docked");
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    assert_eq!(
+        rt.state.desktop.vp_layout,
+        antd_rune::desktop::VideoControlsLayout::Docked
+    );
+    assert_no_duplicate_keys(&rt);
+
+    // Verify all 4 isolated demos render cleanly at desktop (1280) and mobile (480) widths
+    for demo_id in ["dvp-studio", "dvp-docked-editor", "dvp-compact-fit", "dvp-empty-file"] {
+        rt.state.isolate_demo = Some(demo_id.into());
+        for vp in [(1280.0, 820.0), (480.0, 820.0)] {
+            rt.set_viewport(vp, 1.0);
+            rt.invalidate();
+            for _ in 0..3 {
+                rt.frame(0.016);
+            }
+            assert!(rt.find("parity-root").is_some(), "isolated `{demo_id}` missing parity-root");
+            assert_no_duplicate_keys(&rt);
+        }
+    }
+
+    // Return to full page, pause/settle and verify 0-FPS idle
+    rt.state.isolate_demo = None;
+    rt.set_viewport((1280.0, 900.0), 1.0);
+    rt.invalidate();
+    for _ in 0..10 {
+        rt.frame(0.016);
+    }
+    assert!(
+        rt.next_wake().is_none(),
+        "desktop-video-player page must rest at 0 FPS idle when paused"
+    );
 }

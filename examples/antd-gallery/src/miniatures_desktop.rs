@@ -621,6 +621,67 @@ pub fn mini_desktop(slug: &str, cx: &UiCtx, theme: &AntTheme) -> El {
                     ),
             )
             .child(el().pin(Some(74.0), Some(0.0), None, Some(0.0)).w(1.0).fill(theme.warning.base)),
+        "desktop-video-player" => col()
+            .w(124.0)
+            .h(74.0)
+            .radius(6.0)
+            .fill(Color::srgb(0x0B0F17))
+            .border(1.0, bdr2)
+            .clip_soft(0.0)
+            .child(
+                el().w_full()
+                    .grow(1.0)
+                    .center()
+                    .child(
+                        el().w(24.0)
+                            .h(24.0)
+                            .radius(12.0)
+                            .fill(pri)
+                            .center()
+                            .child(
+                                AntIcon::new(&icons::PLAY_CIRCLE)
+                                    .size(13.0)
+                                    .color(Color::WHITE)
+                                    .build(cx),
+                            ),
+                    ),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .px(7.0)
+                    .py(5.0)
+                    .gap(4.0)
+                    .fill(Color::srgb(0x111827))
+                    .child(
+                        row()
+                            .w_full()
+                            .h(3.0)
+                            .radius(1.5)
+                            .fill(Color::WHITE.alpha(0.24))
+                            .child(el().w(58.0).h(3.0).radius(1.5).fill(pri)),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .center_y()
+                            .child(
+                                row()
+                                    .gap(4.0)
+                                    .center_y()
+                                    .child(bar(14.0, 3.0, Color::WHITE.alpha(0.85)))
+                                    .child(bar(18.0, 2.5, Color::WHITE.alpha(0.45))),
+                            )
+                            .child(
+                                row()
+                                    .gap(4.0)
+                                    .center_y()
+                                    .child(bar(10.0, 3.0, pri_bdr))
+                                    .child(bar(8.0, 3.0, Color::WHITE.alpha(0.55))),
+                            ),
+                    ),
+            ),
         "signal-audio-waveform" => el()
             .w(124.0)
             .h(62.0)
