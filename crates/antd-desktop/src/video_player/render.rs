@@ -11,7 +11,6 @@ use rune::{
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::core_icons;
-use antd_primitives::host::{FileDialogOptions, FileFilter, HostState};
 use antd_primitives::icons::AntIcon;
 use antd_primitives::primitives::{CircularArc, ConcentricRing};
 use antd_tokens::theme::AntTheme;
@@ -19,10 +18,11 @@ use antd_tokens::theme::AntTheme;
 use crate::locale::{DesktopLocale, VideoPlayerLocale};
 
 use super::controls::{
-    ControlCallbacks, ControlsContext, ControlsPalette, VIDEO_EXTENSIONS, build_control_bar,
-    build_player_key_handler,
+    ControlCallbacks, ControlsContext, ControlsPalette, build_control_bar,
+    build_player_key_handler, trigger_open_video_file,
 };
 use super::filmstrip::build_filmstrip;
+use super::local_media::should_defer_web_video_mount;
 use super::popups::is_popup_eligible;
 use super::state::{
     VideoChapter, VideoPlayerStoreState, VideoPopupKind, find_active_chapter, merge_chapters,
@@ -64,6 +64,10 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
         &vp.subtitle_tracks,
         vp.show_filmstrip,
         vp.filmstrip_count,
+        cx.renderer_kind(),
+        cx.render_tier(),
+        loc,
+        cx.locale().lang_tag(),
     );
 
     let effective_width = vp.width.unwrap_or(store_state.stage_width).max(240.0);
@@ -118,16 +122,27 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
         }
     }
 
+    let defer_web_video = should_defer_web_video_mount(
+        cfg!(target_arch = "wasm32"),
+        cx.renderer_kind(),
+        cx.render_tier(),
+    );
     let player = store_state.player.as_ref();
     let player_state = player.map(Player::state);
     let is_playing = player.is_some_and(Player::is_playing);
     let is_ended = matches!(player_state, Some(PlayerState::Ended));
-    let is_loading = player_state.as_ref().is_some_and(is_loading_state);
-    let is_buffering = player.is_some_and(Player::is_buffering);
     let failed_msg = match &player_state {
-        Some(PlayerState::Failed(msg)) => Some(msg.clone()),
+        Some(PlayerState::Failed(msg)) => Some(
+            store_state
+                .failed_diagnostic
+                .as_ref()
+                .map_or_else(|| msg.clone(), |(_, diag)| diag.clone()),
+        ),
         _ => None,
     };
+    let is_loading = player_state.as_ref().is_some_and(is_loading_state)
+        || (player.is_some() && defer_web_video && failed_msg.is_none());
+    let is_buffering = player.is_some_and(Player::is_buffering);
     let is_live = player.is_some_and(|p| {
         p.duration().is_none() && matches!(p.state(), PlayerState::Playing | PlayerState::Ready)
     });
@@ -253,19 +268,20 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
 
     // Layer 1: Native GPU Video surface (zero-copy `El::video`) + optional poster fallback
     if let Some(p) = player {
-        let video_el = el()
-            .key(format!("{}/video", vp.key))
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .video(p, store_state.fit)
-            .a11y_hidden()
-            .inert();
-        let video_el = vp.parts.apply_part(VideoPlayerPart::Video, video_el, theme);
-        stage = stage.child(video_el);
+        if !defer_web_video {
+            let video_el = el()
+                .key(format!("{}/video", vp.key))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .video(p, store_state.fit)
+                .a11y_hidden()
+                .inert();
+            let video_el = vp.parts.apply_part(VideoPlayerPart::Video, video_el, theme);
+            stage = stage.child(video_el);
+        }
 
         // Show poster until first frame is presented (or while ended if poster is supplied and paused)
         if let Some(ref poster_px) = vp.poster
-            && p.presented_time().is_none()
-            && !is_playing
+            && (defer_web_video || (p.presented_time().is_none() && !is_playing))
         {
             stage = stage.child(
                 el().key(format!("{}/poster", vp.key))
@@ -446,36 +462,49 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
         );
     }
 
-    // Layer 5: Status Overlays (Empty / Loading / Buffering / Failed)
+    // Layer 5: Overlay-mode Top HUD Bar & Overlay-mode Bottom Control Bar
+    let (overlay_top_inset, overlay_bottom_inset) =
+        if vp.controls_layout == VideoControlsLayout::Overlay {
+            let top_in = if top_bar.is_some() { 36.0 } else { 0.0 };
+            let bot_in = if control_bar.is_some() { 54.0 } else { 0.0 };
+            if let Some(tb) = top_bar.take() {
+                let pinned_top = el()
+                    .key(format!("{}/top-bar-pin", vp.key))
+                    .pin(Some(0.0), Some(0.0), Some(0.0), None)
+                    .child(tb);
+                stage = stage.child(pinned_top);
+            }
+            if let Some(cb) = control_bar.take() {
+                let pinned_bot = el()
+                    .key(format!("{}/control-bar-pin", vp.key))
+                    .pin(Some(0.0), None, Some(0.0), Some(0.0))
+                    .child(cb);
+                stage = stage.child(pinned_bot);
+            }
+            (top_in, bot_in)
+        } else {
+            (0.0, 0.0)
+        };
+
+    // Layer 6: Status Overlays (Empty / Loading / Buffering / Failed)
+    // Centered inside the clear area between overlay HUD bars and placed above them so CTA
+    // buttons (`empty-open-btn`, `retry-btn`, `error-open-btn`) are never occluded or click-
+    // swallowed on compact overlay stages.
+    let compact_status = (stage_h - overlay_top_inset - overlay_bottom_inset) < 190.0;
     if let Some(status_el) = build_status_overlay(
         &vp,
         player.is_some(),
         is_loading,
         is_buffering,
         failed_msg.as_deref(),
+        overlay_top_inset,
+        overlay_bottom_inset,
+        compact_status,
         loc,
         cx,
         theme,
     ) {
         stage = stage.child(vp.parts.apply_part(VideoPlayerPart::StatusOverlay, status_el, theme));
-    }
-
-    // Layer 6: Overlay-mode Top HUD Bar & Overlay-mode Bottom Control Bar
-    if vp.controls_layout == VideoControlsLayout::Overlay {
-        if let Some(tb) = top_bar.take() {
-            let pinned_top = el()
-                .key(format!("{}/top-bar-pin", vp.key))
-                .pin(Some(0.0), Some(0.0), Some(0.0), None)
-                .child(tb);
-            stage = stage.child(pinned_top);
-        }
-        if let Some(cb) = control_bar.take() {
-            let pinned_bot = el()
-                .key(format!("{}/control-bar-pin", vp.key))
-                .pin(Some(0.0), None, Some(0.0), Some(0.0))
-                .child(cb);
-            stage = stage.child(pinned_bot);
-        }
     }
 
     let stage = vp.parts.apply_part(VideoPlayerPart::Stage, stage, theme);
@@ -736,15 +765,20 @@ fn build_status_overlay(
     is_loading: bool,
     is_buffering: bool,
     failed_msg: Option<&str>,
+    overlay_top_inset: f32,
+    overlay_bottom_inset: f32,
+    compact_status: bool,
     loc: &VideoPlayerLocale,
     cx: &UiCtx,
     theme: &AntTheme,
 ) -> Option<El> {
+    let card_pad = if compact_status { 12.0 } else { 16.0 };
+    let card_gap = if compact_status { 6.0 } else { 8.0 };
     if !has_player {
         let mut empty_card = col()
             .key(format!("{}/empty-state", vp.key))
-            .padding(18.0)
-            .gap(8.0)
+            .padding(if compact_status { 12.0 } else { 18.0 })
+            .gap(card_gap)
             .radius(10.0)
             .fill(stage_bg().alpha(0.88))
             .border(1.0, Color::WHITE.alpha(0.14))
@@ -752,7 +786,7 @@ fn build_status_overlay(
             .max_w(320.0)
             .child(
                 AntIcon::new(&core_icons::VIDEO_CAMERA)
-                    .size(28.0)
+                    .size(if compact_status { 22.0 } else { 28.0 })
                     .color(Color::srgb(0x94A3B8))
                     .build(cx),
             )
@@ -766,7 +800,9 @@ fn build_status_overlay(
                 text(loc.empty_hint.clone())
                     .font(TextStyle::new(12.0, 400.0).lh(18.0))
                     .color(Color::srgb(0xCBD5E1))
-                    .align(Align::Center),
+                    .align(Align::Center)
+                    .max_w(284.0)
+                    .wrap(),
             );
 
         if vp.show_file_open && !vp.disabled {
@@ -805,42 +841,15 @@ fn build_status_overlay(
                         .color(Color::WHITE),
                 )
                 .on_press(TxHandler::from_erased(move |sa, tx| {
-                    let opts = FileDialogOptions::new()
-                        .title(dialog_title.clone())
-                        .multiple(false)
-                        .filter(FileFilter::new("Video", VIDEO_EXTENSIONS.iter().copied()));
-                    let st_cb = store.clone();
-                    let sc_cb = scope.clone();
-                    let sk_cb = skey.clone();
-                    let cb_cb = cb_open.clone();
-                    host.request_files(
-                        HostState::Access(sa),
-                        &opts,
+                    trigger_open_video_file(
+                        &host,
+                        sa,
                         tx,
-                        Box::new(move |hs, picked, tx| {
-                            if let Some(path) = picked.into_iter().next() {
-                                let title = path
-                                    .file_name()
-                                    .and_then(|n| n.to_str())
-                                    .map(str::to_owned);
-                                st_cb.update_in_place::<VideoPlayerStoreState>(
-                                    &sc_cb,
-                                    &sk_cb,
-                                    VideoPlayerStoreState::default,
-                                    |s| {
-                                        s.local_override_source =
-                                            Some(rune::MediaSource::File(path.clone()));
-                                        s.local_override_title = title;
-                                        s.active_popup = VideoPopupKind::None;
-                                    },
-                                );
-                                if let Some(f) = &cb_cb
-                                    && let HostState::Access(sa) = hs
-                                {
-                                    f(sa, path, tx);
-                                }
-                            }
-                        }),
+                        dialog_title.clone(),
+                        store.clone(),
+                        scope.clone(),
+                        skey.clone(),
+                        cb_open.clone(),
                     );
                 }));
             empty_card = empty_card.child(open_btn);
@@ -848,7 +857,12 @@ fn build_status_overlay(
 
         return Some(
             el().key(format!("{}/status-overlay", vp.key))
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pin(
+                    Some(0.0),
+                    Some(overlay_top_inset),
+                    Some(0.0),
+                    Some(overlay_bottom_inset),
+                )
                 .center()
                 .child(empty_card),
         );
@@ -904,24 +918,84 @@ fn build_status_overlay(
         if vp.disabled {
             retry_btn = retry_btn.disabled(true);
         } else {
+            let st_retry = store.clone();
+            let sc_retry = scope.clone();
+            let sk_retry = skey.clone();
             retry_btn = retry_btn
                 .hover_fill(theme.primary.hover)
                 .on_press(TxHandler::any(move |_| {
-                    store.update_in_place::<VideoPlayerStoreState>(
-                        &scope,
-                        &skey,
+                    st_retry.update_in_place::<VideoPlayerStoreState>(
+                        &sc_retry,
+                        &sk_retry,
                         VideoPlayerStoreState::default,
                         |s| {
                             s.fingerprint = super::state::SourceFingerprint::None;
+                            s.failed_diagnostic = None;
+                            s.sharing_fallback_attempted = false;
+                            s.web_probe_recovered = false;
                         },
                     );
                 }));
         }
 
+        let mut actions_row = row()
+            .key(format!("{}/error-actions", vp.key))
+            .gap(8.0)
+            .center()
+            .child(retry_btn);
+
+        if vp.show_file_open && !vp.disabled {
+            let host = Rc::clone(cx.host());
+            let cb_open = vp.on_source_open.clone();
+            let dialog_title = loc.open_file_title.clone();
+            let open_other_btn = row()
+                .key(format!("{}/error-open-btn", vp.key))
+                .role("button")
+                .label(loc.open_file.clone())
+                .h(28.0)
+                .px(12.0)
+                .gap(6.0)
+                .radius(6.0)
+                .fill(Color::WHITE.alpha(0.12))
+                .hover_fill(Color::WHITE.alpha(0.20))
+                .border(1.0, Color::WHITE.alpha(0.22))
+                .center()
+                .cursor(Cursor::Pointer)
+                .focusable(true)
+                .keyboard_focus_only()
+                .press_on_return()
+                .motion(Spring::NONE)
+                .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                .child(
+                    AntIcon::new(&core_icons::FOLDER_OPEN)
+                        .size(13.0)
+                        .color(Color::WHITE)
+                        .build(cx),
+                )
+                .child(
+                    text(loc.open_file.clone())
+                        .font(TextStyle::new(12.0, 500.0).lh(16.0))
+                        .color(Color::WHITE),
+                )
+                .on_press(TxHandler::from_erased(move |sa, tx| {
+                    trigger_open_video_file(
+                        &host,
+                        sa,
+                        tx,
+                        dialog_title.clone(),
+                        store.clone(),
+                        scope.clone(),
+                        skey.clone(),
+                        cb_open.clone(),
+                    );
+                }));
+            actions_row = actions_row.child(open_other_btn);
+        }
+
         let err_card = col()
             .key(format!("{}/error-card", vp.key))
-            .padding(16.0)
-            .gap(8.0)
+            .padding(card_pad)
+            .gap(card_gap)
             .radius(10.0)
             .fill(stage_bg().alpha(0.90))
             .border(1.0, theme.error.base.alpha(0.6))
@@ -929,7 +1003,7 @@ fn build_status_overlay(
             .max_w(360.0)
             .child(
                 AntIcon::new(&core_icons::CLOSE_CIRCLE)
-                    .size(24.0)
+                    .size(if compact_status { 20.0 } else { 24.0 })
                     .color(theme.error.hover)
                     .build(cx),
             )
@@ -942,13 +1016,20 @@ fn build_status_overlay(
                 text(err.to_owned())
                     .font(TextStyle::new(12.0, 400.0).lh(17.0))
                     .color(Color::srgb(0xCBD5E1))
-                    .align(Align::Center),
+                    .align(Align::Center)
+                    .max_w(328.0)
+                    .wrap(),
             )
-            .child(retry_btn);
+            .child(actions_row);
 
         return Some(
             el().key(format!("{}/status-overlay", vp.key))
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pin(
+                    Some(0.0),
+                    Some(overlay_top_inset),
+                    Some(0.0),
+                    Some(overlay_bottom_inset),
+                )
                 .center()
                 .child(err_card),
         );
@@ -983,7 +1064,12 @@ fn build_status_overlay(
             );
         return Some(
             el().key(format!("{}/status-overlay", vp.key))
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pin(
+                    Some(0.0),
+                    Some(overlay_top_inset),
+                    Some(0.0),
+                    Some(overlay_bottom_inset),
+                )
                 .center()
                 .inert()
                 .child(pill),

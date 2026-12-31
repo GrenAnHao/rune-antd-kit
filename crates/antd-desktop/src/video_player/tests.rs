@@ -517,3 +517,335 @@ fn hover_preview_never_shifts_control_bar_or_scrub_geometry_in_docked_or_overlay
         );
     }
 }
+
+#[test]
+fn normalize_local_path_strips_windows_verbatim_disk_prefix_only() {
+    use super::local_media::normalize_local_path;
+    use std::path::Path;
+
+    assert_eq!(
+        normalize_local_path(Path::new(r"\\?\C:\Users\demo\clip.mp4")),
+        PathBuf::from(r"C:\Users\demo\clip.mp4")
+    );
+    assert_eq!(
+        normalize_local_path(Path::new(r"\\?\D:/Videos/test.mp4")),
+        PathBuf::from(r"D:/Videos/test.mp4")
+    );
+    assert_eq!(
+        normalize_local_path(Path::new(r"\\?\UNC\server\share\clip.mp4")),
+        PathBuf::from(r"\\?\UNC\server\share\clip.mp4")
+    );
+    assert_eq!(
+        normalize_local_path(Path::new(r"\\server\share\clip.mp4")),
+        PathBuf::from(r"\\server\share\clip.mp4")
+    );
+    assert_eq!(
+        normalize_local_path(Path::new("/tmp/clip.mp4")),
+        PathBuf::from("/tmp/clip.mp4")
+    );
+}
+
+#[test]
+fn sniff_container_magic_detects_major_video_containers() {
+    use super::local_media::{extension_matches_container, sniff_container_magic};
+
+    let mp4 = sniff_container_magic(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00").unwrap();
+    assert_eq!((mp4.ext, mp4.playable), ("mp4", true));
+    assert!(extension_matches_container(Some("mp4"), mp4));
+    assert!(!extension_matches_container(Some("mkv"), mp4));
+
+    let mov = sniff_container_magic(b"\x00\x00\x00\x14ftypqt  \x00\x00\x02\x00").unwrap();
+    assert_eq!((mov.ext, mov.playable), ("mov", true));
+
+    let mut webm_hdr = vec![0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x82, 0x84];
+    webm_hdr.extend_from_slice(b"webm");
+    let webm = sniff_container_magic(&webm_hdr).unwrap();
+    assert_eq!((webm.ext, webm.playable), ("webm", true));
+
+    let mut mkv_hdr = vec![0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x82, 0x88];
+    mkv_hdr.extend_from_slice(b"matroska");
+    let mkv = sniff_container_magic(&mkv_hdr).unwrap();
+    assert_eq!((mkv.ext, mkv.playable), ("mkv", true));
+
+    let avi = sniff_container_magic(b"RIFF\x10\x00\x00\x00AVI ").unwrap();
+    assert_eq!((avi.ext, avi.playable), ("avi", true));
+
+    let wmv = sniff_container_magic(&[
+        0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE,
+        0x6C,
+    ])
+    .unwrap();
+    assert_eq!((wmv.ext, wmv.playable), ("wmv", true));
+
+    let ogg = sniff_container_magic(b"OggS\x00\x02").unwrap();
+    assert_eq!((ogg.ext, ogg.playable), ("ogv", true));
+
+    let mpg = sniff_container_magic(&[0x00, 0x00, 0x01, 0xBA, 0x44]).unwrap();
+    assert_eq!((mpg.ext, mpg.playable), ("mpg", true));
+
+    let mut ts = vec![0u8; 400];
+    ts[0] = 0x47;
+    ts[188] = 0x47;
+    ts[376] = 0x47;
+    let ts_det = sniff_container_magic(&ts).unwrap();
+    assert_eq!((ts_det.ext, ts_det.playable), ("ts", true));
+
+    let mut m2ts = vec![0u8; 400];
+    m2ts[4] = 0x47;
+    m2ts[196] = 0x47;
+    m2ts[388] = 0x47;
+    let m2ts_det = sniff_container_magic(&m2ts).unwrap();
+    assert_eq!((m2ts_det.ext, m2ts_det.playable), ("m2ts", true));
+
+    let flv = sniff_container_magic(b"FLV\x01\x05\x00\x00\x00\x09").unwrap();
+    assert_eq!((flv.ext, flv.playable), ("flv", false));
+
+    assert!(sniff_container_magic(b"not a video container at all").is_none());
+}
+
+#[test]
+fn prepare_local_media_source_wraps_mismatched_extension_in_seekable_stream() {
+    use super::local_media::{open_local_file_as_stream, prepare_local_media_source};
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "antd-vp-sniff-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let sample_mp4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom\x00\x00\x00\x08free";
+
+    let matching = tmp_dir.join("matching.mp4");
+    let mismatched = tmp_dir.join("actually_mp4.mkv");
+    let no_ext = tmp_dir.join("extensionless_clip");
+    std::fs::write(&matching, sample_mp4).unwrap();
+    std::fs::write(&mismatched, sample_mp4).unwrap();
+    std::fs::write(&no_ext, sample_mp4).unwrap();
+
+    assert!(matches!(
+        prepare_local_media_source(&matching),
+        MediaSource::File(ref p) if p == &matching
+    ));
+
+    match prepare_local_media_source(&mismatched) {
+        MediaSource::Stream(stream) => {
+            assert_eq!(stream.ext(), "mp4");
+            assert_eq!(stream.mime(), "video/mp4");
+            assert_eq!(stream.len(), sample_mp4.len() as u64);
+            let mut buf = [0u8; 4];
+            let n = stream.read_at(4, &mut buf).unwrap();
+            assert_eq!(n, 4);
+            assert_eq!(&buf, b"ftyp");
+        }
+        other => panic!("expected MediaSource::Stream for mismatched extension, got {other:?}"),
+    }
+
+    assert!(matches!(
+        prepare_local_media_source(&no_ext),
+        MediaSource::Stream(ref s) if s.ext() == "mp4"
+    ));
+
+    assert!(matches!(
+        open_local_file_as_stream(&matching),
+        Some(MediaSource::Stream(ref s)) if s.ext() == "mp4" && s.len() == sample_mp4.len() as u64
+    ));
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn diagnose_local_file_failure_explains_empty_unfinalized_mp4_flv_and_garbage() {
+    use super::local_media::diagnose_local_file_failure;
+    use crate::locale::VideoPlayerLocale;
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "antd-vp-diag-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let zh = VideoPlayerLocale::zh_cn();
+    let en = VideoPlayerLocale::en_us();
+
+    let empty = tmp_dir.join("empty.mp4");
+    std::fs::write(&empty, b"").unwrap();
+    assert_eq!(
+        diagnose_local_file_failure(&empty, "Media Foundation can't read this format", &zh),
+        Some(zh.error_empty_file.clone())
+    );
+    assert_eq!(
+        diagnose_local_file_failure(&empty, "Media Foundation can't read this format", &en),
+        Some(en.error_empty_file.clone())
+    );
+
+    // Unfinalized MP4 (ftyp + free + mdat(size=0), missing moov — e.g. interrupted recording)
+    let unfinalized = tmp_dir.join(".snow-recording-direct-test.mp4");
+    let mut unfin_bytes = Vec::new();
+    unfin_bytes.extend_from_slice(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41");
+    unfin_bytes.extend_from_slice(b"\x00\x00\x00\x08free");
+    unfin_bytes.extend_from_slice(b"\x00\x00\x00\x00mdat");
+    unfin_bytes.extend_from_slice(&[0xAA; 64]);
+    std::fs::write(&unfinalized, &unfin_bytes).unwrap();
+    assert_eq!(
+        diagnose_local_file_failure(&unfinalized, "Media Foundation can't read this format", &zh),
+        Some(zh.error_mp4_missing_moov.clone())
+    );
+
+    // Empty fragmented MP4 (ftyp + moov with no mdat/moof)
+    let empty_fmp4 = tmp_dir.join("empty_fmp4.mp4");
+    let mut fmp4_bytes = Vec::new();
+    fmp4_bytes.extend_from_slice(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41");
+    fmp4_bytes.extend_from_slice(b"\x00\x00\x00\x08moov");
+    std::fs::write(&empty_fmp4, &fmp4_bytes).unwrap();
+    assert_eq!(
+        diagnose_local_file_failure(&empty_fmp4, "Media Foundation can't read this format", &en),
+        Some(en.error_mp4_no_media_data.clone())
+    );
+
+    // FLV disguised as .mp4
+    let flv = tmp_dir.join("stream.mp4");
+    std::fs::write(&flv, b"FLV\x01\x05\x00\x00\x00\x09\x00\x00\x00\x00").unwrap();
+    assert_eq!(
+        diagnose_local_file_failure(&flv, "Media Foundation can't read this format", &zh),
+        Some(zh.format_unsupported_container("FLV"))
+    );
+
+    // Garbage bytes
+    let junk = tmp_dir.join("junk.mp4");
+    std::fs::write(&junk, b"definitely not a media file").unwrap();
+    assert_eq!(
+        diagnose_local_file_failure(&junk, "Media Foundation can't read this format", &en),
+        Some(en.error_unrecognized_format.clone())
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn file_picker_resolves_host_blob_url_and_fires_on_source_open() {
+    #[derive(Default)]
+    struct State {
+        opened: Vec<PathBuf>,
+    }
+
+    let mut h = RuneTestHarness::new(
+        State::default(),
+        |_, ui| {
+            VideoPlayer::new("vp-web-pick")
+                .height(220.0)
+                .show_file_open(true)
+                .on_source_open::<State>(|s, p, _| s.opened.push(p))
+                .build(ui)
+        },
+        (720.0, 460.0),
+    );
+    h.host().push_files(["picked_clip.mp4"]);
+    h.host()
+        .set_file_url("picked_clip.mp4", "blob:https://example.test/video-123");
+
+    click_key(h.runtime_mut(), "vp-web-pick/empty-open-btn");
+    h.step(0.016);
+
+    assert_eq!(h.state().opened, vec![PathBuf::from("picked_clip.mp4")]);
+    let st = h
+        .store()
+        .get::<VideoPlayerStoreState>("", &state_store_key("vp-web-pick"))
+        .expect("store state");
+    assert_eq!(
+        st.local_override_source,
+        Some(MediaSource::Url(
+            "blob:https://example.test/video-123".into()
+        ))
+    );
+    assert_eq!(st.local_override_title.as_deref(), Some("picked_clip.mp4"));
+}
+
+#[test]
+fn web_cpu_boot_guard_and_error_classifiers_cover_edge_cases() {
+    use super::local_media::{
+        is_sharing_violation_error, is_web_headless_probe_error, should_defer_web_video_mount,
+    };
+    use rune::{RenderTier, RendererKind};
+
+    assert!(should_defer_web_video_mount(true, RendererKind::Cpu, None));
+    assert!(!should_defer_web_video_mount(true, RendererKind::Gpu, None));
+    assert!(!should_defer_web_video_mount(
+        true,
+        RendererKind::Gpu,
+        Some(RenderTier::HardwareGpu)
+    ));
+    assert!(!should_defer_web_video_mount(
+        true,
+        RendererKind::Cpu,
+        Some(RenderTier::SoftwareCpu)
+    ));
+    assert!(!should_defer_web_video_mount(false, RendererKind::Cpu, None));
+
+    assert!(is_web_headless_probe_error(
+        "headless media probing isn't supported on web"
+    ));
+    assert!(!is_web_headless_probe_error("network error"));
+
+    assert!(is_sharing_violation_error(
+        "Media Foundation couldn't open the clip: sharing violation (0x80070020)"
+    ));
+    assert!(!is_sharing_violation_error(
+        "Media Foundation can't read this format"
+    ));
+}
+
+#[test]
+fn error_card_stays_bounded_and_allows_opening_another_file() {
+    #[derive(Default)]
+    struct State {
+        opened: Vec<PathBuf>,
+    }
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "antd-vp-err-ui-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let bad_file = tmp_dir.join(".snow-recording-direct-broken.mp4");
+    let mut unfin = Vec::new();
+    unfin.extend_from_slice(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41");
+    unfin.extend_from_slice(b"\x00\x00\x00\x00mdat");
+    unfin.extend_from_slice(&[0u8; 32]);
+    std::fs::write(&bad_file, &unfin).unwrap();
+
+    let bad_clone = bad_file.clone();
+    let mut h = RuneTestHarness::new(
+        State::default(),
+        move |_, ui| {
+            VideoPlayer::new("vp-err")
+                .file(bad_clone.clone())
+                .height(260.0)
+                .show_file_open(true)
+                .on_source_open::<State>(|s, p, _| s.opened.push(p))
+                .build(ui)
+        },
+        (760.0, 500.0),
+    );
+    h.host().push_files(["replacement.mp4"]);
+    h.host()
+        .set_file_url("replacement.mp4", "blob:https://example.test/replaced");
+
+    // Step frames so headless virtual-clock pull fails on the unfinalized MP4
+    for _ in 0..3 {
+        h.step(0.016);
+    }
+
+    let rect = live_rect(&h, "vp-err/error-card");
+    assert!(
+        rect[2] <= 362.0,
+        "error card width must remain bounded <= 362px, got {}",
+        rect[2]
+    );
+    assert!(
+        h.find("vp-err/error-open-btn").is_some(),
+        "error card should expose quick open-file action when show_file_open is true"
+    );
+    click_key(h.runtime_mut(), "vp-err/error-open-btn");
+    h.step(0.016);
+    assert_eq!(h.state().opened, vec![PathBuf::from("replacement.mp4")]);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

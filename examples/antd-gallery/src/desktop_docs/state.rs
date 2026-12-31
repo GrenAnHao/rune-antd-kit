@@ -631,6 +631,22 @@ impl Default for DesktopShowcaseState {
 }
 
 impl DesktopShowcaseState {
+    /// Returns the built-in showcase demo video source: a materialized local MP4 file on native
+    /// desktop, or the staged relative `"demo_video.mp4"` URL asset on `wasm32`.
+    pub fn demo_video_source(&self) -> Option<rune::MediaSource> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.vp_demo_path
+                .as_ref()
+                .cloned()
+                .map(rune::MediaSource::File)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Some(rune::MediaSource::Url("demo_video.mp4".to_owned()))
+        }
+    }
+
     pub fn push_window_log(&mut self, entry: impl Into<String>) {
         self.window_action_log.insert(0, entry.into());
         self.window_action_log.truncate(6);

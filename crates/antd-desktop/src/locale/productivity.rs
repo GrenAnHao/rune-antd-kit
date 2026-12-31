@@ -601,6 +601,11 @@ pub struct VideoPlayerLocale {
     pub empty_hint: String,
     pub frame_prefix: String,
     pub no_audio_track: String,
+    pub error_empty_file: String,
+    pub error_mp4_missing_moov: String,
+    pub error_mp4_no_media_data: String,
+    pub error_unsupported_container_template: String,
+    pub error_unrecognized_format: String,
 }
 
 impl Default for VideoPlayerLocale {
@@ -660,6 +665,11 @@ impl VideoPlayerLocale {
             empty_hint: "Select a local video file or bind a media source to start playback.".into(),
             frame_prefix: "Frame".into(),
             no_audio_track: "No audio".into(),
+            error_empty_file: "This video file is empty (0 bytes) and cannot be decoded.".into(),
+            error_mp4_missing_moov: "This MP4 file is missing its index (moov atom) — it may still be recording, unfinalized, or corrupted.".into(),
+            error_mp4_no_media_data: "This MP4 file contains no media frame data (missing mdat/moof segments).".into(),
+            error_unsupported_container_template: "Container format {format} is not supported by the native media decoder.".into(),
+            error_unrecognized_format: "Unrecognized video container format — the file may be corrupted or not a supported video.".into(),
         }
     }
 
@@ -713,11 +723,22 @@ impl VideoPlayerLocale {
             empty_hint: "选择本地视频文件或绑定媒体源即可开始播放。".into(),
             frame_prefix: "帧".into(),
             no_audio_track: "无音轨".into(),
+            error_empty_file: "该视频文件为空（0 字节），无法解码。".into(),
+            error_mp4_missing_moov: "该 MP4 文件缺少索引表（moov），可能仍在录制中、尚未完成写入或已损坏。".into(),
+            error_mp4_no_media_data: "该 MP4 文件不包含任何媒体帧数据（缺少 mdat/moof 分片）。".into(),
+            error_unsupported_container_template: "系统原生解码器不支持 {format} 封装格式。".into(),
+            error_unrecognized_format: "无法识别该文件的视频封装格式，文件可能已损坏或并非受支持的视频文件。".into(),
         }
     }
 
     /// Formats a seek-to accessibility label replacing `{time}`.
     pub fn format_seek_to(&self, time: &str) -> String {
         self.seek_to_template.replace("{time}", time)
+    }
+
+    /// Formats an unsupported container diagnostic replacing `{format}`.
+    pub fn format_unsupported_container(&self, format: &str) -> String {
+        self.error_unsupported_container_template
+            .replace("{format}", format)
     }
 }

@@ -258,15 +258,15 @@ impl<S: 'static> FileDialogProvider for RuneNativeHost<S> {
     ) {
         let ropts = to_rune_dialog_options(options);
         if options.multiple {
-            tx.open_files::<S>(ropts, move |s, res, tx| {
+            tx.open_files_erased(ropts, move |sa, res, tx| {
                 if let Ok(Some(paths)) = res {
-                    on_result(HostState::Any(s), paths, tx);
+                    on_result(HostState::Access(sa), paths, tx);
                 }
             });
         } else {
-            tx.open_file::<S>(ropts, move |s, res, tx| {
+            tx.open_file_erased(ropts, move |sa, res, tx| {
                 if let Ok(Some(path)) = res {
-                    on_result(HostState::Any(s), vec![path], tx);
+                    on_result(HostState::Access(sa), vec![path], tx);
                 }
             });
         }
@@ -280,9 +280,9 @@ impl<S: 'static> FileDialogProvider for RuneNativeHost<S> {
         on_result: Box<dyn FnOnce(HostState<'_>, Option<PathBuf>, &mut Tx)>,
     ) {
         let ropts = to_rune_dialog_options(options);
-        tx.open_folder::<S>(ropts, move |s, res, tx| {
+        tx.open_folder_erased(ropts, move |sa, res, tx| {
             if let Ok(opt) = res {
-                on_result(HostState::Any(s), opt, tx);
+                on_result(HostState::Access(sa), opt, tx);
             }
         });
     }
@@ -295,9 +295,9 @@ impl<S: 'static> FileDialogProvider for RuneNativeHost<S> {
         on_result: Box<dyn FnOnce(HostState<'_>, Option<PathBuf>, &mut Tx)>,
     ) {
         let ropts = to_rune_dialog_options(options);
-        tx.save_file::<S>(ropts, move |s, res, tx| {
+        tx.save_file_erased(ropts, move |sa, res, tx| {
             if let Ok(opt) = res {
-                on_result(HostState::Any(s), opt, tx);
+                on_result(HostState::Access(sa), opt, tx);
             }
         });
     }

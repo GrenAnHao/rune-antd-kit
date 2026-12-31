@@ -144,6 +144,22 @@ export function installAntdWindowPasteFiles(onFiles) {
     window.addEventListener('paste', handler, false);
     return handler;
 }
+
+export function createAntdFileObjectUrl(file) {
+    if (!file || typeof URL === 'undefined' || !URL.createObjectURL) return '';
+    try {
+        return URL.createObjectURL(file) || '';
+    } catch {
+        return '';
+    }
+}
+
+export function revokeAntdObjectUrl(url) {
+    if (!url || typeof URL === 'undefined' || !URL.revokeObjectURL) return;
+    try {
+        URL.revokeObjectURL(url);
+    } catch {}
+}
 ")]
 extern "C" {
     #[wasm_bindgen(js_name = installAntdWindowDropGuard)]
@@ -152,9 +168,15 @@ extern "C" {
     fn js_open_folder_picker(title: &str, on_done: &wasm_bindgen::JsValue);
     #[wasm_bindgen(js_name = installAntdWindowPasteFiles)]
     fn js_install_window_paste(on_files: &wasm_bindgen::JsValue) -> wasm_bindgen::JsValue;
+    #[wasm_bindgen(js_name = createAntdFileObjectUrl)]
+    fn js_create_file_object_url(file: &wasm_bindgen::JsValue) -> String;
+    #[wasm_bindgen(js_name = revokeAntdObjectUrl)]
+    fn js_revoke_object_url(url: &str);
 }
 
 type PendingFolderDone = (Box<dyn FnOnce(HostState<'_>, Option<PathBuf>, &mut Tx)>, Option<PathBuf>);
+
+const MAX_CACHED_WEB_FILES: usize = 16;
 
 #[derive(Default)]
 struct WebHostInner {
@@ -162,6 +184,9 @@ struct WebHostInner {
     image_cache: Option<rune::ImageCache>,
     route_epoch: u64,
     file_meta: HashMap<String, (u64, Option<String>)>,
+    file_handles: HashMap<String, FileHandle>,
+    file_order: VecDeque<String>,
+    blob_urls: HashMap<String, String>,
     folder_entries: HashMap<String, Vec<PathBuf>>,
     pending_folders: VecDeque<PendingFolderDone>,
     pending_paste_files: VecDeque<Vec<PathBuf>>,
@@ -169,6 +194,14 @@ struct WebHostInner {
     active_folder_cb: Option<Closure<dyn FnMut(String)>>,
     paste_cb: Option<Closure<dyn FnMut(String)>>,
     paste_installed: bool,
+}
+
+impl Drop for WebHostInner {
+    fn drop(&mut self) {
+        for (_, url) in self.blob_urls.drain() {
+            js_revoke_object_url(&url);
+        }
+    }
 }
 
 /// Browser [`DesktopHost`] wiring real HTML5 drag-and-drop, `<input type="file">`,
@@ -283,6 +316,20 @@ fn record_file_handles(inner_rc: &Rc<RefCell<WebHostInner>>, handles: &[FileHand
         if let Some(sz) = h.size() {
             let mime = h.mime().map(str::to_owned);
             inner.file_meta.insert(name.clone(), (sz, mime));
+        }
+        if let Some(old_url) = inner.blob_urls.remove(&name) {
+            js_revoke_object_url(&old_url);
+        }
+        inner.file_handles.insert(name.clone(), h.clone());
+        inner.file_order.retain(|k| k != &name);
+        inner.file_order.push_back(name.clone());
+        while inner.file_order.len() > MAX_CACHED_WEB_FILES {
+            if let Some(evicted) = inner.file_order.pop_front() {
+                inner.file_handles.remove(&evicted);
+                if let Some(old_url) = inner.blob_urls.remove(&evicted) {
+                    js_revoke_object_url(&old_url);
+                }
+            }
         }
         out.push(PathBuf::from(name));
     }
@@ -484,6 +531,39 @@ impl FileDialogProvider for WebGalleryHost {
     fn list_folder_entries(&self, folder: &Path) -> Option<Vec<PathBuf>> {
         let norm = folder.to_string_lossy().replace('\\', "/");
         self.inner.borrow().folder_entries.get(&norm).cloned()
+    }
+
+    fn resolve_file_url(&self, path: &Path) -> Option<String> {
+        let norm = path.to_string_lossy().replace('\\', "/");
+        let basename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_owned);
+        let mut inner = self.inner.borrow_mut();
+        if let Some(url) = inner.blob_urls.get(&norm) {
+            return Some(url.clone());
+        }
+        if let Some(ref base) = basename
+            && let Some(url) = inner.blob_urls.get(base)
+        {
+            return Some(url.clone());
+        }
+        let (key, handle) = if let Some(h) = inner.file_handles.get(&norm) {
+            (norm, h.clone())
+        } else if let Some(base) = basename
+            && let Some(h) = inner.file_handles.get(&base)
+        {
+            (base, h.clone())
+        } else {
+            return None;
+        };
+        let js_file = handle.js_file()?;
+        let url = js_create_file_object_url(&js_file);
+        if url.is_empty() {
+            return None;
+        }
+        inner.blob_urls.insert(key, url.clone());
+        Some(url)
     }
 }
 

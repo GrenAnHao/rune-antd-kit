@@ -179,6 +179,8 @@ pub struct UiCtx {
     shader_statuses: Option<Rc<[(u64, ShaderStatus)]>>,
     shader_status_fingerprint: u64,
     text_pool: Option<TextEditPoolCtx>,
+    renderer_kind: rune::RendererKind,
+    render_tier: Option<rune::RenderTier>,
 }
 
 impl fmt::Debug for UiCtx {
@@ -227,6 +229,8 @@ impl UiCtx {
             shader_statuses: None,
             shader_status_fingerprint: 0,
             text_pool: None,
+            renderer_kind: rune::RendererKind::Gpu,
+            render_tier: None,
         }
     }
 
@@ -255,6 +259,8 @@ impl UiCtx {
             shader_statuses: None,
             shader_status_fingerprint: 0,
             text_pool: None,
+            renderer_kind: rune::RendererKind::Gpu,
+            render_tier: None,
         }
     }
 
@@ -363,6 +369,8 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -389,6 +397,8 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -410,6 +420,8 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -441,6 +453,8 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -468,6 +482,8 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -489,6 +505,8 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -516,6 +534,8 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -551,6 +571,8 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -573,6 +595,8 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -625,6 +649,8 @@ impl UiCtx {
             shader_statuses: Some(Rc::from(entries)),
             shader_status_fingerprint: fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -662,12 +688,60 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: cx.renderer_kind(),
+            render_tier: cx.render_tier(),
         };
         if base.shader_statuses.is_none() {
             base.with_rune_shader_statuses(cx, crate::builtin_shaders_slice())
         } else {
             base
         }
+    }
+
+    /// Syncs Rune's active [`rune::RendererKind`] and settled [`rune::RenderTier`] from `cx`
+    /// without attaching native desktop window-chrome insets (useful on `wasm32` and embedded
+    /// canvases where widgets need to distinguish transient CPU-first boot frames from settled
+    /// GPU or CPU rendering).
+    pub fn with_rune_renderer<S: 'static>(&self, cx: &rune::Cx<S>) -> Self {
+        self.with_renderer_state(cx.renderer_kind(), cx.render_tier())
+    }
+
+    /// Derives a child [`UiCtx`] with explicit renderer kind and settled render tier (primarily
+    /// for headless tests and custom Rune shells).
+    pub fn with_renderer_state(
+        &self,
+        renderer_kind: rune::RendererKind,
+        render_tier: Option<rune::RenderTier>,
+    ) -> Self {
+        Self {
+            renderer_kind,
+            render_tier,
+            ..self.clone()
+        }
+    }
+
+    /// Active Rune renderer kind (`Gpu` by default unless synced via [`Self::with_rune_renderer`]
+    /// or [`Self::with_rune_window`]).
+    pub fn renderer_kind(&self) -> rune::RendererKind {
+        self.renderer_kind
+    }
+
+    /// Settled Rune rendering tier (`None` while probing/awaiting CPU-first GPU handover or in
+    /// unsynced contexts).
+    pub fn render_tier(&self) -> Option<rune::RenderTier> {
+        self.render_tier
+    }
+
+    fn renderer_memo_tag(&self) -> u8 {
+        let kind_bit = u8::from(self.renderer_kind.is_cpu());
+        let tier_bits = match self.render_tier {
+            None => 0u8,
+            Some(rune::RenderTier::HardwareGpu) => 1u8,
+            Some(rune::RenderTier::SoftwareGpu) => 2u8,
+            Some(rune::RenderTier::SoftwareCpu) => 3u8,
+            Some(_) => 4u8,
+        };
+        (tier_bits << 1) | kind_bit
     }
 
     /// Syncs Rune's custom titlebar height (when finite and positive) and delegates to
@@ -702,6 +776,8 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: self.text_pool.clone(),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -728,6 +804,8 @@ impl UiCtx {
             shader_statuses: self.shader_statuses.clone(),
             shader_status_fingerprint: self.shader_status_fingerprint,
             text_pool: Some(TextEditPoolCtx::new(pool.snapshot(), proj)),
+            renderer_kind: self.renderer_kind,
+            render_tier: self.render_tier,
         }
     }
 
@@ -886,7 +964,10 @@ impl UiCtx {
         let store_key = self.overlays.borrow().child_memo_store_key(local_id);
 
         let mut captured: Option<CaptureFrame> = None;
-        let el = rune::memo(rune_key.as_ref(), (deps, self.shader_status_fingerprint), || {
+        let el = rune::memo(
+            rune_key.as_ref(),
+            (deps, self.shader_status_fingerprint, self.renderer_memo_tag()),
+            || {
             let guard = CaptureGuard::begin(Rc::clone(&self.overlays), store_key.clone());
             let _rev_guard = self.store.suppress_rev_bumps();
             let built = build(self);

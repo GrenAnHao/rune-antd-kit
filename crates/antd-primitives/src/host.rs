@@ -6,7 +6,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -229,6 +229,13 @@ pub trait FileDialogProvider {
     fn list_folder_entries(&self, _folder: &Path) -> Option<Vec<PathBuf>> {
         None
     }
+
+    /// Resolves a host-picked or dropped path into an immediately playable media URL
+    /// (for example a browser `blob:` object URL created from a picked `FileHandle` on `wasm32`).
+    /// Native filesystem hosts return `None` so callers open the local path directly.
+    fn resolve_file_url(&self, _path: &Path) -> Option<String> {
+        None
+    }
 }
 
 /// Pure-Rust capability for reading and writing clipboard content.
@@ -342,6 +349,7 @@ struct HeadlessHostInner {
     file_queue: VecDeque<Vec<PathBuf>>,
     folder_queue: VecDeque<PathBuf>,
     save_queue: VecDeque<PathBuf>,
+    file_urls: HashMap<PathBuf, String>,
     dialog_requests: Vec<FileDialogOptions>,
     clipboard: Option<String>,
     clipboard_files: Vec<PathBuf>,
@@ -413,12 +421,27 @@ impl HeadlessHost {
         self
     }
 
+    /// Registers a resolved playable media URL (such as a `blob:` URL) for a scripted virtual path.
+    pub fn set_file_url(&self, path: impl Into<PathBuf>, url: impl Into<String>) {
+        self.inner
+            .borrow_mut()
+            .file_urls
+            .insert(path.into(), url.into());
+    }
+
+    /// Builder variant of [`Self::set_file_url`].
+    pub fn with_file_url(self, path: impl Into<PathBuf>, url: impl Into<String>) -> Self {
+        self.set_file_url(path, url);
+        self
+    }
+
     /// Clears all queued file, folder, and save responses.
     pub fn clear_file_queues(&self) {
         let mut inner = self.inner.borrow_mut();
         inner.file_queue.clear();
         inner.folder_queue.clear();
         inner.save_queue.clear();
+        inner.file_urls.clear();
     }
 
     /// Returns a snapshot of all [`FileDialogOptions`] passed to `pick_files` / `pick_folder`.
@@ -505,6 +528,10 @@ impl FileDialogProvider for HeadlessHost {
         let mut inner = self.inner.borrow_mut();
         inner.dialog_requests.push(options.clone());
         inner.save_queue.pop_front()
+    }
+
+    fn resolve_file_url(&self, path: &Path) -> Option<String> {
+        self.inner.borrow().file_urls.get(path).cloned()
     }
 }
 
