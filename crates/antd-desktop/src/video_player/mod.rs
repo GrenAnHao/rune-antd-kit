@@ -19,6 +19,7 @@
 
 mod controls;
 mod filmstrip;
+mod local_media;
 mod popups;
 mod render;
 mod scrub;

@@ -16,9 +16,10 @@ use rune::{
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::core_icons;
-use antd_primitives::host::{FileDialogOptions, FileFilter, HostState};
+use antd_primitives::host::{DesktopHost, FileDialogOptions, FileFilter, HostState};
 use antd_primitives::icons::AntIcon;
 use antd_primitives::primitives::{ConcentricRing, PartModifiers};
+use antd_primitives::store::WidgetStore;
 use antd_tokens::theme::AntTheme;
 use antd_tokens::types::{alpha_over, contrast_ratio, hex};
 
@@ -27,8 +28,8 @@ use crate::locale::VideoPlayerLocale;
 use super::popups::push_active_popup;
 use super::scrub::{build_scrub_bar, push_hover_preview_popup};
 use super::state::{
-    VideoChapter, VideoPlayerStoreState, VideoPopupKind, format_rate_label, format_video_time,
-    state_store_key,
+    SourceFingerprint, VideoChapter, VideoPlayerStoreState, VideoPopupKind, format_rate_label,
+    format_video_time, state_store_key,
 };
 use super::{
     VideoAudioTrackChangeFn, VideoChapterSelectFn, VideoControlsLayout, VideoFitChangeFn,
@@ -37,7 +38,68 @@ use super::{
     VideoVolumeChangeFn,
 };
 
-pub(crate) const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "m4v", "webm", "mkv", "avi", "ts"];
+pub(crate) const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "mov", "m4v", "webm", "mkv", "avi", "wmv", "ts", "m2ts", "mts", "mpg", "mpeg", "3gp",
+    "ogv",
+];
+
+/// Dispatches a `DesktopHost` file-open request for a video file, resolving browser `blob:` URLs
+/// via [`antd_primitives::host::FileDialogProvider::resolve_file_url`] on `wasm32` or normalizing
+/// and sniffing native local paths on desktop, then storing the override and invoking `on_source_open`.
+pub(crate) fn trigger_open_video_file(
+    host: &Rc<dyn DesktopHost>,
+    sa: rune::StateAccess<'_>,
+    tx: &mut Tx,
+    dialog_title: String,
+    store: WidgetStore,
+    scope: String,
+    skey: String,
+    on_source_open: Option<VideoSourceOpenFn>,
+) {
+    let opts = FileDialogOptions::new()
+        .title(dialog_title)
+        .multiple(false)
+        .filter(FileFilter::new("Video", VIDEO_EXTENSIONS.iter().copied()));
+    let host_cb = Rc::clone(host);
+    host.request_files(
+        HostState::Access(sa),
+        &opts,
+        tx,
+        Box::new(move |hs, picked, tx| {
+            if let Some(path) = picked.into_iter().next() {
+                let title = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::to_owned);
+                let resolved_source = if let Some(url) = host_cb.resolve_file_url(&path) {
+                    rune::MediaSource::Url(url)
+                } else {
+                    rune::MediaSource::File(path.clone())
+                };
+                store.update_in_place::<VideoPlayerStoreState>(
+                    &scope,
+                    &skey,
+                    VideoPlayerStoreState::default,
+                    |s| {
+                        s.local_override_source = Some(resolved_source);
+                        s.local_override_raw_path = Some(path.clone());
+                        s.local_override_title = title;
+                        s.fingerprint = SourceFingerprint::None;
+                        s.active_popup = VideoPopupKind::None;
+                        s.failed_diagnostic = None;
+                        s.sharing_fallback_attempted = false;
+                        s.web_probe_recovered = false;
+                    },
+                );
+                if let Some(f) = &on_source_open
+                    && let HostState::Access(sa) = hs
+                {
+                    f(sa, path, tx);
+                }
+            }
+        }),
+    );
+}
 
 /// Resolved color tokens for the control bar in either Overlay (cinema dark) or Docked (themed) mode.
 #[derive(Clone, Copy, Debug)]
@@ -953,42 +1015,15 @@ pub(crate) fn build_control_bar(c: &ControlsContext<'_>) -> El {
             c.cx,
             (!c.disabled).then(|| {
                 TxHandler::from_erased(move |sa, tx| {
-                    let opts = FileDialogOptions::new()
-                        .title(dialog_title.clone())
-                        .multiple(false)
-                        .filter(FileFilter::new("Video", VIDEO_EXTENSIONS.iter().copied()));
-                    let st_cb = st_open.clone();
-                    let sc_cb = sc_open.clone();
-                    let sk_cb = sk_open.clone();
-                    let cb_cb = cb_open.clone();
-                    host.request_files(
-                        HostState::Access(sa),
-                        &opts,
+                    trigger_open_video_file(
+                        &host,
+                        sa,
                         tx,
-                        Box::new(move |hs, picked, tx| {
-                            if let Some(path) = picked.into_iter().next() {
-                                let title = path
-                                    .file_name()
-                                    .and_then(|n| n.to_str())
-                                    .map(str::to_owned);
-                                st_cb.update_in_place::<VideoPlayerStoreState>(
-                                    &sc_cb,
-                                    &sk_cb,
-                                    VideoPlayerStoreState::default,
-                                    |s| {
-                                        s.local_override_source =
-                                            Some(rune::MediaSource::File(path.clone()));
-                                        s.local_override_title = title;
-                                        s.active_popup = VideoPopupKind::None;
-                                    },
-                                );
-                                if let Some(f) = &cb_cb
-                                    && let HostState::Access(sa) = hs
-                                {
-                                    f(sa, path, tx);
-                                }
-                            }
-                        }),
+                        dialog_title.clone(),
+                        st_open.clone(),
+                        sc_open.clone(),
+                        sk_open.clone(),
+                        cb_open.clone(),
                     );
                 })
             }),

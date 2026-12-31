@@ -6,12 +6,18 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use rune::{
-    DecodePath, Key, KeyEvent, MediaKey, MediaSource, Player, PlayerState, SurfaceFit,
-    ThumbnailPrecision, Thumbnails, Tx, Waker,
+    DecodePath, Key, KeyEvent, MediaKey, MediaSource, Player, PlayerState, RenderTier,
+    RendererKind, SurfaceFit, ThumbnailPrecision, Thumbnails, Tx, Waker,
 };
 
 use antd_primitives::store::WidgetStore;
 
+use crate::locale::VideoPlayerLocale;
+
+use super::local_media::{
+    diagnose_local_file_failure, is_sharing_violation_error, is_web_headless_probe_error,
+    open_local_file_as_stream, prepare_local_media_source, should_defer_web_video_mount,
+};
 use super::{VideoPlayerBacking, VideoSubtitleFormat, VideoSubtitleTrack};
 
 pub(crate) const VIDEO_REGISTRY_SCOPE: &str = "__antd_video_player__";
@@ -126,7 +132,11 @@ pub(crate) struct VideoPlayerStoreState {
     pub(crate) player: Option<Player>,
     pub(crate) owned_player: bool,
     pub(crate) local_override_source: Option<MediaSource>,
+    pub(crate) local_override_raw_path: Option<PathBuf>,
     pub(crate) local_override_title: Option<String>,
+    pub(crate) sharing_fallback_attempted: bool,
+    pub(crate) web_probe_recovered: bool,
+    pub(crate) failed_diagnostic: Option<(String, String)>,
     pub(crate) initialized_defaults: bool,
     pub(crate) fit: SurfaceFit,
     pub(crate) fullscreen: bool,
@@ -153,7 +163,11 @@ impl Default for VideoPlayerStoreState {
             player: None,
             owned_player: false,
             local_override_source: None,
+            local_override_raw_path: None,
             local_override_title: None,
+            sharing_fallback_attempted: false,
+            web_probe_recovered: false,
+            failed_diagnostic: None,
             initialized_defaults: false,
             fit: SurfaceFit::Fit,
             fullscreen: false,
@@ -400,6 +414,38 @@ pub(crate) fn tick_video_players(store: &WidgetStore, tx: &mut Tx) -> bool {
     any_changed
 }
 
+fn create_owned_player(
+    src: MediaSource,
+    video_only: bool,
+    muted: bool,
+    volume: f32,
+    looping: bool,
+    rate: f32,
+    waker: Option<Waker>,
+    autoplay: bool,
+) -> Player {
+    let resolved = match src {
+        MediaSource::File(path) => prepare_local_media_source(&path),
+        other => other,
+    };
+    let p = if video_only {
+        Player::video_only(resolved)
+    } else {
+        Player::new(resolved)
+    };
+    p.set_muted(muted);
+    p.set_volume(volume);
+    p.set_looping(looping);
+    p.set_rate(rate);
+    if let Some(w) = waker {
+        p.set_waker(w);
+    }
+    if autoplay {
+        p.play();
+    }
+    p
+}
+
 /// Reconciles the store-cached [`Player`], defaults, controlled props, subtitle tracks, and
 /// filmstrip thumbnail batch for a single [`VideoPlayer`] render pass.
 #[allow(clippy::too_many_arguments)]
@@ -424,6 +470,10 @@ pub(crate) fn sync_player_state(
     subtitle_tracks: &[VideoSubtitleTrack],
     show_filmstrip: bool,
     filmstrip_count: usize,
+    renderer_kind: RendererKind,
+    render_tier: Option<RenderTier>,
+    loc: &VideoPlayerLocale,
+    lang_tag: &str,
 ) -> VideoPlayerStoreState {
     let waker = current_waker(store);
     let skey = state_store_key(key);
@@ -456,6 +506,7 @@ pub(crate) fn sync_player_state(
             // Clear any prior local-picker override whenever the caller updates the builder backing.
             if st.has_builder_fingerprint && st.last_builder_fingerprint != builder_fp {
                 st.local_override_source = None;
+                st.local_override_raw_path = None;
                 st.local_override_title = None;
             }
             st.last_builder_fingerprint = builder_fp.clone();
@@ -478,8 +529,23 @@ pub(crate) fn sync_player_state(
                 }
             };
 
+            let active_local_path: Option<PathBuf> = if st.local_override_source.is_some() {
+                st.local_override_raw_path.clone().or_else(|| match &st.local_override_source {
+                    Some(MediaSource::File(p)) => Some(p.clone()),
+                    _ => None,
+                })
+            } else {
+                match backing {
+                    VideoPlayerBacking::Source {
+                        source: MediaSource::File(p),
+                        ..
+                    } => Some(p.clone()),
+                    _ => None,
+                }
+            };
+
             let (desired_fp, source_spec, ext_player) = desired;
-            let source_changed = st.fingerprint != desired_fp;
+            let mut source_changed = st.fingerprint != desired_fp;
             if source_changed {
                 if st.owned_player
                     && let Some(old) = st.player.take()
@@ -496,6 +562,9 @@ pub(crate) fn sync_player_state(
                 st.bound_subtitles.clear();
                 st.subtitle_sig = 0;
                 st.active_subtitle_id = None;
+                st.sharing_fallback_attempted = false;
+                st.web_probe_recovered = false;
+                st.failed_diagnostic = None;
                 st.fingerprint = desired_fp.clone();
 
                 if let Some(p) = ext_player {
@@ -504,28 +573,99 @@ pub(crate) fn sync_player_state(
                     }
                     st.player = Some(p);
                     st.owned_player = false;
-                } else if let Some((src, video_only)) = source_spec {
-                    let p = if video_only {
-                        Player::video_only(src)
-                    } else {
-                        Player::new(src)
-                    };
-                    p.set_muted(controlled_muted.unwrap_or(default_muted));
-                    p.set_volume(controlled_volume.unwrap_or(default_volume));
-                    p.set_looping(controlled_looping.unwrap_or(default_looping));
-                    p.set_rate(controlled_rate.unwrap_or(default_rate));
-                    if let Some(w) = waker.clone() {
-                        p.set_waker(w);
-                    }
-                    if autoplay {
-                        p.play();
-                    }
+                } else if let Some((ref src, video_only)) = source_spec {
+                    let p = create_owned_player(
+                        src.clone(),
+                        video_only,
+                        controlled_muted.unwrap_or(default_muted),
+                        controlled_volume.unwrap_or(default_volume),
+                        controlled_looping.unwrap_or(default_looping),
+                        controlled_rate.unwrap_or(default_rate),
+                        waker.clone(),
+                        autoplay,
+                    );
                     st.player = Some(p);
                     st.owned_player = true;
                 } else {
                     st.player = None;
                     st.owned_player = false;
                 }
+            }
+
+            // Bounded one-shot recoveries & cached local-file failure diagnostics on store-owned players.
+            if st.owned_player
+                && let Some(PlayerState::Failed(raw_err)) = st.player.as_ref().map(Player::state)
+            {
+                let mut recreated = false;
+                if cfg!(target_arch = "wasm32")
+                    && !st.web_probe_recovered
+                    && !should_defer_web_video_mount(true, renderer_kind, render_tier)
+                    && is_web_headless_probe_error(&raw_err)
+                    && let Some((ref src, video_only)) = source_spec
+                {
+                    if let Some(old) = st.player.take() {
+                        old.pause();
+                    }
+                    st.web_probe_recovered = true;
+                    st.failed_diagnostic = None;
+                    st.player = Some(create_owned_player(
+                        src.clone(),
+                        video_only,
+                        controlled_muted.unwrap_or(default_muted),
+                        controlled_volume.unwrap_or(default_volume),
+                        controlled_looping.unwrap_or(default_looping),
+                        controlled_rate.unwrap_or(default_rate),
+                        waker.clone(),
+                        autoplay,
+                    ));
+                    source_changed = true;
+                    recreated = true;
+                } else if !st.sharing_fallback_attempted
+                    && is_sharing_violation_error(&raw_err)
+                    && let Some(ref raw_path) = active_local_path
+                {
+                    st.sharing_fallback_attempted = true;
+                    if let Some(stream_src) = open_local_file_as_stream(raw_path) {
+                        let video_only = source_spec.as_ref().is_some_and(|(_, vo)| *vo);
+                        if let Some(old) = st.player.take() {
+                            old.pause();
+                        }
+                        st.failed_diagnostic = None;
+                        st.player = Some(create_owned_player(
+                            stream_src,
+                            video_only,
+                            controlled_muted.unwrap_or(default_muted),
+                            controlled_volume.unwrap_or(default_volume),
+                            controlled_looping.unwrap_or(default_looping),
+                            controlled_rate.unwrap_or(default_rate),
+                            waker.clone(),
+                            autoplay,
+                        ));
+                        source_changed = true;
+                        recreated = true;
+                    }
+                }
+
+                if !recreated {
+                    let diag_key = format!("{lang_tag}|{raw_err}");
+                    if st
+                        .failed_diagnostic
+                        .as_ref()
+                        .map(|(k, _)| k.as_str())
+                        != Some(diag_key.as_str())
+                    {
+                        let friendly = active_local_path
+                            .as_deref()
+                            .and_then(|p| diagnose_local_file_failure(p, &raw_err, loc))
+                            .unwrap_or(raw_err);
+                        st.failed_diagnostic = Some((diag_key, friendly));
+                    }
+                }
+            } else if !matches!(
+                st.player.as_ref().map(Player::state),
+                Some(PlayerState::Failed(_))
+            ) {
+                st.failed_diagnostic = None;
             }
 
             // Reconcile controlled playback props on every frame.
@@ -860,14 +1000,23 @@ impl VideoPlayerController {
     /// Loads a new media source into this player (overriding the builder's initial source).
     pub fn load_source(&self, source: impl Into<MediaSource>, title: Option<String>) {
         let src = source.into();
+        let raw_path = match &src {
+            MediaSource::File(p) => Some(p.clone()),
+            _ => None,
+        };
         self.store.update_in_place::<VideoPlayerStoreState>(
             &self.scope,
             &self.skey(),
             VideoPlayerStoreState::default,
             |st| {
                 st.local_override_source = Some(src);
+                st.local_override_raw_path = raw_path;
                 st.local_override_title = title;
+                st.fingerprint = SourceFingerprint::None;
                 st.active_popup = VideoPopupKind::None;
+                st.failed_diagnostic = None;
+                st.sharing_fallback_attempted = false;
+                st.web_probe_recovered = false;
             },
         );
     }
@@ -880,6 +1029,9 @@ impl VideoPlayerController {
             VideoPlayerStoreState::default,
             |st| {
                 st.fingerprint = SourceFingerprint::None;
+                st.failed_diagnostic = None;
+                st.sharing_fallback_attempted = false;
+                st.web_probe_recovered = false;
             },
         );
     }

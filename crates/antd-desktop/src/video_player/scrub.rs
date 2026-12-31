@@ -8,7 +8,6 @@ use rune::{
 };
 
 use antd_primitives::primitives::{ConcentricRing, PopupFrame};
-use antd_tokens::types::Placement;
 
 use super::VideoPlayerPart;
 use super::controls::ControlsContext;
@@ -459,17 +458,24 @@ pub(crate) fn push_hover_preview_popup(c: &ControlsContext<'_>) {
         );
     }
 
+    let web_cpu_dock = super::local_media::is_web_software_cpu_video(
+        cfg!(target_arch = "wasm32"),
+        c.cx.renderer_kind(),
+        c.cx.render_tier(),
+    );
+    let (preview_placement, preview_gap) =
+        super::local_media::resolve_hover_preview_placement(web_cpu_dock);
     let pop = PopupFrame::new(
         format!("{}/preview-card", c.key),
         format!("{}/scrub-hover-anchor", c.key),
     )
-    .placement(Placement::Top)
-    .gap(10.0)
+    .placement(preview_placement)
+    .gap(preview_gap)
     .bg(Color::srgb(0x0F172A))
     .border(1.0, Color::WHITE.alpha(0.18))
     .radius(6.0)
     .padding(5.0)
-    .arrow(true)
+    .arrow(!web_cpu_dock)
     .role("status")
     .label(c.loc.preview_aria.clone())
     .no_focus_return()

@@ -191,6 +191,7 @@ pub fn view(s: &GalleryState, cx: &mut Cx<GalleryState>) -> El {
     )
     .with_text_edit_pool(&s.text_edits, |st: &mut GalleryState| &mut st.text_edits)
     .with_window_key_opt(cx.window_key())
+    .with_rune_renderer(cx)
     .with_rune_shader_statuses(cx, builtin_shaders_slice());
     #[cfg(not(target_arch = "wasm32"))]
     let ui_ctx = if s.isolate_demo.is_none() {

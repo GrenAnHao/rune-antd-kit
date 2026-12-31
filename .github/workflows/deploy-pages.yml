@@ -87,6 +87,7 @@ jobs:
             target/web/app_bg.wasm \
             target/web/.nojekyll \
             target/web/Inter-Regular.ttf \
+            target/web/demo_video.mp4 \
             target/web/highlights.wasm \
             target/web/mermaid.wasm \
             target/web/math/ratex-math.wasm.deflate; do

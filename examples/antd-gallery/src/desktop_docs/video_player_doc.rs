@@ -81,7 +81,7 @@ pub fn doc_video_player(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> E
     let theme = cx.theme();
     let is_zh = is_zh_cn_tag(cx.locale().lang_tag());
     let ds = &s.desktop;
-    let demo_path = ds.vp_demo_path.as_ref();
+    let demo_source = ds.demo_video_source();
     let poster = ds.vp_poster.0.clone();
 
     // ── Demo 1: Full-featured Native GPU Studio Player (`dvp-studio`) ────────
@@ -255,8 +255,8 @@ pub fn doc_video_player(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> E
                 .to_owned();
             st.desktop.vp_last_event = format!("open {name}");
         });
-    if let Some(path) = demo_path {
-        studio_builder = studio_builder.file(path.clone());
+    if let Some(ref src) = demo_source {
+        studio_builder = studio_builder.source(src.clone());
     }
 
     let chapter_jump_row = col()
@@ -352,8 +352,8 @@ pub fn doc_video_player(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> E
         .show_file_open(true)
         .chapters(demo_chapters(is_zh))
         .default_looping(true);
-    if let Some(path) = demo_path {
-        docked_builder = docked_builder.file(path.clone());
+    if let Some(ref src) = demo_source {
+        docked_builder = docked_builder.source(src.clone());
     }
     let d_docked = col()
         .w_full()
@@ -413,8 +413,8 @@ pub fn doc_video_player(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> E
         .on_fit_change::<GalleryState>(|st, f, _| st.desktop.vp_compact_fit = f)
         .on_mute_change::<GalleryState>(|st, m, _| st.desktop.vp_compact_muted = m)
         .on_loop_change::<GalleryState>(|st, l, _| st.desktop.vp_compact_loop = l);
-    if let Some(path) = demo_path {
-        compact_builder = compact_builder.file(path.clone());
+    if let Some(ref src) = demo_source {
+        compact_builder = compact_builder.source(src.clone());
     }
     let d_compact = col()
         .w_full()
@@ -474,9 +474,9 @@ pub fn doc_video_player(meta: &ComponentMeta, s: &GalleryState, cx: &UiCtx) -> E
         .show_top_bar(true)
         .show_file_open(true);
     if ds.vp_empty_loaded
-        && let Some(path) = demo_path
+        && let Some(ref src) = demo_source
     {
-        empty_player = empty_player.file(path.clone()).poster(poster);
+        empty_player = empty_player.source(src.clone()).poster(poster);
     }
     let d_empty = col()
         .w_full()

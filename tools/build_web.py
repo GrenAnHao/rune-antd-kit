@@ -553,6 +553,12 @@ def build_web(out_dir: pathlib.Path, *, release: bool, skip_mermaid: bool, opt: 
         shutil.copy2(social_preview, out_dir / "social-preview.png")
         print(f"[web] copied social-preview.png -> {out_dir / 'social-preview.png'}", flush=True)
 
+    demo_video = REPO_ROOT / "examples" / "antd-gallery" / "assets" / "demo_video.mp4"
+    if not demo_video.is_file():
+        sys.exit(f"error: missing gallery demo video asset: {demo_video}")
+    shutil.copy2(demo_video, out_dir / "demo_video.mp4")
+    print(f"[web] copied demo_video.mp4 -> {out_dir / 'demo_video.mp4'}", flush=True)
+
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
     write_index_html(out_dir)
 
@@ -575,9 +581,73 @@ class WebHandler(http.server.SimpleHTTPRequestHandler):
         ".json": "application/json; charset=utf-8",
         ".html": "text/html; charset=utf-8",
         ".svg": "image/svg+xml",
+        ".mp4": "video/mp4",
+        ".m4v": "video/mp4",
+        ".mov": "video/quicktime",
+        ".webm": "video/webm",
     }
 
+    _range_slice: tuple[int, int] | None = None
+
+    def send_head(self):
+        self._range_slice = None
+        range_header = self.headers.get("Range")
+        if not range_header or not range_header.startswith("bytes="):
+            return super().send_head()
+        path = self.translate_path(self.path)
+        if os.path.isdir(path) or not os.path.isfile(path):
+            return super().send_head()
+        spec = range_header[6:].split(",", 1)[0].strip()
+        if "-" not in spec:
+            return super().send_head()
+        start_s, end_s = spec.split("-", 1)
+        size = os.path.getsize(path)
+        try:
+            if start_s == "":
+                suffix = int(end_s)
+                if suffix <= 0:
+                    raise ValueError
+                start = max(0, size - suffix)
+                end = size - 1
+            else:
+                start = int(start_s)
+                end = int(end_s) if end_s else size - 1
+        except ValueError:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.end_headers()
+            return None
+        if start < 0 or start >= size or end < start:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.end_headers()
+            return None
+        end = min(end, size - 1)
+        length = end - start + 1
+        fh = open(path, "rb")
+        fh.seek(start)
+        self._range_slice = (start, length)
+        self.send_response(206)
+        self.send_header("Content-type", self.guess_type(path))
+        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Length", str(length))
+        self.end_headers()
+        return fh
+
+    def copyfile(self, source, outputfile) -> None:
+        if self._range_slice is None:
+            super().copyfile(source, outputfile)
+            return
+        _, remaining = self._range_slice
+        while remaining > 0:
+            chunk = source.read(min(65536, remaining))
+            if not chunk:
+                break
+            outputfile.write(chunk)
+            remaining -= len(chunk)
+
     def end_headers(self) -> None:
+        self.send_header("Accept-Ranges", "bytes")
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
