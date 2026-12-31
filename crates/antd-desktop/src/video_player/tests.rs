@@ -520,7 +520,7 @@ fn hover_preview_never_shifts_control_bar_or_scrub_geometry_in_docked_or_overlay
 
 #[test]
 fn normalize_local_path_strips_windows_verbatim_disk_prefix_only() {
-    use super::local_media::normalize_local_path;
+    use super::local_media::{is_unc_or_device_path, normalize_local_path};
     use std::path::Path;
 
     assert_eq!(
@@ -543,6 +543,15 @@ fn normalize_local_path_strips_windows_verbatim_disk_prefix_only() {
         normalize_local_path(Path::new("/tmp/clip.mp4")),
         PathBuf::from("/tmp/clip.mp4")
     );
+
+    assert!(is_unc_or_device_path(Path::new(r"\\server\share\clip.mp4")));
+    assert!(is_unc_or_device_path(Path::new(
+        r"\\?\UNC\server\share\clip.mp4"
+    )));
+    assert!(is_unc_or_device_path(Path::new(r"\\.\PhysicalDrive0")));
+    assert!(is_unc_or_device_path(Path::new(r"\??\C:\clip.mp4")));
+    assert!(!is_unc_or_device_path(Path::new(r"C:\Users\demo\clip.mp4")));
+    assert!(!is_unc_or_device_path(Path::new("/tmp/clip.mp4")));
 }
 
 #[test]

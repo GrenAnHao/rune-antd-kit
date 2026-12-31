@@ -1711,3 +1711,151 @@ fn desktop_video_player_demos_interact_and_settle_to_zero_fps_idle() {
         "desktop-video-player page must rest at 0 FPS idle when paused"
     );
 }
+
+#[test]
+fn video_player_local_file_sniffing_verbatim_and_unfinalized_diagnostics() {
+    use antd_rune::desktop::VideoPlayer;
+    use antd_rune::testing::RuneTestHarness;
+    use rune::PlayerState;
+    use std::path::PathBuf;
+
+    let demo_mp4 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join("demo_video.mp4");
+    assert!(demo_mp4.is_file(), "expected demo_video.mp4 asset");
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "antd-gallery-vp-local-e2e-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+
+    let misnamed_mkv = tmp_dir.join("misnamed_mp4.mkv");
+    let extensionless = tmp_dir.join("clip_without_ext");
+    std::fs::copy(&demo_mp4, &misnamed_mkv).unwrap();
+    std::fs::copy(&demo_mp4, &extensionless).unwrap();
+
+    let unfinalized = tmp_dir.join(".snow-recording-direct-unfinalized.mp4");
+    let mut unfin_bytes = Vec::new();
+    unfin_bytes.extend_from_slice(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41");
+    unfin_bytes.extend_from_slice(b"\x00\x00\x00\x08free");
+    unfin_bytes.extend_from_slice(b"\x00\x00\x00\x00mdat");
+    unfin_bytes.extend_from_slice(&[0x55; 128]);
+    std::fs::write(&unfinalized, &unfin_bytes).unwrap();
+
+    // Verify unfinalized MP4 (missing moov) renders bounded error card with localized diagnostic
+    // and quick file-open recovery button on all platforms.
+    {
+        let path_for_view = unfinalized.clone();
+        let mut h = RuneTestHarness::with_config(
+            (),
+            move |_, ui| {
+                VideoPlayer::new("vp-unfin")
+                    .file(path_for_view.clone())
+                    .height(260.0)
+                    .show_file_open(true)
+                    .build(ui)
+            },
+            (760.0, 500.0),
+            antd_rune::ThemeConfig::default(),
+            antd_rune::AntLocale::zh_cn(),
+        );
+        for _ in 0..4 {
+            h.step(0.016);
+        }
+        let card = h
+            .runtime()
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("vp-unfin/error-card"))
+            .expect("unfinalized MP4 must render error-card");
+        assert!(
+            card.rect[2] <= 362.0,
+            "error-card width must remain <= 362px, got {}",
+            card.rect[2]
+        );
+        assert!(h.find("vp-unfin/retry-btn").is_some());
+        assert!(h.find("vp-unfin/error-open-btn").is_some());
+    }
+
+    // On Windows, exercise real Media Foundation decoding through Rune's Player pipeline:
+    // raw MediaSource::File fails on misnamed .mkv, while VideoPlayer sniffs & decodes 480x270!
+    #[cfg(target_os = "windows")]
+    {
+        let abs_mp4 = std::path::absolute(&demo_mp4).unwrap();
+        let verbatim_mp4 = PathBuf::from(format!(r"\\?\{}", abs_mp4.display()));
+
+        // Baseline proof: raw MediaSource::File on misnamed .mkv fails Media Foundation
+        {
+            let raw_player = rune::Player::new(rune::MediaSource::File(misnamed_mkv.clone()));
+            let p_clone = raw_player.clone();
+            let mut h = RuneTestHarness::new(
+                (),
+                move |_, ui| {
+                    VideoPlayer::new("vp-raw-fail")
+                        .player(p_clone.clone())
+                        .height(240.0)
+                        .build(ui)
+                },
+                (720.0, 440.0),
+            );
+            for _ in 0..4 {
+                h.step(0.016);
+            }
+            assert!(
+                matches!(raw_player.state(), PlayerState::Failed(_)),
+                "expected raw MediaSource::File on misnamed .mkv to fail Media Foundation, got {:?}",
+                raw_player.state()
+            );
+        }
+
+        // Fixed VideoPlayer: misnamed .mkv, extensionless clip, and \\?\ verbatim disk path all decode!
+        for (label, path) in [
+            ("misnamed-mkv", misnamed_mkv.clone()),
+            ("extensionless", extensionless.clone()),
+            ("verbatim-prefix", verbatim_mp4),
+        ] {
+            let key = format!("vp-win-{label}");
+            let key_view = key.clone();
+            let mut h = RuneTestHarness::new(
+                (),
+                move |_, ui| {
+                    VideoPlayer::new(key_view.clone())
+                        .file(path.clone())
+                        .height(240.0)
+                        .build(ui)
+                },
+                (720.0, 440.0),
+            );
+            for _ in 0..4 {
+                h.step(0.016);
+            }
+            let handle = VideoPlayer::handle(&h.store(), "", &key);
+            let p = handle
+                .player()
+                .unwrap_or_else(|| panic!("{label}: expected active Player"));
+            assert!(
+                !matches!(p.state(), PlayerState::Failed(_)),
+                "{label}: expected Media Foundation decode success, got {:?}",
+                p.state()
+            );
+            assert_eq!(
+                p.size(),
+                Some((480, 270)),
+                "{label}: expected 480x270 decoded dimensions"
+            );
+            assert!(
+                p.duration().unwrap_or(0.0) > 5.0,
+                "{label}: expected ~6s duration, got {:?}",
+                p.duration()
+            );
+            assert!(
+                h.find(&format!("{key}/error-card")).is_none(),
+                "{label}: must not render error-card"
+            );
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

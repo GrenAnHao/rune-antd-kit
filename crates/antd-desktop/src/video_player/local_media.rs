@@ -30,6 +30,29 @@ pub(crate) struct DetectedContainer {
     pub(crate) playable: bool,
 }
 
+/// Returns `true` when `path` uses a Windows UNC share (`\\server\share`, `//server/share`) or
+/// Win32/NT device namespace (`\\.\...`, `\\?\...`, `\??\...`) so we never bypass Rune's local-
+/// disk safety check by opening remote/device paths directly.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+pub(crate) fn is_unc_or_device_path(path: &Path) -> bool {
+    let Some(raw) = path.to_str() else {
+        return true;
+    };
+    let trimmed = raw.trim_start();
+    let check = |s: &str| {
+        let b = s.as_bytes();
+        let two_seps =
+            b.len() >= 2 && matches!(b[0], b'\\' | b'/') && matches!(b[1], b'\\' | b'/');
+        let nt_prefix = b.len() >= 3
+            && matches!(b[0], b'\\' | b'/')
+            && b[1] == b'?'
+            && b[2] == b'?'
+            && (b.len() == 3 || matches!(b[3], b'\\' | b'/'));
+        two_seps || nt_prefix
+    };
+    check(raw) || check(trimmed)
+}
+
 /// Strips Windows extended-length verbatim disk prefixes (`\\?\C:\...` -> `C:\...`) while
 /// preserving UNC paths (`\\?\UNC\...` or `\\server\share`) untouched so backend local-path
 /// safety checks stay intact.
@@ -162,7 +185,7 @@ pub(crate) fn extension_matches_container(
         "mov" => matches!(ext, "mov" | "mp4" | "m4v"),
         "webm" | "mkv" => matches!(ext, "webm" | "mkv" | "mk3d"),
         "avi" => ext == "avi",
-        "wmv" => matches!(ext, "wmv" | "asf"),
+        "wmv" => ext == "wmv",
         "ogv" => matches!(ext, "ogv" | "ogg"),
         "mpg" => matches!(ext, "mpg" | "mpeg" | "vob"),
         "ts" | "m2ts" => matches!(ext, "ts" | "m2ts" | "mts" | "m2t"),
@@ -247,7 +270,8 @@ pub(crate) fn prepare_local_media_source(path: &Path) -> MediaSource {
     let norm = normalize_local_path(path);
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if let Ok(mut file) = std::fs::File::open(&norm)
+        if !is_unc_or_device_path(&norm)
+            && let Ok(mut file) = std::fs::File::open(&norm)
             && let Ok(meta) = file.metadata()
             && meta.is_file()
             && meta.len() > 0
@@ -273,6 +297,9 @@ pub(crate) fn prepare_local_media_source(path: &Path) -> MediaSource {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_local_file_as_stream(path: &Path) -> Option<MediaSource> {
     let norm = normalize_local_path(path);
+    if is_unc_or_device_path(&norm) {
+        return None;
+    }
     let mut file = std::fs::File::open(&norm).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() == 0 {
@@ -402,6 +429,9 @@ pub(crate) fn diagnose_local_file_failure(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let norm = normalize_local_path(path);
+        if is_unc_or_device_path(&norm) {
+            return None;
+        }
         let mut file = std::fs::File::open(&norm).ok()?;
         let meta = file.metadata().ok()?;
         if !meta.is_file() {
