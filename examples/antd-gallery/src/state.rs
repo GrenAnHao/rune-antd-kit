@@ -871,6 +871,11 @@ pub static SCENES: &[GalleryScene] = &[
         s.dark = true;
         s.open_desktop("desktop-markdown");
     }),
+    ("desktop-video-player", |s| s.open_desktop("desktop-video-player")),
+    ("desktop-video-player-dark", |s| {
+        s.dark = true;
+        s.open_desktop("desktop-video-player");
+    }),
     ("icon-brands", |s| s.open_doc("icon")),
     ("icon-brands-dark", |s| {
         s.dark = true;

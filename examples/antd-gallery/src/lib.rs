@@ -113,6 +113,7 @@ fn demo_slug_hint(target_id: &str) -> Option<&'static str> {
         ("dms-", "desktop-magnifier-screenshot"),
         ("dblk-", "desktop-blockly"),
         ("blk-", "desktop-blockly"),
+        ("dvp-", "desktop-video-player"),
         ("ntf-", "notification"),
     ];
     PREFIX_HINTS
@@ -879,6 +880,7 @@ pub fn build_app() -> rune::App<GalleryState> {
                 | antd_rune::desktop::NodeGraph::tick(&st.store, now, tx)
                 | antd_rune::devtools::LogViewer::tick(&st.store, now, tx)
                 | antd_rune::industrial::PIDFaceplate::tick(&st.store, now, tx)
+                | antd_rune::desktop::VideoPlayer::tick_poll(&st.store, tx)
         }),
         on_key: Some(|st, ev, tx| {
             if st.knobs.on_key(ev, tx) {
@@ -939,6 +941,7 @@ pub fn build_app() -> rune::App<GalleryState> {
         }),
         setup: Some(|st, waker| {
             antd_rune::desktop::Markdown::attach_waker(&st.store, waker.clone());
+            antd_rune::desktop::VideoPlayer::attach_waker(&st.store, waker.clone());
             st.host_handle.set_waker(waker);
         }),
         ..AppSpec::new(

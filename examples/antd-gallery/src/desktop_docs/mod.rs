@@ -22,6 +22,7 @@ pub mod property_grid_doc;
 pub mod ribbon_doc;
 pub mod state;
 pub mod time_bar_doc;
+pub mod video_player_doc;
 pub mod window_chrome_doc;
 
 use antd_rune::desktop::{
@@ -58,9 +59,12 @@ const WHEN_MARKDOWN: &[&str] = &["AIGC 富文本对话、代码高亮、GFM 表�
 const WHEN_BLOCKLY: &[&str] = &[
     "可视化积木块编程、IoT/GPIO 规则编排、教学逻辑积木编辑器与多语言实时代码生成（Python/JS/Rust/Lua）",
 ];
+const WHEN_VIDEO_PLAYER: &[&str] = &[
+    "原生 GPU 零拷贝视频播放、审片逐帧步进（-1f/+1f）、章节进度条、WebVTT/ASS 双语字幕轨与异步胶片缩略图轨",
+];
 
-/// The 16 extension component documentation routes (Tier-2 showcase, never part of Tier-1 71).
-pub const DESKTOP_SUITES: [ComponentMeta; 16] = [
+/// The 17 extension component documentation routes (Tier-2 showcase, never part of Tier-1 71).
+pub const DESKTOP_SUITES: [ComponentMeta; 17] = [
     ComponentMeta {
         slug: "desktop-window-chrome",
         en: "TitleBar & WindowFrame",
@@ -221,6 +225,16 @@ pub const DESKTOP_SUITES: [ComponentMeta; 16] = [
         when_to_use: WHEN_BLOCKLY,
         keywords: "blockly visual blocks programming zelos geras thrasos shadow mutator codegen python javascript rust lua iot gpio interpreter",
     },
+    ComponentMeta {
+        slug: "desktop-video-player",
+        en: "VideoPlayer",
+        zh: "原生视频播放器",
+        category: "desktop",
+        version_tag: Some("New"),
+        summary: "基于 Rune 原生 GPU 硬件解码（DX12/Metal/Vulkan）的桌面视频播放组件，支持悬浮/停靠控制栏、零漂移进度条、章节标记、WebVTT/ASS 字幕、多倍速、逐帧步进、胶片缩略图与快捷键。",
+        when_to_use: WHEN_VIDEO_PLAYER,
+        keywords: "desktop video player media mp4 h264 gpu scrub subtitle webvtt ass chapters filmstrip pip fullscreen",
+    },
 ];
 
 pub fn is_desktop_slug(slug: &str) -> bool {
@@ -256,6 +270,7 @@ pub fn render_desktop_doc(slug: &str, s: &GalleryState, cx: &UiCtx) -> El {
         "desktop-mermaid" => mermaid_doc::doc_mermaid(meta, s, cx),
         "desktop-markdown" => markdown_doc::doc_markdown(meta, s, cx),
         "blockly-workspace" => blockly_doc::doc_blockly(meta, s, cx),
+        "desktop-video-player" => video_player_doc::doc_video_player(meta, s, cx),
         _ => dock_workspace_doc::doc_dock_workspace(meta, s, cx),
     }
 }
@@ -277,6 +292,7 @@ fn suite_icon(slug: &str) -> &'static rune::Icon {
         "desktop-mermaid" => &icons::BRANCHES,
         "desktop-markdown" => &icons::FILE_TEXT,
         "blockly-workspace" => &icons::APPSTORE,
+        "desktop-video-player" => &icons::VIDEO_CAMERA,
         _ => &icons::APPSTORE,
     }
 }
@@ -550,11 +566,11 @@ pub fn render_desktop_overview(s: &GalleryState, cx: &UiCtx) -> El {
                 .child(
                     text(if is_zh {
                         format!(
-                            "独立于 Ant Design 标准 {} 组件（Tier-1）的扩展组件套件：涵盖窗体标题栏、右键菜单、命令面板、文件拾取、十万行数据网格、分栏工作区、悬浮反馈块、礼炮粒子、属性检查器、对比与预览滑块、时间轴条、放大镜与截图、功能区命令栏、Mermaid 图表与 Markdown 富文本渲染。",
+                            "独立于 Ant Design 标准 {} 组件（Tier-1）的扩展组件套件：涵盖窗体标题栏、右键菜单、命令面板、文件拾取、十万行数据网格、分栏工作区、悬浮反馈块、礼炮粒子、属性检查器、对比与预览滑块、时间轴条、放大镜与截图、功能区命令栏、Mermaid 图表、Markdown 富文本、Blockly 积木编程与原生 GPU 视频播放器。",
                             crate::catalog::ALL_COMPONENTS.len()
                         )
                     } else {
-                        "Tier-2 extension component suite (WindowFrame, ContextMenu, CommandPalette, FilePicker, 100k VirtualDataGrid, SplitWorkspace, FloatingBlock, ConfettiCannon, PropertyGrid, Compare/PreviewSliders, TimeBar, Magnifier/ScreenshotOverlay, Ribbon, Mermaid, and Markdown).".to_owned()
+                        "Tier-2 extension component suite (WindowFrame, ContextMenu, CommandPalette, FilePicker, 100k VirtualDataGrid, SplitWorkspace, FloatingBlock, ConfettiCannon, PropertyGrid, Compare/PreviewSliders, TimeBar, Magnifier/ScreenshotOverlay, Ribbon, Mermaid, Markdown, BlocklyWorkspace, and VideoPlayer).".to_owned()
                     })
                     .font(theme.font_base())
                     .color(theme.color_text_secondary)
