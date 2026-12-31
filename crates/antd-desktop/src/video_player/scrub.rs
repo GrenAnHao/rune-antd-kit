@@ -475,7 +475,7 @@ pub(crate) fn push_hover_preview_popup(c: &ControlsContext<'_>) {
     .border(1.0, Color::WHITE.alpha(0.18))
     .radius(6.0)
     .padding(5.0)
-    .arrow(true)
+    .arrow(!web_cpu_dock)
     .role("status")
     .label(c.loc.preview_aria.clone())
     .no_focus_return()
