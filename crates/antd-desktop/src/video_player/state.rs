@@ -1012,6 +1012,7 @@ impl VideoPlayerController {
                 st.local_override_source = Some(src);
                 st.local_override_raw_path = raw_path;
                 st.local_override_title = title;
+                st.fingerprint = SourceFingerprint::None;
                 st.active_popup = VideoPopupKind::None;
                 st.failed_diagnostic = None;
                 st.sharing_fallback_attempted = false;

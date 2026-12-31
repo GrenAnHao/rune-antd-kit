@@ -8,7 +8,6 @@ use antd_primitives::icons::AntIcon;
 use antd_primitives::primitives::{
     MenuRow, MenuRowPalette, PopupDismiss, PopupFrame, PopupWidthMode,
 };
-use antd_tokens::types::Placement;
 
 use super::VideoPlayerPart;
 use super::controls::ControlsContext;
@@ -416,9 +415,15 @@ pub(crate) fn push_active_popup(
         .protect_trigger(anchor_key.to_owned())
         .push(c.cx);
 
-    let popup_gap = if c.is_live { 8.0 } else { 28.0 };
+    let web_cpu_dock = super::local_media::is_web_software_cpu_video(
+        cfg!(target_arch = "wasm32"),
+        c.cx.renderer_kind(),
+        c.cx.render_tier(),
+    );
+    let (popup_placement, popup_gap) =
+        super::local_media::resolve_selector_popup_placement(web_cpu_dock, c.is_live);
     let popup = PopupFrame::new(popup_key, anchor_key)
-        .placement(Placement::TopRight)
+        .placement(popup_placement)
         .gap(popup_gap)
         .width_mode(PopupWidthMode::FitContent)
         .min_width(132.0)

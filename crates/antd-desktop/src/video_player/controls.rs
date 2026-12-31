@@ -25,12 +25,11 @@ use antd_tokens::types::{alpha_over, contrast_ratio, hex};
 
 use crate::locale::VideoPlayerLocale;
 
-use super::local_media::prepare_local_media_source;
 use super::popups::push_active_popup;
 use super::scrub::{build_scrub_bar, push_hover_preview_popup};
 use super::state::{
-    VideoChapter, VideoPlayerStoreState, VideoPopupKind, format_rate_label, format_video_time,
-    state_store_key,
+    SourceFingerprint, VideoChapter, VideoPlayerStoreState, VideoPopupKind, format_rate_label,
+    format_video_time, state_store_key,
 };
 use super::{
     VideoAudioTrackChangeFn, VideoChapterSelectFn, VideoControlsLayout, VideoFitChangeFn,
@@ -75,7 +74,7 @@ pub(crate) fn trigger_open_video_file(
                 let resolved_source = if let Some(url) = host_cb.resolve_file_url(&path) {
                     rune::MediaSource::Url(url)
                 } else {
-                    prepare_local_media_source(&path)
+                    rune::MediaSource::File(path.clone())
                 };
                 store.update_in_place::<VideoPlayerStoreState>(
                     &scope,
@@ -85,6 +84,7 @@ pub(crate) fn trigger_open_video_file(
                         s.local_override_source = Some(resolved_source);
                         s.local_override_raw_path = Some(path.clone());
                         s.local_override_title = title;
+                        s.fingerprint = SourceFingerprint::None;
                         s.active_popup = VideoPopupKind::None;
                         s.failed_diagnostic = None;
                         s.sharing_fallback_attempted = false;

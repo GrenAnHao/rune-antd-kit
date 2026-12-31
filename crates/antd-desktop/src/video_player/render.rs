@@ -356,10 +356,47 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
 
     // Layer 3: Active subtitle/caption cue pill (overlaid on GPU/native, docked on Web SoftwareCpu)
     let mut docked_subtitle: Option<El> = None;
-    if let Some(p) = player
-        && let Some(cue_text) = p.active_text_cue()
-        && !cue_text.trim().is_empty()
-    {
+    let active_cue = player
+        .and_then(Player::active_text_cue)
+        .filter(|s| !s.trim().is_empty());
+    let captions_enabled = store_state.active_subtitle_id.is_some()
+        || player.is_some_and(|p| p.active_text_track().is_some());
+    if web_cpu_dock && (captions_enabled || active_cue.is_some()) {
+        let narrow = effective_width < 560.0;
+        let mut sub_strip = row()
+            .key(format!("{}/subtitle-overlay", vp.key))
+            .w_full()
+            .min_h(38.0)
+            .px(12.0)
+            .py(6.0)
+            .fill(stage_bg())
+            .center()
+            .live_region(LiveRegion::Polite)
+            .inert();
+        if let Some(cue_text) = active_cue {
+            let sub_pill = el()
+                .key(format!("{}/subtitle-pill", vp.key))
+                .px(if narrow { 9.0 } else { 12.0 })
+                .py(if narrow { 3.0 } else { 4.0 })
+                .radius(6.0)
+                .fill(stage_bg().alpha(0.88))
+                .border(1.0, Color::WHITE.alpha(0.16))
+                .max_w((effective_width - 32.0).max(160.0))
+                .child(
+                    text(cue_text)
+                        .font(TextStyle::new(if narrow { 12.0 } else { 13.0 }, 500.0).lh(if narrow { 16.0 } else { 18.0 }))
+                        .color(Color::WHITE)
+                        .align(Align::Center)
+                        .wrap(),
+                );
+            sub_strip = sub_strip.child(sub_pill);
+        }
+        docked_subtitle = Some(vp.parts.apply_part(
+            VideoPlayerPart::SubtitleOverlay,
+            sub_strip,
+            theme,
+        ));
+    } else if let Some(cue_text) = active_cue {
         let narrow = effective_width < 560.0;
         let preview_floating = !vp.disabled
             && !is_live
@@ -390,32 +427,14 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
                     .align(Align::Center)
                     .wrap(),
             );
-        if web_cpu_dock {
-            let sub_strip = row()
-                .key(format!("{}/subtitle-overlay", vp.key))
-                .w_full()
-                .px(12.0)
-                .py(6.0)
-                .fill(stage_bg())
-                .justify_center()
-                .live_region(LiveRegion::Polite)
-                .inert()
-                .child(sub_pill);
-            docked_subtitle = Some(vp.parts.apply_part(
-                VideoPlayerPart::SubtitleOverlay,
-                sub_strip,
-                theme,
-            ));
-        } else {
-            let sub_box = row()
-                .key(format!("{}/subtitle-overlay", vp.key))
-                .pin(Some(12.0), None, Some(12.0), Some(bottom_offset))
-                .justify_center()
-                .live_region(LiveRegion::Polite)
-                .inert()
-                .child(sub_pill);
-            stage = stage.child(vp.parts.apply_part(VideoPlayerPart::SubtitleOverlay, sub_box, theme));
-        }
+        let sub_box = row()
+            .key(format!("{}/subtitle-overlay", vp.key))
+            .pin(Some(12.0), None, Some(12.0), Some(bottom_offset))
+            .justify_center()
+            .live_region(LiveRegion::Polite)
+            .inert()
+            .child(sub_pill);
+        stage = stage.child(vp.parts.apply_part(VideoPlayerPart::SubtitleOverlay, sub_box, theme));
     }
 
     // Layer 4: Centered Play/Replay button (shown when paused/ended and not loading/failed;

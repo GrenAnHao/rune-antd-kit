@@ -609,6 +609,20 @@ fn sniff_container_magic_detects_major_video_containers() {
     let flv = sniff_container_magic(b"FLV\x01\x05\x00\x00\x00\x09").unwrap();
     assert_eq!((flv.ext, flv.playable), ("flv", false));
 
+    // ISO BMFF still-image / image-sequence brands must NOT be misclassified as MP4 video
+    for brand in [
+        b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"avif", b"avis",
+    ] {
+        let mut hdr = Vec::from(&b"\x00\x00\x00\x18ftyp"[..]);
+        hdr.extend_from_slice(brand);
+        hdr.extend_from_slice(b"\x00\x00\x00\x00");
+        assert!(
+            sniff_container_magic(&hdr).is_none(),
+            "image brand {:?} must not sniff as video",
+            std::str::from_utf8(brand)
+        );
+    }
+
     assert!(sniff_container_magic(b"not a video container at all").is_none());
 }
 
@@ -717,6 +731,14 @@ fn diagnose_local_file_failure_explains_empty_unfinalized_mp4_flv_and_garbage() 
         Some(zh.format_unsupported_container("FLV"))
     );
 
+    // AVIF / HEIC images must diagnose as unrecognized format, never as MP4 missing moov
+    let avif = tmp_dir.join("photo.avif");
+    std::fs::write(&avif, b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00mif1avif").unwrap();
+    assert_eq!(
+        diagnose_local_file_failure(&avif, "Media Foundation can't read this format", &en),
+        Some(en.error_unrecognized_format.clone())
+    );
+
     // Garbage bytes
     let junk = tmp_dir.join("junk.mp4");
     std::fs::write(&junk, b"definitely not a media file").unwrap();
@@ -806,6 +828,33 @@ fn web_cpu_boot_guard_and_error_classifiers_cover_edge_cases() {
         Some(RenderTier::SoftwareCpu)
     ));
 
+    use super::local_media::{resolve_hover_preview_placement, resolve_selector_popup_placement};
+    use antd_tokens::types::Placement;
+    assert_eq!(
+        resolve_selector_popup_placement(true, false),
+        (Placement::BottomRight, 8.0)
+    );
+    assert_eq!(
+        resolve_selector_popup_placement(true, true),
+        (Placement::BottomRight, 8.0)
+    );
+    assert_eq!(
+        resolve_selector_popup_placement(false, false),
+        (Placement::TopRight, 28.0)
+    );
+    assert_eq!(
+        resolve_selector_popup_placement(false, true),
+        (Placement::TopRight, 8.0)
+    );
+    assert_eq!(
+        resolve_hover_preview_placement(true),
+        (Placement::Bottom, 8.0)
+    );
+    assert_eq!(
+        resolve_hover_preview_placement(false),
+        (Placement::Top, 10.0)
+    );
+
     assert!(is_web_headless_probe_error(
         "headless media probing isn't supported on web"
     ));
@@ -873,6 +922,150 @@ fn error_card_stays_bounded_and_allows_opening_another_file() {
     click_key(h.runtime_mut(), "vp-err/error-open-btn");
     h.step(0.016);
     assert_eq!(h.state().opened, vec![PathBuf::from("replacement.mp4")]);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn local_file_stream_clamps_reads_when_underlying_file_grows() {
+    use super::local_media::open_local_file_as_stream;
+    use std::io::Write;
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "antd-vp-clamp-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let clip = tmp_dir.join("growing.mp4");
+    let initial = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom";
+    std::fs::write(&clip, initial).unwrap();
+
+    let MediaSource::Stream(stream) = open_local_file_as_stream(&clip).expect("stream") else {
+        panic!("expected MediaSource::Stream");
+    };
+    let initial_len = initial.len() as u64;
+    assert_eq!(stream.len(), initial_len);
+
+    // Append more bytes to the file on disk while stream stays open
+    let mut f = std::fs::OpenOptions::new().append(true).open(&clip).unwrap();
+    f.write_all(b"EXTRA_TAIL_BYTES_BEYOND_INITIAL_LEN").unwrap();
+    f.flush().unwrap();
+
+    // Reading across the original EOF must clamp cleanly to initial_len
+    let mut buf = [0u8; 64];
+    let offset = initial_len - 4;
+    let n = stream.read_at(offset, &mut buf).unwrap();
+    assert_eq!(n, 4, "read_at must clamp to ByteStream::len()");
+    assert_eq!(&buf[..4], b"isom");
+    assert_eq!(stream.read_at(initial_len, &mut buf).unwrap(), 0);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn reopening_same_path_and_retrying_updated_misnamed_file_recreates_fresh_player() {
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "antd-vp-reopen-retry-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let clip = tmp_dir.join("updated_clip.mkv");
+    // Start with unfinalized MP4 bytes disguised as .mkv
+    let mut v1 = Vec::new();
+    v1.extend_from_slice(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41");
+    v1.extend_from_slice(b"\x00\x00\x00\x00mdat");
+    v1.extend_from_slice(&[0x11; 16]);
+    std::fs::write(&clip, &v1).unwrap();
+
+    let mut h = RuneTestHarness::new(
+        (),
+        |_, ui| {
+            VideoPlayer::new("vp-reopen")
+                .height(240.0)
+                .show_file_open(true)
+                .build(ui)
+        },
+        (760.0, 480.0),
+    );
+
+    // 1) Pick `updated_clip.mkv` via empty-open-btn
+    h.host().push_files([clip.clone()]);
+    click_key(h.runtime_mut(), "vp-reopen/empty-open-btn");
+    for _ in 0..3 {
+        h.step(0.016);
+    }
+
+    let st1 = h
+        .store()
+        .get::<VideoPlayerStoreState>("", &state_store_key("vp-reopen"))
+        .expect("store state after first pick");
+    assert_eq!(
+        st1.local_override_source,
+        Some(MediaSource::File(clip.clone())),
+        "picker must store raw MediaSource::File so Retry re-sniffs/re-opens from disk"
+    );
+    let surface_id_1 = st1.player.as_ref().expect("player 1").surface().id();
+
+    // 2) Update the file on disk and re-select the EXACT SAME path via open-file-btn
+    let mut v2 = v1.clone();
+    v2.extend_from_slice(&[0x22; 64]);
+    std::fs::write(&clip, &v2).unwrap();
+
+    h.host().push_files([clip.clone()]);
+    click_key(h.runtime_mut(), "vp-reopen/open-file-btn");
+    for _ in 0..3 {
+        h.step(0.016);
+    }
+
+    let st2 = h
+        .store()
+        .get::<VideoPlayerStoreState>("", &state_store_key("vp-reopen"))
+        .expect("store state after re-picking same path");
+    let surface_id_2 = st2.player.as_ref().expect("player 2").surface().id();
+    assert_ne!(
+        surface_id_1, surface_id_2,
+        "re-picking the same path must reset fingerprint and recreate a fresh Player"
+    );
+
+    // 3) Calling VideoPlayerController::load_source with the same path must also recreate Player
+    let ctrl = super::VideoPlayerController::new(h.store(), "", "vp-reopen");
+    let clip_for_ctrl = clip.clone();
+    let ctrl_c = ctrl.clone();
+    h.update_state(move |_, _| {
+        ctrl_c.load_source(
+            MediaSource::File(clip_for_ctrl.clone()),
+            Some("updated_clip.mkv".into()),
+        );
+    });
+    for _ in 0..3 {
+        h.step(0.016);
+    }
+    let st3 = h
+        .store()
+        .get::<VideoPlayerStoreState>("", &state_store_key("vp-reopen"))
+        .expect("store state after load_source same path");
+    let surface_id_3 = st3.player.as_ref().expect("player 3").surface().id();
+    assert_ne!(
+        surface_id_2, surface_id_3,
+        "load_source with the same path must reset fingerprint and recreate a fresh Player"
+    );
+
+    // 4) Retry button / ctrl.retry() must recreate Player from fresh disk state
+    h.update_state(move |_, _| {
+        ctrl.retry();
+    });
+    for _ in 0..3 {
+        h.step(0.016);
+    }
+    let st4 = h
+        .store()
+        .get::<VideoPlayerStoreState>("", &state_store_key("vp-reopen"))
+        .expect("store state after retry");
+    let surface_id_4 = st4.player.as_ref().expect("player 4").surface().id();
+    assert_ne!(
+        surface_id_3, surface_id_4,
+        "retry must recreate Player using fresh prepare_local_media_source"
+    );
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }

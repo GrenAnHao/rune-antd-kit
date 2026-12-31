@@ -8,6 +8,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
 
+use antd_tokens::types::Placement;
 use rune::{MediaSource, RenderTier, RendererKind};
 #[cfg(not(target_arch = "wasm32"))]
 use rune::{ByteStream, MediaStream};
@@ -76,7 +77,25 @@ pub(crate) fn normalize_local_path(path: &Path) -> PathBuf {
 #[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) fn sniff_container_magic(bytes: &[u8]) -> Option<DetectedContainer> {
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
-        if &bytes[8..12] == b"qt  " {
+        let brand = &bytes[8..12];
+        // Skip ISO BMFF still-image / image-sequence brands (HEIF/HEIC/AVIF) so image files
+        // are not misclassified as unfinalized MP4 videos missing a `moov` atom.
+        if matches!(
+            brand,
+            b"heic"
+                | b"heix"
+                | b"heim"
+                | b"heis"
+                | b"hevc"
+                | b"hevx"
+                | b"mif1"
+                | b"msf1"
+                | b"avif"
+                | b"avis"
+        ) {
+            return None;
+        }
+        if brand == b"qt  " {
             return Some(DetectedContainer {
                 ext: "mov",
                 mime: "video/quicktime",
@@ -219,12 +238,19 @@ impl ByteStream for LocalFileByteStream {
         if offset >= self.len || dst.is_empty() {
             return Ok(0);
         }
+        let max_len = (self.len - offset).min(dst.len() as u64) as usize;
+        let clamped = &mut dst[..max_len];
         let mut file = self
             .file
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         file.seek(SeekFrom::Start(offset))?;
-        file.read(dst)
+        loop {
+            match file.read(clamped) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                other => return other,
+            }
+        }
     }
 }
 
@@ -357,6 +383,30 @@ pub(crate) const fn is_web_software_cpu_video(
     is_wasm
         && matches!(renderer_kind, RendererKind::Cpu)
         && matches!(render_tier, Some(RenderTier::SoftwareCpu))
+}
+
+/// Resolves placement and anchor gap for control-bar selector popups (speed, subtitles, chapters,
+/// audio tracks, fit mode). Anchors downward (`BottomRight`, `gap = 8.0`) on Web `SoftwareCpu`
+/// where Canvas2D `<video>` paints over the stage above the control bar.
+pub(crate) const fn resolve_selector_popup_placement(
+    web_cpu_dock: bool,
+    is_live: bool,
+) -> (Placement, f32) {
+    if web_cpu_dock {
+        (Placement::BottomRight, 8.0)
+    } else {
+        (Placement::TopRight, if is_live { 8.0 } else { 28.0 })
+    }
+}
+
+/// Resolves placement and anchor gap for the scrub hover preview card. Anchors below the scrub
+/// rail (`Bottom`, `gap = 8.0`) on Web `SoftwareCpu` so it never overlaps the Canvas2D video stage.
+pub(crate) const fn resolve_hover_preview_placement(web_cpu_dock: bool) -> (Placement, f32) {
+    if web_cpu_dock {
+        (Placement::Bottom, 8.0)
+    } else {
+        (Placement::Top, 10.0)
+    }
 }
 
 /// Inspects top-level ISO BMFF boxes using bounded seek-only I/O (at most 128 boxes).

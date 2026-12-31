@@ -613,7 +613,9 @@ class WebHandler(http.server.SimpleHTTPRequestHandler):
                 start = int(start_s)
                 end = int(end_s) if end_s else size - 1
         except ValueError:
-            self.send_error(416, "Invalid Range")
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.end_headers()
             return None
         if start < 0 or start >= size or end < start:
             self.send_response(416)

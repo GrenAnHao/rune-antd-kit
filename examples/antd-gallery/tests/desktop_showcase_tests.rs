@@ -1855,6 +1855,76 @@ fn video_player_local_file_sniffing_verbatim_and_unfinalized_diagnostics() {
                 "{label}: must not render error-card"
             );
         }
+
+        // Verify Retry and same-path re-open recover after replacing a broken misnamed .mkv on disk
+        {
+            let mutable_mkv = tmp_dir.join("recoverable_clip.mkv");
+            std::fs::write(&mutable_mkv, &unfin_bytes).unwrap();
+            let mut h = RuneTestHarness::new(
+                (),
+                |_, ui| {
+                    VideoPlayer::new("vp-win-recover")
+                        .height(240.0)
+                        .show_file_open(true)
+                        .build(ui)
+                },
+                (760.0, 480.0),
+            );
+            // Pick broken .mkv -> fails
+            h.host().push_files([mutable_mkv.clone()]);
+            click_key(h.runtime_mut(), "vp-win-recover/empty-open-btn");
+            for _ in 0..4 {
+                h.step(0.016);
+            }
+            assert!(
+                h.find("vp-win-recover/error-card").is_some(),
+                "initial broken .mkv must render error-card"
+            );
+
+            // Replace on disk with valid demo_video.mp4 and click Retry -> must decode 480x270
+            std::fs::copy(&demo_mp4, &mutable_mkv).unwrap();
+            click_key(h.runtime_mut(), "vp-win-recover/retry-btn");
+            for _ in 0..4 {
+                h.step(0.016);
+            }
+            let ctrl = antd_rune::desktop::VideoPlayerController::new(
+                h.store(),
+                "",
+                "vp-win-recover",
+            );
+            let p_retry = ctrl.player().expect("player after retry");
+            assert!(
+                !matches!(p_retry.state(), PlayerState::Failed(_)),
+                "retry on updated misnamed .mkv must decode cleanly, got {:?}",
+                p_retry.state()
+            );
+            assert_eq!(p_retry.natural_size(), Some((480, 270)));
+            assert!(h.find("vp-win-recover/error-card").is_none());
+
+            // Break again, pick same path -> fails; fix on disk, re-pick same path via error-open-btn -> recovers!
+            std::fs::write(&mutable_mkv, &unfin_bytes).unwrap();
+            h.host().push_files([mutable_mkv.clone()]);
+            click_key(h.runtime_mut(), "vp-win-recover/open-file-btn");
+            for _ in 0..4 {
+                h.step(0.016);
+            }
+            assert!(h.find("vp-win-recover/error-card").is_some());
+
+            std::fs::copy(&demo_mp4, &mutable_mkv).unwrap();
+            h.host().push_files([mutable_mkv.clone()]);
+            click_key(h.runtime_mut(), "vp-win-recover/error-open-btn");
+            for _ in 0..4 {
+                h.step(0.016);
+            }
+            let p_reopen = ctrl.player().expect("player after same-path reopen");
+            assert!(
+                !matches!(p_reopen.state(), PlayerState::Failed(_)),
+                "re-picking same path after fix must decode cleanly, got {:?}",
+                p_reopen.state()
+            );
+            assert_eq!(p_reopen.natural_size(), Some((480, 270)));
+            assert!(h.find("vp-win-recover/error-card").is_none());
+        }
     }
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
