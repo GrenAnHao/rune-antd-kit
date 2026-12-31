@@ -1831,7 +1831,7 @@ fn video_player_local_file_sniffing_verbatim_and_unfinalized_diagnostics() {
             for _ in 0..4 {
                 h.step(0.016);
             }
-            let handle = antd_rune::desktop::VideoPlayerHandle::new(h.store(), "", &key);
+            let handle = antd_rune::desktop::VideoPlayerController::new(h.store(), "", &key);
             let p = handle
                 .player()
                 .unwrap_or_else(|| panic!("{label}: expected active Player"));
