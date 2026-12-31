@@ -22,7 +22,7 @@ use super::controls::{
     build_player_key_handler, trigger_open_video_file,
 };
 use super::filmstrip::build_filmstrip;
-use super::local_media::should_defer_web_video_mount;
+use super::local_media::{is_web_software_cpu_video, should_defer_web_video_mount};
 use super::popups::is_popup_eligible;
 use super::state::{
     VideoChapter, VideoPlayerStoreState, VideoPopupKind, find_active_chapter, merge_chapters,
@@ -159,7 +159,17 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
         store_state.fullscreen,
     );
     let radius = vp.radius.unwrap_or(theme.border_radius_lg);
-    let pal = ControlsPalette::resolve(vp.controls_layout, theme);
+    let web_cpu_dock = is_web_software_cpu_video(
+        cfg!(target_arch = "wasm32"),
+        cx.renderer_kind(),
+        cx.render_tier(),
+    );
+    let effective_layout = if web_cpu_dock {
+        VideoControlsLayout::Docked
+    } else {
+        vp.controls_layout
+    };
+    let pal = ControlsPalette::resolve(effective_layout, theme);
 
     let callbacks = ControlCallbacks {
         on_play_toggle: vp.on_play_toggle.clone(),
@@ -344,7 +354,8 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
         stage = stage.child(hit);
     }
 
-    // Layer 3: Active subtitle/caption cue pill
+    // Layer 3: Active subtitle/caption cue pill (overlaid on GPU/native, docked on Web SoftwareCpu)
+    let mut docked_subtitle: Option<El> = None;
     if let Some(p) = player
         && let Some(cue_text) = p.active_text_cue()
         && !cue_text.trim().is_empty()
@@ -354,7 +365,7 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
             && !is_live
             && store_state.hover_time.is_some()
             && store_state.active_popup == VideoPopupKind::None;
-        let bottom_offset = match (vp.controls_layout, vp.show_controls) {
+        let bottom_offset = match (effective_layout, vp.show_controls) {
             (VideoControlsLayout::Overlay, true) => {
                 if preview_floating && !narrow && store_state.filmstrip.is_none() {
                     122.0
@@ -379,18 +390,38 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
                     .align(Align::Center)
                     .wrap(),
             );
-        let sub_box = row()
-            .key(format!("{}/subtitle-overlay", vp.key))
-            .pin(Some(12.0), None, Some(12.0), Some(bottom_offset))
-            .justify_center()
-            .live_region(LiveRegion::Polite)
-            .inert()
-            .child(sub_pill);
-        stage = stage.child(vp.parts.apply_part(VideoPlayerPart::SubtitleOverlay, sub_box, theme));
+        if web_cpu_dock {
+            let sub_strip = row()
+                .key(format!("{}/subtitle-overlay", vp.key))
+                .w_full()
+                .px(12.0)
+                .py(6.0)
+                .fill(stage_bg())
+                .justify_center()
+                .live_region(LiveRegion::Polite)
+                .inert()
+                .child(sub_pill);
+            docked_subtitle = Some(vp.parts.apply_part(
+                VideoPlayerPart::SubtitleOverlay,
+                sub_strip,
+                theme,
+            ));
+        } else {
+            let sub_box = row()
+                .key(format!("{}/subtitle-overlay", vp.key))
+                .pin(Some(12.0), None, Some(12.0), Some(bottom_offset))
+                .justify_center()
+                .live_region(LiveRegion::Polite)
+                .inert()
+                .child(sub_pill);
+            stage = stage.child(vp.parts.apply_part(VideoPlayerPart::SubtitleOverlay, sub_box, theme));
+        }
     }
 
-    // Layer 4: Centered Play/Replay button (shown when paused/ended and not loading/failed)
+    // Layer 4: Centered Play/Replay button (shown when paused/ended and not loading/failed;
+    // omitted on Web SoftwareCpu where Canvas2D video draws above stage children)
     if vp.show_center_play
+        && !web_cpu_dock
         && let Some(p) = player
         && !is_playing
         && !is_loading
@@ -464,7 +495,7 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
 
     // Layer 5: Overlay-mode Top HUD Bar & Overlay-mode Bottom Control Bar
     let (overlay_top_inset, overlay_bottom_inset) =
-        if vp.controls_layout == VideoControlsLayout::Overlay {
+        if effective_layout == VideoControlsLayout::Overlay {
             let top_in = if top_bar.is_some() { 36.0 } else { 0.0 };
             let bot_in = if control_bar.is_some() { 54.0 } else { 0.0 };
             if let Some(tb) = top_bar.take() {
@@ -519,7 +550,7 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
         )
         .min_w(0.0)
         .radius(radius)
-        .fill(if vp.controls_layout == VideoControlsLayout::Docked {
+        .fill(if effective_layout == VideoControlsLayout::Docked {
             theme.color_bg_container
         } else {
             stage_bg()
@@ -546,7 +577,7 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
         ));
     }
 
-    if vp.controls_layout == VideoControlsLayout::Docked
+    if effective_layout == VideoControlsLayout::Docked
         && let Some(tb) = top_bar
     {
         root = root.child(tb);
@@ -554,7 +585,11 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
 
     root = root.child(stage);
 
-    if vp.controls_layout == VideoControlsLayout::Docked
+    if let Some(sub_strip) = docked_subtitle {
+        root = root.child(sub_strip);
+    }
+
+    if effective_layout == VideoControlsLayout::Docked
         && let Some(cb) = control_bar
     {
         root = root.child(cb);

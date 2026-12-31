@@ -770,7 +770,8 @@ fn file_picker_resolves_host_blob_url_and_fires_on_source_open() {
 #[test]
 fn web_cpu_boot_guard_and_error_classifiers_cover_edge_cases() {
     use super::local_media::{
-        is_sharing_violation_error, is_web_headless_probe_error, should_defer_web_video_mount,
+        is_sharing_violation_error, is_web_headless_probe_error, is_web_software_cpu_video,
+        should_defer_web_video_mount,
     };
     use rune::{RenderTier, RendererKind};
 
@@ -787,6 +788,23 @@ fn web_cpu_boot_guard_and_error_classifiers_cover_edge_cases() {
         Some(RenderTier::SoftwareCpu)
     ));
     assert!(!should_defer_web_video_mount(false, RendererKind::Cpu, None));
+
+    assert!(is_web_software_cpu_video(
+        true,
+        RendererKind::Cpu,
+        Some(RenderTier::SoftwareCpu)
+    ));
+    assert!(!is_web_software_cpu_video(true, RendererKind::Cpu, None));
+    assert!(!is_web_software_cpu_video(
+        true,
+        RendererKind::Gpu,
+        Some(RenderTier::HardwareGpu)
+    ));
+    assert!(!is_web_software_cpu_video(
+        false,
+        RendererKind::Cpu,
+        Some(RenderTier::SoftwareCpu)
+    ));
 
     assert!(is_web_headless_probe_error(
         "headless media probing isn't supported on web"

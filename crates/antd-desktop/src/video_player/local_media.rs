@@ -345,6 +345,20 @@ pub(crate) const fn should_defer_web_video_mount(
     is_wasm && matches!(renderer_kind, RendererKind::Cpu) && render_tier.is_none()
 }
 
+/// Returns `true` when Web `VideoPlayer` runs on Rune's settled `SoftwareCpu` Canvas2D fallback
+/// (`wasm32` + `RendererKind::Cpu` + `RenderTier::SoftwareCpu`), where `CpuCanvas` composites
+/// `<video>` onto the 2D canvas after uploading UI pixels. In that fallback, chrome bars and
+/// active subtitles dock outside the video rectangle so controls are never occluded by video.
+pub(crate) const fn is_web_software_cpu_video(
+    is_wasm: bool,
+    renderer_kind: RendererKind,
+    render_tier: Option<RenderTier>,
+) -> bool {
+    is_wasm
+        && matches!(renderer_kind, RendererKind::Cpu)
+        && matches!(render_tier, Some(RenderTier::SoftwareCpu))
+}
+
 /// Inspects top-level ISO BMFF boxes using bounded seek-only I/O (at most 128 boxes).
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

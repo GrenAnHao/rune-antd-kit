@@ -1716,7 +1716,6 @@ fn desktop_video_player_demos_interact_and_settle_to_zero_fps_idle() {
 fn video_player_local_file_sniffing_verbatim_and_unfinalized_diagnostics() {
     use antd_rune::desktop::VideoPlayer;
     use antd_rune::testing::RuneTestHarness;
-    use rune::PlayerState;
     use std::path::PathBuf;
 
     let demo_mp4 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1783,6 +1782,7 @@ fn video_player_local_file_sniffing_verbatim_and_unfinalized_diagnostics() {
     // raw MediaSource::File fails on misnamed .mkv, while VideoPlayer sniffs & decodes 480x270!
     #[cfg(target_os = "windows")]
     {
+        use rune::PlayerState;
         let abs_mp4 = std::path::absolute(&demo_mp4).unwrap();
         let verbatim_mp4 = PathBuf::from(format!(r"\\?\{}", abs_mp4.display()));
 
