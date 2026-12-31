@@ -391,11 +391,21 @@ fn parity_layout_divider_flex_grid_layout_masonry_space_splitter() {
     let a_escaped = rect_of(&rt, "u-split/a")[2];
     assert!((a_escaped - a_dragged).abs() < 3.0, "Escape mid-drag must restore start ratio: a_start={a_start}, a_dragged={a_dragged}, a_mid={a_mid}, a_escaped={a_escaped}");
 
+    // Hover split bar to reveal ShowCollapsibleIcon::Auto buttons after Escape + settle_all landed hover fade-out.
+    let bar3 = rect_of(&rt, "u-split/bar");
+    rt.pointer_move(bar3[0] + bar3[2] * 0.5, bar3[1] + bar3[3] * 0.5);
+    rt.settle_all();
+    rt.frame(0.016);
+
     // Collapsible start button collapses pane A to ~0, hides collapse-start per official useResizable, and collapse-end restores pane A
     click_key(&mut rt, "u-split/collapse-start");
     assert!(rect_of(&rt, "u-split/a")[2] < 2.0, "collapse-start must collapse pane A to 0px");
     assert!(!has_key(&rt, "u-split/collapse-start"), "collapse-start must hide when pane A is collapsed");
     assert!(has_key(&rt, "u-split/collapse-end"), "collapse-end must remain available to expand pane A");
+    let bar4 = rect_of(&rt, "u-split/bar");
+    rt.pointer_move(bar4[0] + bar4[2] * 0.5, bar4[1] + bar4[3] * 0.5);
+    rt.settle_all();
+    rt.frame(0.016);
     click_key(&mut rt, "u-split/collapse-end");
     assert!(rect_of(&rt, "u-split/a")[2] > 100.0, "collapse-end must restore collapsed pane A");
 
