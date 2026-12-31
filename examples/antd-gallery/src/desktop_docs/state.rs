@@ -66,12 +66,35 @@ const DEMO_VIDEO_MP4: &[u8] = include_bytes!("../../assets/demo_video.mp4");
 fn materialize_demo_video_path() -> Option<PathBuf> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let path = std::env::temp_dir().join("antd-rune-gallery-demo-video-v2.mp4");
-        let needs_write = std::fs::metadata(&path)
-            .map(|m| m.len() != DEMO_VIDEO_MP4.len() as u64)
-            .unwrap_or(true);
-        if needs_write && std::fs::write(&path, DEMO_VIDEO_MP4).is_err() {
-            return None;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+        let dir = std::env::temp_dir();
+        let path = dir.join("antd-rune-gallery-demo-video-v2.mp4");
+        let expected_len = DEMO_VIDEO_MP4.len() as u64;
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() == expected_len) {
+            return Some(path);
+        }
+
+        // Write to a unique sibling file then atomically rename so parallel tests and
+        // Windows file-sharing checks never collide on the target path.
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(
+            "antd-rune-gallery-demo-video-v2-{}-{seq}.tmp",
+            std::process::id()
+        ));
+        if std::fs::write(&tmp, DEMO_VIDEO_MP4).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return std::fs::metadata(&path)
+                .is_ok_and(|m| m.len() == expected_len)
+                .then_some(path);
+        }
+        if std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            if !std::fs::metadata(&path).is_ok_and(|m| m.len() == expected_len) {
+                return None;
+            }
         }
         Some(path)
     }

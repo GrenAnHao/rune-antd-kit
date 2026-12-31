@@ -1,32 +1,34 @@
-//! Transport control bar, zero-drift timeline scrub bar, volume slider, filmstrip strip, and
-//! `PopupFrame` selector menus (Speed, Subtitles, Audio Tracks, Chapters, Aspect Fit) for
+//! Transport control bar, volume slider, shared HUD buttons, and keyboard handler for
 //! [`VideoPlayer`](super::VideoPlayer).
+//!
+//! Specialized control sub-surfaces live in sibling modules:
+//! - [`super::scrub`] — zero-drift timeline scrub bar and out-of-flow `PopupFrame` preview card
+//! - [`super::popups`] — elevated `PopupFrame` + `MenuRow` selector menus
+//! - [`super::filmstrip`] — off-UI-thread `rune::Thumbnails` filmstrip strip
 
 use std::f32::consts::PI;
 use std::rc::Rc;
 
 use rune::{
-    Anim, BoolHandler, Color, Cursor, Drag, DragHandler, El, HasPopup, Key, KeyHandler, Phase,
-    Player, PointerEvent, PointerHandler, Spring, StepHandler, SurfaceFit, TextStyle, Tx,
-    TxHandler, ValueHandler, col, el, row, text,
+    Anim, Color, Cursor, Drag, DragHandler, El, HasPopup, Key, KeyHandler, Phase, Player, Spring,
+    StepHandler, SurfaceFit, TextStyle, Tx, TxHandler, ValueHandler, col, el, row, text,
 };
 
 use antd_primitives::context::UiCtx;
 use antd_primitives::core_icons;
 use antd_primitives::host::{FileDialogOptions, FileFilter, HostState};
 use antd_primitives::icons::AntIcon;
-use antd_primitives::primitives::{
-    ConcentricRing, MenuRow, MenuRowPalette, PartModifiers, PopupDismiss, PopupFrame,
-    PopupWidthMode,
-};
+use antd_primitives::primitives::{ConcentricRing, PartModifiers};
 use antd_tokens::theme::AntTheme;
-use antd_tokens::types::{Placement, alpha_over, contrast_ratio, hex};
+use antd_tokens::types::{alpha_over, contrast_ratio, hex};
 
 use crate::locale::VideoPlayerLocale;
 
+use super::popups::push_active_popup;
+use super::scrub::{build_scrub_bar, push_hover_preview_popup};
 use super::state::{
-    VideoChapter, VideoPlayerStoreState, VideoPopupKind, clamp_seek_time, find_active_chapter,
-    format_rate_label, format_video_time, state_store_key,
+    VideoChapter, VideoPlayerStoreState, VideoPopupKind, format_rate_label, format_video_time,
+    state_store_key,
 };
 use super::{
     VideoAudioTrackChangeFn, VideoChapterSelectFn, VideoControlsLayout, VideoFitChangeFn,
@@ -286,412 +288,6 @@ pub(crate) fn ctrl_pill_btn(
     btn
 }
 
-/// Builds the interactive scrub bar with chapter notches, hover preview tracking, zero-drift drag,
-/// and `ConcentricRing` thumb.
-pub(crate) fn build_scrub_bar(c: &ControlsContext<'_>) -> El {
-    let player = c.player;
-    let duration = player
-        .and_then(|p| p.duration())
-        .filter(|d| d.is_finite() && *d > 0.0)
-        .unwrap_or(0.0);
-    let current_time = c
-        .store_state
-        .scrub_target
-        .unwrap_or_else(|| player.map_or(0.0, Player::time))
-        .clamp(0.0, duration.max(0.0));
-    let progress = if duration > 0.0 {
-        (current_time / duration).clamp(0.0, 1.0) as f32
-    } else {
-        0.0
-    };
-    let interactive = !c.disabled && !c.is_live && player.is_some() && duration > 0.0;
-    let step = if duration > 0.0 {
-        (duration / 20.0).clamp(0.1, 5.0)
-    } else {
-        1.0
-    };
-
-    let track_h = 4.0_f32;
-    let bar_h = 18.0_f32;
-    let thumb_d = 12.0_f32;
-    let thumb_ring_t = 2.5_f32;
-
-    let value_text = if duration > 0.0 {
-        format!(
-            "{} / {}",
-            format_video_time(current_time),
-            format_video_time(duration)
-        )
-    } else {
-        format_video_time(current_time)
-    };
-
-    // Hover indicator & floating preview card when hovering over the scrub bar.
-    let mut track_layers = el()
-        .key(format!("{}/scrub-layers", c.key))
-        .w_full()
-        .h(bar_h)
-        .child(
-            // Unfilled rail
-            el().key(format!("{}/scrub-rail", c.key))
-                .pin(Some(0.0), Some((bar_h - track_h) * 0.5), Some(0.0), None)
-                .h(track_h)
-                .radius(track_h * 0.5)
-                .fill(c.pal.track_bg)
-                .a11y_hidden()
-                .inert(),
-        )
-        .child(
-            // Filled progress bar (percent width via flex row)
-            row()
-                .key(format!("{}/scrub-fill-row", c.key))
-                .pin(Some(0.0), Some((bar_h - track_h) * 0.5), Some(0.0), None)
-                .h(track_h)
-                .a11y_hidden()
-                .inert()
-                .child(
-                    el().key(format!("{}/scrub-fill", c.key))
-                        .grow(progress.max(0.0001))
-                        .h(track_h)
-                        .radius(track_h * 0.5)
-                        .fill(if progress > 0.0005 {
-                            c.pal.track_fill
-                        } else {
-                            Color::TRANSPARENT
-                        }),
-                )
-                .child(el().grow((1.0 - progress).max(0.0001)).h(track_h)),
-        );
-
-    // Chapter notch markers along the scrub rail.
-    if duration > 0.0 && !c.chapters.is_empty() {
-        for (idx, ch) in c.chapters.iter().enumerate() {
-            if ch.start_secs <= 0.05 || ch.start_secs >= duration - 0.05 {
-                continue;
-            }
-            let frac = (ch.start_secs / duration).clamp(0.01, 0.99) as f32;
-            track_layers = track_layers.child(
-                row()
-                    .key(format!("{}/ch-mark-{idx}", c.key))
-                    .pin(Some(0.0), Some((bar_h - track_h) * 0.5), Some(0.0), None)
-                    .h(track_h)
-                    .a11y_hidden()
-                    .inert()
-                    .child(el().grow(frac).h(track_h))
-                    .child(
-                        el().w(2.0)
-                            .h(track_h)
-                            .fill(c.pal.surface_bg.alpha(0.85))
-                            .shrink_by(0.0),
-                    )
-                    .child(el().grow((1.0 - frac).max(0.001)).h(track_h)),
-            );
-        }
-    }
-
-    // Hover hairline indicator
-    if let Some(hover_t) = c.store_state.hover_time
-        && duration > 0.0
-    {
-        let h_frac = (hover_t / duration).clamp(0.0, 1.0) as f32;
-        track_layers = track_layers.child(
-            row()
-                .key(format!("{}/scrub-hover-line", c.key))
-                .pin(Some(0.0), Some(3.0), Some(0.0), None)
-                .h(bar_h - 6.0)
-                .a11y_hidden()
-                .inert()
-                .child(el().grow(h_frac.max(0.0001)).h(1.0))
-                .child(
-                    el().w(2.0)
-                        .h(bar_h - 6.0)
-                        .radius(1.0)
-                        .fill(c.pal.fg.alpha(0.75))
-                        .shrink_by(0.0),
-                )
-                .child(el().grow((1.0 - h_frac).max(0.0001)).h(1.0)),
-        );
-    }
-
-    // Anti-aliased ConcentricRing scrub thumb positioned proportionally along the rail.
-    let thumb_ring_color = if interactive {
-        c.pal.knob_ring
-    } else {
-        c.pal.fg_muted.alpha(0.45)
-    };
-    let thumb = ConcentricRing::new(thumb_d, thumb_ring_t, thumb_ring_color, c.pal.knob_inner)
-        .key(format!("{}/scrub-thumb", c.key))
-        .build()
-        .a11y_hidden()
-        .inert();
-    track_layers = track_layers.child(
-        row()
-            .key(format!("{}/scrub-thumb-row", c.key))
-            .pin(Some(0.0), Some((bar_h - thumb_d) * 0.5), Some(0.0), None)
-            .h(thumb_d)
-            .center_y()
-            .a11y_hidden()
-            .inert()
-            .child(el().grow(progress.max(0.0001)).h(1.0))
-            .child(thumb.shrink_by(0.0))
-            .child(el().grow((1.0 - progress).max(0.0001)).h(1.0)),
-    );
-
-    let mut scrub = el()
-        .key(format!("{}/scrub", c.key))
-        .role("slider")
-        .label(c.loc.seek_aria.clone())
-        .range_value(current_time, 0.0, duration.max(1e-6))
-        .range_step(step)
-        .a11y_value(value_text)
-        .w_full()
-        .h(bar_h)
-        .focusable(interactive)
-        .keyboard_focus_only()
-        .motion(Spring::NONE)
-        .child(track_layers);
-
-    if interactive {
-        let p = player.expect("interactive implies player").clone();
-        let store = c.cx.store().clone();
-        let scope = c.scope.to_owned();
-        let skey = state_store_key(c.key);
-
-        // Hover tracking for preview popup
-        let (st_m, sc_m, sk_m, dur_m) = (store.clone(), scope.clone(), skey.clone(), duration);
-        scrub = scrub
-            .cursor(Cursor::Pointer)
-            .on_pointer_move_local_handler(PointerHandler::from_erased(
-                move |_, ev: PointerEvent, tx: &mut Tx| {
-                    let w = ev.w.max(1.0);
-                    let inside = ev.x >= 0.0 && ev.x <= w && ev.y >= 0.0 && ev.y <= ev.h.max(1.0);
-                    if !inside {
-                        tx.live_only();
-                        return;
-                    }
-                    let norm = (ev.x / w).clamp(0.0, 1.0);
-                    let target = f64::from(norm) * dur_m;
-                    let mut changed = false;
-                    st_m.update_in_place_silent::<VideoPlayerStoreState>(
-                        &sc_m,
-                        &sk_m,
-                        VideoPlayerStoreState::default,
-                        |s| {
-                            if s.hover_time.is_none_or(|prev| (prev - target).abs() > 0.04) {
-                                s.hover_time = Some(target);
-                                s.hover_norm = norm;
-                                changed = true;
-                            }
-                        },
-                    );
-                    if changed {
-                        tx.instant();
-                    } else {
-                        tx.live_only();
-                    }
-                },
-            ));
-
-        let (st_h, sc_h, sk_h) = (store.clone(), scope.clone(), skey.clone());
-        scrub = scrub.on_hover_change_handler(BoolHandler::from_erased(move |_, inside, tx| {
-            if !inside {
-                let mut cleared = false;
-                st_h.update_in_place_silent::<VideoPlayerStoreState>(
-                    &sc_h,
-                    &sk_h,
-                    VideoPlayerStoreState::default,
-                    |s| {
-                        if s.hover_time.is_some() && s.scrub_target.is_none() {
-                            s.hover_time = None;
-                            cleared = true;
-                        }
-                    },
-                );
-                if cleared {
-                    tx.instant();
-                } else {
-                    tx.live_only();
-                }
-            } else {
-                tx.live_only();
-            }
-        }));
-
-        // Zero-drift drag scrubbing: Phase::Down saves start time in d.data; Move uses seek_fast;
-        // Escape restores saved start time; Up commits exact seek.
-        let (st_d, sc_d, sk_d, p_d, cb_d) = (
-            store.clone(),
-            scope.clone(),
-            skey.clone(),
-            p.clone(),
-            c.callbacks.on_seek.clone(),
-        );
-        scrub = scrub.on_drag_handler(DragHandler::from_erased(
-            move |sa, d: &mut Drag, tx: &mut Tx| {
-                let dur = p_d.duration().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(duration);
-                if dur <= 0.0 {
-                    return;
-                }
-                let norm = (d.x / d.w.max(1.0)).clamp(0.0, 1.0);
-                let target = f64::from(norm) * dur;
-                match d.phase {
-                    Phase::Down => {
-                        d.data = p_d.time() as f32;
-                        st_d.update_in_place::<VideoPlayerStoreState>(
-                            &sc_d,
-                            &sk_d,
-                            VideoPlayerStoreState::default,
-                            |s| {
-                                s.scrub_target = Some(target);
-                                s.hover_time = Some(target);
-                                s.hover_norm = norm;
-                            },
-                        );
-                        p_d.seek_fast(target);
-                        tx.instant();
-                    }
-                    Phase::Move => {
-                        st_d.update_in_place::<VideoPlayerStoreState>(
-                            &sc_d,
-                            &sk_d,
-                            VideoPlayerStoreState::default,
-                            |s| {
-                                s.scrub_target = Some(target);
-                                s.hover_time = Some(target);
-                                s.hover_norm = norm;
-                            },
-                        );
-                        p_d.seek_fast(target);
-                        tx.instant();
-                    }
-                    Phase::Up => {
-                        let final_t = if d.cancelled() {
-                            clamp_seek_time(f64::from(d.data), Some(dur))
-                        } else {
-                            clamp_seek_time(target, Some(dur))
-                        };
-                        let inside = d.x >= 0.0 && d.x <= d.w.max(1.0) && d.y >= 0.0 && d.y <= d.h.max(1.0);
-                        st_d.update_in_place::<VideoPlayerStoreState>(
-                            &sc_d,
-                            &sk_d,
-                            VideoPlayerStoreState::default,
-                            |s| {
-                                s.scrub_target = None;
-                                if !inside {
-                                    s.hover_time = None;
-                                }
-                            },
-                        );
-                        p_d.seek(final_t);
-                        if !d.cancelled()
-                            && let Some(cb) = &cb_d
-                        {
-                            cb(sa, final_t, tx);
-                        }
-                    }
-                }
-            },
-        ));
-
-        // Assistive technology Step / SetValue handlers
-        let (p_s, cb_s) = (p.clone(), c.callbacks.on_seek.clone());
-        scrub = scrub.on_step_handler(StepHandler::from_erased(move |sa, delta, tx| {
-            let dur = p_s.duration().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(duration);
-            if dur > 0.0 {
-                let next = (p_s.time() + f64::from(delta) * step).clamp(0.0, dur);
-                p_s.seek(next);
-                if let Some(cb) = &cb_s {
-                    cb(sa, next, tx);
-                }
-            }
-        }));
-
-        let (p_v, cb_v) = (p.clone(), c.callbacks.on_seek.clone());
-        scrub = scrub.on_set_value_handler(ValueHandler::from_erased(move |sa, val, tx| {
-            let next = clamp_seek_time(val, p_v.duration().or(Some(duration)));
-            p_v.seek(next);
-            if let Some(cb) = &cb_v {
-                cb(sa, next, tx);
-            }
-        }));
-    } else {
-        scrub = scrub.disabled(true);
-    }
-
-    c.parts.apply_part(VideoPlayerPart::ScrubBar, scrub, c.theme)
-}
-
-/// Builds the floating hover preview card positioned above the scrub bar when hovering a timestamp.
-pub(crate) fn build_hover_preview_card(c: &ControlsContext<'_>) -> Option<El> {
-    let hover_t = c.store_state.hover_time?;
-    let player = c.player?;
-    let duration = player.duration().filter(|d| d.is_finite() && *d > 0.0)?;
-    let norm = (hover_t / duration).clamp(0.0, 1.0) as f32;
-    let chapter = find_active_chapter(c.chapters, hover_t);
-
-    let thumb_pixels = c.store_state.filmstrip.as_ref().and_then(|strip| {
-        if strip.is_empty() {
-            return None;
-        }
-        let idx = ((norm * strip.len() as f32).floor() as usize).min(strip.len() - 1);
-        strip.frame(idx).and_then(|f| f.is_ready().then(|| f.pixels().clone()))
-    });
-
-    let mut card = col()
-        .key(format!("{}/preview-card", c.key))
-        .role("status")
-        .label(c.loc.preview_aria.clone())
-        .padding(4.0)
-        .gap(3.0)
-        .radius(6.0)
-        .fill(Color::srgb(0x0F172A))
-        .border(1.0, Color::WHITE.alpha(0.18))
-        .items_center()
-        .inert()
-        .motion(Spring::NONE);
-
-    if let Some(px) = thumb_pixels {
-        card = card.child(
-            el().w(120.0)
-                .h(68.0)
-                .radius(4.0)
-                .fill(Color::BLACK)
-                .clip_soft(0.0)
-                .pixels_fit(&px, SurfaceFit::Fill),
-        );
-    }
-
-    card = card.child(
-        text(format_video_time(hover_t))
-            .font(c.theme.font_tabular(11.5))
-            .color(Color::WHITE),
-    );
-    if let Some(ch) = chapter {
-        card = card.child(
-            text(ch.title.clone())
-                .font(TextStyle::new(11.0, 500.0).lh(14.0))
-                .color(Color::srgb(0xCBD5E1))
-                .max_w(136.0)
-                .truncate(),
-        );
-    }
-
-    let card = c.parts.apply_part(VideoPlayerPart::PreviewCard, card, c.theme);
-    let left_grow = norm.clamp(0.02, 0.98);
-    let right_grow = (1.0 - left_grow).max(0.02);
-
-    Some(
-        row()
-            .key(format!("{}/preview-row", c.key))
-            .w_full()
-            .px(8.0)
-            .inert()
-            .child(el().grow(left_grow))
-            .child(card.shrink_by(0.0))
-            .child(el().grow(right_grow)),
-    )
-}
-
 /// Builds the mute button + horizontal volume slider cluster.
 fn build_volume_control(c: &ControlsContext<'_>) -> El {
     let player = c.player;
@@ -806,14 +402,14 @@ fn build_volume_control(c: &ControlsContext<'_>) -> El {
                     },
                     c.pal.knob_inner,
                 )
-                    .key(format!("{}/volume-thumb", c.key))
-                    .build()
-                    .absolute(
-                        (vol * (slider_w - thumb_d)).clamp(0.0, slider_w - thumb_d),
-                        (slider_h - thumb_d) * 0.5,
-                    )
-                    .a11y_hidden()
-                    .inert(),
+                .key(format!("{}/volume-thumb", c.key))
+                .build()
+                .absolute(
+                    (vol * (slider_w - thumb_d)).clamp(0.0, slider_w - thumb_d),
+                    (slider_h - thumb_d) * 0.5,
+                )
+                .a11y_hidden()
+                .inert(),
             );
 
         if !disabled {
@@ -836,16 +432,46 @@ fn build_volume_control(c: &ControlsContext<'_>) -> El {
                     match d.phase {
                         Phase::Down => {
                             d.data = if p_d.muted() { 0.0 } else { p_d.volume() };
-                            apply_volume(&p_d, &store_d, &scope_d, &skey_d, target, &mut sa, &cb_vol, &cb_mute, tx);
+                            apply_volume(
+                                &p_d,
+                                &store_d,
+                                &scope_d,
+                                &skey_d,
+                                target,
+                                &mut sa,
+                                &cb_vol,
+                                &cb_mute,
+                                tx,
+                            );
                             tx.instant();
                         }
                         Phase::Move => {
-                            apply_volume(&p_d, &store_d, &scope_d, &skey_d, target, &mut sa, &cb_vol, &cb_mute, tx);
+                            apply_volume(
+                                &p_d,
+                                &store_d,
+                                &scope_d,
+                                &skey_d,
+                                target,
+                                &mut sa,
+                                &cb_vol,
+                                &cb_mute,
+                                tx,
+                            );
                             tx.instant();
                         }
                         Phase::Up => {
                             let final_v = if d.cancelled() { d.data } else { target };
-                            apply_volume(&p_d, &store_d, &scope_d, &skey_d, final_v, &mut sa, &cb_vol, &cb_mute, tx);
+                            apply_volume(
+                                &p_d,
+                                &store_d,
+                                &scope_d,
+                                &skey_d,
+                                final_v,
+                                &mut sa,
+                                &cb_vol,
+                                &cb_mute,
+                                tx,
+                            );
                         }
                     }
                 }));
@@ -858,11 +484,22 @@ fn build_volume_control(c: &ControlsContext<'_>) -> El {
                 c.callbacks.on_volume_change.clone(),
                 c.callbacks.on_mute_change.clone(),
             );
-            vol_slider = vol_slider.on_step_handler(StepHandler::from_erased(move |mut sa, delta, tx| {
-                let cur = if p_st.muted() { 0.0 } else { p_st.volume() };
-                let next = (cur + delta as f32 * 0.05).clamp(0.0, 1.0);
-                apply_volume(&p_st, &store_st, &scope_st, &skey_st, next, &mut sa, &cb_v_st, &cb_m_st, tx);
-            }));
+            vol_slider =
+                vol_slider.on_step_handler(StepHandler::from_erased(move |mut sa, delta, tx| {
+                    let cur = if p_st.muted() { 0.0 } else { p_st.volume() };
+                    let next = (cur + delta as f32 * 0.05).clamp(0.0, 1.0);
+                    apply_volume(
+                        &p_st,
+                        &store_st,
+                        &scope_st,
+                        &skey_st,
+                        next,
+                        &mut sa,
+                        &cb_v_st,
+                        &cb_m_st,
+                        tx,
+                    );
+                }));
 
             let (p_sv, store_sv, scope_sv, skey_sv, cb_v_sv, cb_m_sv) = (
                 p,
@@ -872,10 +509,21 @@ fn build_volume_control(c: &ControlsContext<'_>) -> El {
                 c.callbacks.on_volume_change.clone(),
                 c.callbacks.on_mute_change.clone(),
             );
-            vol_slider = vol_slider.on_set_value_handler(ValueHandler::from_erased(move |mut sa, val, tx| {
-                let next = (val as f32).clamp(0.0, 1.0);
-                apply_volume(&p_sv, &store_sv, &scope_sv, &skey_sv, next, &mut sa, &cb_v_sv, &cb_m_sv, tx);
-            }));
+            vol_slider =
+                vol_slider.on_set_value_handler(ValueHandler::from_erased(move |mut sa, val, tx| {
+                    let next = (val as f32).clamp(0.0, 1.0);
+                    apply_volume(
+                        &p_sv,
+                        &store_sv,
+                        &scope_sv,
+                        &skey_sv,
+                        next,
+                        &mut sa,
+                        &cb_v_sv,
+                        &cb_m_sv,
+                        tx,
+                    );
+                }));
         } else {
             vol_slider = vol_slider.disabled(true);
         }
@@ -943,8 +591,8 @@ fn toggle_popup_handler(
     })
 }
 
-/// Builds the full transport control bar (Overlay or Docked) and pushes any active selector
-/// popup into `cx.push_popup(...)`.
+/// Builds the full transport control bar (Overlay or Docked) and pushes any active floating
+/// popups (selector menu or out-of-flow hover preview card) into `cx.push_popup(...)`.
 pub(crate) fn build_control_bar(c: &ControlsContext<'_>) -> El {
     let player = c.player;
     let is_playing = player.is_some_and(Player::is_playing);
@@ -1077,7 +725,9 @@ pub(crate) fn build_control_bar(c: &ControlsContext<'_>) -> El {
             .store_state
             .scrub_target
             .unwrap_or_else(|| player.map_or(0.0, Player::time));
-        let dur_opt = player.and_then(|p| p.duration()).filter(|d| d.is_finite() && *d > 0.0);
+        let dur_opt = player
+            .and_then(|p| p.duration())
+            .filter(|d| d.is_finite() && *d > 0.0);
         let mut tc = match dur_opt {
             Some(dur) => format!("{} / {}", format_video_time(cur_t), format_video_time(dur)),
             None => format_video_time(cur_t),
@@ -1385,7 +1035,7 @@ pub(crate) fn build_control_bar(c: &ControlsContext<'_>) -> El {
         ));
     }
 
-    // Push any active floating selector popup into UiCtx's overlay collector.
+    // Push any active floating selector menu or out-of-flow scrub preview into UiCtx's overlay layer.
     push_active_popup(
         c,
         &speed_trigger_key,
@@ -1395,6 +1045,7 @@ pub(crate) fn build_control_bar(c: &ControlsContext<'_>) -> El {
         &fit_trigger_key,
         &audio_tracks,
     );
+    push_hover_preview_popup(c);
 
     let actions_row = row()
         .key(format!("{}/ctrl-actions", c.key))
@@ -1409,21 +1060,21 @@ pub(crate) fn build_control_bar(c: &ControlsContext<'_>) -> El {
 
     let mut bar = col()
         .key(format!("{}/control-bar", c.key))
+        .role("toolbar")
         .w_full()
         .min_w(0.0)
         .px(12.0)
-        .py(if c.pal.is_overlay { 8.0 } else { 8.0 })
+        .py(8.0)
         .gap(4.0);
 
-    if let Some(preview) = build_hover_preview_card(c) {
-        bar = bar.child(preview);
-    }
     if !c.is_live {
         bar = bar.child(build_scrub_bar(c));
     }
     bar = bar.child(actions_row);
 
     if c.pal.is_overlay {
+        // Swallow non-button pointer presses so clicks on timecode/padding never fall through
+        // to the underlying `stage-hit` play/pause toggle surface.
         bar = bar
             .fill(Color::srgb(0x0B0F17).alpha(0.76))
             .linear_gradient(
@@ -1433,7 +1084,9 @@ pub(crate) fn build_control_bar(c: &ControlsContext<'_>) -> El {
                     (0.35, Color::srgb(0x0B0F17).alpha(0.72)),
                     (1.0, Color::srgb(0x0B0F17).alpha(0.92)),
                 ],
-            );
+            )
+            .hit()
+            .on_press(TxHandler::from_erased(|_, tx| tx.live_only()));
     } else {
         bar = bar
             .fill(c.pal.surface_bg)
@@ -1441,547 +1094,6 @@ pub(crate) fn build_control_bar(c: &ControlsContext<'_>) -> El {
     }
 
     c.parts.apply_part(VideoPlayerPart::ControlBar, bar, c.theme)
-}
-
-/// Pushes the active selector menu (`PopupFrame` + `PopupDismiss` + `MenuRow`) into `cx.push_popup`.
-#[allow(clippy::too_many_arguments)]
-fn push_active_popup(
-    c: &ControlsContext<'_>,
-    speed_key: &str,
-    sub_key: &str,
-    audio_key: &str,
-    ch_key: &str,
-    fit_key: &str,
-    audio_tracks: &[rune::AudioTrackInfo],
-) {
-    let kind = c.store_state.active_popup;
-    if kind == VideoPopupKind::None {
-        return;
-    }
-
-    let store = c.cx.store().clone();
-    let scope = c.scope.to_owned();
-    let skey = state_store_key(c.key);
-    let close_handler = {
-        let (st, sc, sk) = (store.clone(), scope.clone(), skey.clone());
-        TxHandler::any(move |_| {
-            st.update_in_place::<VideoPlayerStoreState>(
-                &sc,
-                &sk,
-                VideoPlayerStoreState::default,
-                |s| s.active_popup = VideoPopupKind::None,
-            );
-        })
-    };
-
-    let (anchor_key, popup_label, rows): (&str, String, Vec<El>) = match kind {
-        VideoPopupKind::None => return,
-        VideoPopupKind::Speed => {
-            let cur_rate = c.player.map_or(1.0, Player::rate);
-            let mut items = Vec::with_capacity(c.rates.len());
-            for (idx, &r) in c.rates.iter().enumerate() {
-                let selected = (cur_rate - r).abs() < 0.01;
-                let pal = MenuRowPalette::dropdown(c.theme, selected, false, false);
-                let label = if (r - 1.0).abs() < 0.01 {
-                    format!("{} ({})", format_rate_label(r), c.loc.speed_normal)
-                } else {
-                    format_rate_label(r)
-                };
-                let (p_opt, st, sc, sk, cb) = (
-                    c.player.cloned(),
-                    store.clone(),
-                    scope.clone(),
-                    skey.clone(),
-                    c.callbacks.on_rate_change.clone(),
-                );
-                let item_el = MenuRow::new(format!("{}/speed-opt-{idx}", c.key), pal)
-                    .role("menuitemradio")
-                    .label(label.clone())
-                    .checked(selected)
-                    .px(10.0)
-                    .py(5.0)
-                    .justify_between(true)
-                    .child(
-                        text(label)
-                            .font(TextStyle::new(12.5, if selected { 600.0 } else { 400.0 }).lh(18.0))
-                            .color(pal.resolved_fg(selected)),
-                    )
-                    .child(if selected {
-                        AntIcon::new(&core_icons::CHECK)
-                            .size(12.0)
-                            .color(c.theme.primary.base)
-                            .build(c.cx)
-                    } else {
-                        el().w(12.0).h(12.0)
-                    })
-                    .build(c.theme)
-                    .on_press(TxHandler::from_erased(move |sa, tx| {
-                        if let Some(ref p) = p_opt {
-                            p.set_rate(r);
-                        }
-                        st.update_in_place::<VideoPlayerStoreState>(
-                            &sc,
-                            &sk,
-                            VideoPlayerStoreState::default,
-                            |s| s.active_popup = VideoPopupKind::None,
-                        );
-                        if let Some(f) = &cb {
-                            f(sa, r, tx);
-                        }
-                    }));
-                items.push(item_el);
-            }
-            (speed_key, c.loc.speed.clone(), items)
-        }
-        VideoPopupKind::Subtitles => {
-            let mut items = Vec::with_capacity(c.store_state.bound_subtitles.len() + 1);
-            let off_selected = c.store_state.active_subtitle_id.is_none();
-            let off_pal = MenuRowPalette::dropdown(c.theme, off_selected, false, false);
-            let (p_off, st_off, sc_off, sk_off, cb_off) = (
-                c.player.cloned(),
-                store.clone(),
-                scope.clone(),
-                skey.clone(),
-                c.callbacks.on_subtitle_change.clone(),
-            );
-            items.push(
-                MenuRow::new(format!("{}/sub-opt-off", c.key), off_pal)
-                    .role("menuitemradio")
-                    .label(c.loc.subtitles_off.clone())
-                    .checked(off_selected)
-                    .px(10.0)
-                    .py(5.0)
-                    .justify_between(true)
-                    .child(
-                        text(c.loc.subtitles_off.clone())
-                            .font(TextStyle::new(12.5, if off_selected { 600.0 } else { 400.0 }).lh(18.0))
-                            .color(off_pal.resolved_fg(off_selected)),
-                    )
-                    .child(if off_selected {
-                        AntIcon::new(&core_icons::CHECK)
-                            .size(12.0)
-                            .color(c.theme.primary.base)
-                            .build(c.cx)
-                    } else {
-                        el().w(12.0).h(12.0)
-                    })
-                    .build(c.theme)
-                    .on_press(TxHandler::from_erased(move |sa, tx| {
-                        if let Some(ref p) = p_off {
-                            p.select_text_track(None);
-                        }
-                        st_off.update_in_place::<VideoPlayerStoreState>(
-                            &sc_off,
-                            &sk_off,
-                            VideoPlayerStoreState::default,
-                            |s| {
-                                s.active_subtitle_id = None;
-                                s.active_popup = VideoPopupKind::None;
-                            },
-                        );
-                        if let Some(f) = &cb_off {
-                            f(sa, None, tx);
-                        }
-                    })),
-            );
-            for (idx, b) in c.store_state.bound_subtitles.iter().enumerate() {
-                let selected = c.store_state.active_subtitle_id.as_deref() == Some(b.user_id.as_str());
-                let pal = MenuRowPalette::dropdown(c.theme, selected, false, false);
-                let uid = b.user_id.clone();
-                let rid = b.rune_track_id;
-                let (p_s, st_s, sc_s, sk_s, cb_s) = (
-                    c.player.cloned(),
-                    store.clone(),
-                    scope.clone(),
-                    skey.clone(),
-                    c.callbacks.on_subtitle_change.clone(),
-                );
-                items.push(
-                    MenuRow::new(format!("{}/sub-opt-{idx}", c.key), pal)
-                        .role("menuitemradio")
-                        .label(b.label.clone())
-                        .checked(selected)
-                        .px(10.0)
-                        .py(5.0)
-                        .justify_between(true)
-                        .child(
-                            text(b.label.clone())
-                                .font(TextStyle::new(12.5, if selected { 600.0 } else { 400.0 }).lh(18.0))
-                                .color(pal.resolved_fg(selected)),
-                        )
-                        .child(if selected {
-                            AntIcon::new(&core_icons::CHECK)
-                                .size(12.0)
-                                .color(c.theme.primary.base)
-                                .build(c.cx)
-                        } else {
-                            el().w(12.0).h(12.0)
-                        })
-                        .build(c.theme)
-                        .on_press(TxHandler::from_erased(move |sa, tx| {
-                            if let Some(ref p) = p_s {
-                                p.select_text_track(Some(rid));
-                            }
-                            st_s.update_in_place::<VideoPlayerStoreState>(
-                                &sc_s,
-                                &sk_s,
-                                VideoPlayerStoreState::default,
-                                |s| {
-                                    s.active_subtitle_id = Some(uid.clone());
-                                    s.active_popup = VideoPopupKind::None;
-                                },
-                            );
-                            if let Some(f) = &cb_s {
-                                f(sa, Some(uid.clone()), tx);
-                            }
-                        })),
-                );
-            }
-            (sub_key, c.loc.subtitles.clone(), items)
-        }
-        VideoPopupKind::AudioTracks => {
-            let active_id = c.player.and_then(Player::active_audio_track);
-            let mut items = Vec::with_capacity(audio_tracks.len());
-            for (idx, tr) in audio_tracks.iter().enumerate() {
-                let selected = active_id == Some(tr.id);
-                let pal = MenuRowPalette::dropdown(c.theme, selected, false, false);
-                let label = tr
-                    .label
-                    .clone()
-                    .or_else(|| tr.language.clone())
-                    .unwrap_or_else(|| format!("{} #{}", c.loc.audio_track_default, idx + 1));
-                let tid = tr.id;
-                let (p_a, st_a, sc_a, sk_a, cb_a) = (
-                    c.player.cloned(),
-                    store.clone(),
-                    scope.clone(),
-                    skey.clone(),
-                    c.callbacks.on_audio_track_change.clone(),
-                );
-                items.push(
-                    MenuRow::new(format!("{}/audio-opt-{idx}", c.key), pal)
-                        .role("menuitemradio")
-                        .label(label.clone())
-                        .checked(selected)
-                        .px(10.0)
-                        .py(5.0)
-                        .justify_between(true)
-                        .child(
-                            text(label)
-                                .font(TextStyle::new(12.5, if selected { 600.0 } else { 400.0 }).lh(18.0))
-                                .color(pal.resolved_fg(selected)),
-                        )
-                        .child(if selected {
-                            AntIcon::new(&core_icons::CHECK)
-                                .size(12.0)
-                                .color(c.theme.primary.base)
-                                .build(c.cx)
-                        } else {
-                            el().w(12.0).h(12.0)
-                        })
-                        .build(c.theme)
-                        .on_press(TxHandler::from_erased(move |sa, tx| {
-                            if let Some(ref p) = p_a {
-                                let _ = p.select_audio_track(tid);
-                            }
-                            st_a.update_in_place::<VideoPlayerStoreState>(
-                                &sc_a,
-                                &sk_a,
-                                VideoPlayerStoreState::default,
-                                |s| s.active_popup = VideoPopupKind::None,
-                            );
-                            if let Some(f) = &cb_a {
-                                f(sa, tid, tx);
-                            }
-                        })),
-                );
-            }
-            (audio_key, c.loc.audio_tracks.clone(), items)
-        }
-        VideoPopupKind::Chapters => {
-            let cur_t = c.player.map_or(0.0, Player::time);
-            let active_ch = find_active_chapter(c.chapters, cur_t).map(|ch| ch.start_secs);
-            let mut items = Vec::with_capacity(c.chapters.len());
-            for (idx, ch) in c.chapters.iter().enumerate() {
-                let selected = active_ch.is_some_and(|s| (s - ch.start_secs).abs() < 1e-3);
-                let pal = MenuRowPalette::dropdown(c.theme, selected, false, false);
-                let time_str = format_video_time(ch.start_secs);
-                let ch_clone = ch.clone();
-                let (p_c, st_c, sc_c, sk_c, cb_ch, cb_seek) = (
-                    c.player.cloned(),
-                    store.clone(),
-                    scope.clone(),
-                    skey.clone(),
-                    c.callbacks.on_chapter_select.clone(),
-                    c.callbacks.on_seek.clone(),
-                );
-                items.push(
-                    MenuRow::new(format!("{}/chapter-opt-{idx}", c.key), pal)
-                        .role("menuitem")
-                        .label(format!("{} {}", time_str, ch.title))
-                        .px(10.0)
-                        .py(5.0)
-                        .justify_between(true)
-                        .child(
-                            text(ch.title.clone())
-                                .font(TextStyle::new(12.5, if selected { 600.0 } else { 400.0 }).lh(18.0))
-                                .color(pal.resolved_fg(selected))
-                                .truncate()
-                                .max_w(168.0),
-                        )
-                        .child(
-                            text(time_str)
-                                .font(c.theme.font_tabular(11.5))
-                                .color(c.theme.color_text_secondary)
-                                .shrink_by(0.0),
-                        )
-                        .build(c.theme)
-                        .on_press(TxHandler::from_erased(move |mut sa, tx| {
-                            if let Some(ref p) = p_c {
-                                p.seek(ch_clone.start_secs);
-                            }
-                            st_c.update_in_place::<VideoPlayerStoreState>(
-                                &sc_c,
-                                &sk_c,
-                                VideoPlayerStoreState::default,
-                                |s| s.active_popup = VideoPopupKind::None,
-                            );
-                            if let Some(f) = &cb_seek {
-                                f(sa.reborrow(), ch_clone.start_secs, tx);
-                            }
-                            if let Some(f) = &cb_ch {
-                                f(sa, ch_clone.clone(), tx);
-                            }
-                        })),
-                );
-            }
-            (ch_key, c.loc.chapters.clone(), items)
-        }
-        VideoPopupKind::Fit => {
-            let options = [
-                (SurfaceFit::Fit, c.loc.fit_contain.clone(), "fit"),
-                (SurfaceFit::Fill, c.loc.fit_cover.clone(), "fill"),
-                (SurfaceFit::Stretch, c.loc.fit_stretch.clone(), "stretch"),
-            ];
-            let mut items = Vec::with_capacity(options.len());
-            for (fit_val, lbl, id) in options {
-                let selected = c.store_state.fit == fit_val;
-                let pal = MenuRowPalette::dropdown(c.theme, selected, false, false);
-                let (st_f, sc_f, sk_f, cb_f) = (
-                    store.clone(),
-                    scope.clone(),
-                    skey.clone(),
-                    c.callbacks.on_fit_change.clone(),
-                );
-                items.push(
-                    MenuRow::new(format!("{}/fit-opt-{id}", c.key), pal)
-                        .role("menuitemradio")
-                        .label(lbl.clone())
-                        .checked(selected)
-                        .px(10.0)
-                        .py(5.0)
-                        .justify_between(true)
-                        .child(
-                            text(lbl)
-                                .font(TextStyle::new(12.5, if selected { 600.0 } else { 400.0 }).lh(18.0))
-                                .color(pal.resolved_fg(selected)),
-                        )
-                        .child(if selected {
-                            AntIcon::new(&core_icons::CHECK)
-                                .size(12.0)
-                                .color(c.theme.primary.base)
-                                .build(c.cx)
-                        } else {
-                            el().w(12.0).h(12.0)
-                        })
-                        .build(c.theme)
-                        .on_press(TxHandler::from_erased(move |sa, tx| {
-                            st_f.update_in_place::<VideoPlayerStoreState>(
-                                &sc_f,
-                                &sk_f,
-                                VideoPlayerStoreState::default,
-                                |s| {
-                                    s.fit = fit_val;
-                                    s.active_popup = VideoPopupKind::None;
-                                },
-                            );
-                            if let Some(f) = &cb_f {
-                                f(sa, fit_val, tx);
-                            }
-                        })),
-                );
-            }
-            (fit_key, c.loc.fit_mode.clone(), items)
-        }
-    };
-
-    if rows.is_empty() {
-        return;
-    }
-
-    let popup_key = format!("{}/popup", c.key);
-    PopupDismiss::new(format!("{}/popup-dismiss", c.key), close_handler.clone())
-        .protect_popup(popup_key.clone())
-        .protect_trigger(anchor_key.to_owned())
-        .push(c.cx);
-
-    let popup_gap = if c.is_live { 8.0 } else { 28.0 };
-    let popup = PopupFrame::new(popup_key, anchor_key)
-        .placement(Placement::TopRight)
-        .gap(popup_gap)
-        .width_mode(PopupWidthMode::FitContent)
-        .min_width(132.0)
-        .max_height(240.0)
-        .role("menu")
-        .label(popup_label)
-        .focus_return(anchor_key)
-        .swallow_press(true)
-        .on_close(close_handler)
-        .children(rows)
-        .build(c.cx);
-
-    let popup = c.parts.apply_part(VideoPlayerPart::PopupMenu, popup, c.theme);
-    c.cx.push_popup(popup);
-}
-
-/// Builds the optional off-UI-thread filmstrip thumbnail timeline below the control bar.
-pub(crate) fn build_filmstrip(c: &ControlsContext<'_>) -> Option<El> {
-    let strip = c.store_state.filmstrip.as_ref()?;
-    if strip.is_empty() {
-        return None;
-    }
-    let player = c.player?;
-    let duration = player.duration().filter(|d| d.is_finite() && *d > 0.0)?;
-    let cur_t = c.store_state.scrub_target.unwrap_or_else(|| player.time());
-    let active_idx = ((cur_t / duration).clamp(0.0, 0.9999) * strip.len() as f64) as usize;
-
-    let strip_h = if c.compact { 52.0 } else { 76.0 };
-    let mut tiles = row()
-        .key(format!("{}/filmstrip", c.key))
-        .role("group")
-        .label(c.loc.filmstrip_aria.clone())
-        .w_full()
-        .h(strip_h)
-        .px(8.0)
-        .py(6.0)
-        .gap(6.0)
-        .fill(c.theme.color_bg_layout)
-        .border_sides([1.0, 0.0, 0.0, 0.0], c.theme.color_border_secondary);
-
-    let store = c.cx.store().clone();
-    let scope = c.scope.to_owned();
-    let skey = state_store_key(c.key);
-
-    for (idx, frame) in strip.frames().iter().enumerate() {
-        let t = frame.requested_time();
-        let active = idx == active_idx;
-        let ts_text = format_video_time(t);
-        let label = c.loc.format_seek_to(&ts_text);
-        let mut tile = el()
-            .key(format!("{}/filmstrip-tile-{idx}", c.key))
-            .role("button")
-            .label(label)
-            .grow(1.0)
-            .min_w(0.0)
-            .h_full()
-            .radius(5.0)
-            .fill(Color::srgb(0x0B0F17))
-            .border(
-                if active { 2.0 } else { 1.0 },
-                if active {
-                    c.theme.primary.base
-                } else {
-                    c.theme.color_border_secondary
-                },
-            )
-            .clip_soft(0.0)
-            .cursor(Cursor::Pointer)
-            .focusable(!c.disabled)
-            .keyboard_focus_only()
-            .press_on_return()
-            .motion(Spring::NONE)
-            .hover_motion(Anim::INSTANT, Anim::INSTANT);
-
-        // Always attach `pixels_fit(frame.pixels())` so Rune's native Pixels observer wakes the
-        // window the moment each background thumbnail lands without changing tree topology.
-        tile = tile.child(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .pixels_fit(frame.pixels(), SurfaceFit::Fit)
-                .a11y_hidden()
-                .inert(),
-        );
-        if frame.is_ready() {
-            tile = tile.child(
-                el().pin(None, None, Some(4.0), Some(3.0))
-                    .px(4.0)
-                    .py(1.0)
-                    .radius(3.0)
-                    .fill(Color::srgb(0x0B0F17).alpha(0.84))
-                    .a11y_hidden()
-                    .inert()
-                    .child(
-                        text(ts_text)
-                            .font(c.theme.font_tabular(9.5))
-                            .color(Color::WHITE),
-                    ),
-            );
-        } else {
-            tile = tile.child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .center()
-                    .a11y_hidden()
-                    .inert()
-                    .child(
-                        text(ts_text)
-                            .font(c.theme.font_tabular(10.5))
-                            .color(Color::srgb(0xCBD5E1)),
-                    ),
-            );
-        }
-
-        if active {
-            tile = tile.child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), None)
-                    .h(2.5)
-                    .fill(Color::WHITE)
-                    .a11y_hidden()
-                    .inert(),
-            );
-        }
-
-        if !c.disabled {
-            let p_c = player.clone();
-            let cb_seek = c.callbacks.on_seek.clone();
-            tile = tile.on_press(TxHandler::from_erased(move |sa, tx| {
-                p_c.seek(t);
-                if let Some(f) = &cb_seek {
-                    f(sa, t, tx);
-                }
-            }));
-
-            let (st_h, sc_h, sk_h, dur_h) = (store.clone(), scope.clone(), skey.clone(), duration);
-            tile = tile.on_hover_change_handler(BoolHandler::from_erased(move |_, inside, tx| {
-                st_h.update_in_place_silent::<VideoPlayerStoreState>(
-                    &sc_h,
-                    &sk_h,
-                    VideoPlayerStoreState::default,
-                    |s| {
-                        if inside {
-                            s.hover_time = Some(t);
-                            s.hover_norm = (t / dur_h).clamp(0.0, 1.0) as f32;
-                        } else if s.hover_time.is_some_and(|ht| (ht - t).abs() < 1e-3) {
-                            s.hover_time = None;
-                        }
-                    },
-                );
-                tx.instant();
-            }));
-        }
-
-        tiles = tiles.child(tile);
-    }
-
-    Some(c.parts.apply_part(VideoPlayerPart::Filmstrip, tiles, c.theme))
 }
 
 /// Builds the root keyboard shortcut handler attached to the player container.
@@ -1992,7 +1104,8 @@ pub(crate) fn build_player_key_handler(
     callbacks: ControlCallbacks,
 ) -> KeyHandler {
     KeyHandler::from_erased(move |mut sa, ev: &rune::KeyEvent, tx: &mut Tx| {
-        let ctrl = super::state::VideoPlayerController::new(store.clone(), scope.clone(), key.clone());
+        let ctrl =
+            super::state::VideoPlayerController::new(store.clone(), scope.clone(), key.clone());
         let before = ctrl.snapshot();
         let handled = ctrl.handle_key(ev, tx);
         if handled {

@@ -121,6 +121,8 @@ pub(crate) struct BoundSubtitleTrack {
 #[derive(Clone)]
 pub(crate) struct VideoPlayerStoreState {
     pub(crate) fingerprint: SourceFingerprint,
+    pub(crate) last_builder_fingerprint: SourceFingerprint,
+    pub(crate) has_builder_fingerprint: bool,
     pub(crate) player: Option<Player>,
     pub(crate) owned_player: bool,
     pub(crate) local_override_source: Option<MediaSource>,
@@ -140,13 +142,14 @@ pub(crate) struct VideoPlayerStoreState {
     pub(crate) bound_subtitles: Vec<BoundSubtitleTrack>,
     pub(crate) active_subtitle_id: Option<String>,
     pub(crate) stage_width: f32,
-    pub(crate) retry_nonce: u64,
 }
 
 impl Default for VideoPlayerStoreState {
     fn default() -> Self {
         Self {
             fingerprint: SourceFingerprint::None,
+            last_builder_fingerprint: SourceFingerprint::None,
+            has_builder_fingerprint: false,
             player: None,
             owned_player: false,
             local_override_source: None,
@@ -166,7 +169,6 @@ impl Default for VideoPlayerStoreState {
             bound_subtitles: Vec::new(),
             active_subtitle_id: None,
             stage_width: 640.0,
-            retry_nonce: 0,
         }
     }
 }
@@ -444,6 +446,21 @@ pub(crate) fn sync_player_state(
                 st.fullscreen = fs;
             }
 
+            let builder_fp = match backing {
+                VideoPlayerBacking::None => SourceFingerprint::None,
+                VideoPlayerBacking::Source { source, video_only } => {
+                    SourceFingerprint::from_media_source(source, *video_only)
+                }
+                VideoPlayerBacking::External(p) => SourceFingerprint::External(p.surface().id()),
+            };
+            // Clear any prior local-picker override whenever the caller updates the builder backing.
+            if st.has_builder_fingerprint && st.last_builder_fingerprint != builder_fp {
+                st.local_override_source = None;
+                st.local_override_title = None;
+            }
+            st.last_builder_fingerprint = builder_fp.clone();
+            st.has_builder_fingerprint = true;
+
             // Local file picker override takes precedence over builder source until replaced.
             let desired = if let Some(ref src) = st.local_override_source {
                 (
@@ -453,17 +470,11 @@ pub(crate) fn sync_player_state(
                 )
             } else {
                 match backing {
-                    VideoPlayerBacking::None => (SourceFingerprint::None, None, None),
-                    VideoPlayerBacking::Source { source, video_only } => (
-                        SourceFingerprint::from_media_source(source, *video_only),
-                        Some((source.clone(), *video_only)),
-                        None,
-                    ),
-                    VideoPlayerBacking::External(p) => (
-                        SourceFingerprint::External(p.surface().id()),
-                        None,
-                        Some(p.clone()),
-                    ),
+                    VideoPlayerBacking::None => (builder_fp, None, None),
+                    VideoPlayerBacking::Source { source, video_only } => {
+                        (builder_fp, Some((source.clone(), *video_only)), None)
+                    }
+                    VideoPlayerBacking::External(p) => (builder_fp, None, Some(p.clone())),
                 }
             };
 
@@ -543,9 +554,13 @@ pub(crate) fn sync_player_state(
                     st.last_non_zero_volume = p.volume();
                 }
 
-                // Sync subtitle tracks whenever track list changes or source changed.
+                // Sync subtitle tracks whenever track list changes or source changed, without
+                // wiping pre-attached text tracks on external `Player` handles when no builder
+                // subtitle tracks are managed.
                 let sig = subtitle_tracks_signature(subtitle_tracks);
-                if source_changed || st.subtitle_sig != sig {
+                if (source_changed || st.subtitle_sig != sig)
+                    && (!subtitle_tracks.is_empty() || !st.bound_subtitles.is_empty())
+                {
                     let prev_active = st.active_subtitle_id.clone();
                     p.clear_text_tracks();
                     st.bound_subtitles.clear();
@@ -587,6 +602,8 @@ pub(crate) fn sync_player_state(
                         p.select_text_track(None);
                         st.active_subtitle_id = None;
                     }
+                    st.subtitle_sig = sig;
+                } else if source_changed && subtitle_tracks.is_empty() {
                     st.subtitle_sig = sig;
                 }
 
@@ -685,13 +702,17 @@ impl VideoPlayerController {
         true
     }
 
-    /// Toggles between playing and paused, returning the new playing state.
+    /// Toggles between playing and paused, replaying from `0.0` when ended, and returning the
+    /// new playing state.
     pub fn toggle_play(&self) -> Option<bool> {
         let p = self.player()?;
         if p.is_playing() {
             p.pause();
             Some(false)
         } else {
+            if matches!(p.state(), PlayerState::Ended) {
+                p.seek(0.0);
+            }
             p.play();
             Some(true)
         }
@@ -858,7 +879,6 @@ impl VideoPlayerController {
             &self.skey(),
             VideoPlayerStoreState::default,
             |st| {
-                st.retry_nonce = st.retry_nonce.wrapping_add(1);
                 st.fingerprint = SourceFingerprint::None;
             },
         );
@@ -1033,11 +1053,24 @@ impl VideoPlayerController {
                 true
             }
             Key::Up => {
-                let _ = self.set_volume((p.volume() + 0.05).min(1.0));
+                if p.has_sound() == Some(false) {
+                    return false;
+                }
+                let cur = if p.muted() { 0.0 } else { p.volume() };
+                let _ = self.set_volume((cur + 0.05).min(1.0));
                 true
             }
             Key::Down => {
-                let _ = self.set_volume((p.volume() - 0.05).max(0.0));
+                if p.has_sound() == Some(false) {
+                    return false;
+                }
+                let cur = if p.muted() { 0.0 } else { p.volume() };
+                let next = (cur - 0.05).max(0.0);
+                if next <= 0.001 {
+                    p.set_muted(true);
+                } else {
+                    let _ = self.set_volume(next);
+                }
                 true
             }
             Key::Text(t) if t.eq_ignore_ascii_case("m") => {

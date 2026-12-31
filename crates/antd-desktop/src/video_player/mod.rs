@@ -18,7 +18,10 @@
 //!   exact `Player::seek` on release, and restores the saved start value on `Escape`.
 
 mod controls;
+mod filmstrip;
+mod popups;
 mod render;
+mod scrub;
 mod state;
 #[cfg(test)]
 mod tests;

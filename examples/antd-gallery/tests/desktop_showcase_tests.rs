@@ -1548,6 +1548,120 @@ fn desktop_video_player_demos_interact_and_settle_to_zero_fps_idle() {
     assert!(rt.find("dvp-compact-player").is_some());
     assert!(rt.find("dvp-empty-player/empty-state").is_some());
 
+    // Verify Overlay HUD chrome (timecode & top-bar) swallows presses without toggling playback
+    {
+        let ctrl_before = antd_rune::desktop::VideoPlayer::controller(
+            rt.state.store.clone(),
+            "doc/desktop-video-player",
+            "dvp-studio-player",
+        );
+        let was_playing = ctrl_before.snapshot().is_some_and(|s| s.playing);
+        assert!(!was_playing, "studio player should start paused");
+        let prev_event = rt.state.desktop.vp_last_event.clone();
+
+        click_key(&mut rt, "dvp-studio-player/timecode");
+        rt.frame(0.016);
+        assert!(
+            !ctrl_before.snapshot().is_some_and(|s| s.playing),
+            "clicking Overlay timecode must not fall through to stage-hit and start playback"
+        );
+        assert_eq!(
+            rt.state.desktop.vp_last_event, prev_event,
+            "clicking Overlay timecode must not fire on_play_toggle"
+        );
+
+        // Hover scrub bar in Overlay mode and confirm control-bar & scrub have zero layout shift
+        let bar_before = rect_of(&rt, "dvp-studio-player/control-bar");
+        let scrub_before = rect_of(&rt, "dvp-studio-player/scrub");
+        let sx = scrub_before[0] + scrub_before[2] * 0.5;
+        let sy = scrub_before[1] + scrub_before[3] * 0.5;
+        for _ in 0..4 {
+            rt.pointer_move(sx, sy);
+            rt.frame(0.016);
+            let bar_now = rect_of(&rt, "dvp-studio-player/control-bar");
+            let scrub_now = rect_of(&rt, "dvp-studio-player/scrub");
+            assert!(
+                (bar_now[1] - bar_before[1]).abs() < 0.01
+                    && (bar_now[3] - bar_before[3]).abs() < 0.01,
+                "Overlay control-bar must not grow/shift on scrub hover: before={bar_before:?} now={bar_now:?}"
+            );
+            assert!(
+                (scrub_now[1] - scrub_before[1]).abs() < 0.01,
+                "Overlay scrub bar must not shift on hover: before={scrub_before:?} now={scrub_now:?}"
+            );
+        }
+        let opt_rect = |rt: &rune::Runtime<GalleryState>, k: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(k))
+                .map(|e| e.rect)
+        };
+        if let (Some(p), Some(s)) = (
+            opt_rect(&rt, "dvp-studio-player/preview-card"),
+            opt_rect(&rt, "dvp-studio-player/subtitle-pill"),
+        ) {
+            let overlap_y = (p[1] + p[3]).min(s[1] + s[3]) - p[1].max(s[1]);
+            assert!(
+                overlap_y <= 0.5,
+                "Overlay preview-card {p:?} must not overlap subtitle-pill {s:?}"
+            );
+        }
+        rt.pointer_move(8.0, 8.0);
+        rt.frame(0.016);
+    }
+
+    // Hover Docked scrub bar & filmstrip tile across multiple frames: assert zero Δy & zero oscillation
+    {
+        let opt_rect = |rt: &rune::Runtime<GalleryState>, k: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(k))
+                .map(|e| e.rect)
+        };
+        let bar_before = rect_of(&rt, "dvp-docked-player/control-bar");
+        let scrub_before = rect_of(&rt, "dvp-docked-player/scrub");
+        let film_before = opt_rect(&rt, "dvp-docked-player/filmstrip");
+        let sx = scrub_before[0] + scrub_before[2] * 0.45;
+        let sy = scrub_before[1] + scrub_before[3] * 0.5;
+        for _ in 0..6 {
+            rt.pointer_move(sx, sy);
+            rt.frame(0.016);
+            let bar_now = rect_of(&rt, "dvp-docked-player/control-bar");
+            let scrub_now = rect_of(&rt, "dvp-docked-player/scrub");
+            assert!(
+                (bar_now[1] - bar_before[1]).abs() < 0.01
+                    && (bar_now[3] - bar_before[3]).abs() < 0.01,
+                "Docked control-bar must not shift on scrub hover: before={bar_before:?} now={bar_now:?}"
+            );
+            assert!(
+                (scrub_now[1] - scrub_before[1]).abs() < 0.01,
+                "Docked scrub must not shift on hover: before={scrub_before:?} now={scrub_now:?}"
+            );
+            if let Some(fb) = film_before {
+                let fn_now = rect_of(&rt, "dvp-docked-player/filmstrip");
+                assert!(
+                    (fn_now[1] - fb[1]).abs() < 0.01,
+                    "Docked filmstrip must not shift on scrub hover: before={fb:?} now={fn_now:?}"
+                );
+            }
+        }
+        if let Some(tr) = opt_rect(&rt, "dvp-docked-player/filmstrip-tile-2") {
+            let tx = tr[0] + tr[2] * 0.5;
+            let ty = tr[1] + tr[3] * 0.5;
+            for _ in 0..6 {
+                rt.pointer_move(tx, ty);
+                rt.frame(0.016);
+                let tr_now = rect_of(&rt, "dvp-docked-player/filmstrip-tile-2");
+                assert!(
+                    (tr_now[1] - tr[1]).abs() < 0.01,
+                    "Docked filmstrip-tile-2 must not shift or oscillate on hover: before={tr:?} now={tr_now:?}"
+                );
+            }
+        }
+        rt.pointer_move(8.0, 8.0);
+        rt.frame(0.016);
+    }
+
     // Open speed menu on studio player, select 1.5x (index 5), verify popup closes & callback fires
     click_key(&mut rt, "dvp-studio-player/speed-btn");
     rt.frame(0.016);

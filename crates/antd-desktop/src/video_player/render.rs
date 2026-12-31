@@ -15,14 +15,15 @@ use antd_primitives::host::{FileDialogOptions, FileFilter, HostState};
 use antd_primitives::icons::AntIcon;
 use antd_primitives::primitives::{CircularArc, ConcentricRing};
 use antd_tokens::theme::AntTheme;
-use antd_tokens::types::hex;
 
 use crate::locale::{DesktopLocale, VideoPlayerLocale};
 
 use super::controls::{
     ControlCallbacks, ControlsContext, ControlsPalette, VIDEO_EXTENSIONS, build_control_bar,
-    build_filmstrip, build_player_key_handler,
+    build_player_key_handler,
 };
+use super::filmstrip::build_filmstrip;
+use super::popups::is_popup_eligible;
 use super::state::{
     VideoChapter, VideoPlayerStoreState, VideoPopupKind, find_active_chapter, merge_chapters,
     resolve_stage_height, state_store_key, sync_player_state,
@@ -42,7 +43,7 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
     let store = cx.store();
     let scope = cx.scope();
 
-    let store_state = sync_player_state(
+    let mut store_state = sync_player_state(
         store,
         scope,
         &vp.key,
@@ -65,6 +66,58 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
         vp.filmstrip_count,
     );
 
+    let effective_width = vp.width.unwrap_or(store_state.stage_width).max(240.0);
+    let compact = effective_width < 460.0;
+    let embedded_chapters = store_state
+        .player
+        .as_ref()
+        .map_or_else(Vec::new, Player::chapters);
+    let chapters = merge_chapters(&embedded_chapters, &vp.chapters);
+    let audio_track_count = store_state
+        .player
+        .as_ref()
+        .map_or(0, |p| p.audio_tracks().len());
+
+    // Clear stale popups (or hover/scrub states when disabled) when the player becomes disabled
+    // or resizes into compact mode where the popup's trigger button is unmounted.
+    let popup_invalid = store_state.active_popup != VideoPopupKind::None
+        && !is_popup_eligible(
+            store_state.active_popup,
+            vp.disabled,
+            store_state.player.is_some(),
+            compact,
+            !store_state.bound_subtitles.is_empty(),
+            !chapters.is_empty(),
+            audio_track_count,
+            vp.show_fit_toggle,
+        );
+    let disabled_hover_dirty =
+        vp.disabled && (store_state.hover_time.is_some() || store_state.scrub_target.is_some());
+    if popup_invalid || disabled_hover_dirty {
+        let skey = state_store_key(&vp.key);
+        store.update_in_place_silent::<VideoPlayerStoreState>(
+            scope,
+            &skey,
+            VideoPlayerStoreState::default,
+            |st| {
+                if popup_invalid {
+                    st.active_popup = VideoPopupKind::None;
+                }
+                if vp.disabled {
+                    st.hover_time = None;
+                    st.scrub_target = None;
+                }
+            },
+        );
+        if popup_invalid {
+            store_state.active_popup = VideoPopupKind::None;
+        }
+        if vp.disabled {
+            store_state.hover_time = None;
+            store_state.scrub_target = None;
+        }
+    }
+
     let player = store_state.player.as_ref();
     let player_state = player.map(Player::state);
     let is_playing = player.is_some_and(Player::is_playing);
@@ -78,15 +131,11 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
     let is_live = player.is_some_and(|p| {
         p.duration().is_none() && matches!(p.state(), PlayerState::Playing | PlayerState::Ready)
     });
-    let embedded_chapters = player.map_or_else(Vec::new, Player::chapters);
-    let chapters = merge_chapters(&embedded_chapters, &vp.chapters);
     let cur_time = store_state
         .scrub_target
         .unwrap_or_else(|| player.map_or(0.0, Player::time));
     let active_chapter = find_active_chapter(&chapters, cur_time);
 
-    let effective_width = vp.width.unwrap_or(store_state.stage_width).max(240.0);
-    let compact = effective_width < 460.0;
     let stage_h = resolve_stage_height(
         vp.height,
         vp.aspect_ratio,
@@ -148,6 +197,10 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
             player,
             is_live,
             is_playing,
+            is_loading,
+            is_buffering,
+            is_ended,
+            failed_msg.is_some(),
             compact,
             pal,
             loc,
@@ -281,8 +334,18 @@ pub(crate) fn build_video_player(vp: VideoPlayer, cx: &UiCtx) -> El {
         && !cue_text.trim().is_empty()
     {
         let narrow = effective_width < 560.0;
+        let preview_floating = !vp.disabled
+            && !is_live
+            && store_state.hover_time.is_some()
+            && store_state.active_popup == VideoPopupKind::None;
         let bottom_offset = match (vp.controls_layout, vp.show_controls) {
-            (VideoControlsLayout::Overlay, true) => if narrow { 62.0 } else { 68.0 },
+            (VideoControlsLayout::Overlay, true) => {
+                if preview_floating && !narrow && store_state.filmstrip.is_none() {
+                    122.0
+                } else {
+                    68.0
+                }
+            }
             _ => 12.0,
         };
         let sub_pill = el()
@@ -484,6 +547,10 @@ fn build_top_bar(
     player: Option<&Player>,
     is_live: bool,
     is_playing: bool,
+    is_loading: bool,
+    is_buffering: bool,
+    is_ended: bool,
+    is_failed: bool,
     compact: bool,
     pal: ControlsPalette,
     loc: &VideoPlayerLocale,
@@ -586,10 +653,18 @@ fn build_top_bar(
                 theme,
             ));
         }
-        let status_label = if is_live {
+        let status_label = if is_failed {
+            loc.status_error.clone()
+        } else if is_loading {
+            loc.status_loading.clone()
+        } else if is_buffering {
+            loc.status_buffering.clone()
+        } else if is_live {
             loc.status_live.clone()
         } else if is_playing {
             loc.status_playing.clone()
+        } else if is_ended {
+            loc.status_ended.clone()
         } else {
             loc.status_idle.clone()
         };
@@ -603,6 +678,7 @@ fn build_top_bar(
 
     let mut bar = row()
         .key(format!("{}/top-bar", vp.key))
+        .role("toolbar")
         .w_full()
         .min_w(0.0)
         .px(12.0)
@@ -622,7 +698,9 @@ fn build_top_bar(
                     (0.0, stage_bg().alpha(0.84)),
                     (1.0, stage_bg().alpha(0.08)),
                 ],
-            );
+            )
+            .hit()
+            .on_press(TxHandler::from_erased(|_, tx| tx.live_only()));
     } else {
         bar = bar
             .fill(pal.surface_bg)
@@ -706,8 +784,8 @@ fn build_status_overlay(
                 .px(12.0)
                 .gap(6.0)
                 .radius(6.0)
-                .fill(hex(0x1677FF))
-                .hover_fill(hex(0x4096FF))
+                .fill(theme.primary.base)
+                .hover_fill(theme.primary.hover)
                 .center()
                 .cursor(Cursor::Pointer)
                 .focusable(true)
@@ -780,7 +858,7 @@ fn build_status_overlay(
         let store = cx.store().clone();
         let scope = cx.scope().to_owned();
         let skey = state_store_key(&vp.key);
-        let retry_btn = row()
+        let mut retry_btn = row()
             .key(format!("{}/retry-btn", vp.key))
             .role("button")
             .label(loc.retry.clone())
@@ -788,10 +866,17 @@ fn build_status_overlay(
             .px(12.0)
             .gap(6.0)
             .radius(6.0)
-            .fill(hex(0x1677FF))
-            .hover_fill(hex(0x4096FF))
+            .fill(if vp.disabled {
+                theme.color_fill_secondary
+            } else {
+                theme.primary.base
+            })
             .center()
-            .cursor(Cursor::Pointer)
+            .cursor(if vp.disabled {
+                Cursor::NotAllowed
+            } else {
+                Cursor::Pointer
+            })
             .focusable(!vp.disabled)
             .keyboard_focus_only()
             .press_on_return()
@@ -800,25 +885,38 @@ fn build_status_overlay(
             .child(
                 AntIcon::new(&core_icons::RELOAD)
                     .size(13.0)
-                    .color(Color::WHITE)
+                    .color(if vp.disabled {
+                        Color::WHITE.alpha(0.58)
+                    } else {
+                        Color::WHITE
+                    })
                     .build(cx),
             )
             .child(
                 text(loc.retry.clone())
                     .font(TextStyle::new(12.0, 500.0).lh(16.0))
-                    .color(Color::WHITE),
-            )
-            .on_press(TxHandler::any(move |_| {
-                store.update_in_place::<VideoPlayerStoreState>(
-                    &scope,
-                    &skey,
-                    VideoPlayerStoreState::default,
-                    |s| {
-                        s.retry_nonce = s.retry_nonce.wrapping_add(1);
-                        s.fingerprint = super::state::SourceFingerprint::None;
-                    },
-                );
-            }));
+                    .color(if vp.disabled {
+                        Color::WHITE.alpha(0.58)
+                    } else {
+                        Color::WHITE
+                    }),
+            );
+        if vp.disabled {
+            retry_btn = retry_btn.disabled(true);
+        } else {
+            retry_btn = retry_btn
+                .hover_fill(theme.primary.hover)
+                .on_press(TxHandler::any(move |_| {
+                    store.update_in_place::<VideoPlayerStoreState>(
+                        &scope,
+                        &skey,
+                        VideoPlayerStoreState::default,
+                        |s| {
+                            s.fingerprint = super::state::SourceFingerprint::None;
+                        },
+                    );
+                }));
+        }
 
         let err_card = col()
             .key(format!("{}/error-card", vp.key))
@@ -832,7 +930,7 @@ fn build_status_overlay(
             .child(
                 AntIcon::new(&core_icons::CLOSE_CIRCLE)
                     .size(24.0)
-                    .color(hex(0xFF7875))
+                    .color(theme.error.hover)
                     .build(cx),
             )
             .child(
