@@ -15,11 +15,13 @@ use rune::{ByteStream, MediaStream};
 use crate::locale::VideoPlayerLocale;
 
 /// ASF/WMV header object GUID (`75B22630-668E-11CF-A6D9-00AA0062CE6C`, little-endian).
+#[cfg(any(not(target_arch = "wasm32"), test))]
 const ASF_HEADER_GUID: [u8; 16] = [
     0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C,
 ];
 
 /// Container format identified from a file's leading magic bytes.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DetectedContainer {
     pub(crate) ext: &'static str,
@@ -48,6 +50,7 @@ pub(crate) fn normalize_local_path(path: &Path) -> PathBuf {
 }
 
 /// Sniffs a media container's true format from up to 512 leading bytes.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) fn sniff_container_magic(bytes: &[u8]) -> Option<DetectedContainer> {
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
         if &bytes[8..12] == b"qt  " {
@@ -143,6 +146,7 @@ pub(crate) fn sniff_container_magic(bytes: &[u8]) -> Option<DetectedContainer> {
 
 /// Returns `true` when `path_ext` (lowercased, without leading dot) maps to the same demuxer
 /// handler family as `detected`.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) fn extension_matches_container(
     path_ext: Option<&str>,
     detected: DetectedContainer,
