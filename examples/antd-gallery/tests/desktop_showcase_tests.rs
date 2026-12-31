@@ -1831,7 +1831,7 @@ fn video_player_local_file_sniffing_verbatim_and_unfinalized_diagnostics() {
             for _ in 0..4 {
                 h.step(0.016);
             }
-            let handle = VideoPlayer::handle(&h.store(), "", &key);
+            let handle = antd_rune::desktop::VideoPlayerHandle::new(h.store(), "", &key);
             let p = handle
                 .player()
                 .unwrap_or_else(|| panic!("{label}: expected active Player"));
@@ -1841,7 +1841,7 @@ fn video_player_local_file_sniffing_verbatim_and_unfinalized_diagnostics() {
                 p.state()
             );
             assert_eq!(
-                p.size(),
+                p.natural_size(),
                 Some((480, 270)),
                 "{label}: expected 480x270 decoded dimensions"
             );
